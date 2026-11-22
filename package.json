@@ -36,7 +36,7 @@
     "@bsv/mandala": "file:vendor/bsv-mandala-0.5.0-152fa60.tgz",
     "@bsv/message-box-client": "^2.5.4",
     "@bsv/sdk": "^4.0.0",
-    "@bsv/sigma-permission-module": "file:vendor/bsv-sigma-permission-module-0.1.0-0f4e769.tgz",
+    "@bsv/sigma-permission-module": "file:vendor/bsv-sigma-permission-module-0.1.0-1109252.tgz",
     "@bsv/templates": "^2.2.0",
     "@bsv/uhrp-react": "^1.0.6",
     "@bsv/wallet-toolbox": "^2.15.0",

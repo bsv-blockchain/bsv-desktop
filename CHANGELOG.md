@@ -44,7 +44,7 @@ The six `@bsv` packages above are vendored as tarballs (`file:vendor/*.tgz`), wi
 
 Then swap the `file:vendor/*` specs in `package.json` for registry ranges, remove the matching `$name` overrides, delete `vendor/*.tgz`, and regenerate `package-lock.json`. Toolbox 2.15.0 also asks for `@bsv/auth-express-middleware` ^2.2.10 and `@bsv/payment-express-middleware` ^2.1.10. These are not published yet, so they are pinned to 2.2.9 / 2.1.9 through overrides. Drop those pins once the two versions ship.
 
-`@bsv/sigma-permission-module` 0.1.0 is vendored as `vendor/bsv-sigma-permission-module-0.1.0-0f4e769.tgz`, with a `"$@bsv/sigma-permission-module"` override. It is in review upstream (bsv-blockchain/ts-stack#1636). Once it is merged and published to npm, replace the `file:vendor/…` spec with the registry version, remove its override, delete the tarball, and regenerate `package-lock.json`.
+`@bsv/sigma-permission-module` 0.1.0 is vendored as `vendor/bsv-sigma-permission-module-0.1.0-1109252.tgz`, with a `"$@bsv/sigma-permission-module"` override. It is in review upstream (bsv-blockchain/ts-stack#1636). Once it is merged and published to npm, replace the `file:vendor/…` spec with the registry version, remove its override, delete the tarball, and regenerate `package-lock.json`.
 
 ### Bug Fixes
 

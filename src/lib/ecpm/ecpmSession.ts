@@ -88,6 +88,12 @@ export class EcpmSession {
   replace(wallet: EcpmWallet, expectedGeneration?: number) {
     if (expectedGeneration !== undefined && expectedGeneration !== this.generation) throw new Error('ECPM wallet session changed during build')
     this.dispose()
+    // A host without a key deriver still has to open. Requests fail closed
+    // instead of throwing while the permissions manager is built.
+    if (!wallet?.keyDeriver || typeof wallet.keyDeriver.derivePrivateKey !== 'function') {
+      const reject = async () => { throw new WalletError('ECPM: key deriver unavailable', 1) }
+      return { onRequest: reject, onResponse: async () => {}, handleRequest: reject }
+    }
     const generation = this.generation
     const createModule = (seekPermission?: boolean) => createEcpmModule({
       keyDeriver: wallet.keyDeriver,

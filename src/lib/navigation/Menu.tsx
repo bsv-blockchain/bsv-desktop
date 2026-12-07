@@ -445,16 +445,10 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       <List sx={{ position: 'relative', px: 1.5, pt: 1 }}>
         {items.filter(item => item.path !== SETTINGS_PATH).map(navItem)}
       </List>
-      {/* Settings sits at the bottom, just above the wallet selector. */}
-      <List sx={{ position: 'relative', px: 1.5, mt: 'auto', pb: 1 }}>{items.filter(item => item.path === SETTINGS_PATH).map(navItem)}</List>
+      {/* Settings sits at the bottom. */}
+      <List sx={{ position: 'relative', px: 1.5, mt: 'auto', pb: 1.5 }}>{items.filter(item => item.path === SETTINGS_PATH).map(navItem)}</List>
       </Box>
-      {/* A subtle divider, then the wallet selector at the very bottom. */}
-      <Box aria-hidden="true" sx={{ height: '1px', mx: 3, bgcolor: 'divider' }} />
-      <Box sx={{ px: 1.5, pt: 1, pb: 1.5 }}>
-        <Button fullWidth onClick={() => setProfileOpen(true)} aria-haspopup="dialog" aria-label={expanded ? undefined : activeProfile?.name || 'My wallet'} endIcon={<ChevronForwardIcon sx={{ fontSize: '18px !important', color: 'text.secondary', ...fade }} /> /* opens another view (the Profiles sheet), like every row that leads somewhere */} sx={{ textAlign: 'left', color: 'text.primary', justifyContent: 'space-between', px: expanded ? 1.5 : 0.75 /* the rail fits the avatar alone */, py: 1, borderRadius: 2.5, transition: 'padding 200ms ease', minWidth: 0, overflow: 'hidden', '& .MuiButton-endIcon': { ml: 1, mr: 0 } }}>
-          <Box sx={{ display: 'flex', gap: 1.2, alignItems: 'center', minWidth: 0 }}><WalletAvatar name={activeProfile?.name || 'My wallet'} identityKey={activeProfile?.identityKey} size={32} /><Box sx={{ minWidth: 0, ...fade }}><Typography variant="subtitle2" noWrap title={activeProfile?.name || 'My wallet'}>{activeProfile?.name || 'My wallet'}</Typography><Stack direction="row" alignItems="center" gap={0.75}><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Wallet profile</Typography><TryOutChip /></Stack></Box></Box>
-        </Button>
-      </Box>
+      {/* The wallet profile lives in the header (top right), so the sidebar ends with Settings. */}
       {/* The edge is a handle too, as in shadcn/ui: click it to collapse or expand. Mouse only;
           the header button and Cmd/Ctrl+B do the same from the keyboard. */}
       {!compact && <Box component="button" type="button" tabIndex={-1} aria-hidden="true" title={expanded ? t('sidebar_collapse') : t('sidebar_expand')} onClick={onToggle}

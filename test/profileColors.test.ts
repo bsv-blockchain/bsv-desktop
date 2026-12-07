@@ -86,15 +86,15 @@ describe('profile colours', () => {
 describe('profile colour wiring', () => {
   it('passes the identity key to every profile avatar it owns', () => {
     const menu = read('navigation/Menu.tsx')
-    expect(menu).toMatch(/<WalletAvatar name=\{activeProfile\?\.name[^>]*identityKey=\{activeProfile\?\.identityKey\}/)
     expect(menu).toMatch(/<WalletAvatar name=\{profile\.name\} identityKey=\{profile\.identityKey\}/)
     expect(read('pages/Dashboard/home/BalanceCard.tsx')).toMatch(/<WalletAvatar name=\{profileName\} identityKey=\{identityKey\}/)
     expect(read('pages/Dashboard/WalletSettings/index.tsx')).toMatch(/<WalletAvatar name=\{profileName\} identityKey=\{identityKey\}/)
   })
 
-  it('names the open profile in the header when there is more than one, opening the profiles sheet', () => {
+  it('names the open profile in the header (the sidebar no longer does), opening the profiles sheet', () => {
     const dashboard = read('pages/Dashboard/index.tsx')
-    expect(dashboard).toMatch(/profileCount > 1 && activeProfile && <HeaderProfileButton/)
+    expect(dashboard).toMatch(/\{activeProfile && <HeaderProfileButton/)
+    expect(read('navigation/Menu.tsx')).not.toMatch(/onClick=\{\(\) => setProfileOpen\(true\)\}/)
     const button = read('pages/Dashboard/HeaderProfileButton.tsx')
     expect(button).toContain('OPEN_WALLET_PROFILES_EVENT')
     expect(button).toContain('aria-haspopup="dialog"')

@@ -378,7 +378,9 @@ export function CommandPaletteButton({ compact = false }: { compact?: boolean })
       sx={{
         display: 'flex', alignItems: 'center', gap: 1, justifyContent: 'flex-start',
         width: compact ? 'auto' : { sm: 220, md: 280 }, minHeight: 36, px: 1.5, borderRadius: 2.5,
-        color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary,
+        // Narrow windows: just the magnifier, no fill until hovered (like the header's other icon buttons).
+        color: 'text.secondary', bgcolor: theme => compact ? 'transparent' : theme.tokens.fillTertiary,
+        ...(compact ? { minWidth: 40, minHeight: 40, px: 0, justifyContent: 'center', borderRadius: '50%' } : {}),
         typography: 'body2',
         '&:hover': { bgcolor: theme => theme.tokens.fillSecondary },
         '&.Mui-focusVisible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 },

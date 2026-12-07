@@ -45,10 +45,12 @@ export function ExplainerPanel({ art, groups, columns = false, inline = false, l
   /** announce changes (the panel follows a tab on the left) */
   live?: boolean
 }) {
+  // A picture alone (the unlock screen): no list, so no room kept for one; it centres on its own.
+  const hasItems = groups.some(group => group.items.length > 0)
   return <Box component="aside" aria-live={live ? 'polite' : undefined} sx={bare ? undefined : { borderRadius: 5, bgcolor: theme => theme.tokens.fillTertiary, backdropFilter: 'blur(12px)', px: { xs: 2, sm: 3 }, pt: art ? 3 : 2.5, pb: 2.5 }}>
-    {art && <Box sx={{ display: 'flex', justifyContent: 'center', overflow: 'hidden', mb: bare ? 3 : 2.5, zoom: bare ? { xs: 0.8, sm: 1.05, lg: 1.3 } : { xs: 0.8, sm: 1, lg: 1.2 }, // One column in a short window: the picture goes, so the words and buttons fit.
+    {art && <Box sx={{ display: 'flex', justifyContent: 'center', overflow: 'hidden', mb: hasItems ? (bare ? 3 : 2.5) : 0, zoom: bare ? { xs: 0.8, sm: 1.05, lg: 1.3 } : { xs: 0.8, sm: 1, lg: 1.2 }, // One column in a short window: the picture goes, so the words and buttons fit.
       '@media (max-height: 839px) and (max-width: 899px)': { display: 'none' } }}>{art}</Box>}
-    <Stack spacing={2.5} sx={{ ...(bare ? { mx: 'auto', width: 'fit-content', maxWidth: '100%' } : {}), ...(listOnWide ? { display: { xs: 'none', md: 'flex' } } : {}) }}>
+    {hasItems && <Stack spacing={2.5} sx={{ ...(bare ? { mx: 'auto', width: 'fit-content', maxWidth: '100%' } : {}), ...(listOnWide ? { display: { xs: 'none', md: 'flex' } } : {}) }}>
       {groups.map((group, index) => <Box key={group.heading || index}>
         {group.heading && <Typography variant="overline" component="h2" color="text.secondary" sx={{ display: 'block', mb: 1, lineHeight: 1.6 }}>{group.heading}</Typography>}
         {inline ? <RotatingLines items={group.items} /> : <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: columns ? { xs: '1fr', sm: 'repeat(3, 1fr)' } : '1fr', gap: columns ? 2 : 1.5 }}>
@@ -63,7 +65,7 @@ export function ExplainerPanel({ art, groups, columns = false, inline = false, l
           </Stack>)}
         </Box>}
       </Box>)}
-    </Stack>
+    </Stack>}
   </Box>
 }
 

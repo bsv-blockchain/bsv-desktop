@@ -31,7 +31,7 @@ export default function RecentAppsCard({ apps }: { apps: RecentApp[] }) {
               // Hairlines between rows start at the text, as in Recent activity.
               ...(index > 0 ? { '&::before': { content: '""', position: 'absolute', top: 0, left: 68, right: 0, height: '1px', bgcolor: 'divider' } } : {}) }}>
             <ButtonBase onClick={() => void openUrl(`https://${app.domain}`)} sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1.5, pl: 2.5, pr: 1, py: 1.5, textAlign: 'left', '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
-              <AppTile name={name} icon={app.iconImageUrl} size={36} />
+              <AppTile name={name} icon={app.iconImageUrl} domain={app.domain} size={36} />
               <Box sx={{ minWidth: 0, flex: 1 }}>
                 <Typography variant="subtitle2" noWrap title={name}>{name}</Typography>
                 {name !== app.domain && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>{app.domain}</Typography>}

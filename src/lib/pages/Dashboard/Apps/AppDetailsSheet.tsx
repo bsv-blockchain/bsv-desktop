@@ -48,7 +48,7 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
    */
   const onImage = !!view.banner
   const header = <Stack direction="row" gap={2} alignItems="center" sx={onImage ? { color: '#fff' } : { mt: 4 }}>
-    <Box sx={onImage ? { borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' } : undefined}><AppTile name={view.name} icon={view.icon} size={onImage ? 64 : 72} /></Box>
+    <Box sx={onImage ? { borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' } : undefined}><AppTile name={view.name} icon={view.icon} domain={view.domain} size={onImage ? 64 : 72} /></Box>
     <Box sx={{ flex: 1, minWidth: 0 }}>
       <Stack direction="row" alignItems="center" gap={1}>
         <Typography id="app-details-name" variant="h4" component="h2" noWrap sx={onImage ? { color: '#fff', textShadow: '0 1px 8px rgba(0,0,0,0.4)' } : undefined}>{view.name}</Typography>

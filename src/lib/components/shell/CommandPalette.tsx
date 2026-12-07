@@ -220,7 +220,11 @@ export default function CommandPalette() {
                         bgcolor: isSelected ? theme => theme.tokens.fill : 'transparent',
                       }}
                     >
-                      <Box aria-hidden="true" sx={{ width: 28, height: 28, borderRadius: 1.5, flexShrink: 0, display: 'grid', placeItems: 'center', color: 'text.secondary', bgcolor: theme => theme.tokens.fillSecondary }}>
+                      {/* The icon's tile: on the highlighted row in light mode it lifts lighter (white), as the pill tabs do. */}
+                      <Box aria-hidden="true" sx={theme => ({ width: 28, height: 28, borderRadius: 1.5, flexShrink: 0, display: 'grid', placeItems: 'center', color: 'text.secondary', transition: 'background-color 120ms ease, box-shadow 120ms ease',
+                        ...(isSelected && theme.palette.mode === 'light'
+                          ? { bgcolor: theme.tokens.surfaceRaised, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.05)' }
+                          : { bgcolor: theme.tokens.fillSecondary }) })}>
                         {Icon && <Icon sx={{ fontSize: 17 }} />}
                       </Box>
                       <Box sx={{ minWidth: 0, flex: 1, display: 'flex', alignItems: 'baseline', gap: 1 }}>

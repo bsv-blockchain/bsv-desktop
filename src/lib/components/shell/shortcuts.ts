@@ -26,10 +26,15 @@ export const COMMAND_PATHS: Partial<Record<AppCommand, string>> = {
 }
 
 /**
- * Commands that run while typing in a field: both are deliberate, modified presses that no field
- * uses for editing. The palette also opens over a sheet (it decides itself); Lock never does.
+ * Commands that run while typing in a field: deliberate, modified presses that no field uses for
+ * editing (⌘1–⌘6 to go to a page, ⌘N / ⇧⌘N for Pay and Get paid, ⌘K, ⌘L), so a search box with
+ * the cursor in it doesn't swallow them. Refresh (⌘R) and the shortcuts sheet stay out. The
+ * palette also opens over a sheet (it decides itself); nothing else does.
  */
-export const RUNS_WHILE_TYPING: ReadonlySet<AppCommand> = new Set<AppCommand>(['palette', 'lock'])
+export const RUNS_WHILE_TYPING: ReadonlySet<AppCommand> = new Set<AppCommand>([
+  'palette', 'lock', 'new-payment', 'request-payment',
+  'go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-settings',
+])
 
 /** Opens the keyboard shortcuts sheet (the palette's "Keyboard shortcuts" command). */
 export const SHOW_SHORTCUTS_EVENT = 'show-keyboard-shortcuts'

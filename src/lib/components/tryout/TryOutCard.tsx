@@ -60,7 +60,7 @@ export default function TryOutCard() {
       <Typography id="tryout-card-title" variant="h5" component="h2">{t('tryout_card_title')}</Typography>
       <TryOutChip />
     </Stack>
-    <Typography variant="body2" color="text.secondary" sx={{ maxWidth: '72ch', textWrap: 'pretty' }}>{testCoins ? t('tryout_card_body_test') : t('tryout_card_body')}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>{testCoins ? t('tryout_card_body_test') : t('tryout_card_body')}</Typography>
 
     <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, mt: 2.5, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1.25 }}>
       <li>{testCoins

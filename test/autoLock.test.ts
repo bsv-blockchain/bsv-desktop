@@ -46,6 +46,8 @@ describe('Cmd/Ctrl+L', () => {
     expect(SHORTCUTS.filter(s => s.key.toLowerCase() === 'l').map(s => s.command)).toEqual(['lock'])
     expect(RUNS_WHILE_TYPING.has('lock')).toBe(true)
     expect(RUNS_WHILE_TYPING.has('refresh')).toBe(false)
+    // ⌘1–⌘6 and ⌘N / ⇧⌘N type nothing, so a focused search box mustn't swallow them.
+    for (const command of ['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-settings', 'new-payment', 'request-payment'] as const) expect(RUNS_WHILE_TYPING.has(command)).toBe(true)
   })
 
   it('is wired to the menu lock, the palette and the native menu', () => {

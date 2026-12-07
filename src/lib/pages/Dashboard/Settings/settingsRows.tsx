@@ -25,8 +25,12 @@ export type RowSpec = ControlRowSpec | LinkRowSpec
 /** A group of rows on one card. Without a title the card stands alone (no heading above it). */
 export interface SectionSpec { id: string; title?: string; rows: RowSpec[] }
 
-export const rowHover = (theme: Theme) => alpha(theme.palette.text.primary, 0.04)
-export const rowPressed = (theme: Theme) => alpha(theme.palette.text.primary, 0.08)
+/**
+ * Row hover and press on a card. In light mode a 4% tint of the text colour came out the same grey
+ * as the page behind the card (#F6F6F6), so a hovered row read as a hole; it's a step deeper there.
+ */
+export const rowHover = (theme: Theme) => alpha(theme.palette.text.primary, theme.palette.mode === 'light' ? 0.07 : 0.04)
+export const rowPressed = (theme: Theme) => alpha(theme.palette.text.primary, theme.palette.mode === 'light' ? 0.11 : 0.08)
 export const tonal = (amount: number) => (theme: Theme) => alpha(theme.palette.text.primary, amount)
 export const focusRing = { outline: '2px solid', outlineColor: (theme: Theme) => theme.tokens.focusRing, outlineOffset: 2 } as const
 /** Secondary actions: filled-tonal; only the one next step on the page is contained. */

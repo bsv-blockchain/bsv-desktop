@@ -713,7 +713,8 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
         >
           {/* The same drifting lights as onboarding and the welcome, behind the unlock panel. */}
           <DriftBackground />
-          <Box sx={{ position: 'relative', zIndex: 1 }}>{gatePanel}</Box>
+          {/* Full height, so the panel (and its unlock form) centres in the window. */}
+          <Box sx={{ position: 'relative', zIndex: 1, minHeight: '100%', display: 'flex', flexDirection: 'column', '& > *': { flex: 1 } }}>{gatePanel}</Box>
         </Box>
       )}
     </ThemeProvider>

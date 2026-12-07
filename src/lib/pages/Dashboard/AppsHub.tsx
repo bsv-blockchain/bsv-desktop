@@ -250,7 +250,7 @@ export default function AppsHub() {
       onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget && !event.metaKey && !event.ctrlKey) { event.preventDefault(); setDetails(app); return } cardKeyDown(app)(event) }}
       sx={{ ...CARD_SX, cursor: 'pointer', gap: 1.25 }}>
       <Stack direction="row" gap={1.75} alignItems="flex-start">
-        <AppTile name={app.name || app.domain} icon={app.icon} size={56} />
+        <AppTile name={app.name || app.domain} icon={app.icon} domain={app.domain} size={56} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography id={nameId} variant="h6" component="h2" noWrap title={app.name} sx={{ lineHeight: 1.3 }}>{app.name}</Typography>
           <Typography variant="body2" color="text.secondary" title={subtitle || undefined} sx={{ mt: 0.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{subtitle || app.domain}</Typography>
@@ -275,7 +275,7 @@ export default function AppsHub() {
       {newest.map(app => <ButtonBase key={app.domain} onClick={() => setDetails(app)} aria-label={app.name}
         sx={{ flexShrink: 0, width: 260, scrollSnapAlign: 'start', borderRadius: 4, overflow: 'hidden', textAlign: 'left', display: 'block', bgcolor: 'background.paper', '&:hover': { backgroundImage: wash(0.04) }, '&.Mui-focusVisible': focusRing(2) }}>
         <Box sx={{ height: 96, background: app.banner ? `center / cover no-repeat url("${app.banner}")` : theme => `radial-gradient(120% 120% at 0% 0%, ${alpha(theme.palette.text.primary, 0.1)}, transparent 70%)`, display: 'grid', placeItems: 'center' }}>
-          {!app.banner && <AppTile name={app.name} icon={app.icon} size={48} />}
+          {!app.banner && <AppTile name={app.name} icon={app.icon} domain={app.domain} size={48} />}
         </Box>
         <Box sx={{ p: 1.75 }}>
           <Typography variant="subtitle2" noWrap>{app.name}</Typography>
@@ -290,7 +290,7 @@ export default function AppsHub() {
     const nameId = `app-row-${index}-name`
     const when = relativeTime(app.lastUsed, Date.now(), i18n.language)
     return <Box key={app.domain} {...menu.rowProps(app)} {...roving.itemProps(index)} onKeyDown={cardKeyDown(app)} role="group" aria-labelledby={nameId} aria-describedby={`app-row-${index}-meta`} aria-keyshortcuts={cardShortcuts(app)} sx={ROW_SX}>
-      <AppTile name={app.name || app.domain} icon={app.icon} size={40} />
+      <AppTile name={app.name || app.domain} icon={app.icon} domain={app.domain} size={40} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography id={nameId} variant="subtitle1" component={sectioned ? 'h3' : 'h2'} noWrap title={app.name} sx={{ fontWeight: 600, lineHeight: 1.35 }}>{app.name}</Typography>
         <Typography id={`app-row-${index}-meta`} variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{[app.domain, when ? t('apps_v2_last_used', { when }) : (isStale(app) ? t('apps_not_used_lately') : ''), access[bare(app.domain)]?.spend ? t('apps_can_spend', { amount: access[bare(app.domain)].spend.toLocaleString() }) : '', access[bare(app.domain)]?.identity ? t('apps_sees_identity') : ''].filter(Boolean).join(' · ')}</Typography>

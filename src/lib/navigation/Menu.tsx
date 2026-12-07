@@ -262,10 +262,15 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       <Box component="nav" ref={setNavEl} aria-label={t('a11y_nav_label')} sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       {/* The current page's pill: one shape that glides to the page you pick (as the pill tabs do),
           drawn under the rows. Still under reduced motion. */}
-      {pill && <Box aria-hidden="true" sx={{ position: 'absolute', left: pill.left, top: pill.top, width: pill.width, height: pill.height, borderRadius: 2.5, pointerEvents: 'none',
-        bgcolor: theme => alpha(theme.palette.text.primary, 0.07), opacity: pill.visible ? 1 : 0,
+      {pill && <Box aria-hidden="true" sx={theme => ({ position: 'absolute', left: pill.left, top: pill.top, width: pill.width, height: pill.height, borderRadius: 2.5, pointerEvents: 'none',
+        // Light mode: the current page lifts lighter than the grey sidebar (white, hairline shadow), as
+        // macOS sidebars do; on a white floating sidebar, and in dark mode, it's a tint instead.
+        ...(theme.palette.mode === 'light' && !(floating || compact)
+          ? { bgcolor: theme.tokens.surfaceRaised, boxShadow: '0 1px 3px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.05)' }
+          : { bgcolor: alpha(theme.palette.text.primary, 0.07) }),
+        opacity: pill.visible ? 1 : 0,
         transition: pill.animate ? 'top 260ms cubic-bezier(0.32, 0.72, 0, 1), height 260ms cubic-bezier(0.32, 0.72, 0, 1), width 200ms ease, opacity 150ms ease' : 'none',
-        '@media (prefers-reduced-motion: reduce)': { transition: 'opacity 150ms ease' } }} />}
+        '@media (prefers-reduced-motion: reduce)': { transition: 'opacity 150ms ease' } })} />}
       {/* Rows use the theme's list-row text (body 17/24); the current page's label is semibold. */}
       <List sx={{ position: 'relative', px: 1.5, pt: 1 }}>
         {items.filter(item => item.path !== SETTINGS_PATH).map(navItem)}

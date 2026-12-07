@@ -43,10 +43,14 @@ export function ShortcutTooltip({ label, shortcut, placement = 'bottom', childre
     'aria-label': children.props['aria-label'],
     'aria-labelledby': children.props['aria-labelledby'],
   })
+  // Keys alone sit tight: little padding, the caps close together and a touch smaller.
+  const keysOnly = label === undefined || label === null || label === ''
+  const keys = { color: 'inherit', bgcolor: 'transparent', borderColor: 'currentColor', opacity: 0.85, ...(keysOnly && { minWidth: 16, height: 18, px: 0.25 }) }
   return (
     <Tooltip
       placement={placement}
-      title={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>{label ?? null}<ShortcutKeys shortcut={shortcut} sx={{ '& kbd': { color: 'inherit', bgcolor: 'transparent', borderColor: 'currentColor', opacity: 0.85 } }} /></Box>}
+      componentsProps={keysOnly ? { tooltip: { sx: { px: 0.5, py: 0.25 } } } : undefined}
+      title={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>{label ?? null}<ShortcutKeys shortcut={shortcut} sx={{ ...(keysOnly && { gap: 0 }), '& kbd': keys }} /></Box>}
     >{child}</Tooltip>
   )
 }

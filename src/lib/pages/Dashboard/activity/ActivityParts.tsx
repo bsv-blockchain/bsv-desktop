@@ -131,7 +131,7 @@ export function TxFace({ action, who, size = 40 }: { action: Pick<WalletAction, 
   const palette = cp && cp.kind !== 'app' ? sigilPalette(counterpartyHue(cp), theme.palette.mode === 'dark') : null
   const ring = `0 0 0 1px ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'}`
   let face
-  if (who.app) face = <AppTile name={who.app.name} icon={who.app.icon} size={size} />
+  if (who.app) face = <AppTile name={who.app.name} icon={who.app.icon} domain={who.app.domain} size={size} />
   else if (who.contact?.avatarURL) face = <Box component="img" src={who.contact.avatarURL} alt="" sx={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', boxShadow: ring }} />
   else if (cp && palette) face = <Box sx={{ width: size, height: size, borderRadius: round ? '50%' : `${Math.round(size * 0.27)}px`, overflow: 'hidden', bgcolor: palette.background, boxShadow: ring }}>
       <Sigil point={sigilPointOf(cp)} size={size} foreground={palette.foreground} background={palette.background} />

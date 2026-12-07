@@ -24,6 +24,7 @@ import ContactAvatar from './ContactAvatar'
 import { cleanName, contactLabel, findContact, NAME_MAX, sameRecipient, shortRecipient, type Contact, type ContactKind, type ContactSource } from './contactsModel'
 import { useContacts } from './useContacts'
 import SigilFace from '../../../components/sigil/SigilFace'
+import { plainWalletError } from '../../../utils/walletErrors'
 
 interface Picked { recipient: string; kind: ContactKind; certifiedName?: string; avatarURL?: string; badgeLabel?: string }
 
@@ -109,7 +110,8 @@ export default function AddContactSheet({ open, onClose, initial, onOpenContact 
       toast.success(t('contacts_saved_toast', { name: contactLabel(contact) }))
       onClose()
     } catch (problem) {
-      setError((problem as Error)?.message || t('contacts_save_failed'))
+      // Saving costs a tiny transaction: an empty wallet can't, and the wallet's own words for that are no help.
+      setError(plainWalletError((problem as Error)?.message || '', t) || t('contacts_save_failed'))
     } finally { setSaving(false) }
   }
 

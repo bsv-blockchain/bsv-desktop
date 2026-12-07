@@ -22,6 +22,7 @@ import { loadAccountBalance } from '../utils/loadAccountBalance'
 import { WalletContext } from '../WalletContext'
 import AmountDisplay from './AmountDisplay'
 import { RefreshIcon } from './icons'
+import { plainWalletError } from '../utils/walletErrors'
 
 /** sessionStorage: which screen the welcome opens on after starting over ('create' | 'import'). */
 export const GREETER_START_KEY = 'greeterStart'
@@ -76,7 +77,7 @@ export default function LeaveTryOutDialog({ open, onClose, target, onKeep }: {
       window.location.hash = '#/'
       window.location.reload()
     } catch (problem) {
-      setError((problem as Error).message || t('tryout_leave_failed'))
+      setError(plainWalletError((problem as Error).message || '', t) || t('tryout_leave_failed'))
       setBusy(false)
     }
   }

@@ -43,6 +43,7 @@ import { pillTabs } from '../../components/pillTabs'
 import KeyCap from '../../components/shell/KeyCap'
 import { hasOpenOverlay, isMacPlatform } from '../../components/shell/shortcuts'
 import { ExplainerPanel, ProgressSteps, TwoColumn, type ExplainerItem } from './GreeterLayout'
+import { plainWalletError } from '../../utils/walletErrors'
 
 type EntryMode = 'welcome' | 'create' | 'import'
 
@@ -307,7 +308,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       setPhrase('')
       setShareInputs(['', '', ''])
       history.replace('/dashboard')
-    } catch (e: any) { setError(e.message || t('greeter_error_open_wallet')) }
+    } catch (e: any) { setError(plainWalletError(e.message || '', t) || t('greeter_error_open_wallet')) }
     finally { setBusy(false) }
   }
 

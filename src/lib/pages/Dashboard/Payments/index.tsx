@@ -65,6 +65,7 @@ import { contactLabel, findContact, matchesContact, sameRecipient, sortContacts,
 import { forgetRecipient, forgottenStorageKey, readForgotten, readRecents, recentsStorageKey, recipientInitials, rememberRecipient, subscribeRecents, updateRecents, withSavedPayments, type RecentRecipient } from './recentRecipients'
 import { ShortcutKeys } from '../../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform } from '../../../components/shell/shortcuts'
+import { plainWalletError } from '../../../utils/walletErrors'
 
 /** Cards sit on the canvas without borders; rows inside them use a quiet fill instead of an outline. */
 const card = { borderRadius: 4, p: 3, boxShadow: 'none', bgcolor: 'background.paper' }
@@ -409,7 +410,7 @@ export default function Payments() {
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)
-      const shown = message === INSUFFICIENT_FUNDS ? t('pay_insufficient_funds') : message
+      const shown = message === INSUFFICIENT_FUNDS ? t('pay_insufficient_funds') : plainWalletError(message, t)
       setError(prepared ? `Your payment is saved below. Retry its delivery instead of sending a new payment. ${shown}` : shown); if (prepared) setReview(null)
     } finally { release?.(); mutationLock.current = false; setBusy(false) }
   }

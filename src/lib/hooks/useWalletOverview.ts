@@ -4,6 +4,7 @@ import { readRecentActions } from '../utils/walletOverview'
 import { loadAccountBalance } from '../utils/loadAccountBalance'
 import { readOverviewCache, writeOverviewCache, type WalletOverviewCache } from '../utils/walletOverviewCache'
 import type { WalletAction } from '@bsv/sdk'
+import { plainWalletError } from '../utils/walletErrors'
 
 /**
  * The balance and recent activity for Home, Activity and Payments.
@@ -43,7 +44,7 @@ export function useWalletOverview(limit = 30) {
       setError('')
       writeOverviewCache(identityKey, chain, { balance: amount, actions: recent.actions, totalActions: recent.totalActions })
     } catch (error) {
-      if (current === generation.current) setError(error.message || "Couldn't refresh your wallet. Try again.")
+      if (current === generation.current) setError(plainWalletError(error.message || '') || "Couldn't refresh your wallet. Try again.")
     } finally { if (current === generation.current) setReading(false) }
   }, [managers.permissionsManager, adminOriginator, chain, identityKey, limit])
   // Another wallet, network or profile: what was shown is not theirs. Loading more (a higher

@@ -13,6 +13,8 @@
 import type { ReactNode } from 'react'
 import { toast as sonner } from 'sonner'
 
+import { plainWalletError } from './walletErrors'
+
 export type Id = string | number
 export type ToastType = 'success' | 'error' | 'info' | 'warning'
 
@@ -37,6 +39,8 @@ export function setToastAnnouncer(fn: Announce | null): void { announce = fn ?? 
 const textOf = (message: ReactNode): string => (typeof message === 'string' || typeof message === 'number' ? String(message) : '')
 
 function show(type: ToastType, message: ReactNode, options: ToastOptions = {}): Id {
+  // The wallet's developer-facing errors ("Storage method createAction failed: Insufficient funds…") in plain words.
+  if (typeof message === 'string' && (type === 'error' || type === 'warning')) message = plainWalletError(message)
   const duration = options.autoClose === false ? Infinity : options.autoClose ?? (type === 'error' ? Infinity : DEFAULT_MS)
   let closed = false
   const finish = (id: Id) => { active.delete(id); if (!closed) { closed = true; options.onClose?.() } }

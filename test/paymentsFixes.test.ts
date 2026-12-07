@@ -49,7 +49,7 @@ describe('a payment the wallet cannot fund', () => {
 
   it('the page shows the translated copy, and holds Pay back when the amount alone is more than the balance', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
-    expect(payments).toMatch(/const shown = message === INSUFFICIENT_FUNDS \? t\('pay_insufficient_funds'\) : message/)
+    expect(payments).toMatch(/const shown = message === INSUFFICIENT_FUNDS \? t\('pay_insufficient_funds'\) : plainWalletError\(message, t\)/)
     expect(payments).toMatch(/const shortOfFunds = !!review && !busy && overview\.balance !== null && review\.amount > overview\.balance/)
     expect(payments).toMatch(/disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(\)\}/)
     expect(payments).toMatch(/\{shortOfFunds && <Alert severity="warning" id="payments-review-funds">\{t\('pay_insufficient_funds'\)\}<\/Alert>\}/)

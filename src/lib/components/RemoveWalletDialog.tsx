@@ -8,6 +8,7 @@ import { WalletContext } from '../WalletContext'
 import { getWalletService } from '../hooks/useWalletService'
 import { keptDirectPaymentsOnDevice } from '../pages/Dashboard/Payments/directPayments'
 import { keptPaymentsRemovalNote } from '../pages/Dashboard/Payments/directReceipts'
+import { plainWalletError } from '../utils/walletErrors'
 
 const CONFIRM_WORD = 'remove'
 const NONE_KEPT = { count: 0, total: 0, unreadable: 0 }
@@ -43,7 +44,7 @@ export default function RemoveWalletDialog({ open, onClose }: { open: boolean; o
       window.location.hash = '#/'
       window.location.reload()
     } catch (e: any) {
-      setError(e.message || "Couldn't remove the wallet. Try again.")
+      setError(plainWalletError(e.message || '') || "Couldn't remove the wallet. Try again.")
       setBusy(false)
     }
   }

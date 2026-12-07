@@ -18,6 +18,22 @@ export interface TxStatusChangedEvent {
   status: string;
 }
 
+/** What the tray menu shows of the open wallet (electron/tray.ts). */
+export interface TrayWalletState {
+  unlocked: boolean
+  walletName?: string
+  network?: string
+  balance?: string
+  balanceOther?: string
+  hidden?: boolean
+  requests?: number
+  approvals?: number
+  people?: { name: string; recipient: string }[]
+  identityKey?: string
+}
+
+export interface TraySettings { openAtLogin: boolean; keepInDock: boolean; platform: string }
+
 export interface ElectronAPI {
   walletData: {
     call: (action: string, data: Record<string, unknown>) => Promise<any>;
@@ -64,6 +80,17 @@ export interface ElectronAPI {
   requestFocus: () => Promise<void>;
   relinquishFocus: () => Promise<void>;
   /** Keep the window out of screenshots and screen recordings (macOS, Windows). */
+  /** The tray icon's menu (see electron/tray.ts). */
+  tray?: {
+    update: (state: TrayWalletState) => void;
+    /** the wallet is working (opening, fetching transactions): the tray icon turns */
+    setBusy: (busy: boolean) => void;
+    /** the menu's words in the app's language (keys tray_*) */
+    setLabels?: (labels: Record<string, string>) => void;
+    onNavigate: (callback: (route: string) => void) => () => void;
+    getSettings: () => Promise<TraySettings>;
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
+  };
   /** Clear the clipboard if it still holds exactly this text. */
   clearClipboardIf?: (expected: string) => Promise<void>;
   setContentProtection?: (enabled: boolean) => Promise<void>;

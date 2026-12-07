@@ -74,6 +74,7 @@ import { isHttpBridgePaused, setHttpBridgePaused, walletChangeBlocker } from './
 import { clearWalletForHttpRoute } from '../../onWalletReady'
 import { readWalletLabel } from './walletLabels'
 import { SKIP_BACKUP_CHECK_KEY } from '../utils/devSettings'
+import { trayWork } from './trayActivity'
 
 // Device-local payment state a logout must not drop: the MessageBox and nearby outboxes,
 // the direct-pay settings plus its retry and idempotency lists, and the record of message
@@ -1545,7 +1546,13 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     })
   }
 
+  /** Ends the tray's "working" while the wallet opens (trayActivity.ts). */
+  private _openingWorkEnd: (() => void) | null = null
+
   private _emitState() {
+    // Opening the wallet turns the tray icon until it's ready (or fails).
+    if (this._lifecycle === 'initializing' && !this._openingWorkEnd) this._openingWorkEnd = trayWork()
+    else if (this._lifecycle !== 'initializing' && this._openingWorkEnd) { this._openingWorkEnd(); this._openingWorkEnd = null }
     this.emit('stateChanged', this.getSnapshot())
   }
 }

@@ -191,6 +191,22 @@ export default function Settings() {
     finally { setChecking(false) }
   }
 
+  // How the app sits on this computer: start with it, and (macOS) the Dock while only the tray runs.
+  const trayBridge = window.electronAPI?.tray
+  const [traySettings, setTraySettings] = useState<{ openAtLogin: boolean; keepInDock: boolean; platform: string } | null>(null)
+  useEffect(() => { void trayBridge?.getSettings().then(setTraySettings).catch(() => { /* not in the desktop app */ }) }, [trayBridge])
+  const changeTray = (next: { openAtLogin?: boolean; keepInDock?: boolean }) => {
+    if (!trayBridge) return
+    setTraySettings(current => current && { ...current, ...next })
+    void trayBridge.setSettings(next).then(setTraySettings).catch(error => toast.error(error?.message || t('settings_tray_failed')))
+  }
+  const computerSection: SectionSpec | null = traySettings ? { id: 'computer', title: t('settings_section_this_computer'), rows: [
+    { kind: 'control', id: 'open-at-login', title: t('settings_open_at_login_title'), description: t('settings_open_at_login_hint'), text: ['start login startup launch boot background tray menu bar'], render: ({ titleId, hintId }) =>
+      <Switch checked={traySettings.openAtLogin} onChange={event => changeTray({ openAtLogin: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },
+    ...(traySettings.platform === 'darwin' ? [{ kind: 'control' as const, id: 'keep-in-dock', title: t('settings_keep_in_dock_title'), description: t('settings_keep_in_dock_hint'), text: ['dock menu bar tray icon close background'], render: ({ titleId, hintId }: { titleId: string; hintId: string }) =>
+      <Switch checked={traySettings.keepInDock} onChange={event => changeTray({ keepInDock: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }] : []),
+  ] } : null
+
   // Most used first: how the app looks, then locking it, then the network and payments, then help.
   // `text` is what the filter searches: the row's own words plus English keywords.
   const sections: SectionSpec[] = [
@@ -239,6 +255,7 @@ export default function Settings() {
       { kind: 'link', id: 'app-permissions', to: PERMISSIONS_PATH, title: t('prompts_all_permissions_title'), description: t('prompts_all_permissions_hint'), text: ['app permissions access apps sites revoke connected allowed grants security'] },
       { kind: 'link', id: 'blocked-apps', onClick: () => setBlockedOpen(true), title: t('prompts_blocked_apps_title'), description: t('prompts_blocked_apps_hint'), value: blockedApps.length ? String(blockedApps.length) : t('prompts_blocked_apps_none'), text: ['blocked apps block unblock deny sites refuse security'] },
     ] },
+    ...(computerSection ? [computerSection] : []),
     { id: 'network', title: t('settings_section_network'), rows: [
       { kind: 'link', id: 'network', onClick: openNetwork, title: t('settings_v2_network_title'), description: t('settings_v2_network_hint'), value: networkName, shortcut: 'mod+shift+,', text: ['network mainnet testnet chain proxy services', networkName] },
       { kind: 'link', id: 'fees', to: FEES_PATH, title: t('fees_title'), description: t('settings_fees_hint'), text: ['fees fee rate transaction mining satoshis kb advanced'] },

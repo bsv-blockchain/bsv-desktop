@@ -3,6 +3,7 @@ import { WalletContext } from '../WalletContext'
 import { readRecentActions } from '../utils/walletOverview'
 import { loadAccountBalance } from '../utils/loadAccountBalance'
 import { readOverviewCache, writeOverviewCache, type WalletOverviewCache } from '../utils/walletOverviewCache'
+import { withTrayWork } from '../services/trayActivity'
 import type { WalletAction } from '@bsv/sdk'
 import { plainWalletError } from '../utils/walletErrors'
 
@@ -32,10 +33,11 @@ export function useWalletOverview(limit = 30) {
     if (!wallet) { setReading(false); return }
     setReading(true)
     try {
-      const [amount, recent] = await Promise.all([
+      // The tray icon turns while this reads (trayActivity.ts).
+      const [amount, recent] = await withTrayWork(() => Promise.all([
         loadAccountBalance(wallet, adminOriginator),
         readRecentActions(wallet, adminOriginator, limit),
-      ])
+      ]))
       if (current !== generation.current) return
       setBalance(amount)
       setActions(recent.actions)

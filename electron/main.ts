@@ -5,6 +5,7 @@ import { createRequire } from 'module';
 import fs from 'fs';
 import { startHttpServer, PortInUseError } from './httpServer.js';
 import { buildApplicationMenu } from './appMenu.js';
+import { createTray, getTraySettings, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
 import { registerWalletPortabilityIpc } from './wallet-portability/ipc.js';
 import type { WalletPortabilityService } from './wallet-portability/service.js';
@@ -26,6 +27,15 @@ import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, track
 // else: it must run before the app is ready, and nothing imported above reads
 // userData while its module loads (they all read it inside functions).
 applyUserDataOverride(app);
+
+// One copy at a time: the app lives on in the tray, so opening it again (Dock, Start menu, a login
+// item) should bring that copy forward, not start a second one that can't get the bridge's port.
+// After the userData override, so test and alternate profiles each get their own lock.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  app.on('second-instance', () => { showMainWindow(); });
+}
 
 const require = createRequire(import.meta.url);
 
@@ -240,8 +250,18 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     if (windowState.maximized) mainWindow?.maximize();
+    // Started by the login item: the page loads (so apps can reach the wallet) but stays in the tray.
+    if (launchedHidden()) {
+      if (process.platform === 'darwin' && !getTraySettings().keepInDock) app.dock?.hide();
+      return;
+    }
     mainWindow?.show();
   });
+  // Closing the window keeps the app in the tray.
+  keepRunningOnClose(mainWindow);
+  // A reload or a crashed page starts locked: the tray says so until the page reports in.
+  mainWindow.webContents.on('did-start-loading', resetTrayState);
+  mainWindow.webContents.on('render-process-gone', resetTrayState);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -807,6 +827,8 @@ ipcMain.handle('update:download', async () => {
 ipcMain.handle('update:install', async () => {
   try {
     const { quitAndInstall } = getUpdaterModule();
+    // The updater drops every before-quit listener, so tell the tray now that this close is a real quit.
+    markQuitting();
     quitAndInstall();
     return { success: true };
   } catch (error: any) {
@@ -852,6 +874,7 @@ app.whenReady().then(async () => {
 
   buildApplicationMenu({ getMainWindow: () => mainWindow });
   createWindow();
+  createTray({ getMainWindow: () => mainWindow, checkForUpdates: () => getUpdaterModule().checkForUpdates() });
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
   // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and
@@ -897,8 +920,11 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
+    // The Dock icon (or Finder) reopens the window that's waiting in the tray.
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
+    } else {
+      showMainWindow();
     }
   });
 });

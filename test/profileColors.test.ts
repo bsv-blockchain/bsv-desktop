@@ -106,4 +106,8 @@ describe('profile colour wiring', () => {
     expect(picker).toContain('component="legend"')
     expect(picker).toContain('type="radio"')
   })
+
+  it('sends the profile name to the tray', () => {
+    expect(read('components/shell/TraySync.tsx')).toMatch(/walletName: activeProfile\?\.name/)
+  })
 })

@@ -58,6 +58,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  // The tray (menu bar / notification area): the wallet state its menu shows, its route requests,
+  // and the "start with your computer" / "keep in Dock" settings.
+  tray: {
+    update: (state: unknown) => ipcRenderer.send('tray:update', state),
+    setBusy: (busy: boolean) => ipcRenderer.send('tray:busy', busy),
+    setLabels: (labels: Record<string, string>) => ipcRenderer.send('tray:labels', labels),
+    onNavigate: (callback: (route: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, route: string) => callback(route);
+      ipcRenderer.on('tray:navigate', listener);
+      return () => { ipcRenderer.removeListener('tray:navigate', listener); };
+    },
+    getSettings: () => ipcRenderer.invoke('tray:get-settings'),
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => ipcRenderer.invoke('tray:set-settings', next),
+  },
+
   // The computer going to sleep or locking its screen ('system-lock'), and waking or unlocking
   // ('system-resume'): the wallet locks on the first (if the setting is on), the lock screen
   // opens biometrics on the second. Each returns an unsubscribe function.

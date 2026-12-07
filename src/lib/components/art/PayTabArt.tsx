@@ -1,8 +1,8 @@
 /**
  * Landscape pictures for the Pay and Get paid tabs: your wallet and a person, joined by a dashed
  * link, a coin travelling along it. Pay: wallet on the left, the coin leaves for the person and a
- * "−" chip pops in. Get paid: the person on the left, the coin lands in your wallet and a "+" chip
- * pops in. Both read left to right. They move only on the chosen tab (and never under reduced
+ * red "−" chip pops in. Get paid: the person on the left, the coin lands in your wallet and a green
+ * "+" chip pops in. Both read left to right. They move only on the chosen tab (and never under reduced
  * motion); the other rests on its still frame.
  */
 import { Box } from '@mui/material'
@@ -37,7 +37,7 @@ function Scene({ kind, active }: { kind: 'pay' | 'receive'; active: boolean }) {
       <Box sx={{ position: 'absolute', left: LINK_LEFT + LINK_WIDTH + 4, top: 9, display: 'grid', placeItems: 'center', width: 56, height: 42 }}>{right}</Box>
       {/* the amount, over the middle of the link, inside the picture so it never pokes out of the tab */}
       <Box sx={{ position: 'absolute', left: LINK_LEFT + LINK_WIDTH / 2, top: 2, transform: 'translateX(-50%)' }}><Box sx={{ ...(active ? loop(popIn, { duration: 2600, delay: 300 }) : {}) }}>
-        <ArtChip word={kind === 'pay' ? '−500' : '+500'} icon={kind === 'pay' ? ArrowUpIcon : ArrowDownIcon} height={18} solid={kind === 'receive'} />
+        <ArtChip word={kind === 'pay' ? '−500' : '+500'} icon={kind === 'pay' ? ArrowUpIcon : ArrowDownIcon} height={18} tone={kind === 'pay' ? 'out' : 'in'} />
       </Box></Box>
     </ArtStage>
   )

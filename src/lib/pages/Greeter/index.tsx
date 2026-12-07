@@ -487,7 +487,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   </Stack>
 
   /** "I saved it": right under the words (above Show / Copy), or under the shares. */
-  const savedCheckbox = <FormControlLabel sx={{ mt: -1 }} control={<Checkbox checked={saved} disabled={backupMethod === 'phrase' ? !revealed : !shares.length} onChange={e => setSaved(e.target.checked)} />}
+  const savedCheckbox = <FormControlLabel sx={{ mt: -1, alignSelf: 'center', mr: 0 }} control={<Checkbox checked={saved} disabled={backupMethod === 'phrase' ? !revealed : !shares.length} onChange={e => setSaved(e.target.checked)} />}
     label={<Typography variant="body2">{backupMethod === 'phrase' ? t('greeter_saved_phrase_confirm') : t('greeter_saved_shares_confirm')}</Typography>} />
 
   const createCard = <Paper elevation={0} sx={{ p: { xs: 2.5, sm: 4 }, bgcolor: 'background.paper', borderRadius: 4, boxShadow: theme => `0 20px 70px ${alpha(theme.palette.common.black, 0.045)}` }}>

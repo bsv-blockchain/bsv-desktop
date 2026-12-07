@@ -154,21 +154,26 @@ export function ArtDot({ icon: Icon, size = 22, solid = false }: { icon: SvgIcon
 }
 
 /** A glass chip with an optional icon and a word: tags, confirmations, results. */
-export function ArtChip({ word, icon: Icon, height = 24, solid = false, sx }: {
+export function ArtChip({ word, icon: Icon, height = 24, solid = false, tone, sx }: {
   word: ReactNode
   icon?: SvgIconComponent
   height?: number
   /** inverted (ink fill), for the moment something is confirmed */
   solid?: boolean
+  /** money going out (red) or coming in (green): filled in that colour, white text */
+  tone?: 'out' | 'in'
   sx?: SxProps<Theme>
 }) {
   const c = useArtInk()
-  const fg = solid ? c.onInk : c.ink
+  const theme = useTheme()
+  const toneFill = tone === 'out' ? theme.palette.error.main : tone === 'in' ? theme.palette.success.main : undefined
+  const filled = solid || !!toneFill
+  const fg = toneFill ? '#fff' : solid ? c.onInk : c.ink
   return (
     <Box sx={[{
       display: 'inline-flex', alignItems: 'center', gap: '4px', height, px: '9px', borderRadius: `${height / 2}px`,
-      bgcolor: solid ? c.ink : c.glassFill, border: `0.5px solid ${solid ? 'transparent' : c.glassRim}`,
-      boxShadow: `0 6px 14px -4px ${c.shadow}`, backdropFilter: solid ? undefined : 'blur(10px)',
+      bgcolor: toneFill ?? (solid ? c.ink : c.glassFill), border: `0.5px solid ${filled ? 'transparent' : c.glassRim}`,
+      boxShadow: `0 6px 14px -4px ${c.shadow}`, backdropFilter: filled ? undefined : 'blur(10px)',
     }, ...(Array.isArray(sx) ? sx : [sx])]}>
       {Icon && <Icon sx={{ fontSize: height * 0.5, color: fg }} />}
       <ArtWord size={height * 0.42} color={fg}>{word}</ArtWord>

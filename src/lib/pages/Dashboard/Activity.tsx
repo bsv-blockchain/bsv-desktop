@@ -10,8 +10,10 @@
  * The list keeps the wallet's order, cut into days ("Today", "Yesterday", "Tuesday", "12 March")
  * when the wallet can say when each action was made (activity/useActionTimes.ts). Search finds a
  * name (a contact or an app), a description, a private note, an amount or a transaction ID, and
- * /dashboard/activity?search=… opens with one filled in. Export CSV saves what the search and
- * filters show, reading older activity first so nothing is left out.
+ * /dashboard/activity?search=… opens with one filled in. The Filters sheet adds status, type,
+ * app, tag, amount and when (the day it was made); its choices are kept on this computer per
+ * wallet and network until cleared. Export CSV saves what the search and filters show, reading
+ * older activity (and its times) first so nothing is left out.
  * Amounts follow the home screen's "Hide balance".
  */
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
@@ -44,14 +46,14 @@ import { RowMenu, useRowMenu } from './RowMenu'
 import { useWalletRefresh, WALLET_REFRESH_EVENT } from './useWalletRefresh'
 import { ROVING_ATTR, ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from './useRovingList'
 import { pageSearchSx, useSearchField } from './useSearchField'
-import { readSession, scopedViewKey, VIEW_KEYS, writeSession } from './viewState'
+import { readLocal, readSession, scopedViewKey, VIEW_KEYS, writeChoice, writeSession } from './viewState'
 import { copyFromCommand } from './copyCommand'
 import { ActivityAmount, TxFace, quickActionsFor, saveContactFrom, useActionWho, whoName, type ActionWho, type QuickAction } from './activity/ActivityParts'
 import { ActivityDetails } from './activity/ActivityDetails'
 import { ACTIVITY_PANEL_ID, ActivityFilters, activityTabId } from './activity/ActivityFilters'
 import { useHideBalance } from './activity/useHideBalance'
-import { actionTimeOf, activityDirection, dayHeading, groupByDay, activityKind, activityTags, knownDescriptionKey, ACTIVITY_ADVANCED_VIEW_KEY, ACTIVITY_FILTER_VIEW_KEY, NO_ADVANCED_FILTER, activityState, advancedCount, countByFilter, fallbackTitleKey, filterOptions, isCopyShortcut, parseAdvanced, parseFilter, shortTxid, statusKeys, visibleActivity, type ActivityFilter, type AdvancedFilter } from './activity/activityModel'
-import { ActivityFilterSheet, KIND_LABEL_KEYS, STATE_LABEL_KEYS, tagName } from './activity/ActivityFilterSheet'
+import { actionTimeOf, dateFilterOn, localDay, matchesWhen, ACTIVITY_WHEN, type ActivityDates, type ActivityWhen, activityDirection, dayHeading, groupByDay, activityKind, activityTags, knownDescriptionKey, ACTIVITY_ADVANCED_VIEW_KEY, ACTIVITY_FILTER_VIEW_KEY, NO_ADVANCED_FILTER, activityState, advancedCount, countByFilter, fallbackTitleKey, filterOptions, isCopyShortcut, parseAdvanced, parseFilter, shortTxid, statusKeys, visibleActivity, type ActivityFilter, type AdvancedFilter } from './activity/activityModel'
+import { ActivityFilterSheet, KIND_LABEL_KEYS, STATE_LABEL_KEYS, tagName, whenChipLabel } from './activity/ActivityFilterSheet'
 import { readActionTimes, useActionTimes } from './activity/useActionTimes'
 import { activityCsv, activityCsvFileName, type ActivityCsvRow } from './activity/activityCsv'
 import { useActionNotes } from './activity/useActionNotes'
@@ -263,7 +265,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
 }
 
 export default function Activity() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [limit, setLimit] = useState(30)
   const { actions, totalActions, loading, error, refresh } = useWalletOverview(limit)
   useWalletRefresh(refresh)
@@ -295,17 +297,22 @@ export default function Activity() {
     else if (askedSearch) setFilter('all')
     historyNav.replace({ pathname: location.pathname, search: '' })
   }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The Filters sheet's choices, kept for the session like the tab and the search.
+  // The Filters sheet's choices (status, type, apps, tags, amount, when) are kept on this computer
+  // between visits, per wallet and network, until Clear; "Last 7 days" stays relative to today.
   const advancedKey = scopedViewKey(ACTIVITY_ADVANCED_VIEW_KEY, { chain, identityKey: activeProfile?.identityKey })
-  const [advanced, setAdvancedState] = useState<AdvancedFilter>(() => parseAdvanced(readSession(advancedKey)))
+  const [advanced, setAdvancedState] = useState<AdvancedFilter>(() => parseAdvanced(readLocal(advancedKey)))
   const [advancedFor, setAdvancedFor] = useState(advancedKey)
-  if (advancedFor !== advancedKey) { setAdvancedFor(advancedKey); setAdvancedState(parseAdvanced(readSession(advancedKey))) }
-  const setAdvanced = (value: AdvancedFilter) => { setAdvancedState(value); writeSession(advancedKey, advancedCount(value) ? JSON.stringify(value) : '') }
+  if (advancedFor !== advancedKey) { setAdvancedFor(advancedKey); setAdvancedState(parseAdvanced(readLocal(advancedKey))) }
+  const setAdvanced = (value: AdvancedFilter) => { setAdvancedState(value); writeChoice(advancedKey, advancedCount(value) ? JSON.stringify(value) : '') }
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersOn = advancedCount(advanced)
   const { recentApps, managers, adminOriginator } = useContext(WalletContext)
   const { onDownloadFile } = useContext(UserContext)
   const times = useActionTimes(actions)
+  // When each action was made, for the When filter: the wallet's time for it, else its own time label.
+  // Recomputed as the day turns, so "Today" moves with the clock.
+  const today = localDay(Date.now())
+  const dates = useMemo<ActivityDates<WalletAction>>(() => ({ timeOf: action => (action.txid ? times.get(action.txid) : undefined) ?? actionTimeOf(action), now: Date.now() }), [times, today]) // eslint-disable-line react-hooks/exhaustive-deps
   // What search reads besides the action itself: who it was with (a contact's or an app's name,
   // their key or address), the description in plain words, as the row shows them, and its private note.
   const whoOf = useActionWho()
@@ -314,10 +321,16 @@ export default function Activity() {
   const statusLabel = (status: string) => { const keys = statusKeys(status); return keys ? t(keys.label) : '' }
   const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action), noteOf(action.txid)] }
   // Tab counts and the sheet's counts are both of what the other filters leave.
-  const advancedOnly = useMemo(() => visibleActivity(actions, 'all', '', undefined, advanced), [actions, advanced])
+  const advancedOnly = useMemo(() => visibleActivity(actions, 'all', '', undefined, advanced, undefined, dates), [actions, advanced, dates])
   const counts = useMemo(() => countByFilter(advancedOnly), [advancedOnly])
-  const options = useMemo(() => filterOptions(visibleActivity(actions, filter, '')), [actions, filter])
-  const filtered = useMemo(() => visibleActivity(actions, filter, search, statusLabel, advanced, searchText), [actions, filter, search, t, advanced, whoOf, notes]) // eslint-disable-line react-hooks/exhaustive-deps
+  const tabOnly = useMemo(() => visibleActivity(actions, filter, ''), [actions, filter])
+  const options = useMemo(() => filterOptions(tabOnly), [tabOnly])
+  // The When choices count what the tab and the sheet's other filters leave; a date leaves out
+  // what has no time, and the sheet says so.
+  const whenBase = useMemo(() => visibleActivity(tabOnly, 'all', '', undefined, { ...advanced, when: 'any' }), [tabOnly, advanced])
+  const whenCounts = useMemo(() => Object.fromEntries(ACTIVITY_WHEN.map(when => [when, whenBase.filter(action => matchesWhen(dates.timeOf(action), when === 'custom' ? advanced : { when, from: null, to: null }, dates.now)).length])) as Record<ActivityWhen, number>, [whenBase, dates, advanced])
+  const undatedLeftOut = dateFilterOn(advanced) && whenBase.some(action => dates.timeOf(action) === undefined)
+  const filtered = useMemo(() => visibleActivity(actions, filter, search, statusLabel, advanced, searchText, dates), [actions, filter, search, t, advanced, whoOf, notes, dates]) // eslint-disable-line react-hooks/exhaustive-deps
   const failed = !!error && !actions.length
   const firstLoad = loading && !actions.length
   // Try again swaps the error for the skeleton: focus stays on the list rather than falling to the page.
@@ -342,7 +355,7 @@ export default function Activity() {
       if (everything.some(action => action.txid && !known.has(action.txid))) {
         try { for (const [txid, time] of await readActionTimes(wallet, adminOriginator, everything.length)) known.set(txid, time) } catch { /* no dates: the Date column stays empty */ }
       }
-      const rows = visibleActivity(everything, filter, search, statusLabel, advanced, searchText)
+      const rows = visibleActivity(everything, filter, search, statusLabel, advanced, searchText, { timeOf: action => (action.txid ? known.get(action.txid) : undefined) ?? actionTimeOf(action), now: Date.now() })
       if (!rows.length) { toast.info(t('actx_export_nothing')); return }
       const csvRows: ActivityCsvRow[] = rows.map(action => {
         const who = whoOf(action), cp = who.counterparty
@@ -375,12 +388,12 @@ export default function Activity() {
     ...(latestTxid ? [{ id: 'activity.copy-txid', title: t('cmd_activity_copy_latest_txid'), section: 'page', icon: CopyOutlineIcon, keywords: ['transaction', 'txid'], perform: () => void copyFromCommand(latestTxid, t) } satisfies Command] : []),
     ...(filtered.length ? [{ id: 'activity.row-actions', title: t('cmd_row_actions'), section: 'page', icon: EllipsisHorizontalIcon, shortcut: 'shift+F10', perform: () => { requestAnimationFrame(() => rows.current?.openMenu()) } } satisfies Command] : []),
     ...(['all', 'received', 'sent', 'pending'] as const).filter(option => option !== filter).map(option => ({ id: `activity.filter-${option}`, title: filterTitles[option], section: 'page', icon: option === 'pending' ? SyncOutlineIcon : FileTrayOutlineIcon, keywords: ['filter', 'show'], perform: () => setFilter(option) } satisfies Command)),
-    { id: 'activity.filters', title: t('cmd_activity_filters'), section: 'page', icon: OptionsOutlineIcon, keywords: ['filter', 'status', 'type', 'app', 'tag', 'amount'], perform: () => setFiltersOpen(true) },
+    { id: 'activity.filters', title: t('cmd_activity_filters'), section: 'page', icon: OptionsOutlineIcon, keywords: ['filter', 'status', 'type', 'app', 'tag', 'amount', 'date', 'when'], perform: () => setFiltersOpen(true) },
     ...(filtersOn ? [{ id: 'activity.clear-filters', title: t('activity_filters_clear_all'), section: 'page', icon: CloseIcon, keywords: ['filter', 'reset'], perform: () => setAdvanced(NO_ADVANCED_FILTER) } satisfies Command] : []),
     { id: 'activity.toggle-amounts', title: masked ? t('activity_v2_cmd_show_amounts') : t('activity_v2_cmd_hide_amounts'), section: 'page', icon: masked ? EyeOutlineIcon : EyeOffOutlineIcon, keywords: ['privacy', 'balance', 'hide', 'show'], perform: () => setMasked(!masked) },
     ...(actions.length ? [{ id: 'activity.export-csv', title: t('actx_cmd_export'), section: 'page', icon: DownloadOutlineIcon, keywords: ['csv', 'export', 'download', 'save', 'spreadsheet'], perform: () => void exportCsv() } satisfies Command] : []),
     ...(canLoadMore && !loading ? [{ id: 'activity.load-more', title: t('activity_v2_load_more'), section: 'page', icon: ArrowDownIcon, keywords: ['older', 'more'], perform: loadMore } satisfies Command] : []),
-  ], [t, refresh, latestTxid, filtered.length, filter, masked, canLoadMore, loading, filterKey, filtersOn, advancedKey, actions, search, advanced, exporting, times, whoOf, totalActions, notes])
+  ], [t, refresh, latestTxid, filtered.length, filter, masked, canLoadMore, loading, filterKey, filtersOn, advancedKey, actions, search, advanced, exporting, times, whoOf, totalActions, notes, dates])
 
   const narrowed = !!search.trim() || filter !== 'all' || filtersOn > 0
   const announcement = narrowed && !firstLoad && !failed ? t('activity_v2_results', { shown: filtered.length, total: actions.length }) : ''
@@ -415,6 +428,7 @@ export default function Activity() {
     {/* What the sheet has on, each one removable here; Clear all takes them all off. */}
     {filtersOn > 0 && <Stack component="ul" direction="row" flexWrap="wrap" gap={0.75} aria-label={t('activity_filters_active')} sx={{ listStyle: 'none', p: 0, m: 0, mb: 2, mt: -0.5 }}>
       {[
+        ...(dateFilterOn(advanced) ? [{ key: 'when', label: whenChipLabel(advanced, t, i18n.language), next: { ...advanced, when: 'any' as const, from: null, to: null } }] : []),
         ...advanced.states.map(state => ({ key: `s:${state}`, label: t(STATE_LABEL_KEYS[state]), next: { ...advanced, states: advanced.states.filter(item => item !== state) } })),
         ...advanced.kinds.map(kind => ({ key: `k:${kind}`, label: t(KIND_LABEL_KEYS[kind]), next: { ...advanced, kinds: advanced.kinds.filter(item => item !== kind) } })),
         ...advanced.apps.map(app => ({ key: `a:${app}`, label: recentApps.find(item => item.domain.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '') === app)?.name || app, next: { ...advanced, apps: advanced.apps.filter(item => item !== app) } })),
@@ -429,10 +443,10 @@ export default function Activity() {
       </Box>)}
       <Box component="li"><Button size="small" onClick={() => setAdvanced(NO_ADVANCED_FILTER)} sx={{ height: 28, color: 'text.secondary', borderRadius: 999, px: 1.25 }}>{t('activity_filters_clear_all')}</Button></Box>
     </Stack>}
-    <ActivityFilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} value={advanced} onChange={setAdvanced} options={options} apps={recentApps} resultCount={visibleActivity(actions, filter, search, statusLabel, advanced, searchText).length} loadedCount={actions.length} moreToLoad={canLoadMore} />
+    <ActivityFilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} value={advanced} onChange={setAdvanced} options={options} apps={recentApps} resultCount={filtered.length} loadedCount={actions.length} moreToLoad={canLoadMore} whenCounts={whenCounts} undatedLeftOut={undatedLeftOut} />
     <Box role="status" sx={visuallyHidden}>{announcement}</Box>
     <Paper ref={list} tabIndex={-1} id={ACTIVITY_PANEL_ID} role="tabpanel" aria-labelledby={activityTabId(filter)} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}>{filtered.length === 0 && search && !failed && !(loading && !actions.length) ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_v2_no_match')} body={t('actx_no_match_body')} action={{ label: t('activity_v2_clear_search'), onClick: () => { setSearch(''); searchField.inputRef.current?.focus() } }} /></Box>
-      : filtered.length === 0 && filtersOn > 0 && !failed && !firstLoad && actions.length > 0 ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_filters_no_match')} body={canLoadMore ? t('activity_v2_empty_filter_more') : t('activity_filters_no_match_body')} action={{ label: t('activity_filters_clear_all'), onClick: () => setAdvanced(NO_ADVANCED_FILTER) }} /></Box>
+      : filtered.length === 0 && filtersOn > 0 && !failed && !firstLoad && actions.length > 0 ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_filters_no_match')} body={undatedLeftOut ? t('datetrust_when_undated') : canLoadMore ? t('activity_v2_empty_filter_more') : t('activity_filters_no_match_body')} action={{ label: t('activity_filters_clear_all'), onClick: () => setAdvanced(NO_ADVANCED_FILTER) }} /></Box>
       : filtered.length === 0 && filter !== 'all' && !failed && !firstLoad && actions.length > 0 ? <FilterEmpty filter={filter} more={canLoadMore} onShowAll={() => setFilter('all')} />
       : <ActivityList actions={filtered} loading={loading} failed={failed && !loading} onRetry={retry} headingComponent="h2" skeletonRows={8} emptyAction handle={rows} masked={masked} times={times} />}</Paper>
     {filtered.length > 0 && <KeyHints />}

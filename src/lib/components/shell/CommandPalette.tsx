@@ -38,6 +38,7 @@ import { pageNameKey } from './routes'
 import { TOGGLE_PALETTE_EVENT, ariaKeyShortcuts, formatShortcut, hasOpenOverlay, isMacPlatform, isSubmitShortcut, matchShortcut } from './shortcuts'
 import { Kbd, ShortcutKeys } from './Kbd'
 import { useGlobalCommands } from './useGlobalCommands'
+import { useSettingsIndexCommands } from '../../pages/Dashboard/Settings/SettingsSearchResults'
 
 const PALETTE_ATTR = 'data-command-palette'
 const SECONDARY_SHORTCUT = 'mod+Enter'
@@ -76,6 +77,8 @@ export default function CommandPalette() {
   const [recent, setRecent] = useState<string[]>([])
   const [checkOpen, setCheckOpen] = useState(false)
   useGlobalCommands({ onTroubleshoot: () => setCheckOpen(true) })
+  // Every control on the Settings sub-pages, as "Settings: …" (only once something is typed).
+  useSettingsIndexCommands()
 
   const registered = useSyncExternalStore(subscribeCommands, getCommands)
   const commands = useMemo(() => dedupeCommands(registered), [registered])

@@ -99,10 +99,13 @@ export function countByFilter(actions: Pick<WalletAction, 'satoshis' | 'status'>
   return counts
 }
 
-/** Filter, then search: what the list shows. `searchText`: more words each action answers to. */
-export function visibleActivity<T extends Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>>(actions: T[], filter: ActivityFilter, query: string, statusLabel: (status: string) => string = () => '', advanced?: AdvancedFilter, searchText?: (action: T) => (string | null | undefined)[]): T[] {
+/**
+ * Filter, then search: what the list shows. `searchText`: more words each action answers to.
+ * `dates`: when each action was made and what "now" is, for the When filter (see ActivityDates).
+ */
+export function visibleActivity<T extends Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>>(actions: T[], filter: ActivityFilter, query: string, statusLabel: (status: string) => string = () => '', advanced?: AdvancedFilter, searchText?: (action: T) => (string | null | undefined)[], dates?: ActivityDates<T>): T[] {
   const searching = !!query.trim()
-  return actions.filter(action => matchesFilter(action, filter) && (!advanced || matchesAdvanced(action, advanced)) && matchesSearch(action, query, statusLabel(action.status), searching && searchText ? searchText(action) : []))
+  return actions.filter(action => matchesFilter(action, filter) && (!advanced || matchesAdvanced(action, advanced, dates)) && matchesSearch(action, query, statusLabel(action.status), searching && searchText ? searchText(action) : []))
 }
 
 /** A filter remembered for the session, when it is one this version knows. */
@@ -128,7 +131,7 @@ export function isCopyShortcut(event: { key: string; metaKey: boolean; ctrlKey: 
   return modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'c'
 }
 
-/** sessionStorage key for the chosen filter (scoped per wallet and network like the search). */
+/** sessionStorage key for the chosen tab (scoped per wallet and network like the search). */
 export const ACTIVITY_FILTER_VIEW_KEY = 'view.activity.filter'
 
 /* ------------------------------------------------------------------------------------------- *
@@ -141,12 +144,16 @@ export const ACTIVITY_FILTER_VIEW_KEY = 'view.activity.filter'
  *   admin originator <app>  added by the permissions manager to every action an app makes
  * Whatever else an app adds ("advent calendar card") is a tag. Bookkeeping labels (direction,
  * timestamps, addresses, keys, random IDs) are never shown.
- * There is no date filter: dates come from a second read (useActionTimes) and may be missing.
+ * When (the date) reads each action's time from a second read (useActionTimes) or its own time
+ * label. Older actions can have none: they show only with "Any time" (see matchesWhen).
  * ------------------------------------------------------------------------------------------- */
 
 export const ACTIVITY_KINDS = ['address', 'identity', 'funding', 'app', 'other'] as const
 export type ActivityKind = typeof ACTIVITY_KINDS[number]
 export const ACTIVITY_STATES = ['confirmed', 'pending', 'failed'] as const
+/** Any time, today, the last 7 or 30 days (counting today), or a range of local days. */
+export const ACTIVITY_WHEN = ['any', 'today', '7d', '30d', 'custom'] as const
+export type ActivityWhen = typeof ACTIVITY_WHEN[number]
 
 export interface AdvancedFilter {
   states: ActivityState[]
@@ -157,9 +164,14 @@ export interface AdvancedFilter {
   /** bounds on the amount moved, in satoshis either way; null = open */
   min: number | null
   max: number | null
+  /** when it was made */
+  when: ActivityWhen
+  /** with `when: 'custom'`: the first and last local day ("2026-03-12"); null = open */
+  from: string | null
+  to: string | null
 }
 
-export const NO_ADVANCED_FILTER: AdvancedFilter = { states: [], kinds: [], apps: [], tags: [], min: null, max: null }
+export const NO_ADVANCED_FILTER: AdvancedFilter = { states: [], kinds: [], apps: [], tags: [], min: null, max: null, when: 'any', from: null, to: null }
 
 const APP_LABEL = 'admin originator '
 const BOOKKEEPING = new Set(['inbound', 'outbound', 'legacy', 'peerpay', 'wallet-funding', 'p2pkh-funding'])
@@ -219,13 +231,71 @@ export function filterOptions(actions: Pick<WalletAction, 'labels' | 'status'>[]
   return { states, kinds, apps: ranked(apps), tags: ranked(tags) }
 }
 
-/** How many filters are on (each chosen value, and each amount bound). */
+/** How many filters are on (each chosen value, each amount bound, and the date). */
 export function advancedCount(filter: AdvancedFilter): number {
-  return filter.states.length + filter.kinds.length + filter.apps.length + filter.tags.length + (filter.min !== null ? 1 : 0) + (filter.max !== null ? 1 : 0)
+  return filter.states.length + filter.kinds.length + filter.apps.length + filter.tags.length + (filter.min !== null ? 1 : 0) + (filter.max !== null ? 1 : 0) + (dateFilterOn(filter) ? 1 : 0)
 }
 
-/** Within a group any choice matches; across groups all must. */
-export function matchesAdvanced(action: Pick<WalletAction, 'labels' | 'status' | 'satoshis'>, filter: AdvancedFilter): boolean {
+/** When each action was made (ms, or undefined when the wallet has no time for it) and the time now. */
+export interface ActivityDates<T> {
+  timeOf: (action: T) => number | undefined
+  now: number
+}
+
+/** "2026-03-12" as a local day (see localDay), or null when it isn't a real date. */
+export function dayOfDate(text: string | null | undefined): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text ?? '')
+  if (!match) return null
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const ms = Date.UTC(year, month - 1, day)
+  const back = new Date(ms)
+  if (back.getUTCFullYear() !== year || back.getUTCMonth() !== month - 1 || back.getUTCDate() !== day) return null
+  return Math.round(ms / 86_400_000)
+}
+
+/** A local day (see localDay) as "2026-03-12", the value a date field takes. */
+export function dateOfDay(day: number): string {
+  return new Date(day * 86_400_000).toISOString().slice(0, 10)
+}
+
+/** Whether the When filter narrows anything (a custom range needs at least one end). */
+export function dateFilterOn(filter: Pick<AdvancedFilter, 'when' | 'from' | 'to'>): boolean {
+  if (filter.when === 'custom') return dayOfDate(filter.from) !== null || dayOfDate(filter.to) !== null
+  return filter.when === 'today' || filter.when === '7d' || filter.when === '30d'
+}
+
+/** A custom range that ends before it starts. */
+export function dateRangeBad(filter: Pick<AdvancedFilter, 'when' | 'from' | 'to'>): boolean {
+  const from = dayOfDate(filter.from), to = dayOfDate(filter.to)
+  return filter.when === 'custom' && from !== null && to !== null && from > to
+}
+
+/** The local days the When filter keeps, both ends included (null = open), or null when it is off. */
+export function whenRange(filter: Pick<AdvancedFilter, 'when' | 'from' | 'to'>, now: number): { start: number | null; end: number | null } | null {
+  if (!dateFilterOn(filter)) return null
+  const today = localDay(now)
+  switch (filter.when) {
+    case 'today': return { start: today, end: today }
+    case '7d': return { start: today - 6, end: today }
+    case '30d': return { start: today - 29, end: today }
+    default: return { start: dayOfDate(filter.from), end: dayOfDate(filter.to) }
+  }
+}
+
+/**
+ * Whether a moment falls in the When filter, by local calendar day. An action with no known time
+ * shows only when the filter is off ("Any time"): it can't be placed in any range.
+ */
+export function matchesWhen(time: number | undefined, filter: Pick<AdvancedFilter, 'when' | 'from' | 'to'>, now: number): boolean {
+  const range = whenRange(filter, now)
+  if (!range) return true
+  if (time === undefined || !Number.isFinite(time)) return false
+  const day = localDay(time)
+  return (range.start === null || day >= range.start) && (range.end === null || day <= range.end)
+}
+
+/** Within a group any choice matches; across groups all must. Times default to the action's own label. */
+export function matchesAdvanced<T extends Pick<WalletAction, 'labels' | 'status' | 'satoshis'>>(action: T, filter: AdvancedFilter, dates?: ActivityDates<T>): boolean {
   if (filter.states.length && !filter.states.includes(activityState(action.status))) return false
   if (filter.kinds.length && !filter.kinds.includes(activityKind(action))) return false
   if (filter.apps.length) { const app = activityApp(action); if (!app || !filter.apps.includes(app)) return false }
@@ -233,6 +303,7 @@ export function matchesAdvanced(action: Pick<WalletAction, 'labels' | 'status' |
   const amount = Math.abs(action.satoshis)
   if (filter.min !== null && amount < filter.min) return false
   if (filter.max !== null && amount > filter.max) return false
+  if (dateFilterOn(filter) && !matchesWhen(dates ? dates.timeOf(action) : actionTimeOf(action), filter, dates?.now ?? Date.now())) return false
   return true
 }
 
@@ -242,7 +313,7 @@ export function toggleAdvanced<K extends 'states' | 'kinds' | 'apps' | 'tags'>(f
   return { ...filter, [group]: list.includes(value as string) ? list.filter(item => item !== value) : [...list, value] }
 }
 
-/** A filter remembered for the session (JSON), keeping only what this version knows. */
+/** The sheet's filters as remembered (JSON), keeping only what this version knows. */
 export function parseAdvanced(value: string | null | undefined): AdvancedFilter {
   try {
     const raw = JSON.parse(value || '{}') ?? {}
@@ -252,11 +323,18 @@ export function parseAdvanced(value: string | null | undefined): AdvancedFilter 
       states: strings(raw.states).filter((s): s is ActivityState => (ACTIVITY_STATES as readonly string[]).includes(s)),
       kinds: strings(raw.kinds).filter((k): k is ActivityKind => (ACTIVITY_KINDS as readonly string[]).includes(k)),
       apps: strings(raw.apps), tags: strings(raw.tags), min: bound(raw.min), max: bound(raw.max),
+      when: (ACTIVITY_WHEN as readonly unknown[]).includes(raw.when) ? raw.when : 'any',
+      from: dayOfDate(raw.from) !== null ? raw.from : null,
+      to: dayOfDate(raw.to) !== null ? raw.to : null,
     }
   } catch { return NO_ADVANCED_FILTER }
 }
 
-/** sessionStorage key for the sheet's filters (scoped per wallet and network). */
+/**
+ * localStorage key for the sheet's filters (scoped per wallet and network): they are kept between
+ * visits on this computer, until Clear. A relative date ("Last 7 days") is kept as that, so it
+ * moves with the calendar.
+ */
 export const ACTIVITY_ADVANCED_VIEW_KEY = 'view.activity.advanced'
 
 /**

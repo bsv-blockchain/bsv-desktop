@@ -6,15 +6,20 @@
  *   who is asking  ·  "Not secure" (http:// sites)  ·  the question  ·  the one value that
  *   matters (an amount)  ·  where a payment leaves you  ·  what is asked for (field chips,
  *   a grouped list)  ·  notes (the wallet's description, the site's reason, renewal)  ·
- *   how long it applies  ·  technical details, collapsed  ·  the two buttons, pinned.
+ *   how long it applies  ·  technical details, collapsed  ·  the two buttons, pinned, and
+ *   "Don't allow and block" under them.
  *
  * It sits inside BottomSheet. The question is the sheet's heading and its accessible name;
  * the originator row, the warning and the summary block are its description, so opening a
  * prompt announces who is asking and for what.
  *
+ * Keyboard: Esc denies (it closes the sheet, which each handler treats as "deny"), ⌘↵ / Ctrl+↵
+ * approves, both shown on their buttons. Focus starts on "Don't allow" for payments and
+ * prompts that reveal who you are, and on the approve button for the rest.
+ *
  * Presentation only: each handler keeps its own grant and deny calls.
  */
-import { createContext, useContext, useId, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Box, Button, CircularProgress, Collapse, Tooltip, Typography, type DialogProps } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -28,6 +33,9 @@ import deterministicColor from '../../utils/deterministicColor'
 import { isInsecureOrigin, siteLabel } from './site'
 import type { AmountParts, SpendContext } from './hooks'
 import { usePrimaryGuard } from './primaryGuard'
+import KeyCap from '../shell/KeyCap'
+import { ariaKeyShortcuts, isMacPlatform, isSubmitShortcut, isTypingTarget } from '../shell/shortcuts'
+import { AppTrustWarning, VerifiedBadge, useAppTrust } from './AppTrustBadge'
 
 const SheetContext = createContext<{ questionId: string }>({ questionId: '' })
 
@@ -58,7 +66,12 @@ export interface PermissionSheetProps<K extends string = string> {
   /** the summary block */
   children?: ReactNode
   /** "Just this time" / "Always for this site" style choice, when the request can be granted either way */
-  scope?: { options: ScopeOption<K>[]; value: K; onChange: (key: K) => void } | null
+  scope?: { options: ScopeOption<K>[]; value: K; onChange: (key: K) => void; variant?: 'rows' | 'pills'; label?: string } | null
+  /**
+   * Only Escape answers the sheet (with `onClose`, the deny): the scrim, the handle and the
+   * close button do nothing. For a payment, which is answered with its own buttons.
+   */
+  escapeOnly?: boolean
   /** a PermissionDetails, under the scope choice */
   details?: ReactNode
   /** a PermissionActions */
@@ -68,7 +81,7 @@ export interface PermissionSheetProps<K extends string = string> {
 
 export default function PermissionSheet<K extends string> ({
   open, onClose, busy = false, hideClose = false, width = 'sm', originator, moreCount = 0,
-  question, summaryId, describedBy, children, scope, details, actions, DialogProps,
+  question, summaryId, describedBy, children, scope, details, actions, DialogProps, escapeOnly = false,
 }: PermissionSheetProps<K>) {
   const baseId = useId()
   const questionId = `${baseId}-question`
@@ -79,14 +92,15 @@ export default function PermissionSheet<K extends string> ({
   return (
     <BottomSheet
       open={open}
-      onClose={onClose}
+      onClose={escapeOnly ? () => {} : onClose}
       busy={busy}
-      hideClose={hideClose}
+      hideClose={hideClose || escapeOnly}
       width={width}
       labelledBy={questionId}
       actions={actions}
       DialogProps={{
         ...DialogProps,
+        ...(escapeOnly ? { onClose: (_event: unknown, reason: string) => { if (reason === 'escapeKeyDown' && !busy) onClose() } } : {}),
         'aria-describedby': [originId, insecure ? warningId : '', summaryId, describedBy].filter(Boolean).join(' '),
       }}
     >
@@ -97,7 +111,7 @@ export default function PermissionSheet<K extends string> ({
           {question}
         </Typography>
         <Box id={summaryId}>{children}</Box>
-        {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} />}
+        {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={scope.variant} label={scope.label} />}
         {details}
       </SheetContext.Provider>
     </BottomSheet>
@@ -116,7 +130,10 @@ function OriginatorRow ({ id, originator, moreCount, clearClose }: { id: string;
   const site = siteLabel(originator)
   const { parsedLabel, appIconImageUrl, hasFavicon, imageError, setImageError } = useAppIdentity(originator || 'unknown')
   const name = parsedLabel || site
-  return (
+  // Verified when the directory's publisher for this exact site is certified; a warning when the
+  // app's name claims another site (appTrust.ts). Never blocks: unknown shows nothing.
+  const trust = useAppTrust(originator, parsedLabel || undefined)
+  return (<>
     <Box id={id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2, pr: clearClose ? 5 : 0, minHeight: 40 }}>
       {/* The favicon over the site's first letter, which shows until (or unless) it loads. */}
       <Box aria-hidden="true" sx={{
@@ -134,9 +151,12 @@ function OriginatorRow ({ id, originator, moreCount, clearClose }: { id: string;
         )}
       </Box>
       <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography component="p" sx={{ fontSize: '0.9375rem', fontWeight: 600, letterSpacing: '-0.1px', overflowWrap: 'anywhere' }}>
-          {name}
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+          <Typography component="p" sx={{ fontSize: '0.9375rem', fontWeight: 600, letterSpacing: '-0.1px', overflowWrap: 'anywhere' }}>
+            {name}
+          </Typography>
+          {trust.verified && <VerifiedBadge focusable size="small" />}
+        </Box>
         {/* The manifest name is the app's own claim; the host it came from is always shown too. */}
         {name !== site && (
           <Typography component="p" variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{site}</Typography>
@@ -148,7 +168,8 @@ function OriginatorRow ({ id, originator, moreCount, clearClose }: { id: string;
         </Typography>
       )}
     </Box>
-  )
+    <AppTrustWarning mismatch={trust.nameMismatch ?? null} sx={{ mb: 2 }} />
+  </>)
 }
 
 // ---------------------------------------------------------------------------
@@ -405,8 +426,14 @@ export interface PermissionActionsProps {
   blockedReason?: string
   /** "Allow all N from this site", when more of the same request are waiting */
   allowAll?: { count: number; site: string; onClick: () => void } | null
-  /** focus the deny button when the sheet opens */
+  /** focus the deny button when the sheet opens (and when the next request shows): payments and prompts that reveal who you are */
   denyAutoFocus?: boolean
+  /** focus the approve button instead: low-risk prompts */
+  primaryAutoFocus?: boolean
+  /** "Don't allow and block": deny, and refuse this app's requests from now on */
+  onBlock?: (() => void) | null
+  /** the app being answered, named in the block button's description */
+  site?: string
   /**
    * The request on screen (its requestID). For a moment after it changes, and after the
    * sheet opens, the primary button ignores clicks, so a double-click cannot answer the next
@@ -417,13 +444,47 @@ export interface PermissionActionsProps {
 
 export function PermissionActions ({
   denyLabel, onDeny, primaryLabel, onPrimary, disabled = false, primaryBusy = false, busyLabel,
-  blockedReason, allowAll, denyAutoFocus = false, requestKey,
+  blockedReason, allowAll, denyAutoFocus = false, primaryAutoFocus = false, onBlock, site, requestKey,
 }: PermissionActionsProps) {
   const { t } = useTranslation()
   const baseId = useId()
   const blockedId = `${baseId}-blocked`
   const guardId = `${baseId}-guard`
+  const blockHintId = `${baseId}-block-hint`
   const { held, guard } = usePrimaryGuard(requestKey)
+  const mac = isMacPlatform()
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  const denyRef = useRef<HTMLButtonElement | null>(null)
+  const primaryRef = useRef<HTMLButtonElement | null>(null)
+
+  // ⌘↵ / Ctrl+↵ approves, as a click on the approve button would: never while it is disabled or
+  // held back (primaryGuard), never from a text field, never on a key repeat, and only from
+  // inside this sheet, so a shortcut meant for something else can't approve it.
+  const canApprove = !disabled && !blockedReason
+  const approve = useRef<() => void>(() => {})
+  approve.current = guard(onPrimary)
+  useEffect(() => {
+    if (!canApprove) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || !isSubmitShortcut(event, mac)) return
+      // The sheet's modal root: its paper and the container the focus trap may focus.
+      const sheet = rowRef.current?.closest('.MuiDialog-root')
+      const target = event.target as Node | null
+      if (!sheet || !target || !sheet.contains(target) || isTypingTarget(target)) return
+      event.preventDefault()
+      approve.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canApprove, mac])
+
+  // Where focus starts, and again when the next request takes this one's place (the sheet stays open).
+  useEffect(() => {
+    const target = denyAutoFocus ? denyRef.current : primaryAutoFocus ? primaryRef.current : null
+    if (!target || target.disabled) return
+    const id = requestAnimationFrame(() => target.focus())
+    return () => cancelAnimationFrame(id)
+  }, [requestKey, denyAutoFocus, primaryAutoFocus])
   // Held back with aria-disabled rather than disabled, so a focused button keeps focus.
   const guarded = held && !disabled && !blockedReason
   const primaryDescribedBy = [blockedReason ? blockedId : '', guarded ? guardId : ''].filter(Boolean).join(' ') || undefined
@@ -431,12 +492,14 @@ export function PermissionActions ({
   const hintId = `${baseId}-allow-all-hint`
   const button = { flex: 1, minHeight: 52, borderRadius: '14px', px: 2, fontSize: '0.9375rem', textTransform: 'none' } as const
   return (
-    <Box sx={{ width: '100%' }}>
+    <Box ref={rowRef} sx={{ width: '100%' }}>
       <Box sx={{ display: 'flex', gap: 1.25 }}>
         <Button
+          ref={denyRef}
           onClick={onDeny}
           disabled={disabled}
           autoFocus={denyAutoFocus}
+          aria-keyshortcuts="Escape"
           disableElevation
           sx={{
             // Filled-tonal, as the theme's secondary buttons: told apart by fill, not an outline.
@@ -446,12 +509,16 @@ export function PermissionActions ({
           }}
         >
           {denyLabel}
+          <KeyCap>esc</KeyCap>
         </Button>
         {/* Accent-filled and the only shadowed element in the sheet, so the confirming action is
             unmistakable without being green: colour there would read as "safe" before it is read. */}
         <Button
+          ref={primaryRef}
           onClick={guard(onPrimary)}
           disabled={disabled || !!blockedReason}
+          autoFocus={primaryAutoFocus && !denyAutoFocus}
+          aria-keyshortcuts={ariaKeyShortcuts('mod+enter', mac)}
           aria-disabled={guarded || undefined}
           aria-busy={primaryBusy || undefined}
           aria-describedby={primaryDescribedBy}
@@ -468,7 +535,7 @@ export function PermissionActions ({
             ...(guarded ? { ...disabledLook, cursor: 'default', '&:hover': disabledLook } : {}),
           }}
         >
-          {primaryBusy && busyLabel ? busyLabel : primaryLabel}
+          {primaryBusy && busyLabel ? busyLabel : <>{primaryLabel}<KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap></>}
         </Button>
       </Box>
       {guarded && <Box component="span" id={guardId} sx={visuallyHidden}>{t('perm_primary_guard_reason')}</Box>}
@@ -488,6 +555,21 @@ export function PermissionActions ({
             {t('perm_allow_all', { count: allowAll.count })}
           </Button>
           <Box component="span" id={hintId} sx={visuallyHidden}>{t('perm_allow_all_hint', { site: allowAll.site })}</Box>
+        </Box>
+      )}
+      {onBlock && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', mt: allowAll && allowAll.count > 1 ? 0 : 1 }}>
+          <Button
+            variant="text"
+            size="small"
+            onClick={onBlock}
+            disabled={disabled}
+            aria-describedby={blockHintId}
+            sx={{ minHeight: 44, px: 1.5, fontWeight: 600, color: 'text.secondary', textTransform: 'none' }}
+          >
+            {t('prompts_deny_and_block')}
+          </Button>
+          <Box component="span" id={blockHintId} sx={visuallyHidden}>{t('prompts_deny_and_block_hint', { site: site ?? '' })}</Box>
         </Box>
       )}
     </Box>

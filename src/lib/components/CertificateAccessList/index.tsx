@@ -33,6 +33,8 @@ import { PermissionToken } from '@bsv/wallet-toolbox-client'
 import { CloseIcon } from '../icons'
 import { useAccessListKeys } from '../../pages/Dashboard/useAccessListKeys'
 import { ROVING_LIST_SX } from '../../pages/Dashboard/useRovingList'
+import { EmptyState } from '../art/EmptyState'
+import { PermissionsArt } from '../art/PermissionsArt'
 
 interface AppGrant {
   originator: string
@@ -77,6 +79,8 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
   // Build stable query key
   const queryKey = useMemo(() => JSON.stringify({ app, itemsDisplayed, counterparty, type }), [app, itemsDisplayed, counterparty, type]);
   const [grants, setGrants] = useState<GrantItem[]>([])
+  /** the first look has answered (until then an empty list says nothing) */
+  const [loaded, setLoaded] = useState(false)
   const [dialogOpen, setDialogOpen] = useState<boolean>(false)
   const [currentAccessGrant, setCurrentAccessGrant] = useState<PermissionToken | null>(null)
   const [currentApp, setCurrentApp] = useState<AppGrant | null>(null)
@@ -94,6 +98,7 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
 
       if (!force && CERT_CACHE.has(queryKey)) {
         setGrants(CERT_CACHE.get(queryKey)!);
+        setLoaded(true);
         return;
       }
 
@@ -113,11 +118,13 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
         CERT_CACHE.set(queryKey, permissions)
       }
 
+      setLoaded(true)
       if (permissions.length === 0) {
         onEmptyList()
       }
     } catch (error) {
       console.error(error)
+      setLoaded(true)
     }
   }, [app, counterparty, type, limit, itemsDisplayed, onEmptyList, managers?.permissionsManager, queryKey])
 
@@ -203,6 +210,15 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
 
   if (grants.length === 0 && !showEmptyList) {
     return <></>
+  }
+
+  // Asked to show the list even when empty: say it's empty, rather than a blank list and "0 grants".
+  if (grants.length === 0) {
+    if (!loaded) return <></>
+    return <>
+      {listHeaderTitle && <Typography variant="overline" component="h3" color="text.secondary" sx={{ display: 'block', px: 2 }}>{listHeaderTitle}</Typography>}
+      <EmptyState compact art={<PermissionsArt scale={0.7} />} headingComponent="p" title={app ? t('trustx_cert_list_empty_app') : t('trustx_cert_list_empty')} />
+    </>
   }
 
   return (

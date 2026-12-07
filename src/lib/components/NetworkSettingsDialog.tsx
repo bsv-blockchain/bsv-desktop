@@ -7,7 +7,7 @@ import {
 
 import { toast } from '../utils/toast'
 import { PublicKey } from '@bsv/sdk'
-import { alpha } from '@mui/material/styles'
+import { alpha, useTheme } from '@mui/material/styles'
 import { WalletContext } from '../WalletContext'
 import BottomSheet from './BottomSheet'
 import { useSubmitShortcut } from './shell/useSubmitShortcut'
@@ -15,6 +15,10 @@ import SubmitHint, { submitKeyShortcuts } from '../pages/Dashboard/SubmitHint'
 import { defaultNetworkSettings, NETWORKS, normalizeNetworkSettings, type NetworkSettings, type WalletNetwork } from '../networkConfig'
 import { CheckmarkCircleIcon, ChevronDownIcon } from './icons'
 import NetworkIcon from './NetworkIcon'
+import { focusSettingsTarget, OPEN_NETWORK_SETTINGS_EVENT, type OpenNetworkSettingsDetail } from '../pages/Dashboard/Settings/useFocusTarget'
+
+/** Fields under "Connection proxy"; every other field id is under "Wallet services". */
+const isProxyField = (anchor: string) => anchor.startsWith('network-proxy')
 
 /**
  * The sheet edits mandalaOverlays[0]. Both fields empty clears it; both set
@@ -33,7 +37,10 @@ function withMandalaOverlay(network: WalletNetwork, form: NetworkSettings, url: 
   return normalized
 }
 
-/** Opened by Settings or the native Network menu. */
+/**
+ * Opened by Settings or the native Network menu. `openNetworkSettings('network-arcade-url')`
+ * (Settings search, the ⌘K palette) opens it at that field: its section expands and focus lands on it.
+ */
 const NetworkSettingsDialog: React.FC = () => {
   const { chain, managers, networkSettings, switchingNetwork, applyNetworkSettings } = useContext(WalletContext)
   const [open, setOpen] = useState(false)
@@ -47,6 +54,11 @@ const NetworkSettingsDialog: React.FC = () => {
   const [proxyUrl, setProxyUrl] = useState('')
   const [restartRequired, setRestartRequired] = useState(false)
   const [proxySaving, setProxySaving] = useState(false)
+  const [servicesOpen, setServicesOpen] = useState(false)
+  const [proxyOpen, setProxyOpen] = useState(false)
+  /** A field to land on once the sheet is open (a new object each time, so asking twice works). */
+  const [focusRequest, setFocusRequest] = useState<{ anchor: string } | null>(null)
+  const theme = useTheme()
   const busy = saving || switchingNetwork
   const loadForm = useCallback((settings: NetworkSettings) => {
     setForm(settings)
@@ -54,10 +66,14 @@ const NetworkSettingsDialog: React.FC = () => {
     setOverlayKey(settings.mandalaOverlays?.[0]?.identityKey ?? '')
   }, [])
 
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((event?: unknown) => {
+    const focus = event instanceof CustomEvent ? (event.detail as OpenNetworkSettingsDetail | null)?.focus : undefined
     setSelected(chain)
     loadForm(networkSettings[chain])
     setError('')
+    setServicesOpen(chain === 'tstn' || (!!focus && !isProxyField(focus)))
+    setProxyOpen(!!focus && isProxyField(focus))
+    setFocusRequest(focus ? { anchor: focus } : null)
     setOpen(true)
     if (window.electronAPI?.network) {
       void window.electronAPI.network.getProxySettings().then(settings => {
@@ -69,16 +85,23 @@ const NetworkSettingsDialog: React.FC = () => {
   }, [chain, networkSettings, loadForm])
 
   useEffect(() => {
-    window.addEventListener('open-network-settings', openSettings)
+    window.addEventListener(OPEN_NETWORK_SETTINGS_EVENT, openSettings)
     window.electronAPI?.network?.onOpenSettings(openSettings)
     return () => {
-      window.removeEventListener('open-network-settings', openSettings)
+      window.removeEventListener(OPEN_NETWORK_SETTINGS_EVENT, openSettings)
       window.electronAPI?.network?.removeOpenSettingsListener(openSettings)
     }
   }, [openSettings])
 
+  // Asked for a field: wait for the sheet and its section to open, then land on it.
+  useEffect(() => {
+    if (!open || !focusRequest) return
+    return focusSettingsTarget(focusRequest.anchor, { color: theme.tokens?.focusRing || theme.palette.primary.main })
+  }, [open, focusRequest]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const choose = (network: WalletNetwork) => {
     setSelected(network)
+    setServicesOpen(network === 'tstn')
     loadForm(networkSettings[network])
     setError('')
   }
@@ -153,29 +176,29 @@ const NetworkSettingsDialog: React.FC = () => {
           {selected !== 'main' && <Alert severity="info">This network uses test coins. They have no monetary value.</Alert>}
           {selected === 'tstn' && <Alert severity="info">Add your TSTN Arcade and ChainTracks URLs below before switching. Add an address explorer API to receive address payments.</Alert>}
           {error && <Alert severity="error">{error}</Alert>}
-          <Accordion defaultExpanded={selected === 'tstn'} key={`services-${selected}`} disableGutters elevation={0}
+          <Accordion expanded={servicesOpen} onChange={(_, expanded) => setServicesOpen(expanded)} disableGutters elevation={0}
             sx={{ bgcolor: theme => theme.tokens.fillTertiary, borderRadius: '16px !important', '&:before': { display: 'none' } }}>
             <AccordionSummary expandIcon={<ChevronDownIcon />}><Typography variant="subtitle1">Wallet services</Typography></AccordionSummary>
             <AccordionDetails>
               <Stack spacing={2}>
                 <Typography variant="body2" color="text.secondary">Saved separately for each network. Mainnet, Testnet and TeraTestNet use the same defaults as BSV Wallet.</Typography>
-                <TextField label="Arcade URL" value={form.arcadeUrl} onChange={event => update('arcadeUrl', event.target.value)} disabled={busy} fullWidth />
-                <TextField label="ChainTracks URL" value={form.chaintracksUrl} onChange={event => update('chaintracksUrl', event.target.value)} disabled={busy} fullWidth helperText="Blockchain headers and payment verification" />
-                <TextField label="Address explorer API URL" value={form.whatsOnChainUrl} onChange={event => update('whatsOnChainUrl', event.target.value)} disabled={busy} fullWidth helperText="WhatsOnChain compatible API, including its /v1/bsv/network path" />
-                <FormControlLabel label="Use Message Box for identity payments" control={<Switch checked={form.useMessageBox !== false} onChange={event => setForm(previous => ({ ...previous, useMessageBox: event.target.checked }))} disabled={busy} />} />
-                <TextField label="Message Box URL" value={form.messageBoxUrl} onChange={event => update('messageBoxUrl', event.target.value)} disabled={busy || form.useMessageBox === false} fullWidth helperText="Leave empty to use https://messagebox.bsvblockchain.tech" />
-                <TextField label="Mandala overlay URL (optional)" value={overlayUrl} onChange={event => { setOverlayUrl(event.target.value); setError('') }} disabled={busy} fullWidth helperText="The overlay that accepts Mandala tokens on this network. Leave both Mandala fields empty to refuse Mandala tokens." />
-                <TextField label="Mandala overlay identity key" value={overlayKey} onChange={event => { setOverlayKey(event.target.value); setError('') }} disabled={busy} fullWidth helperText="The overlay operator's 66-character compressed public key" inputProps={{ spellCheck: false, autoCapitalize: 'off' }} />
-                <TextField label="Remote wallet storage URL (optional)" value={form.storageUrl} onChange={event => update('storageUrl', event.target.value)} disabled={busy} fullWidth helperText="Leave empty to keep your wallet data on this device." />
-                <Button size="small" onClick={() => loadForm(defaultNetworkSettings(selected))} disabled={busy} sx={{ alignSelf: 'flex-start' }}>Restore defaults</Button>
+                <TextField id="network-arcade-url" label="Arcade URL" value={form.arcadeUrl} onChange={event => update('arcadeUrl', event.target.value)} disabled={busy} fullWidth />
+                <TextField id="network-chaintracks-url" label="ChainTracks URL" value={form.chaintracksUrl} onChange={event => update('chaintracksUrl', event.target.value)} disabled={busy} fullWidth helperText="Blockchain headers and payment verification" />
+                <TextField id="network-explorer-url" label="Address explorer API URL" value={form.whatsOnChainUrl} onChange={event => update('whatsOnChainUrl', event.target.value)} disabled={busy} fullWidth helperText="WhatsOnChain compatible API, including its /v1/bsv/network path" />
+                <FormControlLabel label="Use Message Box for identity payments" control={<Switch id="network-use-message-box" checked={form.useMessageBox !== false} onChange={event => setForm(previous => ({ ...previous, useMessageBox: event.target.checked }))} disabled={busy} />} />
+                <TextField id="network-message-box-url" label="Message Box URL" value={form.messageBoxUrl} onChange={event => update('messageBoxUrl', event.target.value)} disabled={busy || form.useMessageBox === false} fullWidth helperText="Leave empty to use https://messagebox.bsvblockchain.tech" />
+                <TextField id="network-mandala-url" label="Mandala overlay URL (optional)" value={overlayUrl} onChange={event => { setOverlayUrl(event.target.value); setError('') }} disabled={busy} fullWidth helperText="The overlay that accepts Mandala tokens on this network. Leave both Mandala fields empty to refuse Mandala tokens." />
+                <TextField id="network-mandala-key" label="Mandala overlay identity key" value={overlayKey} onChange={event => { setOverlayKey(event.target.value); setError('') }} disabled={busy} fullWidth helperText="The overlay operator's 66-character compressed public key" inputProps={{ spellCheck: false, autoCapitalize: 'off' }} />
+                <TextField id="network-storage-url" label="Remote wallet storage URL (optional)" value={form.storageUrl} onChange={event => update('storageUrl', event.target.value)} disabled={busy} fullWidth helperText="Leave empty to keep your wallet data on this device." />
+                <Button id="network-restore-defaults" size="small" onClick={() => loadForm(defaultNetworkSettings(selected))} disabled={busy} sx={{ alignSelf: 'flex-start' }}>Restore defaults</Button>
               </Stack>
             </AccordionDetails>
           </Accordion>
-          {window.electronAPI?.network && <Accordion disableGutters elevation={0} sx={{ bgcolor: 'transparent', '&:before': { display: 'none' } }}>
+          {window.electronAPI?.network && <Accordion expanded={proxyOpen} onChange={(_, expanded) => setProxyOpen(expanded)} disableGutters elevation={0} sx={{ bgcolor: 'transparent', '&:before': { display: 'none' } }}>
             <AccordionSummary expandIcon={<ChevronDownIcon />}><Typography variant="body2" color="text.secondary">Connection proxy</Typography></AccordionSummary>
             <AccordionDetails><Stack spacing={2}>
-              <FormControlLabel label="Use HTTP proxy" control={<Switch checked={proxyEnabled} onChange={event => setProxyEnabled(event.target.checked)} disabled={proxySaving || busy} />} />
-              <TextField label="HTTP proxy URL" placeholder="http://127.0.0.1:8080" value={proxyUrl} onChange={event => setProxyUrl(event.target.value)} disabled={!proxyEnabled || proxySaving || busy} fullWidth />
+              <FormControlLabel label="Use HTTP proxy" control={<Switch id="network-proxy" checked={proxyEnabled} onChange={event => setProxyEnabled(event.target.checked)} disabled={proxySaving || busy} />} />
+              <TextField id="network-proxy-url" label="HTTP proxy URL" placeholder="http://127.0.0.1:8080" value={proxyUrl} onChange={event => setProxyUrl(event.target.value)} disabled={!proxyEnabled || proxySaving || busy} fullWidth />
               {restartRequired && <Alert severity="warning">Restart to apply this proxy to background wallet services.</Alert>}
               <Stack direction="row" spacing={1}>
                 <Button onClick={saveProxy} disabled={proxySaving || busy}>Save proxy</Button>

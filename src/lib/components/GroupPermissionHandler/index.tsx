@@ -5,7 +5,8 @@ import { WalletContext, WalletContextValue } from '../../WalletContext'
 import { UserContext, UserContextValue } from '../../UserContext'
 import { GroupedPermissions } from '@bsv/wallet-toolbox-client'
 import PermissionSheet, { GroupList, PermissionActions, PermissionNote, type GroupRow } from '../permissions/PermissionSheet'
-import { useAmountFormat, useMoreRequestCount } from '../permissions/hooks'
+import { useAmountFormat, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
+import { expiryFor } from '../permissions/promptDuration'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { ResolvedLabel, type RegistryKind } from '../permissions/registry'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
@@ -77,6 +78,10 @@ const GroupPermissionHandler = () => {
   const [isGranting, setIsGranting] = useState(false)
   const moreCount = useMoreRequestCount()
   const amounts = useAmountFormat()
+  const blockApp = useBlockApp()
+  // "How long?": For 30 days or Always (the default, no expiry, as before). The toolbox stores a
+  // spending limit in the group without expiry whatever is picked (a monthly limit).
+  const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0)
 
   // Whether this site has asked or been approved before (counted only while actually shown).
   const { history, approve } = useSiteHistory(
@@ -146,8 +151,9 @@ const GroupPermissionHandler = () => {
           await managers?.permissionsManager.grantGroupedPermission({
             requestID,
             granted: granted as GroupedPermissions, //? TODO: Confirm this is correct
-            expiry: 0 // ?
+            expiry: expiryFor(duration.duration)
           })
+          duration.commit()
           console.log('Granting group permission for requestID:', requestID, 'with granted:', granted)
         } catch (error) {
           console.error('Error granting group permission:', error)
@@ -271,6 +277,8 @@ const GroupPermissionHandler = () => {
 
   const site = siteLabel(originator)
   const insecure = isInsecureOrigin(originator)
+  // Sharing details or setting a spending limit starts on "Don't allow"; the rest on Connect.
+  const risky = certificateAccess.length > 0 || !!spendingAuthorization
 
   /** One requested item: its checkbox, named by the item (registry name, icon, raw ID) and its reason (WCAG 1.3.1, 4.1.2). */
   const item = (key: string, checked: boolean | undefined, onToggle: () => void, kind: RegistryKind, id: string, reasonLabel: string, reason?: string, level?: number) => (
@@ -357,6 +365,7 @@ const GroupPermissionHandler = () => {
       moreCount={moreCount}
       question={t('perm_q_connect', { site })}
       summaryId='group-permission-summary'
+      scope={duration.scope}
       actions={
         <PermissionActions
           denyLabel={t('dont_allow')}
@@ -364,6 +373,10 @@ const GroupPermissionHandler = () => {
           primaryLabel={insecure ? t('perm_allow_anyway') : t('perm_connect')}
           onPrimary={handleGrant}
           requestKey={requestID ?? undefined}
+          denyAutoFocus={risky}
+          primaryAutoFocus={!risky}
+          onBlock={() => void blockApp(originator || groupPermissionRequests[0]?.originator)}
+          site={site}
           disabled={isGranting}
           primaryBusy={isGranting}
           busyLabel={t('group_permission_granting_button')}

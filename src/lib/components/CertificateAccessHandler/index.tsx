@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import PermissionSheet, { FieldChips, PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
-import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
+import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
@@ -22,14 +22,18 @@ type CertificateAccessRequest = {
 
 /**
  * Certificate access: "Share your details with example.com?" and the fields asked for.
- * Granted as before, for the site, so there is no scope choice. Escape, the close button and
- * dragging the sheet down all count as "deny"; none of them work while an answer is in flight.
+ * "How long?" offers Just this time, Until I lock, For 30 days and Always (the default, what
+ * Allow did before; promptDuration.ts). It reveals who you are, so focus starts on "Don't allow".
+ * Escape, the close button and dragging the sheet down all count as "deny"; none of them work
+ * while an answer is in flight.
  */
 const CertificateAccessHandler = () => {
   const { t } = useTranslation()
   const { certificateRequests, advanceCertificateQueue, managers } = useContext(WalletContext)
   const { certificateAccessModalOpen } = useContext(UserContext)
   const moreCount = useMoreRequestCount()
+  const blockApp = useBlockApp()
+  const duration = usePromptDuration('certificate', certificateRequests[0]?.requestID, !!certificateRequests[0])
 
   const [granting, setGranting] = useState(false)
   const [denying, setDenying] = useState(false)
@@ -72,7 +76,8 @@ const CertificateAccessHandler = () => {
     approve(originator)
     try {
       setGranting(true)
-      await managers.permissionsManager?.grantPermission({ requestID })
+      await managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) })
+      duration.commit()
       window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } }))
     } catch (error) {
       void catchPermissionSave(Promise.reject(error), 'certificate grant')
@@ -87,7 +92,7 @@ const CertificateAccessHandler = () => {
     markGranted(others.map(r => r.requestID))
     for (const { requestID, originator } of others) {
       approve(originator)
-      managers.permissionsManager?.grantPermission({ requestID })
+      managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) })
         ?.then(() => { window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } })) })
         ?.catch(error => {
           console.error('Error granting certificate access:', error)
@@ -124,6 +129,7 @@ const CertificateAccessHandler = () => {
       moreCount={moreCount}
       question={t('perm_q_certificate', { site })}
       summaryId="certificate-access-summary"
+      scope={duration.scope}
       details={<PermissionDetails key={requestID} rows={details} />}
       actions={
         <PermissionActions
@@ -132,6 +138,9 @@ const CertificateAccessHandler = () => {
           primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
           onPrimary={handleGrant}
           requestKey={requestID}
+          denyAutoFocus
+          onBlock={() => void blockApp(originator)}
+          site={site}
           disabled={busy}
           primaryBusy={granting}
           busyLabel={t('group_permission_granting_button')}

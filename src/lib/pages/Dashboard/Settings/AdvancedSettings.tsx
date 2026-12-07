@@ -1,4 +1,4 @@
-import { Link as RouterLink, useLocation } from 'react-router-dom'
+import { Link as RouterLink } from 'react-router-dom'
 import { useState, useContext, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -34,6 +34,7 @@ import { usePageCommands, type Command } from '../../../components/shell/command
 import { useSubmitShortcut } from '../../../components/shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../SubmitHint'
 import DeveloperSettings from './DeveloperSettings'
+import { useFocusTarget } from './useFocusTarget'
 /** Errors that mean the storage server couldn't be reached at all, rather than a reason it gave. */
 const UNREACHABLE_ERROR = /network ?error|failed to fetch|fetch failed|load failed|ERR_NAME_NOT_RESOLVED|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i
 
@@ -57,7 +58,6 @@ function focusSection(id: string) {
 const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) => {
   const { t } = useTranslation()
   const wallet = part === 'wallet'
-  const { hash } = useLocation()
   const { chain, useRemoteStorage, storageUrl, backupStorageUrls, addBackupStorageUrl, removeBackupStorageUrl, syncBackupStorage, setPrimaryStorage, permissionsConfig, updatePermissionsConfig } = useContext(WalletContext)
   const { pageLoaded } = useContext(UserContext)
   // The refresh shortcut loads the fee policy and the message box status again.
@@ -213,13 +213,10 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
 
   // Cmd/Ctrl+Enter adds the backup storage typed in the sheet.
   useSubmitShortcut(() => { void handleAddBackupStorage(false) }, showBackupDialog && !backupLoading && !!newBackupUrl)
-  // Opened at a section (from a Settings or Wallet settings row): go there once the page is drawn.
-  useEffect(() => {
-    if (!pageLoaded || !hash) return
-    const id = decodeURIComponent(hash.slice(1))
-    const frame = requestAnimationFrame(() => focusSection(id))
-    return () => cancelAnimationFrame(frame)
-  }, [pageLoaded, hash])
+  // Opened at a section (#message-box, from a Settings or Wallet settings row) or at one control
+  // (?focus=perm-…, from Settings search): go there once the page is drawn. App permissions open
+  // first when one of their switches is asked for.
+  useFocusTarget({ ready: pageLoaded, reveal: anchor => { if (anchor.startsWith('perm-')) setPermissionsExpanded(true) } })
   usePageCommands('advanced-settings', wallet ? [
     { id: 'advanced.add-backup', title: t('cmd_advanced_add_backup'), section: 'page', icon: AddIcon, keywords: ['storage', 'backup'], perform: () => setShowBackupDialog(true) },
     ...(backupStorageUrls.length > 0 ? [{ id: 'advanced.sync-backups', title: t('cmd_advanced_sync_backups'), section: 'page', icon: SyncOutlineIcon, keywords: ['storage', 'backup'], perform: () => { if (!syncLoading && !backupLoading) void handleSyncBackupStorage() } } satisfies Command] : []),
@@ -350,6 +347,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
           {/* Action Buttons */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 1 }}>
             <Button
+              id="backup-storage-add"
               variant="contained"
               onClick={() => setShowBackupDialog(true)}
               disabled={backupLoading}
@@ -358,6 +356,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
             </Button>
             {backupStorageUrls.length > 0 && (
               <Button
+                id="backup-storage-sync"
                 variant="outlined"
                 onClick={handleSyncBackupStorage}
                 disabled={syncLoading || backupLoading}
@@ -515,6 +514,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekProtocolPermissionsForSigning"
                     checked={localPermissionsConfig.seekProtocolPermissionsForSigning}
                     onChange={() => handlePermissionToggle('seekProtocolPermissionsForSigning')}
                   />
@@ -524,6 +524,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekProtocolPermissionsForEncrypting"
                     checked={localPermissionsConfig.seekProtocolPermissionsForEncrypting}
                     onChange={() => handlePermissionToggle('seekProtocolPermissionsForEncrypting')}
                   />
@@ -533,6 +534,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekProtocolPermissionsForHMAC"
                     checked={localPermissionsConfig.seekProtocolPermissionsForHMAC}
                     onChange={() => handlePermissionToggle('seekProtocolPermissionsForHMAC')}
                   />
@@ -548,6 +550,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekPermissionsForPublicKeyRevelation"
                     checked={localPermissionsConfig.seekPermissionsForPublicKeyRevelation}
                     onChange={() => handlePermissionToggle('seekPermissionsForPublicKeyRevelation')}
                   />
@@ -557,6 +560,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekPermissionsForIdentityKeyRevelation"
                     checked={localPermissionsConfig.seekPermissionsForIdentityKeyRevelation}
                     onChange={() => handlePermissionToggle('seekPermissionsForIdentityKeyRevelation')}
                   />
@@ -566,6 +570,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekPermissionsForKeyLinkageRevelation"
                     checked={localPermissionsConfig.seekPermissionsForKeyLinkageRevelation}
                     onChange={() => handlePermissionToggle('seekPermissionsForKeyLinkageRevelation')}
                   />
@@ -575,6 +580,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekPermissionsForIdentityResolution"
                     checked={localPermissionsConfig.seekPermissionsForIdentityResolution}
                     onChange={() => handlePermissionToggle('seekPermissionsForIdentityResolution')}
                   />
@@ -590,6 +596,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekBasketInsertionPermissions"
                     checked={localPermissionsConfig.seekBasketInsertionPermissions}
                     onChange={() => handlePermissionToggle('seekBasketInsertionPermissions')}
                   />
@@ -599,6 +606,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekBasketListingPermissions"
                     checked={localPermissionsConfig.seekBasketListingPermissions}
                     onChange={() => handlePermissionToggle('seekBasketListingPermissions')}
                   />
@@ -608,6 +616,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekBasketRemovalPermissions"
                     checked={localPermissionsConfig.seekBasketRemovalPermissions}
                     onChange={() => handlePermissionToggle('seekBasketRemovalPermissions')}
                   />
@@ -623,6 +632,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekCertificateAcquisitionPermissions"
                     checked={localPermissionsConfig.seekCertificateAcquisitionPermissions}
                     onChange={() => handlePermissionToggle('seekCertificateAcquisitionPermissions')}
                   />
@@ -632,6 +642,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekCertificateDisclosurePermissions"
                     checked={localPermissionsConfig.seekCertificateDisclosurePermissions}
                     onChange={() => handlePermissionToggle('seekCertificateDisclosurePermissions')}
                   />
@@ -641,6 +652,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekCertificateRelinquishmentPermissions"
                     checked={localPermissionsConfig.seekCertificateRelinquishmentPermissions}
                     onChange={() => handlePermissionToggle('seekCertificateRelinquishmentPermissions')}
                   />
@@ -650,6 +662,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekCertificateListingPermissions"
                     checked={localPermissionsConfig.seekCertificateListingPermissions}
                     onChange={() => handlePermissionToggle('seekCertificateListingPermissions')}
                   />
@@ -665,6 +678,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekPermissionWhenApplyingActionLabels"
                     checked={localPermissionsConfig.seekPermissionWhenApplyingActionLabels}
                     onChange={() => handlePermissionToggle('seekPermissionWhenApplyingActionLabels')}
                   />
@@ -674,6 +688,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekPermissionWhenListingActionsByLabel"
                     checked={localPermissionsConfig.seekPermissionWhenListingActionsByLabel}
                     onChange={() => handlePermissionToggle('seekPermissionWhenListingActionsByLabel')}
                   />
@@ -689,6 +704,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekGroupedPermission"
                     checked={localPermissionsConfig.seekGroupedPermission}
                     onChange={() => handlePermissionToggle('seekGroupedPermission')}
                   />
@@ -698,6 +714,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-seekSpendingPermissions"
                     checked={localPermissionsConfig.seekSpendingPermissions}
                     onChange={() => handlePermissionToggle('seekSpendingPermissions')}
                   />
@@ -707,6 +724,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               <FormControlLabel
                 control={
                   <Switch
+                    id="perm-differentiatePrivilegedOperations"
                     checked={localPermissionsConfig.differentiatePrivilegedOperations}
                     onChange={() => handlePermissionToggle('differentiatePrivilegedOperations')}
                   />

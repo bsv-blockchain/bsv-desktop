@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext.js'
 import { UserContext } from '../../UserContext.js'
 import PermissionSheet, { AmountBlock, PermissionActions, PermissionNote, SpendContextBlock } from '../permissions/PermissionSheet'
-import { useAmountFormat, useMoreRequestCount, useSpendContext } from '../permissions/hooks'
+import { useAmountFormat, useBlockApp, useMoreRequestCount, useSpendContext } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { scopeFor } from '../permissions/queueChoice'
 import { catchPermissionSave } from '../permissions/saveErrors'
@@ -20,8 +20,9 @@ type Scope = 'once' | 'monthly'
  * to X a month" (a persistent grant of that amount, the grant a limit request already makes).
  * A limit request is persistent only, so it has no scope choice.
  *
- * Answered only with its own buttons: no close button, and Escape, the scrim and the handle do
- * nothing. Focus starts on the sheet, never on the pay button.
+ * Answered with its own buttons or the keyboard: Escape denies, ⌘↵ / Ctrl+↵ pays (shown on the
+ * buttons). There is no close button, and the scrim and the handle do nothing, so a stray click
+ * outside never answers it. Focus starts on "Don't allow", never on the pay button.
  */
 const SpendingAuthorizationHandler: React.FC = () => {
   const { t } = useTranslation()
@@ -32,6 +33,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const { spendingAuthorizationModalOpen } = useContext(UserContext)
   const moreCount = useMoreRequestCount()
   const amounts = useAmountFormat()
+  const blockApp = useBlockApp()
 
   const currentPerm = spendingRequests[0]
   const isSpendingLimitIncrease = currentPerm?.description === 'Increase spending limit'
@@ -103,9 +105,9 @@ const SpendingAuthorizationHandler: React.FC = () => {
   return (
     <PermissionSheet<Scope>
       open={spendingAuthorizationModalOpen}
-      // Answered only with its own buttons: no close button, and Escape, the scrim and the handle do nothing.
-      onClose={() => {}}
-      hideClose
+      // Escape denies; the scrim, the handle and a close button would not (there is none).
+      onClose={handleCancel}
+      escapeOnly
       originator={currentPerm.originator}
       moreCount={moreCount}
       question={question}
@@ -132,6 +134,9 @@ const SpendingAuthorizationHandler: React.FC = () => {
           primaryLabel={primaryLabel}
           onPrimary={onPrimary}
           requestKey={currentPerm.requestID}
+          denyAutoFocus
+          onBlock={() => void blockApp(currentPerm.originator)}
+          site={site}
         />
       }
     >

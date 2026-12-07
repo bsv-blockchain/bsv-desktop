@@ -58,7 +58,7 @@ export function searchCommands<T extends Searchable>(commands: T[], query: strin
   const recentRank = (id: string) => { const i = recent.indexOf(id); return i < 0 ? Infinity : i }
   const indexed = commands.map((command, index) => ({ command, index, score: query.trim() ? scoreCommand(command, query) : 1 }))
   return indexed
-    .filter(entry => entry.score > 0)
+    .filter(entry => entry.score > 0 && (query.trim() || !(entry.command as { searchOnly?: boolean }).searchOnly))
     .sort((a, b) => (b.score - a.score) || (recentRank(a.command.id) - recentRank(b.command.id)) || (a.index - b.index))
     .map(entry => entry.command)
 }

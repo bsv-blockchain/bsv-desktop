@@ -15,6 +15,7 @@ import { OpenOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components
 import { identityName } from '../../../utils/identityNames'
 import { WalletContext } from '../../../WalletContext'
 import { categoryLabel, isNew, type AppCard } from './appsModel'
+import { AppTrustWarning, useAppTrust, VerifiedBadge } from '../../../components/permissions/AppTrustBadge'
 
 export default function AppDetailsSheet({ app, connected, onClose, onOpen, onManage }: {
   app: AppCard | null
@@ -37,8 +38,12 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
     return () => { alive = false }
   }, [app?.publisher, managers.permissionsManager, adminOriginator])
 
+  // Verified (certified publisher, matching site) and a name that claims another site.
+  const trust = useAppTrust((app ?? shown)?.domain ?? '', (app ?? shown)?.name)
+
   const view = app ?? shown
   if (!view) return null
+  const byName = publisherName || trust.publisherName
   const released = view.releasedAt ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(view.releasedAt) : ''
   const facts = [view.category ? categoryLabel(view.category) : '', released ? t('apps_details_released', { date: released }) : '', connected ? '' : t('apps_opens_in_browser')].filter(Boolean).join(' · ')
 
@@ -52,9 +57,10 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
     <Box sx={{ flex: 1, minWidth: 0 }}>
       <Stack direction="row" alignItems="center" gap={1}>
         <Typography id="app-details-name" variant="h4" component="h2" noWrap sx={onImage ? { color: '#fff', textShadow: '0 1px 8px rgba(0,0,0,0.4)' } : undefined}>{view.name}</Typography>
+        {trust.verified && <VerifiedBadge focusable sx={onImage ? { color: '#000', bgcolor: '#fff' } : undefined} />}
         {isNew(view) && <Box component="span" sx={{ typography: 'caption', fontWeight: 700, px: 0.75, borderRadius: 999, ...(onImage ? { color: '#000', bgcolor: '#fff' } : { color: 'background.paper', bgcolor: 'text.primary' }) }}>{t('apps_new')}</Box>}
       </Stack>
-      <Typography variant="body2" noWrap sx={{ color: onImage ? 'rgba(255,255,255,0.85)' : 'text.secondary' }}>{publisherName ? t('apps_details_by', { name: publisherName }) : view.domain}</Typography>
+      <Typography variant="body2" noWrap sx={{ color: onImage ? 'rgba(255,255,255,0.85)' : 'text.secondary' }}>{byName ? t('apps_details_by', { name: byName }) : view.domain}</Typography>
       {facts && <Typography variant="caption" sx={{ color: onImage ? 'rgba(255,255,255,0.7)' : 'text.secondary' }}>{facts}</Typography>}
     </Box>
     {/* The one action at the end of the header row, as the stores place it; Manage beside it once connected. */}
@@ -75,6 +81,7 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
       <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, px: 3, pb: 2.5 }}>{header}</Box>
     </Box> : undefined}>
     {!onImage && header}
+    <AppTrustWarning mismatch={trust.nameMismatch} sx={{ mt: 3 }} />
 
     {view.description && <Typography variant="body1" sx={{ mt: 3, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{view.description}</Typography>}
 

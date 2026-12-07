@@ -21,6 +21,7 @@ import { useReauth } from '../../../components/ReauthSheet'
 import { parseBackupTime } from '../Settings/settingsHub'
 import BackupCheck from './BackupCheck'
 import { requestedCheck } from './backupCheckModel'
+import { useFocusTarget } from '../Settings/useFocusTarget'
 
 export default function Security() {
   const { t } = useTranslation()
@@ -59,6 +60,8 @@ export default function Security() {
   }, [activeProfile?.id])
   // ?check=phrase (from Settings' security check-up) opens the check straight away.
   const [initialCheck] = useState(() => requestedCheck(location.search))
+  // ?focus=backup-reveal (from Settings search): land on that control.
+  useFocusTarget()
 
   // The emergency kit names the wallet the phrase first made (profile 0), whichever profile is open.
   const walletName = useMemo(() => {
@@ -115,7 +118,7 @@ export default function Security() {
     {modern || direct ? <Stack spacing={3}>
       {!modern && <Alert severity="info" sx={{ "& .MuiAlert-message": { textWrap: "balance" } }}>{t('sec2_earlier_scheme')}</Alert>}
       <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}>
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}><ShieldCheckmarkOutlineIcon aria-hidden="true" sx={{ color: 'info.main' }} /><Typography variant="h4" component="h2">{mnemonic ? t('sec2_phrase_title') : t('sec2_key_title')}</Typography>{mnemonic && <Chip size="small" label={t('sec2_word_count', { count: wordCount })} />}</Stack>
+        <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}><ShieldCheckmarkOutlineIcon aria-hidden="true" sx={{ color: 'info.main' }} /><Typography id="backup-phrase-heading" variant="h4" component="h2">{mnemonic ? t('sec2_phrase_title') : t('sec2_key_title')}</Typography>{mnemonic && <Chip size="small" label={t('sec2_word_count', { count: wordCount })} />}</Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>{t('sec2_private_hint')}</Typography>
         {revealed ? <>
           {mnemonic ? <RecoveryPhrase phrase={mnemonic} /> : keyHex ? <Box sx={{ p: 2, bgcolor: 'action.hover', fontFamily: theme => theme.fonts.mono, overflowWrap: 'anywhere', borderRadius: 2 }}>{keyHex}</Box> : <Alert severity="error">{t('sec2_missing_material')}</Alert>}
@@ -126,14 +129,14 @@ export default function Security() {
             <Button startIcon={<EyeOffOutlineIcon />} onClick={() => { setRevealed(false); setShares([]) }}>{t('sec2_hide')}</Button>
           </Stack>
           {mnemonic && <Typography id="emergency-kit-hint" variant="caption" color="text.secondary" component="p" sx={{ mt: 1.5, maxWidth: '68ch' }}>{t('sec_print_kit_hint')}</Typography>}
-        </> : <Button startIcon={<EyeOutlineIcon />} variant="outlined" onClick={() => void reveal()} disabled={!mnemonic && !keyHex}>{mnemonic ? t('sec2_show_phrase') : t('sec2_show_key')}</Button>}
+        </> : <Button id="backup-reveal" startIcon={<EyeOutlineIcon />} variant="outlined" onClick={() => void reveal()} disabled={!mnemonic && !keyHex}>{mnemonic ? t('sec2_show_phrase') : t('sec2_show_key')}</Button>}
       </Paper>
       {modern && <BackupCheck phrase={mnemonic} sharesAvailable={wordCount === 12} backedUpAt={backedUpAt} initialMethod={initialCheck}
         onPassed={noteBackup} />}
       {modern && <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}>
-        <Typography variant="h4" component="h2" sx={{ mb: 1 }}>{t('greeter_backup_shares')}</Typography>
+        <Typography id="backup-shares-heading" variant="h4" component="h2" sx={{ mb: 1 }}>{t('greeter_backup_shares')}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>{t('sec2_shares_body')}</Typography>
-        {wordCount !== 12 ? <Alert severity="info" sx={{ "& .MuiAlert-message": { textWrap: "balance" } }}>{t('sec2_shares_twelve_only', { count: wordCount })}</Alert> : shares.length === 0 ? <Button variant="contained" onClick={() => void createShares()}>{t('greeter_create_shares')}</Button> : <>
+        {wordCount !== 12 ? <Alert severity="info" sx={{ "& .MuiAlert-message": { textWrap: "balance" } }}>{t('sec2_shares_twelve_only', { count: wordCount })}</Alert> : shares.length === 0 ? <Button id="backup-create-shares" variant="contained" onClick={() => void createShares()}>{t('greeter_create_shares')}</Button> : <>
           <Alert severity="warning" sx={{ mb: 3, "& .MuiAlert-message": { textWrap: "balance" } }}>{t('sec2_shares_warning')}</Alert>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, 1fr)' }, gap: 2 }}>
             {shares.map((share, index) => <Paper key={share} elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: 'action.hover' }}>

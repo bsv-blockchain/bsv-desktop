@@ -51,6 +51,7 @@ const PasswordSettings = ({ history }) => {
       </Typography>
       <form onSubmit={handleSubmitPassword}>
         <TextField
+          id='password-new'
           onChange={e => setPassword(e.target.value)}
           label={t('settings_password_new_placeholder')}
           value={password}
@@ -69,6 +70,7 @@ const PasswordSettings = ({ history }) => {
         />
         <div className={classes.button_grid}>
           <Button
+            id='password-forgot'
             color='primary'
             onClick={() => history.push('/recovery/lost-password')}
           >

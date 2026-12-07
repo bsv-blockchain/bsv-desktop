@@ -45,6 +45,7 @@ const BasketAccess = lazy(() => import('./BasketAccess'))
 const ProtocolAccess = lazy(() => import('./ProtocolAccess'))
 const CounterpartyAccess = lazy(() => import('./CounterpartyAccess'))
 const CertificateAccess = lazy(() => import('./CertificateAccess'))
+const Permissions = lazy(() => import('./Permissions'))
 
 const chainNames = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 
@@ -99,7 +100,7 @@ export default function Dashboard() {
     : /^\/dashboard\/settings\/trust/.test(location.pathname) ? t('cmd_go_trust')
     : /^\/dashboard\/wallet-settings\/advanced/.test(location.pathname) ? t('wallet_settings_advanced_short') : ''
   const underWalletSettings = area === 'wallet-settings' || /^\/dashboard\/settings\/(backup|identity|trust)(\/|$)/.test(location.pathname)
-  const label = underWalletSettings ? t('wallet_settings_title') : ({ payments: 'Payments', contacts: 'Contacts', activity: 'Activity', apps: 'Apps', 'app-catalog': 'Apps', app: 'Apps', 'manage-app': 'Apps', settings: 'Settings', basket: 'Settings', protocol: 'Settings', counterparty: 'Settings', certificate: 'Settings' } as Record<string, string>)[area] || 'Wallet'
+  const label = underWalletSettings ? t('wallet_settings_title') : ({ payments: 'Payments', contacts: 'Contacts', activity: 'Activity', apps: 'Apps', 'app-catalog': 'Apps', app: 'Apps', 'manage-app': 'Apps', permissions: 'Apps', settings: 'Settings', basket: 'Settings', protocol: 'Settings', counterparty: 'Settings', certificate: 'Settings' } as Record<string, string>)[area] || 'Wallet'
   const sidebarOpen = layout === 'drawer' ? menuOpen : expanded
   const sidebarLabel = layout === 'drawer' ? (menuOpen ? t('sidebar_close') : t('sidebar_open')) : (expanded ? t('sidebar_collapse') : t('sidebar_expand'))
   useEffect(() => registerCommands('sidebar', [
@@ -161,6 +162,7 @@ export default function Dashboard() {
           <Redirect from="/dashboard/app-catalog" to="/dashboard/apps" />
           <Route path="/dashboard/apps" component={AppsHub} />
           <Route path="/dashboard/app" component={App} />
+          <Route path="/dashboard/permissions" component={Permissions} />
           <Route path="/dashboard/manage-app/:originator" component={AppAccess} />
           <Route path="/dashboard/basket/:basketId" component={BasketAccess} />
           <Route path="/dashboard/protocol/:protocolId/:securityLevel" component={ProtocolAccess} />

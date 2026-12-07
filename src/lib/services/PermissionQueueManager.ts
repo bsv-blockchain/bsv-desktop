@@ -41,6 +41,9 @@ import {
   normalizeBridgeOrigin,
   trackPermissionForHttpBridge,
 } from './httpBridgeSession'
+import { gatePermissionRequest, type GateKind } from '../components/permissions/requestGate'
+import { normalizeOrigin } from '../components/permissions/approvalHistory'
+import { blockHost } from '../components/permissions/blockedApps'
 
 // ---- Internal types (mirrors WalletContext private types) ----
 
@@ -664,6 +667,52 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     return true
   }
 
+  /**
+   * Blocked apps and "Until I lock" approvals (components/permissions/requestGate.ts): false
+   * when the request was answered here and must not be queued. A blocked app's request is
+   * denied with its requestID, so the app's call is rejected rather than left waiting.
+   */
+  private _gate(kind: GateKind, request: any): boolean {
+    const decision = gatePermissionRequest(kind, request)
+    if (decision === 'deny') {
+      void this._denyPermissionRequest(request.requestID)
+      return false
+    }
+    if (decision === 'grant-session') {
+      const pm = this._permissionsManager as any
+      if (!pm) return true
+      Promise.resolve()
+        .then(() => pm.grantPermission({ requestID: request.requestID, ephemeral: true }))
+        .catch((error: unknown) => console.warn('[PermissionQueue] session grant failed:', error))
+      return false
+    }
+    return true
+  }
+
+  /**
+   * "Deny and block": denies every waiting request from `originator` (on screen, queued, or held
+   * back behind a grouped request) and takes them out of the queues. Matched by host, as blocks are.
+   */
+  async denyAllFromOrigin(originator: string): Promise<void> {
+    const host = blockHost(originator)
+    if (!host) return
+    const match = (o?: string) => blockHost(normalizeOrigin(o)) === host
+    const ids = new Set<string>()
+    const lists: Array<Array<{ requestID: string; originator?: string }>> = [
+      this._basketRequests, this._certificateRequests, this._protocolRequests, this._spendingRequests,
+      this._groupRequests, this._counterpartyRequests,
+      this._deferred.basket, this._deferred.certificate, this._deferred.protocol, this._deferred.spending, this._deferred.counterparty,
+    ]
+    for (const list of lists) for (const r of list) if (match(r.originator)) ids.add(r.requestID)
+    if (ids.size === 0) return
+    for (const requestID of ids) await this._denyPermissionRequest(requestID)
+    this._removeRequestIdsFromQueues(ids)
+    this._emitSnapshot()
+    if (this._allQueuesEmpty()) {
+      this.emit('focusReleasable', this._wasOriginallyFocused)
+    }
+  }
+
   private async _denyPermissionRequest(requestID: string): Promise<void> {
     const pm = this._permissionsManager as any
     if (!pm) return
@@ -759,6 +808,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(incomingRequest.requestID, incomingRequest.originator)) {
       return
     }
+    if (!this._gate('basket', incomingRequest)) return
 
     if (this._groupPhase === 'pending') {
       this._deferred.basket.push({
@@ -799,6 +849,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(incomingRequest.requestID, incomingRequest.originator)) {
       return
     }
+    if (!this._gate('certificate', incomingRequest)) return
 
     if (this._groupPhase === 'pending') {
       const certificate = incomingRequest.certificate as any
@@ -841,6 +892,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(requestID, originator)) {
       return Promise.resolve()
     }
+    if (!this._gate('protocol', args)) return Promise.resolve()
 
     // Holder-send linkage toward a configured Mandala overlay (D20).
     const linkage: LinkageRequest = { originator, protocolID: protocolID as [number, string], counterparty }
@@ -914,6 +966,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(requestID, originator)) {
       return
     }
+    if (!this._gate('spending', args)) return
 
     let { satoshis, lineItems } = spending as any
     if (!lineItems) lineItems = []
@@ -957,6 +1010,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(requestID, originator)) {
       return
     }
+    if (!this._gate(requestID.startsWith('group-peer:') ? 'counterparty' : 'group', args)) return
 
     // Peer-group requests become counterparty permission requests
     if (requestID.startsWith('group-peer:')) {
@@ -1037,6 +1091,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(args.requestID, args.originator)) {
       return
     }
+    if (!this._gate('counterparty', args)) return
 
     const newItem: CounterpartyPermissionRequest = {
       requestID: args.requestID,

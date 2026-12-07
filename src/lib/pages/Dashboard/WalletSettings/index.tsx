@@ -23,6 +23,7 @@ import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, IdCardOutlineIcon, Peopl
 import { usePageCommands } from '../../../components/shell/commands'
 import { parseBackupTime } from '../Settings/settingsHub'
 import { SettingsSection, shortKey, TONAL_BUTTON_SX, type SectionSpec } from '../Settings/settingsRows'
+import { useFocusTarget } from '../Settings/useFocusTarget'
 import { OPEN_WALLET_PROFILES_EVENT } from '../../../navigation/sidebarState'
 import { MnemonicProfileWalletManager } from '../../../services/MnemonicProfileWalletManager'
 import * as secrets from '../../../services/secrets'
@@ -67,6 +68,8 @@ export default function WalletSettings() {
   const profileName = activeProfile?.name || t('home_my_wallet')
   const identityKey = activeProfile?.identityKey || ''
   const openProfiles = () => window.dispatchEvent(new CustomEvent(OPEN_WALLET_PROFILES_EVENT))
+  // ?focus=wallet-rename (from Settings search): land on that control.
+  useFocusTarget()
 
   // Read when the page opens: backing up happens on the backup page, so returning re-reads it.
   const backedUp = useMemo(() => parseBackupTime(activeProfile?.id?.length ? getWalletBackupTime(activeProfile.id) : null) !== null, [activeProfile?.id])
@@ -124,7 +127,7 @@ export default function WalletSettings() {
               : <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
                   <Typography variant="h4" component="p" noWrap title={profileName}>{profileName}</Typography>
                   <TryOutChip size="medium" />
-                  {activeProfile && <Tooltip title={t('wallet_rename_label')}><IconButton size="small" aria-label={t('wallet_rename_label')} onClick={() => setRenaming(activeProfile.name)} sx={{ color: 'text.secondary' }}><PencilOutlineIcon fontSize="small" /></IconButton></Tooltip>}
+                  {activeProfile && <Tooltip title={t('wallet_rename_label')}><IconButton id="wallet-rename" size="small" aria-label={t('wallet_rename_label')} onClick={() => setRenaming(activeProfile.name)} sx={{ color: 'text.secondary' }}><PencilOutlineIcon fontSize="small" /></IconButton></Tooltip>}
                 </Stack>}
             <Typography variant="body2" color="text.secondary">{networkName} · {storageLabel}</Typography>
             {identityKey && <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.25 }}>
@@ -133,13 +136,13 @@ export default function WalletSettings() {
             </Stack>}
           </Box>
         </Stack>
-        <Button onClick={openProfiles} aria-haspopup="dialog" sx={{ ...TONAL_BUTTON_SX, alignSelf: { xs: 'flex-start', sm: 'center' } }}>{t('wallet_settings_switch_profile')}</Button>
+        <Button id="wallet-switch-profile" onClick={openProfiles} aria-haspopup="dialog" sx={{ ...TONAL_BUTTON_SX, alignSelf: { xs: 'flex-start', sm: 'center' } }}>{t('wallet_settings_switch_profile')}</Button>
       </Stack>
       {/* Its colour, so it's easy to tell profiles apart (kept on this computer). */}
-      {identityKey && <ProfileColorPicker identityKey={identityKey} />}
+      {identityKey && <Box id="wallet-color" data-settings-anchor="wallet-color"><ProfileColorPicker identityKey={identityKey} /></Box>}
     </Paper>
 
-    {sections.map(section => <SettingsSection key={section.id} section={section} />)}
+    <Box id="wallet-settings-rows">{sections.map(section => <SettingsSection key={section.id} section={section} />)}</Box>
     <RemoveWalletDialog open={removeOpen} onClose={() => setRemoveOpen(false)} />
     <LeaveTryOutDialog open={leaveOpen} onClose={() => setLeaveOpen(false)} onKeep={() => history.push('/dashboard/settings/backup')} />
   </Box>

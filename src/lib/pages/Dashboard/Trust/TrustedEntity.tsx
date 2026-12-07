@@ -24,16 +24,13 @@ import { ChevronDownIcon, ChevronUpIcon, CloseIcon, InformationCircleOutlineIcon
 
 const TrustedEntity = ({ entity, setTrustedEntities, classes, history }: { history: any, classes: any, setTrustedEntities: Function, entity: Certifier, trustedEntities: Certifier[] }) => {
   const { t } = useTranslation()
-  const [trust, setTrust] = useState(entity.trust)
+  // The points come from the list, so a reset or an undo that swaps the list shows its own points.
+  const trust = entity.trust
   const [expanded, setExpanded] = useState(false)
 
+  /** A new copy of the one certifier (never edited in place: undo and the defaults keep theirs). */
   const handleTrustChange = (e, v) => {
-    setTrust(v)
-    setTrustedEntities(old => {
-      const newEntities = [...old]
-      newEntities[newEntities.indexOf(entity)].trust = v
-      return newEntities
-    })
+    setTrustedEntities(old => old.map(item => item.identityKey === entity.identityKey ? { ...item, trust: v } : item))
   }
 
   /**

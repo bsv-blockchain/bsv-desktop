@@ -52,6 +52,7 @@ export function useGlobalCommands({ onTroubleshoot }: { onTroubleshoot: () => vo
       { id: 'go.contacts', section: 'navigate', title: t('shortcuts_go_contacts'), icon: PeopleOutlineIcon, shortcut: 'mod+3', keywords: ['address book', 'people', 'recipients', 'favourites'], perform: go('/dashboard/contacts') },
       { id: 'go.activity', section: 'navigate', title: t('shortcuts_go_activity'), icon: TimeOutlineIcon, shortcut: 'mod+4', keywords: ['history', 'transactions'], perform: go('/dashboard/activity') },
       { id: 'go.apps', section: 'navigate', title: t('shortcuts_go_apps'), icon: AppsOutlineIcon, shortcut: 'mod+5', keywords: ['discover', 'connected'], perform: go('/dashboard/apps') },
+      { id: 'go.permissions', section: 'navigate', title: t('perms_cmd_go'), subtitle: t('a11y_page_apps'), icon: ShieldCheckmarkOutlineIcon, keywords: ['permissions', 'access', 'revoke', 'approvals', 'allowances', 'spending limits', 'privacy'], perform: go('/dashboard/permissions') },
       { id: 'go.settings', section: 'navigate', title: t('shortcuts_go_settings'), icon: SettingsOutlineIcon, shortcut: 'mod+,', keywords: ['preferences', 'options'], perform: go('/dashboard/settings') },
       { id: 'go.settings.advanced', section: 'navigate', title: t('settings_payments_title'), subtitle: settingsName, icon: OptionsOutlineIcon, keywords: ['fees', 'direct payments', 'privacy', 'advanced'], perform: go('/dashboard/settings/advanced') },
       // The open wallet's own settings, and the pages under them.

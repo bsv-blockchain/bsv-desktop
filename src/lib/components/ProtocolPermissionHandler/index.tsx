@@ -4,7 +4,7 @@ import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { getWalletService } from '../../hooks/useWalletService'
 import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
-import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
+import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { describeProtocolPrompt } from '../permissions/protocolPrompt'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
@@ -13,14 +13,18 @@ import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 /**
  * Protocol access: "Let example.com use your wallet keys?" (a BRC-29 payment key gets its own
- * wording). Granted as before, for the site, so there is no scope choice. Escape, the close
- * button and dragging the sheet down all count as "deny".
+ * wording). "How long?" offers Just this time, Until I lock, For 30 days and Always (the default,
+ * what Allow did before; promptDuration.ts). A Mandala token sending prompt keeps its own grant,
+ * so it has no choice. Escape, the close button and dragging the sheet down all count as "deny".
  */
 const ProtocolPermissionHandler = () => {
   const { t } = useTranslation()
   const { protocolRequests, advanceProtocolQueue, managers } = useContext(WalletContext)
   const { protocolAccessModalOpen } = useContext(UserContext)
   const moreCount = useMoreRequestCount()
+  const blockApp = useBlockApp()
+  const front = protocolRequests[0]
+  const duration = usePromptDuration('protocol', front?.requestID, !!front && !front.colorLinkage)
 
   /** Grants one request exactly as the Allow button does. */
   const grantOne = (request: any) => {
@@ -34,7 +38,7 @@ const ProtocolPermissionHandler = () => {
       ? getWalletService().permissionQueue.approveColorLinkage(requestID)
         .catch(() => managers.permissionsManager?.grantPermission({ requestID, ephemeral: true }))
         .catch(() => {})
-      : catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID }), 'protocol grant')
+      : catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) }), 'protocol grant')
     p?.finally(() => {
       window.dispatchEvent(new CustomEvent('protocol-permissions-changed', {
         detail: {
@@ -91,6 +95,7 @@ const ProtocolPermissionHandler = () => {
   const handleGrant = () => {
     if (protocolRequests.length > 0) {
       grantOne(protocolRequests[0])
+      if (!protocolRequests[0].colorLinkage) duration.commit()
     }
     advanceProtocolQueue(protocolRequests[0]?.requestID)
   }
@@ -113,6 +118,8 @@ const ProtocolPermissionHandler = () => {
   const insecure = isInsecureOrigin(currentPerm.originator)
   const prompt = describeProtocolPrompt(currentPerm.protocolID ?? '', currentPerm.counterparty)
   const type = currentPerm.type || 'protocol'
+  // A payment key signature or identity lookup starts on "Don't allow"; other key use on Allow.
+  const risky = !!prompt.askEveryTime || type === 'identity'
 
   const question = currentPerm.colorLinkage
     ? t('perm_q_tokens', { site })
@@ -147,6 +154,7 @@ const ProtocolPermissionHandler = () => {
       moreCount={moreCount}
       question={question}
       summaryId="protocol-access-summary"
+      scope={duration.scope}
       details={<PermissionDetails key={currentPerm.requestID} rows={details} />}
       actions={
         <PermissionActions
@@ -155,6 +163,10 @@ const ProtocolPermissionHandler = () => {
           primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
           onPrimary={handleGrant}
           requestKey={currentPerm.requestID}
+          denyAutoFocus={risky}
+          primaryAutoFocus={!risky}
+          onBlock={() => void blockApp(currentPerm.originator)}
+          site={site}
           allowAll={targets.length > 1 ? { count: targets.length, site, onClick: handleAllowAll } : null}
         />
       }

@@ -169,7 +169,7 @@ describe('activity: advanced filters', () => {
     expect(list.filter(a => matchesAdvanced(a, { ...NO_ADVANCED_FILTER, tags: ['advent calendar card'] }))).toEqual([card])
   })
   it('restores only what this version knows from the session', () => {
-    expect(parseAdvanced('{"states":["pending","nope"],"kinds":["app",3],"apps":["a.com"],"tags":["x"],"min":-1,"max":12.7}')).toEqual({ states: ['pending'], kinds: ['app'], apps: ['a.com'], tags: ['x'], min: null, max: 12 })
+    expect(parseAdvanced('{"states":["pending","nope"],"kinds":["app",3],"apps":["a.com"],"tags":["x"],"min":-1,"max":12.7}')).toEqual({ states: ['pending'], kinds: ['app'], apps: ['a.com'], tags: ['x'], min: null, max: 12, when: 'any', from: null, to: null })
     expect(parseAdvanced('not json')).toEqual(NO_ADVANCED_FILTER)
     expect(parseAdvanced(null)).toEqual(NO_ADVANCED_FILTER)
   })

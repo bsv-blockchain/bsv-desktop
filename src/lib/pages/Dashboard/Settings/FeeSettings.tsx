@@ -120,6 +120,7 @@ export default function FeeSettings({ chain, remote, reloadKey = 0 }: Props) {
                 <Alert severity="info" sx={{ mb: 2 }}>{t('fees_restart')}</Alert>
               )}
               <TextField
+                id="fee-rate"
                 fullWidth
                 label={t('fees_rate_label')}
                 type="number"
@@ -141,7 +142,7 @@ export default function FeeSettings({ chain, remote, reloadKey = 0 }: Props) {
             </Button>
             <Button onClick={() => void refresh()} disabled={busy}>{t('fees_refresh')}</Button>
             {view?.customRate != null && (
-              <Button onClick={() => void save(null)} disabled={busy}>{t('fees_reset')}</Button>
+              <Button id="fee-reset" onClick={() => void save(null)} disabled={busy}>{t('fees_reset')}</Button>
             )}
           </Box>
         </>

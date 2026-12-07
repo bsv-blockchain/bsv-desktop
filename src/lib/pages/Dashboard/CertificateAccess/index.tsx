@@ -7,8 +7,9 @@ import { useHistory, useParams } from 'react-router-dom';
 import { toast } from '../../../utils/toast'
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps';
-// import ProtocolPermissionList from '../../../components/ProtocolPermissionList'; // Needs migration/creation
-// import CertificateAccessList from '../../../components/CertificateAccessList'; // Needs migration/creation
+import CertificateHolders from './CertificateHolders';
+import { EmptyState } from '../../../components/art/EmptyState';
+import { NoMatchArt } from '../../../components/art/NoMatchArt';
 import { WalletContext } from '../../../WalletContext';
 import { Img } from '@bsv/uhrp-react'; // Use uhrp-react from new dependencies
 import {RegistryClient} from '@bsv/sdk'
@@ -42,7 +43,7 @@ const CertificateAccess: React.FC = () => {
   useBackCommand(history);
   const { t } = useTranslation();
   const { certType: encodedCertType } = useParams<{ certType: string }>();
-  const certType = decodeURIComponent(encodedCertType);
+  const certType = safeDecode(encodedCertType);
 
   const { managers, settings, adminOriginator } = useContext(WalletContext);
 
@@ -53,6 +54,7 @@ const CertificateAccess: React.FC = () => {
 
   useEffect(() => {
     const fetchCertDefinition = async () => {
+      if (!certType) { setCertDefinition(null); setLoading(false); return; }
       if (!managers.walletManager) return; // Or relevant manager
       const registryOperators: string[] = settings.trustSettings.trustedCertifiers.map((x: any) => x.identityKey)
       setLoading(true);
@@ -112,7 +114,14 @@ const CertificateAccess: React.FC = () => {
   // }
 
   if (!certDefinition) {
-    return <Typography sx={{ p: 2 }}>Certificate definition not found for type: {certType}</Typography>;
+    return (
+      <Box sx={{ maxWidth: 880 }}>
+        <Button onClick={() => history.goBack()} startIcon={<ArrowBackIcon />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{t('access_back')}</Button>
+        <Paper elevation={0} sx={{ borderRadius: 4 }}>
+          <EmptyState art={<NoMatchArt />} headingComponent="h1" title={t('trustx_cert_not_found_title')} body={t('trustx_cert_not_found_body')} />
+        </Paper>
+      </Box>
+    );
   }
 
   const { name, iconURL, description, documentationURL, fields, unregistered } = certDefinition;
@@ -162,9 +171,17 @@ const CertificateAccess: React.FC = () => {
           </Box>
         </Paper>
       </>}
+
+      {/* Which apps can see a certificate of this type, and taking that back. */}
+      <CertificateHolders certType={certType} fields={fields} />
     </Box>
   );
 };
+
+/** The type from the address, or '' when the address is malformed. */
+function safeDecode(value: string | undefined): string {
+  try { return decodeURIComponent(value || '').trim() } catch { return '' }
+}
 
 /** A type ID that is base64 of readable text ("QnJpeGl0IElkZW50aXR5" → "Brixit Identity"), else ''. */
 function readableType(type: string): string {

@@ -41,6 +41,11 @@ import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './service
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
 import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
+import { isBlockedNow, setBlockedAppsScope } from './components/permissions/blockedApps'
+import { ensureSessionGrantClearing } from './components/permissions/sessionGrants'
+
+// Blocked apps are kept per profile: checks read the open profile's identity key when they run.
+setBlockedAppsScope(() => getWalletService().activeProfile?.identityKey)
 
 // -----
 // Permission Configuration Types (preserved for backward compatibility)
@@ -309,6 +314,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   permissionModules = [],
 }) => {
   const { isFocused, onFocusRequested, onFocusRelinquished } = useContext(UserContext)
+  // "Until I lock" approvals are forgotten when the wallet locks.
+  useEffect(() => { ensureSessionGrantClearing() }, [])
   const prefersDarkMode = useMediaQuery('(prefers-color-scheme: dark)')
 
   // ---- Permission module registry (prop-driven, stays in React) ----
@@ -330,6 +337,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   const registerPermissionPromptHandler = useCallback((id: string, handler: PermissionPromptHandler) => {
     const pending = new Map<string, Promise<boolean>>()
     const deduped: PermissionPromptHandler = (app, message) => {
+      // A blocked app (Settings → Blocked apps) is refused without a prompt.
+      if (isBlockedNow(app)) return Promise.resolve(false)
       const key = `${app}\u0000${message}`
       let prompt = pending.get(key)
       if (prompt === undefined) {

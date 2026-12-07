@@ -3,22 +3,24 @@ import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature } from '../permissions/PermissionSheet'
-import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
+import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 /**
- * Basket access: "Let example.com keep items in your wallet?". Granted as before, for the
- * site, so there is no scope choice. Escape, the close button and dragging the sheet down
- * all count as "deny".
+ * Basket access: "Let example.com keep items in your wallet?". "How long?" offers Just this
+ * time, Until I lock, For 30 days and Always (the default, what Allow did before;
+ * promptDuration.ts). Escape, the close button and dragging the sheet down all count as "deny".
  */
 const BasketAccessHandler = () => {
     const { t } = useTranslation()
     const { basketRequests, advanceBasketQueue, managers } = useContext(WalletContext)
     const { basketAccessModalOpen } = useContext(UserContext)
     const moreCount = useMoreRequestCount()
+    const blockApp = useBlockApp()
+    const duration = usePromptDuration('basket', basketRequests[0]?.requestID, !!basketRequests[0])
 
     // "Allow all": the same site's other basket requests, each granted as Allow grants one.
     const { targets, skipping, markGranted, unmark } = useAllowAll(
@@ -49,8 +51,10 @@ const BasketAccessHandler = () => {
         if (basketRequests.length > 0) {
             approve(basketRequests[0].originator)
             void catchPermissionSave(managers.permissionsManager?.grantPermission({
-                requestID: basketRequests[0].requestID
+                requestID: basketRequests[0].requestID,
+                ...duration.argsFor(basketRequests[0].requestID)
             }), 'basket grant')
+            duration.commit()
         }
         advanceBasketQueue(basketRequests[0]?.requestID)
     }
@@ -60,7 +64,7 @@ const BasketAccessHandler = () => {
         markGranted(others.map(r => r.requestID))
         for (const r of others) {
             approve(r.originator)
-            managers.permissionsManager?.grantPermission({ requestID: r.requestID })
+            managers.permissionsManager?.grantPermission({ requestID: r.requestID, ...duration.argsFor(r.requestID) })
                 ?.catch(error => {
                     console.error('Error granting basket access:', error)
                     unmark(r.requestID)
@@ -83,6 +87,7 @@ const BasketAccessHandler = () => {
             moreCount={moreCount}
             question={t('perm_q_basket', { site })}
             summaryId="basket-access-summary"
+            scope={duration.scope}
             details={<PermissionDetails key={requestID} rows={basket ? [{ label: t('basket_chip_label'), value: <RegistryLabel info={registry} id={basket} /> }] : []} />}
             actions={
                 <PermissionActions
@@ -91,6 +96,9 @@ const BasketAccessHandler = () => {
                     primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
                     onPrimary={handleGrant}
                     requestKey={requestID}
+                    primaryAutoFocus
+                    onBlock={() => void blockApp(originator)}
+                    site={site}
                     allowAll={targets.length > 1 ? { count: targets.length, site, onClick: handleAllowAll } : null}
                 />
             }

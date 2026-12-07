@@ -3,12 +3,20 @@
  * leaves the wallet, "+N more", and answering several queued requests at once.
  */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
+import { getWalletService } from '../../hooks/useWalletService'
+import { toast } from '../../utils/toast'
 import { ExchangeRateContext } from '../AmountDisplay/ExchangeRateContextProvider'
 import { formatSatoshis, formatSatoshisAsFiat } from '../AmountDisplay/amountFormatHelpers'
 import { loadAccountBalance } from '../../utils/loadAccountBalance'
 import { spendingProgress } from '../../utils/spendingProgress'
 import { allowAllTargets, forgetUnqueued } from './queueChoice'
+import { scopeFor } from './queueChoice'
+import { blockAppNow, currentBlockScope, unblockAppNow } from './blockedApps'
+import { DURATION_LABEL_KEYS, durationsFor, grantArgs, readDuration, writeDuration, type Duration, type PromptKind } from './promptDuration'
+import { sessionGrants } from './sessionGrants'
+import { siteLabel } from './site'
 
 const FIAT = ['USD', 'EUR', 'GBP']
 
@@ -166,4 +174,69 @@ export function useAllowAll<R extends { requestID: string; originator?: string }
   const unmark = useCallback((id: string) => { granted.current.delete(id) }, [])
 
   return { targets, skipping, markGranted, unmark }
+}
+
+const localStore = () => { try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null } }
+
+/**
+ * "How long?" on a prompt (promptDuration.ts): the choice for the request on screen, starting on
+ * the last choice made for this kind of prompt on this computer ("Always" until one is made).
+ * A choice changed and then not used never carries over to the next request.
+ *
+ * `scope` is ready for PermissionSheet's `scope` prop (null when `enabled` is false).
+ * `argsFor(requestID)` gives the grant arguments for a request and, when it is granted, remembers
+ * the choice (and an "Until I lock" approval); call it once per request actually granted.
+ */
+export function usePromptDuration (kind: PromptKind, requestID: string | undefined, enabled = true) {
+  const { t } = useTranslation()
+  const [last, setLast] = useState<Duration>(() => readDuration(localStore(), kind))
+  const [chosen, setChosen] = useState<{ requestID?: string; scope: Duration }>({ scope: last })
+  const duration = scopeFor(chosen, requestID, last)
+  const options = durationsFor(kind).map(key => ({ key, label: t(DURATION_LABEL_KEYS[key]) }))
+
+  const argsFor = useCallback((id: string) => {
+    if (duration === 'session') sessionGrants.remember(id)
+    else sessionGrants.forget(id)
+    return grantArgs(duration)
+  }, [duration])
+
+  /** After the answer: remember the choice for the next prompt of this kind. */
+  const commit = useCallback(() => {
+    writeDuration(localStore(), kind, duration)
+    setLast(duration)
+  }, [kind, duration])
+
+  return {
+    duration,
+    argsFor,
+    commit,
+    scope: enabled
+      ? { options, value: duration, onChange: (next: Duration) => setChosen({ requestID, scope: next }), variant: 'pills' as const, label: t('prompts_duration_label') }
+      : null,
+  }
+}
+
+/**
+ * "Don't allow and block": blocks the app on this profile (blockedApps.ts) and denies every
+ * request it has waiting, the one on screen included. A toast offers Undo (the requests stay
+ * denied; only the block is lifted).
+ */
+export function useBlockApp () {
+  const { t } = useTranslation()
+  const { adminOriginator } = useContext(WalletContext)
+  return useCallback(async (originator: string | undefined) => {
+    if (!originator) return
+    const scope = currentBlockScope()
+    const blocked = blockAppNow(originator, adminOriginator ? [adminOriginator] : [])
+    try {
+      await getWalletService().permissionQueue.denyAllFromOrigin(originator)
+    } catch (error) {
+      console.error('Error denying a blocked app\'s requests:', error)
+    }
+    if (blocked) {
+      toast.success(t('prompts_blocked_toast', { site: siteLabel(originator) }), {
+        action: { label: t('undo'), onClick: () => unblockAppNow(originator, scope) },
+      })
+    }
+  }, [t, adminOriginator])
 }

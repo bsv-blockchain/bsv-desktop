@@ -77,6 +77,7 @@ const RecoveryKeySettings: React.FC<RecoveryKeySettingsProps> = ({ history, onVi
           ? <CircularProgress aria-label={t('a11y_settings_loading_recovery_key')} />
           : (
             <Button
+              id='recovery-key-view'
               color='primary'
               onClick={handleViewKey}
             >
@@ -88,6 +89,7 @@ const RecoveryKeySettings: React.FC<RecoveryKeySettingsProps> = ({ history, onVi
           ? <CircularProgress aria-label={t('a11y_settings_changing_recovery_key')} />
           : (
             <Button
+              id='recovery-key-change'
               onClick={handleChangeKey}
               color='primary'
               variant='contained'

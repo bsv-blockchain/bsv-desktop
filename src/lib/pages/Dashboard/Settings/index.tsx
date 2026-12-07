@@ -38,12 +38,16 @@ import { connectedCards } from '../Apps/appsModel'
 import type { RecentApp } from '../Apps/getApps'
 import { useAppAccess } from '../Apps/useAppAccess'
 import { focusRing, rowHover, rowPressed, SettingsSection, tonal, TONAL_BUTTON_SX, type RowSpec, type SectionSpec } from './settingsRows'
+import BlockedAppsSheet, { useBlockedApps } from '../../../components/permissions/BlockedAppsSheet'
+import SettingsSearchResults, { useSettingsSearch } from './SettingsSearchResults'
 
 const networks = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 const CURRENCIES = ['BSV', 'SATS', 'USD', 'EUR', 'GBP'] as const
 /** A currency's name in the reader's language: BSV and satoshis by name, fiat as the system names it ("US Dollar", "Euro"). */
 
 const WALLET_SETTINGS_PATH = '/dashboard/wallet-settings'
+/** Every app's permissions, in one list. */
+const PERMISSIONS_PATH = '/dashboard/permissions'
 /** The device part of the advanced page: fees and direct payments, each opened at its section. */
 const FEES_PATH = '/dashboard/settings/advanced#fee-settings-heading'
 const DIRECT_PAY_PATH = '/dashboard/settings/advanced#direct-payments'
@@ -57,6 +61,9 @@ export default function Settings() {
   const { currentLanguage, setCurrentLanguage, supportedLanguages } = useLanguage()
   const { t, i18n } = useTranslation()
   const [checking, setChecking] = useState(false)
+  // Apps blocked from a prompt ("Don't allow and block"), on this wallet profile.
+  const { apps: blockedApps } = useBlockedApps()
+  const [blockedOpen, setBlockedOpen] = useState(false)
   const [query, setQuery] = useState('')
   const results = useRef<HTMLDivElement | null>(null)
   const history = useHistory()
@@ -220,6 +227,8 @@ export default function Settings() {
       ...(biometrics?.available ? [{ kind: 'control' as const, id: 'biometrics', title: bioName, description: biometrics.on ? t('sec_item_bio_on') : t('reauth_bio_row_off'), text: ['touch id windows hello fingerprint face biometrics unlock security'], render: biometricsSwitch }] : []),
       { kind: 'control', id: 'lock-now', title: t('cmd_lock'), description: t('settings_v2_lock_now_hint'), text: ['lock now sign out log out close security'], render: ({ titleId, hintId }) =>
         <ShortcutTooltip shortcut="mod+L"><Button onClick={lockNow} aria-describedby={`${titleId} ${hintId}`} startIcon={<LockClosedOutlineIcon />} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('settings_v2_lock_now_button')}</Button></ShortcutTooltip> },
+      { kind: 'link', id: 'app-permissions', to: PERMISSIONS_PATH, title: t('prompts_all_permissions_title'), description: t('prompts_all_permissions_hint'), text: ['app permissions access apps sites revoke connected allowed grants security'] },
+      { kind: 'link', id: 'blocked-apps', onClick: () => setBlockedOpen(true), title: t('prompts_blocked_apps_title'), description: t('prompts_blocked_apps_hint'), value: blockedApps.length ? String(blockedApps.length) : t('prompts_blocked_apps_none'), text: ['blocked apps block unblock deny sites refuse security'] },
     ] },
     { id: 'network', title: t('settings_section_network'), rows: [
       { kind: 'link', id: 'network', onClick: openNetwork, title: t('settings_v2_network_title'), description: t('settings_v2_network_hint'), value: networkName, shortcut: 'mod+shift+,', text: ['network mainnet testnet chain proxy services', networkName] },
@@ -243,7 +252,9 @@ export default function Settings() {
   const shown = ordered
     .map(section => ({ ...section, rows: filterSettings(section.rows.map(row => ({ ...row, text: [row.title, row.description, ...row.text] })), query) }))
     .filter(section => section.rows.length > 0)
-  const matchCount = shown.reduce((count, section) => count + section.rows.length, 0)
+  // Controls on the sub-pages (settingsIndex.ts), listed under the page's own matches.
+  const deep = useSettingsSearch(query)
+  const matchCount = shown.reduce((count, section) => count + section.rows.length, 0) + deep.length
 
   return <Box sx={{ maxWidth: 880 }}>
     <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} gap={2} sx={{ mb: 3 }}>
@@ -262,11 +273,13 @@ export default function Settings() {
 
     <Box id="settings-results" ref={results}>
       {shown.map(section => <SettingsSection key={section.id} section={section} />)}
-      {filtering && shown.length === 0 && <Paper elevation={0} sx={{ borderRadius: 4, mb: 4 }}>
+      <SettingsSearchResults results={deep} />
+      {filtering && shown.length === 0 && deep.length === 0 && <Paper elevation={0} sx={{ borderRadius: 4, mb: 4 }}>
         <EmptyState compact headingComponent="h2" title={t('settings_v2_no_results_title', { query: query.trim() })} body={t('settings_v2_no_results_body')} action={{ label: t('settings_v2_clear_search'), onClick: () => { setQuery(''); searchField.inputRef.current?.focus() } }} />
       </Paper>}
     </Box>
 
+    <BlockedAppsSheet open={blockedOpen} onClose={() => setBlockedOpen(false)} />
     <ReauthSheet open={bioSheetOpen} onClose={() => setBioSheetOpen(false)} onConfirmed={biometricsOn}
       title={t('reauth_bio_on_title', { name: bioName })} description={t('reauth_bio_on_body', { name: bioName })}
       submit={password => window.electronAPI.vault.enableBiometrics(password)} submitLabel={t('sec_value_turn_on')}

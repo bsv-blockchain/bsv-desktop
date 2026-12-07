@@ -42,6 +42,8 @@ import DisconnectSheet from './Apps/DisconnectSheet'
 import { disconnectApps, originatorOf, type PermissionsRevoker } from './Apps/disconnectApps'
 import { useAppAccess } from './Apps/useAppAccess'
 import KeyHints from './Apps/KeyHints'
+import AppTrustBadge from '../../components/permissions/AppTrustBadge'
+import { primeAppListings } from '../../components/permissions/appTrust'
 import {
   ALL_CATEGORIES, APPS_TABS, categoryLabel, CONNECTED_FILTERS, countConnected, disconnectCandidates, DISCOVER_SORTS, isStale, matchesConnected, readAppsLink, spendUsage, type SpendUsage, sortDiscover, type ConnectedFilter, type DiscoverSort, isNew, newestApps, subtitleOf, appAddress, appCardShortcut, appCategories, bare, catalogCards, connectedCards, connectedDomains,
   describes, effectiveCategory, inCategory, launchableUrl, matchesSearch, relativeTime, splitPinned, type AppCard, type AppsTab,
@@ -127,7 +129,11 @@ export default function AppsHub() {
     setLoading(true)
     // The network is given, not asked of a wallet: without it the catalog asks a default
     // WalletClient (window.CWI or a local wallet port) which this window doesn't have, and fails.
-    try { setCatalog(await new AppCatalogAPI({ networkPreset: chain === 'main' ? 'mainnet' : 'testnet' }).findApps()); setLoadError(false) }
+    // The Verified badges read the same directory rather than load their own.
+    const network = chain === 'main' ? 'mainnet' : 'testnet'
+    const pending = new AppCatalogAPI({ networkPreset: network }).findApps()
+    primeAppListings(network, pending.then(apps => apps.map(({ metadata }) => ({ domain: metadata.domain, url: metadata.httpURL, publisher: metadata.publisher }))))
+    try { setCatalog(await pending); setLoadError(false) }
     catch (problem) { console.warn('[Apps] Couldn\'t load the app directory:', problem); setLoadError(true) }
     finally { setLoading(false) }
   }, [chain])
@@ -299,7 +305,10 @@ export default function AppsHub() {
       <Stack direction="row" gap={1.75} alignItems="flex-start">
         <AppTile name={app.name || app.domain} icon={app.icon} domain={app.domain} size={56} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography id={nameId} variant="h6" component="h2" noWrap title={app.name} sx={{ lineHeight: 1.3 }}>{app.name}</Typography>
+          <Stack direction="row" alignItems="center" gap={0.75} sx={{ minWidth: 0 }}>
+            <Typography id={nameId} variant="h6" component="h2" noWrap title={app.name} sx={{ lineHeight: 1.3, minWidth: 0 }}>{app.name}</Typography>
+            <AppTrustBadge originator={app.domain} manifestName={app.name} />
+          </Stack>
           <Typography variant="body2" color="text.secondary" title={subtitle || undefined} sx={{ mt: 0.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{subtitle || app.domain}</Typography>
         </Box>
         <Stack direction="row" alignItems="center" gap={0.25} sx={{ flexShrink: 0 }}>
@@ -358,7 +367,11 @@ export default function AppsHub() {
     return <Box key={app.domain} {...menu.rowProps(app)} {...roving.itemProps(index)} onKeyDown={cardKeyDown(app)} role="group" aria-labelledby={nameId} aria-describedby={usage ? `app-row-${index}-meta ${usageId}` : `app-row-${index}-meta`} aria-keyshortcuts={cardShortcuts(app)} sx={ROW_SX}>
       <AppTile name={app.name || app.domain} icon={app.icon} domain={app.domain} size={40} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography id={nameId} variant="subtitle1" component={sectioned ? 'h3' : 'h2'} noWrap title={app.name} sx={{ fontWeight: 600, lineHeight: 1.35 }}>{app.name}</Typography>
+        <Stack direction="row" alignItems="center" gap={0.75} sx={{ minWidth: 0 }}>
+          <Typography id={nameId} variant="subtitle1" component={sectioned ? 'h3' : 'h2'} noWrap title={app.name} sx={{ fontWeight: 600, lineHeight: 1.35, minWidth: 0 }}>{app.name}</Typography>
+          {/* After the directory's first answer, so the badge reads it rather than load its own. */}
+          {(catalog.length > 0 || !loading) && <AppTrustBadge originator={app.domain} manifestName={app.name} />}
+        </Stack>
         {/* With the month's spending known, the meter says the limit; otherwise the line does. */}
         <Typography id={`app-row-${index}-meta`} variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{[app.domain, when ? t('apps_v2_last_used', { when }) : (isStale(app) ? t('apps_not_used_lately') : ''), granted?.spend && !usage ? t('apps_can_spend', { amount: numbers.format(granted.spend) }) : '', granted?.identity ? t('apps_sees_identity') : ''].filter(Boolean).join(' · ')}</Typography>
         {usage && usageLine(usage, usageId)}
@@ -420,9 +433,11 @@ export default function AppsHub() {
     {error && <Alert severity="info" sx={{ mb: 3 }} onClose={() => setError('')}>{error}</Alert>}
     {/* A failed refresh keeps the directory already shown. */}
     {loadError && catalog.length > 0 && tab === 'discover' && <Alert severity="info" sx={{ mb: 3 }} action={<Button onClick={() => void load()} disabled={loading}>{t('try_again')}</Button>}>{t('apps_load_failed')}. {t('apps_load_failed_body')}</Alert>}
-    {tab === 'connected' && recentApps.length > 0 && <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 2, color: 'text.secondary' }}>
+    {tab === 'connected' && recentApps.length > 0 && <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 2, color: 'text.secondary' }}>
       <ShieldCheckmarkOutlineIcon aria-hidden="true" sx={{ fontSize: 18, color: 'success.main' }} />
       <Typography variant="body2">{t('apps_v2_connected_note')}</Typography>
+      {/* Everything every app may do, in one place. */}
+      <Button size="small" component={RouterLink} to="/dashboard/permissions" sx={{ ...TONAL_SX, ml: 'auto', flexShrink: 0 }}>{t('trustx_all_permissions')}</Button>
     </Stack>}
     {tab === 'discover' && <CategoryFilter categories={categories} value={activeCategory} total={directory.length} onChange={setCategory} />}
     {/* Connected: what deserves a look. Only the filters something matches, with their counts. */}

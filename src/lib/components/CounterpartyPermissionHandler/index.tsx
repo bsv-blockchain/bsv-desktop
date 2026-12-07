@@ -6,7 +6,8 @@ import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { displayProtocols } from './protocols'
 import PermissionSheet, { GroupList, PermissionActions, PermissionNote } from '../permissions/PermissionSheet'
-import { useMoreRequestCount } from '../permissions/hooks'
+import { useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
+import { expiryFor } from '../permissions/promptDuration'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { KeyOutlineIcon } from '../icons'
 import { ResolvedDetails, ResolvedProtocolIcon, ResolvedProtocolName } from '../permissions/registry'
@@ -14,8 +15,9 @@ import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 /**
  * Counterparty permissions: "Let example.com use your wallet keys?" with one named
- * counterparty, and the protocols it asks for. Granted as before (no expiry), so there is no
- * scope choice. Escape, the close button and dragging the sheet down all count as "deny".
+ * counterparty, and the protocols it asks for. "How long?" offers For 30 days and Always (the
+ * default, no expiry, as before): the toolbox has no one-time form of this grant
+ * (promptDuration.ts). Escape, the close button and dragging the sheet down all count as "deny".
  */
 const CounterpartyPermissionHandler = () => {
   const {
@@ -30,6 +32,8 @@ const CounterpartyPermissionHandler = () => {
   const moreCount = useMoreRequestCount()
 
   const currentRequest = counterpartyPermissionRequests[0]
+  const blockApp = useBlockApp()
+  const duration = usePromptDuration('counterparty', currentRequest?.requestID, !!currentRequest)
 
   // Whether this site has asked or been approved before (counted only while actually shown).
   const { history, approve } = useSiteHistory(
@@ -68,6 +72,7 @@ const CounterpartyPermissionHandler = () => {
   const handleGrant = async () => {
     if (currentRequest?.requestID) {
       approve(currentRequest.originator)
+      const expiry = expiryFor(duration.duration)
       try {
         if (currentRequest.requestID.startsWith('group-peer:')) {
           await (managers.permissionsManager as any)?.grantGroupedPermission?.({
@@ -79,15 +84,16 @@ const CounterpartyPermissionHandler = () => {
                 description: p.description
               }))
             },
-            expiry: 0
+            expiry
           })
         } else {
           await (managers.permissionsManager as any)?.grantCounterpartyPermission?.({
             requestID: currentRequest.requestID,
             granted: { protocols },
-            expiry: 0
+            expiry
           })
         }
+        duration.commit()
 
         try {
           const normOriginator = currentRequest.originator ? currentRequest.originator.replace(/^https?:\/\//, '') : currentRequest.originator
@@ -121,6 +127,7 @@ const CounterpartyPermissionHandler = () => {
       moreCount={moreCount}
       question={t('perm_q_protocol', { site })}
       summaryId='counterparty-permission-summary'
+      scope={duration.scope}
       actions={
         <PermissionActions
           denyLabel={t('dont_allow')}
@@ -128,6 +135,9 @@ const CounterpartyPermissionHandler = () => {
           primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
           onPrimary={handleGrant}
           requestKey={currentRequest.requestID}
+          primaryAutoFocus
+          onBlock={() => void blockApp(currentRequest.originator)}
+          site={site}
         />
       }
     >

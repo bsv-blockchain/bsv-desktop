@@ -26,7 +26,7 @@ export default function DeveloperSettings() {
         <Typography id="dev-skip-check-hint" variant="caption" color="text.secondary" sx={{ display: 'block', textWrap: 'pretty' }}>{t('dev_skip_backup_check_hint')}</Typography>
       </Box>
       <Switch checked={skipCheck} onChange={event => { setSkipCheck(event.target.checked); writeSkipBackupCheck(event.target.checked) }}
-        inputProps={{ 'aria-labelledby': 'dev-skip-check-title', 'aria-describedby': 'dev-skip-check-hint' }} />
+        inputProps={{ id: 'dev-skip-check', 'aria-labelledby': 'dev-skip-check-title', 'aria-describedby': 'dev-skip-check-hint' }} />
     </Stack>
   </Paper>
 }

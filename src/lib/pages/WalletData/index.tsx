@@ -13,6 +13,7 @@ import type { ArchiveJob } from '../../../../electron/wallet-portability/reposit
 import { useSubmitShortcut } from '../../components/shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../Dashboard/SubmitHint'
 import { openUrl } from '../../utils/openUrl'
+import { useFocusTarget } from '../Dashboard/Settings/useFocusTarget'
 
 /** A file's state in plain words. */
 const STATE_LABELS: Record<string, string> = {
@@ -55,6 +56,8 @@ export default function WalletData() {
     if (focused === passwordField.current) openFile()
     else if (focused === confirmationField.current && session && exportReady) exportWallet()
   }, !busy && !confirm)
+  // ?focus=wallet-data-save-passphrase (from Settings search): land on that field.
+  useFocusTarget()
   const card = { p: 3, borderRadius: 4, bgcolor: 'background.paper', display: 'flex', flexDirection: 'column', gap: 1.5 } as const
   return <Box component="main" sx={{ maxWidth: 880, mx: 'auto', p: { xs: 2, sm: 3 } }}>
     <Button component={Link} to={session ? '/dashboard/wallet-settings' : '/recovery'} disabled={busy} startIcon={<ArrowBackIcon />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{session ? t('wallet_data_back_settings') : t('wallet_data_back')}</Button>
@@ -78,14 +81,14 @@ export default function WalletData() {
       {session && <Paper component="section" aria-labelledby="wallet-data-save" elevation={0} sx={card}>
         <Stack direction="row" alignItems="center" gap={1.25}><DownloadOutlineIcon aria-hidden="true" sx={{ color: 'text.secondary' }} /><Typography id="wallet-data-save" variant="h5" component="h2">Save a copy of this wallet</Typography></Stack>
         <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>Locked with a passphrase you choose, at least 12 characters. You’ll need it to open the file again.</Typography>
-        <TextField fullWidth type="password" label="Passphrase for the file" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} autoComplete="new-password" helperText={password && password.length < 12 ? `${12 - password.length} more characters` : ' '} />
+        <TextField id="wallet-data-save-passphrase" fullWidth type="password" label="Passphrase for the file" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} autoComplete="new-password" helperText={password && password.length < 12 ? `${12 - password.length} more characters` : ' '} />
         <TextField fullWidth type="password" label="Type it again" value={confirmation} onChange={e => setConfirmation(e.target.value)} disabled={busy} inputRef={confirmationField} autoComplete="new-password" error={mismatch} helperText={mismatch ? t('a11y_passphrase_mismatch') : ' '} />
         <Button variant="contained" disabled={busy || !exportReady} onClick={exportWallet} aria-keyshortcuts={submitKeyShortcuts()} sx={{ alignSelf: 'flex-start', mt: 'auto' }}>Save wallet file…<SubmitHint /></Button>
       </Paper>}
       <Paper component="section" aria-labelledby="wallet-data-open" elevation={0} sx={card}>
         <Stack direction="row" alignItems="center" gap={1.25}><DocumentTextOutlineIcon aria-hidden="true" sx={{ color: 'text.secondary' }} /><Typography id="wallet-data-open" variant="h5" component="h2">Open a wallet file</Typography></Stack>
         <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>The file is checked first. Nothing changes in your wallet until you choose what to do with it.</Typography>
-        <TextField fullWidth type="password" label="Passphrase, if the file has one" value={openPass} onChange={e => setOpenPass(e.target.value)} disabled={busy} autoComplete="off" inputRef={passwordField} helperText=" " />
+        <TextField id="wallet-data-open-passphrase" fullWidth type="password" label="Passphrase, if the file has one" value={openPass} onChange={e => setOpenPass(e.target.value)} disabled={busy} autoComplete="off" inputRef={passwordField} helperText=" " />
         <Button variant={session ? 'outlined' : 'contained'} disabled={busy} onClick={openFile} aria-keyshortcuts={submitKeyShortcuts()} sx={{ alignSelf: 'flex-start', mt: 'auto' }}>Choose file…<SubmitHint /></Button>
       </Paper>
     </Box>

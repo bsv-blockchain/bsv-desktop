@@ -68,7 +68,7 @@ function keyOf(p: IncomingPayment): string {
 /** The window, when there is one that takes events (not in some tests and workers). */
 const events = (): Window | undefined => typeof window !== 'undefined' && typeof window?.addEventListener === 'function' ? window : undefined
 
-const messageOf = (error: unknown) => (error instanceof Error && error.message) || 'This payment could not be added to your wallet.'
+const messageOf = (error: unknown) => (error instanceof Error && error.message) || "This payment couldn't be added to your wallet."
 
 type Run = Required<MessageBoxAutoReceiverOptions> & { generation: number; storageKey: string }
 

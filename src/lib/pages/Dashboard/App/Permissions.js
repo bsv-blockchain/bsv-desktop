@@ -8,30 +8,24 @@ import { Typography } from '@mui/material'
 export default ({ domain }) => {
   return (
     <>
-      <Typography variant='h2'>Spending Authorizations</Typography>
-      <Typography paragraph>
-        These are the allowances you have made giving this app the ability to spend money.
+      <Typography variant='h4' component='h2' sx={{ mb: 1 }}>Spending authorizations</Typography>
+      <Typography variant='body2' color='text.secondary' sx={{ mb: 2, maxWidth: '68ch' }}>
+        Amounts you have allowed this app to spend.
       </Typography>
       <SpendingAuthorizationList app={domain} />
-      <br />
-      <br />
-      <Typography variant='h2'>Data Permissions</Typography>
-      <Typography paragraph>
-        These are the kinds of information you have allowed this app to be concerned with.
+      <Typography variant='h4' component='h2' sx={{ mt: 4, mb: 1 }}>Data permissions</Typography>
+      <Typography variant='body2' color='text.secondary' sx={{ mb: 2, maxWidth: '68ch' }}>
+        Kinds of information you have allowed this app to use.
       </Typography>
       <ProtocolPermissionList app={domain} />
-      <br />
-      <br />
-      <Typography variant='h2'>Basket Access Grants</Typography>
-      <Typography paragraph>
-        These are the token baskets you have allowed this app to have access to.
+      <Typography variant='h4' component='h2' sx={{ mt: 4, mb: 1 }}>Basket access</Typography>
+      <Typography variant='body2' color='text.secondary' sx={{ mb: 2, maxWidth: '68ch' }}>
+        Token baskets this app can access.
       </Typography>
       <BasketAccessList app={domain} />
-      <br />
-      <br />
-      <Typography variant='h2'>Certificate Access Grants</Typography>
-      <Typography paragraph>
-        These are the certificate fields you have allowed this app to have access to.
+      <Typography variant='h4' component='h2' sx={{ mt: 4, mb: 1 }}>Certificate access</Typography>
+      <Typography variant='body2' color='text.secondary' sx={{ mb: 2, maxWidth: '68ch' }}>
+        Certificate fields this app can access.
       </Typography>
       <CertificateAccessList app={domain} />
     </>

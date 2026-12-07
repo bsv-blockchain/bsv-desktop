@@ -56,3 +56,23 @@ describe('releaseNotesToHtml', () => {
     expect(html).toContain('<strong>breaking</strong>')
   })
 })
+
+describe('GitHub links in release notes', () => {
+  it('shows a link written out in full as a named GitHub mark', async () => {
+    const { githubLinkLabel } = await import('../src/lib/utils/formatReleaseNotes')
+    expect(githubLinkLabel('https://github.com/bsv-blockchain/bsv-desktop/pull/123')).toBe('Pull request #123')
+    expect(githubLinkLabel('https://github.com/bsv-blockchain/bsv-desktop/issues/7')).toBe('Issue #7')
+    expect(githubLinkLabel('https://github.com/bsv-blockchain/bsv-desktop/commit/1a2b3c4d5e6f')).toBe('Commit 1a2b3c4')
+    expect(githubLinkLabel('https://github.com/bsv-blockchain/bsv-desktop/compare/v1...v2')).toBe('All changes')
+    const html = releaseNotesToHtml('- Fix the thing by @someone in https://github.com/bsv-blockchain/bsv-desktop/pull/123')
+    expect(html).toContain('class="notes-gh"')
+    expect(html).toContain('aria-label="Pull request #123"')
+    expect(html).not.toContain('>https://github.com')
+    expect(html).toContain('by @someone <a')
+  })
+  it('leaves links with their own words alone', () => {
+    const html = releaseNotesToHtml('- See [the guide](https://github.com/bsv-blockchain/bsv-desktop/wiki)')
+    expect(html).toContain('>the guide</a>')
+    expect(html).not.toContain('notes-gh')
+  })
+})

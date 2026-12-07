@@ -1,4 +1,4 @@
-import { Link as RouterLink } from 'react-router-dom'
+import { Link as RouterLink, useLocation } from 'react-router-dom'
 import { useState, useContext, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -8,35 +8,67 @@ import {
   Paper,
   Button,
   TextField,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
   Alert,
   Switch,
   FormControlLabel,
   Collapse,
-  Divider
+  Divider,
+  Stack
 } from '@mui/material'
-import { toast } from 'react-toastify'
+import { toast } from '../../../utils/toast'
 import { WalletContext } from '../../../WalletContext.js'
-import ArrowBackRounded from '@mui/icons-material/ArrowBackRounded'
+
 import { UserContext } from '../../../UserContext.js'
-import PageLoading from '../../../components/PageLoading.js'
+import { SkeletonBlock, SkeletonCard, SkeletonRegion } from '../../../components/Skeleton'
+import { useWalletRefresh } from '../useWalletRefresh'
+import BottomSheet from '../../../components/BottomSheet'
 import MessageBoxConfig from '../../../components/MessageBoxConfig/index.tsx'
 import DirectPayConfig from '../../../components/DirectPayConfig/index.tsx'
 import WalletDiagnosis from './WalletDiagnosis.tsx'
 import FeeSettings from './FeeSettings.tsx'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
-const AdvancedSettings = () => {
+import { EmptyState } from '../../../components/art/EmptyState'
+import { StorageArt } from '../../../components/art/StorageArt'
+import { AddIcon, ArrowBackIcon, CashOutlineIcon, SyncOutlineIcon, ChevronDownIcon, CloudOutlineIcon, LaptopOutlineIcon } from '../../../components/icons'
+import { usePageCommands, type Command } from '../../../components/shell/commands'
+import { useSubmitShortcut } from '../../../components/shell/useSubmitShortcut'
+import SubmitHint, { submitKeyShortcuts } from '../SubmitHint'
+/** Errors that mean the storage server couldn't be reached at all, rather than a reason it gave. */
+const UNREACHABLE_ERROR = /network ?error|failed to fetch|fetch failed|load failed|ERR_NAME_NOT_RESOLVED|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i
+
+/**
+ * The advanced settings, in two parts. `device`: what holds for every wallet on this device
+ * (transaction fees, direct payments), under Settings. `wallet`: the open wallet's own (message
+ * box, backup storage, app permission defaults, wallet diagnosis), under Wallet settings.
+ * A link may name a section in its hash (#fee-settings-heading, #message-box…): the page opens there.
+ */
+export type AdvancedSettingsPart = 'device' | 'wallet'
+
+/** Scrolls to a section and puts focus on it, so keyboard and screen reader users land there too. */
+function focusSection(id: string) {
+  const target = document.getElementById(id)
+  if (!target) return
+  target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
+  target.focus({ preventScroll: true })
+}
+
+const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) => {
   const { t } = useTranslation()
+  const wallet = part === 'wallet'
+  const { hash } = useLocation()
   const { chain, useRemoteStorage, storageUrl, backupStorageUrls, addBackupStorageUrl, removeBackupStorageUrl, syncBackupStorage, setPrimaryStorage, permissionsConfig, updatePermissionsConfig } = useContext(WalletContext)
   const { pageLoaded } = useContext(UserContext)
+  // The refresh shortcut loads the fee policy and the message box status again.
+  const [reloadKey, setReloadKey] = useState(0)
+  useWalletRefresh(() => setReloadKey(key => key + 1))
 
   // Backup storage state
   const [showBackupDialog, setShowBackupDialog] = useState(false)
   const [newBackupUrl, setNewBackupUrl] = useState('')
   const [backupLoading, setBackupLoading] = useState(false)
+  /** Why the last add failed, shown in the sheet (the toast only says that it failed). */
+  const [addBackupError, setAddBackupError] = useState('')
   const [syncLoading, setSyncLoading] = useState(false)
 
   // Sync progress state
@@ -60,6 +92,7 @@ const AdvancedSettings = () => {
     }
 
     let release: (() => void) | undefined
+    setAddBackupError('')
     try {
       release = beginUserWalletOperation()
       setBackupLoading(true);
@@ -67,8 +100,12 @@ const AdvancedSettings = () => {
       setShowBackupDialog(false);
       setNewBackupUrl('');
     } catch (e: any) {
-      console.error('[Settings] addBackupStorageUrl failed:', e);
-      toast.error(t('backup_error_add_failed', { message: e?.message || 'unknown error' }));
+      console.error('[AdvancedSettings] Add backup failed:', e);
+      // A transport failure carries the raw request ("Network error while sending authenticated
+      // request to …: Failed to fetch"): say it plainly; the detail is in the console above.
+      const message = e?.message || String(e)
+      setAddBackupError(UNREACHABLE_ERROR.test(message) ? t('backup_error_unreachable') : message);
+      toast.error(t('backup_error_add_failed'));
     } finally {
       release?.()
       setBackupLoading(false);
@@ -106,7 +143,7 @@ const AdvancedSettings = () => {
       await setPrimaryStorage(target, progressCallback);
     } catch (e: any) {
       console.error('[Settings] setPrimaryStorage failed:', e);
-      setSyncError(e?.message || 'Failed to switch primary storage');
+      setSyncError(e?.message || 'Couldn\'t switch primary storage. Try again.');
     } finally {
       // Mark complete regardless of outcome so the dialog button flips from Cancel to Close.
       release?.()
@@ -141,7 +178,8 @@ const AdvancedSettings = () => {
     } catch (e: any) {
       console.error('Sync error:', e);
       setSyncError(e?.message || String(e));
-      toast.error(t('sync_backup_error', { error: e?.message || 'Unknown error' }));
+      console.error('[AdvancedSettings] Sync failed:', e);
+      toast.error(t('sync_backup_error'));
     } finally {
       release?.()
       setSyncComplete(true);
@@ -172,51 +210,91 @@ const AdvancedSettings = () => {
     setPermissionsExpanded(false)
   }
 
+  // Cmd/Ctrl+Enter adds the backup storage typed in the sheet.
+  useSubmitShortcut(() => { void handleAddBackupStorage(false) }, showBackupDialog && !backupLoading && !!newBackupUrl)
+  // Opened at a section (from a Settings or Wallet settings row): go there once the page is drawn.
+  useEffect(() => {
+    if (!pageLoaded || !hash) return
+    const id = decodeURIComponent(hash.slice(1))
+    const frame = requestAnimationFrame(() => focusSection(id))
+    return () => cancelAnimationFrame(frame)
+  }, [pageLoaded, hash])
+  usePageCommands('advanced-settings', wallet ? [
+    { id: 'advanced.add-backup', title: t('cmd_advanced_add_backup'), section: 'page', icon: AddIcon, keywords: ['storage', 'backup'], perform: () => setShowBackupDialog(true) },
+    ...(backupStorageUrls.length > 0 ? [{ id: 'advanced.sync-backups', title: t('cmd_advanced_sync_backups'), section: 'page', icon: SyncOutlineIcon, keywords: ['storage', 'backup'], perform: () => { if (!syncLoading && !backupLoading) void handleSyncBackupStorage() } } satisfies Command] : []),
+  ] : [
+    { id: 'advanced.fees', title: t('cmd_advanced_fees'), section: 'page', icon: CashOutlineIcon, keywords: ['fee rate', 'network fee'], perform: () => focusSection('fee-settings-heading') },
+  ], [t, wallet, backupStorageUrls.length, syncLoading, backupLoading])
+
   const handleReloadApp = () => {
     window.location.reload()
   }
 
   if (!pageLoaded) {
-    return <PageLoading />
+    // The page's sections in waiting, in their places, so nothing jumps when they arrive.
+    return (
+      <SkeletonRegion label={t('settings_advanced_loading')} sx={{ maxWidth: 880, pb: 4 }}>
+        <SkeletonBlock width={150} height={14} sx={{ mb: 3 }} />
+        <SkeletonBlock width={260} height={32} sx={{ mb: 1.5 }} />
+        <SkeletonBlock width="55%" height={14} sx={{ mb: 4 }} />
+        {[0, 1, 2].map(i => <SkeletonCard key={i} sx={{ mb: 4 }} />)}
+      </SkeletonRegion>
+    )
   }
 
   return (
     <Box sx={{ maxWidth: 880, pb: 4 }}>
-      <Button component={RouterLink} to="/dashboard/settings" startIcon={<ArrowBackRounded />} sx={{ mb: 2 }}>Back to settings</Button>
-      <Typography variant="h1" color="textPrimary" sx={{ mb: 2 }}>
-        Advanced settings
+      <Button component={RouterLink} to={wallet ? '/dashboard/wallet-settings' : '/dashboard/settings'} startIcon={<ArrowBackIcon />} sx={{ mb: 2 }}>{wallet ? t('wallet_settings_back') : t('settings_back')}</Button>
+      <Typography variant="h1" color="textPrimary" sx={{ mb: 1 }}>
+        {wallet ? t('wallet_settings_advanced_title') : t('settings_payments_title')}
       </Typography>
-      <Typography variant="body1" color="textSecondary" sx={{ mb: 2 }}>
-        Manage fees, storage backups, payment delivery, and app permissions.
+      <Typography variant="body1" color="textSecondary" sx={{ mb: 4, maxWidth: '68ch' }}>
+        {wallet ? t('wallet_settings_advanced_intro') : t('settings_payments_intro')}
       </Typography>
 
-      <Button component={RouterLink} to="/recovery/wallet-data" variant="outlined" sx={{ mb: 3 }}>Wallet data files · export, import and recovery</Button>
+      {!wallet && <>
+        <FeeSettings key={`${chain}-${useRemoteStorage}`} chain={chain} remote={useRemoteStorage} reloadKey={reloadKey} />
 
-      <FeeSettings key={`${chain}-${useRemoteStorage}`} chain={chain} remote={useRemoteStorage} />
+        <Box id="direct-payments" sx={{ my: 3, outline: 'none' }}>
+          <DirectPayConfig />
+        </Box>
+      </>}
 
-      <Paper elevation={0} sx={{ p: 3, mb: 4, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3 }}>
-        <Typography variant="h4" sx={{ mb: 2 }}>
+      {wallet && <>
+      <Box id="message-box" sx={{ mb: 4, outline: 'none' }}>
+        <MessageBoxConfig reloadKey={reloadKey} />
+      </Box>
+
+      <Paper component="section" aria-labelledby="backup-storage-heading" elevation={0} sx={{ p: 3, mb: 4, bgcolor: 'background.paper', borderRadius: 4 }}>
+        <Typography id="backup-storage-heading" variant="h4" component="h2" sx={{ mb: 1 }}>
           {t('backup_storage_section_title')}
         </Typography>
-        <Typography variant="body1" color="textSecondary" sx={{ mb: 3 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mb: 3, maxWidth: '68ch' }}>
           {t('backup_storage_section_description')}
         </Typography>
 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {/* Active Storage (not removable) */}
-          <Box>
-            <Typography variant="body2" color="textSecondary">
-              {t('backup_storage_active_label')}
-            </Typography>
-            <Box component="div">
-              {useRemoteStorage ? storageUrl : t('backup_storage_local_default')}
+          {/* Where the wallet lives now: this computer, or a storage server. */}
+          <Stack direction="row" alignItems="center" gap={1.5} sx={{ px: 2, py: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+            <Box aria-hidden="true" sx={{ width: 36, height: 36, borderRadius: 2, display: 'grid', placeItems: 'center', bgcolor: theme => theme.tokens.fillSecondary, flexShrink: 0 }}>
+              {useRemoteStorage ? <CloudOutlineIcon sx={{ fontSize: 19 }} /> : <LaptopOutlineIcon sx={{ fontSize: 19 }} />}
             </Box>
-          </Box>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="subtitle2">{useRemoteStorage ? (() => { try { return new URL(storageUrl).host } catch { return storageUrl } })() : t('backup_storage_this_computer')}</Typography>
+              <Typography variant="caption" color="text.secondary" noWrap title={useRemoteStorage ? storageUrl : undefined} sx={{ display: 'block', fontFamily: theme => useRemoteStorage ? theme.fonts.mono : 'inherit' }}>{useRemoteStorage ? storageUrl : t('backup_storage_this_computer_hint')}</Typography>
+            </Box>
+            <Box component="span" sx={{ typography: 'caption', fontWeight: 600, px: 1, py: 0.25, borderRadius: 999, bgcolor: theme => theme.tokens.fillSecondary, flexShrink: 0 }}>{t('backup_storage_primary')}</Box>
+          </Stack>
+
+          {backupStorageUrls.length === 0 && (
+            <EmptyState compact art={<StorageArt scale={0.75} />} title={t('empty_backup_storage_title')} body={t('empty_backup_storage_body')} headingComponent="h3" />
+          )}
 
           {/* Backup Storage List */}
           {backupStorageUrls.length > 0 && (
             <Box>
-              <Typography variant="body2" color="textSecondary" sx={{ mb: 1, fontWeight: 'bold' }}>
+              <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1 }}>
                 {t('backup_storage_providers_label', { count: backupStorageUrls.length })}
               </Typography>
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -225,17 +303,20 @@ const AdvancedSettings = () => {
                     key={url}
                     sx={{
                       display: 'flex',
+                      flexWrap: 'wrap',
                       alignItems: 'center',
                       gap: 2,
-                      bgcolor: 'action.hover',
-                      p: 1.5,
-                      borderRadius: 1
+                      bgcolor: theme => theme.tokens.fillTertiary,
+                      px: 2, py: 1.5,
+                      borderRadius: 3
                     }}
                   >
                     <Box component="div" sx={{
-                      fontFamily: url === 'LOCAL_STORAGE' ? 'inherit' : 'monospace',
+                      typography: 'body2',
+                      fontFamily: theme => url === 'LOCAL_STORAGE' ? 'inherit' : theme.fonts.mono,
                       wordBreak: 'break-all',
-                      flex: 1
+                      flex: 1,
+                      minWidth: 160
                     }}>
                       {url === 'LOCAL_STORAGE' ? t('backup_storage_local_electron') : url}
                     </Box>
@@ -245,6 +326,7 @@ const AdvancedSettings = () => {
                       size="small"
                       onClick={() => handleMakePrimary(url)}
                       disabled={backupLoading}
+                      aria-label={t('a11y_settings_make_primary_named', { action: t('backup_storage_make_primary_button'), name: url === 'LOCAL_STORAGE' ? t('backup_storage_local_electron') : url })}
                     >
                       {t('backup_storage_make_primary_button')}
                     </Button>
@@ -254,6 +336,7 @@ const AdvancedSettings = () => {
                       size="small"
                       onClick={() => handleRemoveBackupStorage(url)}
                       disabled={backupLoading}
+                      aria-label={t('a11y_settings_remove_backup_named', { action: t('backup_storage_remove_button'), name: url === 'LOCAL_STORAGE' ? t('backup_storage_local_electron') : url })}
                     >
                       {t('backup_storage_remove_button')}
                     </Button>
@@ -264,7 +347,7 @@ const AdvancedSettings = () => {
           )}
 
           {/* Action Buttons */}
-          <Box sx={{ display: 'flex', gap: 2, mt: 1 }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 1 }}>
             <Button
               variant="contained"
               onClick={() => setShowBackupDialog(true)}
@@ -283,30 +366,35 @@ const AdvancedSettings = () => {
             )}
           </Box>
 
-          {backupStorageUrls.length === 0 && (
-            <Typography variant="body2" color="textSecondary" sx={{ fontStyle: 'italic' }}>
-              {t('backup_storage_empty_message')}
-            </Typography>
-          )}
         </Box>
       </Paper>
 
-      <Box sx={{ my: 3 }}>
-        <MessageBoxConfig />
-      </Box>
-
-      <Box sx={{ my: 3 }}>
-        <DirectPayConfig />
-      </Box>
-
-
-      <Dialog open={showBackupDialog} onClose={() => !backupLoading && setShowBackupDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>{t('backup_dialog_title')}</DialogTitle>
-        <DialogContent>
+      <BottomSheet
+        open={showBackupDialog}
+        onClose={() => { setShowBackupDialog(false); setAddBackupError('') }}
+        busy={backupLoading}
+        title={t('backup_dialog_title')}
+        actions={<>
+          <Button variant="outlined" size="large" sx={{ flex: 1 }} onClick={() => { setShowBackupDialog(false); setAddBackupError('') }} disabled={backupLoading}>
+            {t('backup_dialog_cancel_button')}
+          </Button>
+          <Button
+            size="large"
+            sx={{ flex: 1 }}
+            onClick={() => handleAddBackupStorage(false)}
+            variant="contained"
+            disabled={backupLoading || !newBackupUrl}
+            aria-keyshortcuts={submitKeyShortcuts()}
+          >
+            {backupLoading ? t('backup_dialog_add_loading') : t('backup_dialog_add_button')}
+            {!backupLoading && <SubmitHint />}
+          </Button>
+        </>}
+      >
           {/* Only show local storage option if remote storage is primary AND local storage not already in backups */}
           {useRemoteStorage && !backupStorageUrls.includes('LOCAL_STORAGE') && (
             <>
-              <Box sx={{ my: 3 }}>
+              <Box sx={{ mt: 1 }}>
                 <Button
                   variant="contained"
                   fullWidth
@@ -314,7 +402,6 @@ const AdvancedSettings = () => {
                     handleAddBackupStorage(true)
                   }}
                   disabled={backupLoading}
-                  sx={{ mb: 2 }}
                 >
                   {t('backup_dialog_local_storage_button')}
                 </Button>
@@ -329,42 +416,49 @@ const AdvancedSettings = () => {
             label={t('backup_dialog_url_label')}
             placeholder={t('backup_dialog_url_placeholder')}
             value={newBackupUrl === 'LOCAL_STORAGE' ? '' : newBackupUrl}
-            onChange={(e) => setNewBackupUrl(e.target.value)}
+            onChange={(e) => { setNewBackupUrl(e.target.value); setAddBackupError('') }}
             disabled={backupLoading}
+            type="url"
+            autoComplete="url"
             sx={{ mt: 2 }}
           />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setShowBackupDialog(false)} disabled={backupLoading}>
-            {t('backup_dialog_cancel_button')}
-          </Button>
-          <Button
-            onClick={() => handleAddBackupStorage(false)}
-            variant="contained"
-            disabled={backupLoading || !newBackupUrl}
-          >
-            {backupLoading ? t('backup_dialog_add_loading') : t('backup_dialog_add_button')}
-          </Button>
-        </DialogActions>
-      </Dialog>
+          {addBackupError && <Alert severity="error" sx={{ mt: 2 }}>{addBackupError}</Alert>}
+      </BottomSheet>
 
-      <Dialog open={showSyncProgress} onClose={() => !syncLoading && !backupLoading && setShowSyncProgress(false)} maxWidth="md" fullWidth>
-        <DialogTitle>{t('sync_progress_dialog_title')}</DialogTitle>
-        <DialogContent>
+      <BottomSheet
+        open={showSyncProgress}
+        onClose={() => setShowSyncProgress(false)}
+        busy={syncLoading || backupLoading}
+        width="md"
+        title={t('sync_progress_dialog_title')}
+        actions={
+          <Button
+            onClick={() => setShowSyncProgress(false)}
+            disabled={syncLoading || backupLoading}
+            variant="contained"
+          >
+            {syncComplete ? t('sync_progress_close_button') : t('sync_progress_cancel_button')}
+          </Button>
+        }
+      >
           {syncError && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {syncError}
             </Alert>
           )}
           <Box
+            role="log"
+            aria-live="polite"
+            aria-label={t('sync_progress_dialog_title')}
+            tabIndex={0}
             sx={{
               width: '100%',
               boxSizing: 'border-box',
               maxHeight: 400,
               overflowY: 'auto',
               whiteSpace: 'pre-wrap',
-              fontFamily: 'monospace',
-              fontSize: '0.875rem',
+              typography: 'caption',
+              fontFamily: theme => theme.fonts.mono,
               bgcolor: 'action.hover',
               p: 2,
               borderRadius: 1
@@ -381,51 +475,42 @@ const AdvancedSettings = () => {
               </Box>
             ))}
             {syncComplete && syncProgressLogs.length === 0 && !syncError && (
-              <Typography variant="body2" color="success.main">
+              <Typography variant="body2" color="success.main" role="status">
                 {t('sync_progress_complete')}
               </Typography>
             )}
           </Box>
           {(syncLoading || backupLoading) && (
             <Box sx={{ mt: 2 }}>
-              <LinearProgress />
+              <LinearProgress aria-label={t('sync_progress_dialog_title')} />
             </Box>
           )}
-        </DialogContent>
-        <DialogActions>
-          <Button
-            onClick={() => setShowSyncProgress(false)}
-            disabled={syncLoading || backupLoading}
-            variant="contained"
-          >
-            {syncComplete ? t('sync_progress_close_button') : t('sync_progress_cancel_button')}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      </BottomSheet>
 
-      <WalletDiagnosis />
-
-      <Paper elevation={0} sx={{ p: 3, mb: 4, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-          <Typography variant="h4">
+      <Paper component="section" aria-labelledby="permissions-settings-heading" elevation={0} sx={{ p: 3, mb: 4, bgcolor: 'background.paper', borderRadius: 4 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+          <Typography id="permissions-settings-heading" variant="h4" component="h2">
             {t('permissions_section_title')}
           </Typography>
-          <Button
+<Button
             size="small"
+            endIcon={<ChevronDownIcon sx={{ transition: 'transform 200ms', transform: permissionsExpanded ? 'rotate(180deg)' : 'none' }} />}
+            sx={{ borderRadius: 999, px: 1.75, color: 'text.primary', bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } }}
+            aria-expanded={permissionsExpanded}
+            aria-controls="permissions-settings-panel"
             onClick={() => setPermissionsExpanded(!permissionsExpanded)}
           >
             {permissionsExpanded ? t('permissions_advanced_hide') : t('permissions_advanced_show')}
           </Button>
         </Box>
 
-        <Alert severity="info" sx={{ mb: 2 }}>
-          {t('permissions_info_alert')}
-        </Alert>
+        {/* What the section is for, as plain text under the heading (not a note box). */}
+        <Typography variant="body2" color="text.secondary" sx={{ mt: -1, maxWidth: '68ch', textWrap: 'pretty' }}>{t('permissions_info_alert')}</Typography>
 
-        <Collapse in={permissionsExpanded}>
+        <Collapse in={permissionsExpanded} id="permissions-settings-panel">
           <Box sx={{ mt: 2 }}>
-            <Typography variant="h6" sx={{ mb: 2 }}>{t('permissions_protocol_heading')}</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
+            <Typography id="permissions-protocol-heading" variant="h6" component="h3" sx={{ mb: 1.5 }}>{t('permissions_protocol_heading')}</Typography>
+            <Box role="group" aria-labelledby="permissions-protocol-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -457,8 +542,8 @@ const AdvancedSettings = () => {
 
             <Divider sx={{ my: 3 }} />
 
-            <Typography variant="h6" sx={{ mb: 2 }}>{t('permissions_identity_heading')}</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
+            <Typography id="permissions-identity-heading" variant="h6" component="h3" sx={{ mb: 1.5 }}>{t('permissions_identity_heading')}</Typography>
+            <Box role="group" aria-labelledby="permissions-identity-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -499,8 +584,8 @@ const AdvancedSettings = () => {
 
             <Divider sx={{ my: 3 }} />
 
-            <Typography variant="h6" sx={{ mb: 2 }}>{t('permissions_basket_heading')}</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
+            <Typography id="permissions-basket-heading" variant="h6" component="h3" sx={{ mb: 1.5 }}>{t('permissions_basket_heading')}</Typography>
+            <Box role="group" aria-labelledby="permissions-basket-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -532,8 +617,8 @@ const AdvancedSettings = () => {
 
             <Divider sx={{ my: 3 }} />
 
-            <Typography variant="h6" sx={{ mb: 2 }}>{t('permissions_certificate_heading')}</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
+            <Typography id="permissions-certificate-heading" variant="h6" component="h3" sx={{ mb: 1.5 }}>{t('permissions_certificate_heading')}</Typography>
+            <Box role="group" aria-labelledby="permissions-certificate-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -574,8 +659,8 @@ const AdvancedSettings = () => {
 
             <Divider sx={{ my: 3 }} />
 
-            <Typography variant="h6" sx={{ mb: 2 }}>{t('permissions_action_heading')}</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
+            <Typography id="permissions-action-heading" variant="h6" component="h3" sx={{ mb: 1.5 }}>{t('permissions_action_heading')}</Typography>
+            <Box role="group" aria-labelledby="permissions-action-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -598,8 +683,8 @@ const AdvancedSettings = () => {
 
             <Divider sx={{ my: 3 }} />
 
-            <Typography variant="h6" sx={{ mb: 2 }}>{t('permissions_general_heading')}</Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
+            <Typography id="permissions-general-heading" variant="h6" component="h3" sx={{ mb: 1.5 }}>{t('permissions_general_heading')}</Typography>
+            <Box role="group" aria-labelledby="permissions-general-heading" sx={{ display: 'flex', flexDirection: 'column', gap: 1, ml: 2 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -629,7 +714,7 @@ const AdvancedSettings = () => {
               />
             </Box>
 
-            <Box sx={{ mt: 3, display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
+            <Box sx={{ mt: 3, display: 'flex', gap: 1.5, justifyContent: 'flex-end' }}>
               <Button
                 variant="outlined"
                 onClick={handleResetPermissions}
@@ -646,6 +731,9 @@ const AdvancedSettings = () => {
           </Box>
         </Collapse>
       </Paper>
+
+      <WalletDiagnosis />
+      </>}
     </Box>
   )
 }

@@ -1,14 +1,21 @@
 import { useContext, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogActions, DialogContent, Button, Typography, Stack, Divider } from '@mui/material'
-import CustomDialog from '../CustomDialog'
-import AppChip from '../AppChip'
+import { Box, Typography } from '@mui/material'
 import CounterpartyChip from '../CounterpartyChip'
-import ProtoChip from '../ProtoChip'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { displayProtocols } from './protocols'
+import PermissionSheet, { GroupList, PermissionActions, PermissionNote } from '../permissions/PermissionSheet'
+import { useMoreRequestCount } from '../permissions/hooks'
+import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { KeyOutlineIcon } from '../icons'
+import { ResolvedDetails, ResolvedProtocolIcon, ResolvedProtocolName } from '../permissions/registry'
 
+/**
+ * Counterparty permissions: "Let example.com use your wallet keys?" with one named
+ * counterparty, and the protocols it asks for. Granted as before (no expiry), so there is no
+ * scope choice. Escape, the close button and dragging the sheet down all count as "deny".
+ */
 const CounterpartyPermissionHandler = () => {
   const {
     counterpartyPermissionRequests,
@@ -19,6 +26,7 @@ const CounterpartyPermissionHandler = () => {
 
   const { counterpartyPermissionModalOpen } = useContext(UserContext)
   const { t } = useTranslation()
+  const moreCount = useMoreRequestCount()
 
   const currentRequest = counterpartyPermissionRequests[0]
 
@@ -47,7 +55,7 @@ const CounterpartyPermissionHandler = () => {
       }
     }
 
-    advanceCounterpartyPermissionQueue()
+    advanceCounterpartyPermissionQueue(currentRequest?.requestID)
   }
 
   const handleGrant = async () => {
@@ -89,82 +97,66 @@ const CounterpartyPermissionHandler = () => {
       }
     }
 
-    advanceCounterpartyPermissionQueue()
+    advanceCounterpartyPermissionQueue(currentRequest?.requestID)
   }
 
   if (!counterpartyPermissionModalOpen || !currentRequest) return null
 
+  const site = siteLabel(currentRequest.originator)
+  const insecure = isInsecureOrigin(currentRequest.originator)
+
   return (
-    <CustomDialog
+    <PermissionSheet
       open={counterpartyPermissionModalOpen}
-      title='Select Counterparty Permissions'
-      onClose={handleDeny}
+      onClose={handleDeny} // Escape, the close button and dragging the sheet down all count as "deny"
+      originator={currentRequest.originator || 'unknown'}
+      moreCount={moreCount}
+      question={t('perm_q_protocol', { site })}
+      summaryId='counterparty-permission-summary'
+      actions={
+        <PermissionActions
+          denyLabel={t('dont_allow')}
+          onDeny={handleDeny}
+          primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+          onPrimary={handleGrant}
+          requestKey={currentRequest.requestID}
+        />
+      }
     >
-      <DialogContent>
-        <Stack spacing={2}>
-          <Stack spacing={1} alignItems='center'>
-            <AppChip size={2} showDomain label={currentRequest.originator || 'unknown'} clickable={false} />
-          </Stack>
+      <PermissionNote>This app wants to interact with a specific counterparty.</PermissionNote>
+      <Box sx={{ my: 1 }}>
+        <CounterpartyChip
+          counterparty={currentRequest.counterparty}
+          label={currentRequest.counterpartyLabel || 'Counterparty'}
+          clickable={false}
+          canRevoke={false}
+        />
+      </Box>
 
-          <Divider />
-
-          <Typography variant='body1'>
-            This app is asking to interact with a specific counterparty.
+      {protocols.length > 0 && (
+        <>
+          <Typography variant='subtitle2' component='h3' sx={{ mt: 1, mb: 1 }}>
+            Requested protocol permissions
           </Typography>
-
-          <CounterpartyChip
-            counterparty={currentRequest.counterparty}
-            label={currentRequest.counterpartyLabel || 'Counterparty'}
-            clickable={false}
-            canRevoke={false}
-          />
-
-          {protocols.length > 0 && (
-            <>
-              <Divider />
-              <Typography variant='subtitle2' sx={{ fontWeight: 600 }}>
-                Protocol permissions requested:
-              </Typography>
-              <Stack spacing={1}>
-                {displayProtocols(protocols).map((p, i) => (
-                  <div key={i}>
-                    <ProtoChip
-                      securityLevel={p.securityLevel}
-                      protocolID={p.protocolName}
-                      originator={currentRequest.originator}
-                      counterparty={currentRequest.counterparty}
-                      clickable={false}
-                      canRevoke={false}
-                    />
-                    {p.description && (
-                      // Same reason line and inset as GroupPermissionHandler.
-                      <div style={{
-                        marginLeft: '2.5em',
-                        paddingLeft: '0.5em',
-                        borderLeft: '3px solid #bbb',
-                        paddingTop: '0.5em',
-                        marginBottom: '1em'
-                      }}>
-                        <p style={{ marginBottom: '0px' }}><b>{t('group_protocol_reason_label')}</b>{p.description}</p>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </Stack>
-            </>
-          )}
-        </Stack>
-      </DialogContent>
-
-      <DialogActions sx={{ justifyContent: 'space-between' }}>
-        <Button onClick={handleDeny} variant='outlined' color='inherit'>
-          Deny
-        </Button>
-        <Button onClick={handleGrant} variant='contained' color='primary'>
-          Allow
-        </Button>
-      </DialogActions>
-    </CustomDialog>
+          {/* Each protocol by its registry name and icon; it opens to the registry description, the
+              manifest reason (with the same label as GroupPermissionHandler) and the raw protocol name. */}
+          <GroupList key={currentRequest.requestID} rows={displayProtocols(protocols).map((p, i) => ({
+            key: `${i}`,
+            icon: <ResolvedProtocolIcon id={p.protocolName} level={p.securityLevel} fallback={<KeyOutlineIcon />} />,
+            label: <ResolvedProtocolName id={p.protocolName} level={p.securityLevel} />,
+            content: (
+              <ResolvedDetails kind='protocol' id={p.protocolName} level={p.securityLevel}>
+                {p.description && (
+                  <Typography variant='caption' component='p' color='text.secondary' sx={{ mt: 0.5 }}>
+                    <Typography component='span' variant='caption' sx={{ fontWeight: 600 }}>{t('group_protocol_reason_label')}</Typography>{p.description}
+                  </Typography>
+                )}
+              </ResolvedDetails>
+            )
+          }))} />
+        </>
+      )}
+    </PermissionSheet>
   )
 }
 

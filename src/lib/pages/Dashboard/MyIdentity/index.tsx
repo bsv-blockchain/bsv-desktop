@@ -2,16 +2,23 @@
 /* eslint-disable react/prop-types */
 import { useState, useContext, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Typography, IconButton, Box, Paper, Button } from '@mui/material'
+import { Typography, Box, Paper, Button } from '@mui/material'
 import Grid2 from '@mui/material/Grid2'
 import { makeStyles } from '@mui/styles'
 import style from './style.js'
-import CheckIcon from '@mui/icons-material/Check'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import EyeCon from '@mui/icons-material/Visibility'
+
 import { WalletContext } from '../../../WalletContext.js'
 import { ProtoWallet, VerifiableCertificate } from '@bsv/sdk'
 import CertificateCard from './CertificateCard.js'
+import YouCard from './YouCard'
+import { EmptyState } from '../../../components/art/EmptyState'
+import { CertificatesArt } from '../../../components/art/CertificatesArt'
+import { CopyOutlineIcon, EyeOutlineIcon, KeyOutlineIcon } from '../../../components/icons'
+import { usePageCommands, type Command } from '../../../components/shell/commands'
+import { copyFromCommand } from '../copyCommand'
+import CopyButton from '../../../components/CopyButton'
+import { SkeletonBlock, SkeletonCard, SkeletonRegion } from '../../../components/Skeleton'
+import LoadFailed from '../LoadFailed'
 
 const useStyles = makeStyles((style as any), {
   name: 'MyIdentity'
@@ -27,16 +34,12 @@ const MyIdentity = () => {
   const [certificates, setCertificates] = useState([])
   const [primaryIdentityKey, setPrimaryIdentityKey] = useState('...')
   const [privilegedIdentityKey, setPrivilegedIdentityKey] = useState('...')
-  const [copied, setCopied] = useState({ id: false, privileged: false })
+  /** the certificate list is being read (cached certificates, if any, show meanwhile) */
+  const [certsLoading, setCertsLoading] = useState(true)
+  const [certsError, setCertsError] = useState(false)
+  /** bumped by Try again, to read the certificates once more */
+  const [attempt, setAttempt] = useState(0)
   const classes = useStyles()
-
-  const handleCopy = (data, type) => {
-    navigator.clipboard.writeText(data)
-    setCopied({ ...copied, [type]: true })
-    setTimeout(() => {
-      setCopied({ ...copied, [type]: false })
-    }, 2000)
-  }
 
   useEffect(() => {
     if (typeof adminOriginator === 'string') {
@@ -47,13 +50,17 @@ const MyIdentity = () => {
       const profileId = activeProfile?.id ?? 'direct-key'
       console.log("AP", profileId)
       const cacheKey = `provenCertificates_${profileId}`
+      // A read still running for the profile that was open, or a page that has gone, changes nothing.
+      let alive = true
 
       const getProvenCertificates = async () => {
+        setCertsLoading(true)
+        setCertsError(false)
+        try {
         // Attempt to load the proven certificates from cache
         const cachedProvenCerts = window.localStorage.getItem(cacheKey)
-        if (cachedProvenCerts) {
-          setCertificates(JSON.parse(cachedProvenCerts))
-        }
+        // Another profile's certificates never stay up while this one's are read.
+        setCertificates(cachedProvenCerts ? JSON.parse(cachedProvenCerts) : [])
 
         // Find and prove certificates if not in cache
         const certs = await managers.permissionsManager.listCertificates({
@@ -89,10 +96,16 @@ const MyIdentity = () => {
               console.error(e)
             }
           }
-          if (provenCerts.length > 0) {
+          if (provenCerts.length > 0 && alive) {
             setCertificates(provenCerts)
             window.localStorage.setItem(cacheKey, JSON.stringify(provenCerts))
           }
+        }
+        } catch (e) {
+          console.error('[MyIdentity] Certificates failed to load:', e)
+          if (alive) setCertsError(true)
+        } finally {
+          if (alive) setCertsLoading(false)
         }
       }
 
@@ -101,12 +114,13 @@ const MyIdentity = () => {
       // Set primary identity key
       const setIdentityKey = async () => {
         const { publicKey: identityKey } = await managers.permissionsManager.getPublicKey({ identityKey: true }, adminOriginator)
-        setPrimaryIdentityKey(identityKey)
+        if (alive) setPrimaryIdentityKey(identityKey)
       }
 
-      setIdentityKey()
+      setIdentityKey().catch(e => console.error('[MyIdentity] Identity key failed to load:', e))
+      return () => { alive = false }
     }
-  }, [setCertificates, setPrimaryIdentityKey, adminOriginator, activeProfile, isDirectKey])
+  }, [setCertificates, setPrimaryIdentityKey, adminOriginator, activeProfile, isDirectKey, attempt])
 
   const handleRevealPrivilegedKey = async () => {
     const { publicKey } = await managers.permissionsManager.getPublicKey({
@@ -131,6 +145,13 @@ const MyIdentity = () => {
     })
   }
 
+  // From the ⌘K palette: copy the identity keys once they have loaded.
+  const keyReady = (key: string) => !!key && key !== '...'
+  usePageCommands('identity', [
+    ...(keyReady(primaryIdentityKey) ? [{ id: 'identity.copy-key', title: t('cmd_identity_copy_key'), section: 'page', icon: CopyOutlineIcon, keywords: ['public key', 'identity'], perform: () => void copyFromCommand(primaryIdentityKey, t) } satisfies Command] : []),
+    ...(keyReady(privilegedIdentityKey) ? [{ id: 'identity.copy-privileged-key', title: t('a11y_identity_copy_privileged_key'), section: 'page', icon: KeyOutlineIcon, perform: () => void copyFromCommand(privilegedIdentityKey, t) } satisfies Command] : []),
+  ], [t, primaryIdentityKey, privilegedIdentityKey])
+
   const shownCertificates = certificates.filter(x => {
     if (!search) {
       return true
@@ -142,51 +163,29 @@ const MyIdentity = () => {
 
   return (
     <div className={classes.root}>
-      <Typography variant="h1" color="textPrimary" sx={{ mb: 2 }}>
+      <Typography variant="h1" color="textPrimary" sx={{ mb: 1 }}>
         {network === 'testnet' ? t('identity_page_title_testnet') : t('identity_page_title_mainnet')}
       </Typography>
-      <Typography variant="body1" color="textSecondary" sx={{ mb: 4 }}>
+      <Typography variant="body1" color="textSecondary" sx={{ mb: 4, maxWidth: '68ch' }}>
         {t('identity_page_description')}
       </Typography>
 
-      <Paper elevation={0} className={classes.section} sx={{ p: 3, bgcolor: 'background.paper' }}>
-        <Typography variant="h4" sx={{ mb: 2 }}>
-          {t('identity_section_title_keys')}
-        </Typography>
-        <Box sx={{ mb: 3 }}>
-          <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
-            <b>{t('identity_label_everyday_key')}</b>
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-            <Typography
-              variant="body2"
-              sx={{
-                fontFamily: 'monospace',
-                bgcolor: 'action.hover',
-                py: 1,
-                px: 2,
-                flexGrow: 1,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
-              }}
-            >
-              {primaryIdentityKey}
-            </Typography>
-            <IconButton size='small' onClick={() => handleCopy(primaryIdentityKey, 'id')} disabled={copied.id} sx={{ ml: 1 }}>
-              {copied.id ? <CheckIcon /> : <ContentCopyIcon fontSize='small' />}
-            </IconButton>
-          </Box>
+      <YouCard identityKey={primaryIdentityKey} />
 
+      {/* The privileged key, for apps that ask for it explicitly: tucked away, revealed on request. */}
           {!isDirectKey && (
+            <Box component="details" sx={{ mb: 3, px: 3, py: 2, borderRadius: 4, bgcolor: 'background.paper', '& > summary': { cursor: 'pointer', typography: 'subtitle2', color: 'text.secondary', listStyle: 'revert' } }}>
+            <Typography component="summary">{t('identity_privileged_summary')}</Typography>
+            <Box sx={{ mt: 1.5 }}>
             <>
-              <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
-                <b>{t('identity_label_privileged_key')}</b>
+              <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1 }}>
+                {t('identity_label_privileged_key')}
               </Typography>
               <Box sx={{ display: 'flex', alignItems: 'center' }}>
                 {privilegedIdentityKey === '...' ? (
                   <Button
                     variant="outlined"
-                    startIcon={<EyeCon />}
+                    startIcon={<EyeOutlineIcon aria-hidden />}
                     onClick={handleRevealPrivilegedKey}
                     size="small"
                     sx={{ mr: 1 }}
@@ -198,51 +197,58 @@ const MyIdentity = () => {
                     <Typography
                       variant="body2"
                       sx={{
-                        fontFamily: 'monospace',
+                        fontFamily: theme => theme.fonts.mono,
                         bgcolor: 'action.hover',
                         py: 1,
                         px: 2,
                         borderRadius: 1,
                         flexGrow: 1,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis'
+                        minWidth: 0,
+                        wordBreak: 'break-all'
                       }}
                     >
                       {privilegedIdentityKey}
                     </Typography>
-                    <IconButton size='small' onClick={() => handleCopy(privilegedIdentityKey, 'privileged')} disabled={copied.privileged} sx={{ ml: 1 }}>
-                      {copied.privileged ? <CheckIcon /> : <ContentCopyIcon fontSize='small' />}
-                    </IconButton>
+                    <CopyButton value={privilegedIdentityKey} label={t('a11y_identity_copy_privileged_key')} sx={{ ml: 1 }} />
                   </>
                 )}
               </Box>
             </>
+            </Box>
+            </Box>
           )}
-        </Box>
-      </Paper>
 
-      <Paper elevation={0} className={classes.section} sx={{ p: 3, mt: 4, bgcolor: 'background.paper' }}>
-        <Typography variant="h4" sx={{ mb: 2 }}>
+      <Paper component="section" aria-labelledby="identity-certificates-heading" elevation={0} className={classes.section} sx={{ p: 3, bgcolor: 'background.paper' }}>
+        <Typography id="identity-certificates-heading" variant="h4" component="h2" sx={{ mb: 1 }}>
           {t('identity_section_title_certificates')}
         </Typography>
-        <Typography variant="body1" color="textSecondary" sx={{ mb: 3 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mb: 3, maxWidth: '68ch' }}>
           {t('identity_section_description_certificates')}
         </Typography>
 
-        <Grid2 container spacing={2} columns={{ xs: 1, sm: 1, md: 1, lg: 2 }}>
-          {shownCertificates.map((cert) => (
-            <Grid2 key={cert.serialNumber} size={1}>
-              <CertificateCard certificate={cert} canRevoke={true} onRevoke={handleCertificateRevoke} />
+        {/* Skeletons only while nothing is showing yet; cached certificates stay up while the list refreshes. */}
+        {certificates.length === 0 && certsLoading ? (
+          <SkeletonRegion label={t('identity_loading_certificates')}>
+            <Grid2 container spacing={2} columns={{ xs: 1, sm: 1, md: 1, lg: 2 }}>
+              {[0, 1].map(i => <Grid2 key={i} size={1}><SkeletonCard /></Grid2>)}
             </Grid2>
-          ))}
-        </Grid2>
+          </SkeletonRegion>
+        ) : certificates.length === 0 && certsError ? (
+          <LoadFailed compact title={t('identity_certificates_load_failed')} onRetry={() => setAttempt(n => n + 1)} />
+        ) : (
+          <>
+            <Grid2 container spacing={2} columns={{ xs: 1, sm: 1, md: 1, lg: 2 }}>
+              {shownCertificates.map((cert) => (
+                <Grid2 key={cert.serialNumber} size={1}>
+                  <CertificateCard certificate={cert} canRevoke={true} onRevoke={handleCertificateRevoke} />
+                </Grid2>
+              ))}
+            </Grid2>
 
-        {shownCertificates.length === 0 && (
-          <Box sx={{ textAlign: 'center', py: 4 }}>
-            <Typography color="textSecondary">
-              {t('identity_empty_state_certificates')}
-            </Typography>
-          </Box>
+            {shownCertificates.length === 0 && (
+              <EmptyState compact art={<CertificatesArt />} title={t('empty_certificates_title')} body={t('empty_certificates_body')} headingComponent="h3" action={{ label: t('identity_get_certified'), to: '/dashboard/apps?tab=discover&search=certif' }} />
+            )}
+          </>
         )}
       </Paper>
     </div>

@@ -1,7 +1,8 @@
 import { useContext, useState } from 'react'
 import { Alert, Box, Button, Chip, Paper, Stack, Typography } from '@mui/material'
-import { ContentCopy, DownloadOutlined, ShieldOutlined, VisibilityOffOutlined, VisibilityOutlined } from '@mui/icons-material'
+
 import { QRCodeSVG } from 'qrcode.react'
+import { useTranslation } from 'react-i18next'
 import { Link as RouterLink, useHistory } from 'react-router-dom'
 import { PrivateKey, Utils } from '@bsv/sdk'
 import { WalletContext } from '../../../WalletContext'
@@ -12,14 +13,19 @@ import RecoveryPhrase from '../../../components/RecoveryPhrase'
 import ChangePassword from '../Settings/Password'
 import RecoveryKey from '../Settings/RecoveryKey'
 import { markWalletBackedUp } from '../../../services/walletCheck/backupMarker'
+import Celebration from '../../../components/Celebration'
+import CopyTextButton from '../CopyTextButton'
+import { DownloadOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
 
 export default function Security() {
+  const { t } = useTranslation()
   const history = useHistory()
   const { loginType, activeProfile, managers } = useContext(WalletContext)
   const [revealed, setRevealed] = useState(false)
   const [shares, setShares] = useState<string[]>([])
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState('')
+  /** The one quiet moment when a backup is made: a recovery file saved, or a set of shares created. */
+  const [celebration, setCelebration] = useState('')
   const exportFile = useExportDataToFile()
   const modern = loginType === 'mnemonic'
   const direct = loginType === 'direct-key'
@@ -39,72 +45,72 @@ export default function Security() {
     ids.forEach(id => markWalletBackedUp(id))
   }
 
-  const copy = async (text: string, label: string) => {
-    try { await navigator.clipboard.writeText(text); setCopied(label); if (label === 'phrase') noteBackup() }
-    catch { setError('Could not copy to the clipboard. You can save the backup to a file instead.') }
-  }
+  const copyFailed = () => setError('Couldn\'t copy to the clipboard. You can save the backup to a file instead.')
   const createShares = () => {
     setError('')
     try {
-      if (!modern) throw new Error('This wallet uses an earlier key scheme. Keep its original recovery material.')
+      if (!modern) throw new Error('This wallet uses an earlier key scheme, so backup shares are not available. Keep its original recovery material.')
       verifyMnemonicWallet(mnemonic, keyHex, identityKey)
       setShares(generateEntropyShares(mnemonic))
       setRevealed(true)
       noteBackup()
+      setCelebration(t('security_celebrate_shares'))
     } catch (e: any) { setError(e.message) }
   }
   const savePhrase = async () => {
     const data = `${modern ? 'BSV Wallet recovery phrase' : 'BSV Desktop original recovery material'}\n\n${mnemonic || keyHex}\n\nWallet identity: ${identityKey}${profilesNote}\n\nKeep this file private. Anyone with this recovery material can spend your funds.`
-    if (await exportFile({ data, filename: 'BSV Wallet recovery phrase.txt', type: 'text/plain' })) noteBackup()
-    else setError('The recovery file was not saved.')
+    // The save dialog and its toast say what happened; cancelling needs no message.
+    if (await exportFile({ data, filename: 'BSV Wallet recovery phrase.txt', type: 'text/plain' })) { noteBackup(); setCelebration(t('security_celebrate_saved')) }
   }
   const saveShare = async (share: string, index: number) => {
     const data = `BSV Wallet backup share ${index + 1} of 3\n\n${share}\n\nWallet identity: ${identityKey}\n\nAny two different shares from this set recover your twelve-word phrase and wallet. Store each share in a separate secure location.\nRestore in BSV Wallet: Import existing wallet > Backup shares.`
-    if (!await exportFile({ data, filename: `BSV Wallet backup share ${index + 1}.txt`, type: 'text/plain' })) setError('The backup share was not saved.')
+    await exportFile({ data, filename: `BSV Wallet backup share ${index + 1}.txt`, type: 'text/plain' })
   }
 
   return <Box sx={{ maxWidth: 900, mx: 'auto', p: { xs: 2.5, md: 4 } }}>
-    <Button component={RouterLink} to="/dashboard/settings" sx={{ mb: 2 }}>← Settings</Button>
-    <Typography variant="h4" fontWeight={750} letterSpacing={-1} sx={{ mb: 1 }}>Back up your wallet</Typography>
-    <Typography color="text.secondary" sx={{ mb: 3, maxWidth: 650, lineHeight: 1.7 }}>A recovery phrase brings your wallet to a new device. Backup shares give you another way to keep that same phrase safe.</Typography>
+    <Button component={RouterLink} to="/dashboard/wallet-settings" sx={{ mb: 2 }}><span aria-hidden="true">←&nbsp;</span>{t('wallet_settings_back')}</Button>
+    <Typography variant="h1" sx={{ mb: 1 }}>Back up your wallet</Typography>
+    <Typography color="text.secondary" sx={{ mb: 4, maxWidth: '68ch', textWrap: 'balance' }}>Your recovery phrase restores your wallet on a new device. Backup shares are another way to keep that phrase safe.</Typography>
     {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
+    <Box role="status">{celebration && <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 3, p: 2.5, bgcolor: 'background.paper', borderRadius: 4 }}><Celebration size={48} /><Typography variant="subtitle1">{celebration}</Typography></Stack>}</Box>
     {modern || direct ? <Stack spacing={3}>
-      {!modern && <Alert severity="info">This is an existing wallet with an earlier key scheme. Keep using its original backup; creating a new mnemonic wallet creates a different identity.</Alert>}
-      <Paper variant="outlined" sx={{ p: { xs: 2.5, md: 3.5 }, borderRadius: 3 }}>
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1.5 }}><ShieldOutlined color="primary" /><Typography variant="h6" fontWeight={700}>{mnemonic ? 'Recovery phrase' : 'Original private key'}</Typography>{mnemonic && <Chip size="small" label={`${wordCount} words`} />}</Stack>
-        <Typography color="text.secondary" sx={{ mb: 2.5 }}>Keep your recovery material private and offline. Anyone who has it can access your wallet.</Typography>
+      {!modern && <Alert severity="info" sx={{ "& .MuiAlert-message": { textWrap: "balance" } }}>This wallet uses an earlier key scheme. Keep using its original backup. A new recovery phrase wallet would have a different identity.</Alert>}
+      <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}>
+        <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}><ShieldCheckmarkOutlineIcon aria-hidden="true" sx={{ color: 'info.main' }} /><Typography variant="h4" component="h2">{mnemonic ? 'Recovery phrase' : 'Original private key'}</Typography>{mnemonic && <Chip size="small" label={`${wordCount} words`} />}</Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>Keep your recovery material private and offline. Anyone who has it can access your wallet.</Typography>
         {revealed ? <>
-          {mnemonic ? <RecoveryPhrase phrase={mnemonic} /> : keyHex ? <Box sx={{ p: 2, bgcolor: 'action.hover', fontFamily: 'monospace', overflowWrap: 'anywhere', borderRadius: 2 }}>{keyHex}</Box> : <Alert severity="error">Recovery material is unavailable. Export a wallet data file before changing devices.</Alert>}
-          <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mt: 2 }}>
-            <Button startIcon={<ContentCopy />} onClick={() => copy(mnemonic || keyHex, 'phrase')} disabled={!mnemonic && !keyHex}>{copied === 'phrase' ? 'Copied' : 'Copy'}</Button>
-            <Button startIcon={<DownloadOutlined />} onClick={savePhrase} disabled={!mnemonic && !keyHex}>Save recovery file</Button>
-            <Button startIcon={<VisibilityOffOutlined />} onClick={() => { setRevealed(false); setShares([]); setCopied('') }}>Hide</Button>
+          {mnemonic ? <RecoveryPhrase phrase={mnemonic} /> : keyHex ? <Box sx={{ p: 2, bgcolor: 'action.hover', fontFamily: theme => theme.fonts.mono, overflowWrap: 'anywhere', borderRadius: 2 }}>{keyHex}</Box> : <Alert severity="error">Couldn't find recovery material for this wallet. Export a wallet data file before you change devices.</Alert>}
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 2 }}>
+            <CopyTextButton value={mnemonic || keyHex} onCopied={noteBackup} onFailed={copyFailed} disabled={!mnemonic && !keyHex}>{mnemonic ? 'Copy recovery phrase' : 'Copy private key'}</CopyTextButton>
+            <Button startIcon={<DownloadOutlineIcon />} onClick={savePhrase} disabled={!mnemonic && !keyHex}>Save recovery file</Button>
+            <Button startIcon={<EyeOffOutlineIcon />} onClick={() => { setRevealed(false); setShares([]) }}>Hide</Button>
           </Stack>
-        </> : <Button startIcon={<VisibilityOutlined />} variant="outlined" onClick={() => setRevealed(true)} disabled={!mnemonic && !keyHex}>Show recovery material</Button>}
+        </> : <Button startIcon={<EyeOutlineIcon />} variant="outlined" onClick={() => setRevealed(true)} disabled={!mnemonic && !keyHex}>{mnemonic ? 'Show recovery phrase' : 'Show private key'}</Button>}
       </Paper>
-      {modern && <Paper variant="outlined" sx={{ p: { xs: 2.5, md: 3.5 }, borderRadius: 3 }}>
-        <Typography variant="h6" fontWeight={700} sx={{ mb: 1 }}>Three shares. Any two restore your wallet.</Typography>
-        <Typography color="text.secondary" sx={{ mb: 2.5, lineHeight: 1.7 }}>Keep one share in each of three separate places. Losing one is okay; any two recreate your phrase. These shares also work in BSV Wallet.</Typography>
-        {wordCount !== 12 ? <Alert severity="info">Backup shares support twelve-word phrases. Keep your {wordCount}-word phrase as your backup.</Alert> : shares.length === 0 ? <Button variant="contained" onClick={createShares}>Create backup shares</Button> : <>
-          <Alert severity="warning" sx={{ mb: 3 }}>Store each share separately. Two shares together grant full access to your wallet. A new set does not cancel an older set.</Alert>
+      {modern && <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}>
+        <Typography variant="h4" component="h2" sx={{ mb: 1 }}>Backup shares</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>Create three shares and keep each one in a different place. Any two of them restore your recovery phrase, so losing one is okay. The shares also work in BSV Wallet.</Typography>
+        {wordCount !== 12 ? <Alert severity="info" sx={{ "& .MuiAlert-message": { textWrap: "balance" } }}>Backup shares support twelve-word phrases. Keep your {wordCount}-word phrase as your backup.</Alert> : shares.length === 0 ? <Button variant="contained" onClick={createShares}>Create backup shares</Button> : <>
+          <Alert severity="warning" sx={{ mb: 3, "& .MuiAlert-message": { textWrap: "balance" } }}>Store each share separately. Anyone with two shares has full access to your wallet. Creating a new set does not cancel an older set.</Alert>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, 1fr)' }, gap: 2 }}>
-            {shares.map((share, index) => <Paper key={share} variant="outlined" sx={{ p: 2.5, borderRadius: 2.5 }}>
-              <Typography fontWeight={700} sx={{ mb: 2 }}>Share {index + 1} of 3</Typography>
-              <Box sx={{ p: 1.5, bgcolor: '#fff', borderRadius: 2, width: 'fit-content', mx: 'auto' }}><QRCodeSVG value={share} size={144} level="M" /></Box>
-              <Typography sx={{ fontFamily: 'monospace', fontSize: 11, overflowWrap: 'anywhere', mt: 2, lineHeight: 1.7 }}>{share}</Typography>
-              <Stack spacing={0.5} sx={{ mt: 1.5 }}><Button size="small" startIcon={<DownloadOutlined />} onClick={() => saveShare(share, index)}>Save share {index + 1}</Button><Button size="small" startIcon={<ContentCopy />} onClick={() => copy(share, `share-${index}`)}>{copied === `share-${index}` ? 'Copied' : 'Copy share'}</Button></Stack>
+            {shares.map((share, index) => <Paper key={share} elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: 'action.hover' }}>
+              <Typography variant="h5" component="h3" sx={{ mb: 1.5 }}>Share {index + 1} of 3</Typography>
+              {/* QR codes stay dark on a white tile in both modes so they scan. */}
+              <Box sx={{ p: 1.5, bgcolor: '#fff', borderRadius: 2, width: 'fit-content', mx: 'auto' }}><QRCodeSVG value={share} size={144} level="M" role="img" aria-label={t('a11y_settings_share_qr', { number: index + 1 })} /></Box>
+              <Typography variant="caption" component="p" sx={{ fontFamily: theme => theme.fonts.mono, overflowWrap: 'anywhere', mt: 2 }}>{share}</Typography>
+              <Stack spacing={0.5} sx={{ mt: 1.5 }}><Button size="small" startIcon={<DownloadOutlineIcon />} onClick={() => saveShare(share, index)}>Save share {index + 1}</Button><CopyTextButton size="small" value={share} onFailed={copyFailed}>Copy share</CopyTextButton></Stack>
             </Paper>)}
           </Box>
         </>}
       </Paper>}
     </Stack> : <Stack spacing={3}>
-      <Alert severity="info">This saved wallet uses an earlier account and password recovery method. Keep its original recovery key and password. New wallets use a single recovery phrase.</Alert>
-      <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><RecoveryKey history={history} /></Paper>
-      <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><ChangePassword history={history} /></Paper>
+      <Alert severity="info" sx={{ "& .MuiAlert-message": { textWrap: "balance" } }}>This saved wallet uses an earlier account and password recovery method. Keep its original recovery key and password. New wallets use a single recovery phrase.</Alert>
+      <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}><RecoveryKey history={history} /></Paper>
+      <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}><ChangePassword history={history} /></Paper>
     </Stack>}
-    <Paper variant="outlined" sx={{ p: 3, mt: 3, borderRadius: 3 }}>
-      <Typography variant="h6" fontWeight={700} sx={{ mb: 1 }}>Keep your wallet data, too.</Typography>
-      <Typography color="text.secondary" sx={{ mb: 2, lineHeight: 1.7 }}>Your phrase recovers your keys. A wallet data file also preserves transaction history and local wallet records.</Typography>
+    <Paper elevation={0} sx={{ p: 3, mt: 3, borderRadius: 4 }}>
+      <Typography variant="h4" component="h2" sx={{ mb: 1 }}>Back up your wallet data</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>Your recovery phrase restores your keys. A wallet data file also keeps your transaction history and local wallet records.</Typography>
       <Button component={RouterLink} to="/recovery/wallet-data" variant="outlined">Export wallet data</Button>
     </Paper>
   </Box>

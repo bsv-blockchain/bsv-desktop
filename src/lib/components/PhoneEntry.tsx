@@ -1,4 +1,4 @@
-import { forwardRef, useState, useEffect } from 'react'
+import { forwardRef, useState, useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   TextField,
@@ -74,6 +74,10 @@ const PhoneEntry = forwardRef<HTMLDivElement, PhoneEntryProps>((props, ref) => {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [isValid, setIsValid] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
+  // Unique ids so labels and errors stay linked if more than one instance renders (WCAG 1.3.1, 4.1.2).
+  const uid = useId();
+  const countryLabelId = `${uid}-country-label`;
+  const countryErrorId = `${uid}-country-error`;
 
   // Initialize from the provided value if any
   useEffect(() => {
@@ -131,10 +135,11 @@ const PhoneEntry = forwardRef<HTMLDivElement, PhoneEntryProps>((props, ref) => {
       <Stack direction="row" spacing={2}>
         <Box width="40%">
           <FormControl fullWidth variant="outlined" error={!!error} required={required} disabled={disabled}>
-            <InputLabel id="country-select-label">{t('phone_entry_country')}</InputLabel>
+            <InputLabel id={countryLabelId}>{t('phone_entry_country')}</InputLabel>
             <Select
-              labelId="country-select-label"
-              id="country-select"
+              labelId={countryLabelId}
+              id={`${uid}-country`}
+              inputProps={{ 'aria-describedby': error ? countryErrorId : undefined }}
               value={country}
               onChange={(e) => setCountry(e.target.value)}
               label={t('phone_entry_country')}
@@ -150,15 +155,21 @@ const PhoneEntry = forwardRef<HTMLDivElement, PhoneEntryProps>((props, ref) => {
                 </MenuItem>
               ))}
             </Select>
-            {error && <FormHelperText>{error}</FormHelperText>}
+            {error && <FormHelperText id={countryErrorId}>{error}</FormHelperText>}
           </FormControl>
         </Box>
 
         <Box width="70%" position="relative">
           <TextField
             fullWidth
+            id={`${uid}-phone`}
             label={t('phone_entry_phone_number')}
             variant="outlined"
+            type="tel"
+            autoComplete="tel-national"
+            inputProps={{ inputMode: 'tel' }}
+            // Validation messages are announced politely as they change (WCAG 3.3.1, 4.1.3).
+            FormHelperTextProps={{ 'aria-live': 'polite' } as any}
             onChange={handlePhoneChange}
             error={!isValid || !!error}
             helperText={errorMessage || error}

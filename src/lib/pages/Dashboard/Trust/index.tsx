@@ -1,19 +1,21 @@
 /* eslint-disable indent */
 import { useState, useContext, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Prompt } from 'react-router-dom'
 import { Typography, Button, Slider, TextField, LinearProgress, Snackbar, Box, Paper } from '@mui/material'
 import { makeStyles } from '@mui/styles'
 import style from './style.js'
-import AddIcon from '@mui/icons-material/Add'
-import SearchIcon from '@mui/icons-material/Search'
-import { toast } from 'react-toastify'
+
+import { toast } from '../../../utils/toast'
 import { WalletContext } from '../../../WalletContext.js'
 
 import TrustedEntity from './TrustedEntity.js'
 import arraysOfObjectsAreEqual from '../../../utils/arraysOfObjectsAreEqual.js'
 import AddEntityModal from './AddEntityModal.js'
 import NavigationConfirmModal from './NavigationConfirmModal.js'
+import { AddIcon, SearchIcon } from '../../../components/icons'
+import { usePageCommands } from '../../../components/shell/commands'
+import { ROVING_LIST_SX, useRovingList } from '../useRovingList'
+import { useSearchField } from '../useSearchField'
 
 const useStyles = makeStyles((style as any), {
   name: 'Trust'
@@ -45,6 +47,8 @@ const Trust = ({ history }) => {
     setSettingsNeedsUpdate((settings.trustSettings.trustLevel !== trustLevel) || (!arraysOfObjectsAreEqual(settings.trustSettings.trustedCertifiers, trustedEntities)))
   }, [trustedEntities, totalTrustPoints, trustLevel, settings])
 
+  // The one navigation guard (a history holds one prompt at a time): unsaved changes open the
+  // save-or-discard dialog below instead of leaving.
   useEffect(() => {
     const unblock = history.block((location) => {
       // Block navigation when saving settings
@@ -66,6 +70,14 @@ const Trust = ({ history }) => {
     }
     return x.name.toLowerCase().indexOf(search.toLowerCase()) !== -1 || x.description.toLowerCase().indexOf(search.toLowerCase()) !== -1
   })
+
+  // Up and Down move between providers (one Tab stop for the list); Enter shows or hides a provider's details.
+  const roving = useRovingList(shownTrustedEntities.length, { manageInner: true, onActivate: (_index, element) => element.querySelector<HTMLElement>('button[aria-expanded]')?.click() })
+  const searchField = useSearchField({ value: search, onChange: setSearch, onDown: roving.focusActive })
+  usePageCommands('trust', [
+    { id: 'trust.add', title: t('trust_button_add_provider'), section: 'page', icon: AddIcon, keywords: ['certifier', 'provider'], perform: () => setAddEntityModalOpen(true) },
+    { id: 'trust.search', title: t('cmd_trust_search'), section: 'page', icon: SearchIcon, shortcut: '/', keywords: ['find'], perform: () => { searchField.inputRef.current?.focus() } },
+  ], [t])
 
   const handleSave = async () => {
     try {
@@ -89,10 +101,7 @@ const Trust = ({ history }) => {
           })(),
           {
             pending: t('trust_toast_saving'),
-            success: {
-              render: t('trust_toast_updated'),
-              autoClose: 2000
-            },
+            success: t('trust_toast_updated'),
             error: t('trust_toast_error')
           }
         )
@@ -116,35 +125,43 @@ const Trust = ({ history }) => {
 
   return (
     <div className={classes.root}>
-      <Typography variant='h1' color='textPrimary' sx={{ mb: 2 }}>
+      <Typography variant='h1' color='textPrimary' sx={{ mb: 1 }}>
         {t('trust_page_title')}
       </Typography>
-      <Typography variant='body1' color='textSecondary' sx={{ mb: 2 }}>
+      <Typography variant='body1' color='textSecondary' sx={{ mb: 4, maxWidth: '68ch' }}>
         {t('trust_page_description')}
       </Typography>
 
       {settingsLoading && (
         <Box sx={{ width: '100%', mb: 2 }}>
-          <LinearProgress />
+          <LinearProgress aria-label={t('trust_toast_saving')} />
         </Box>
       )}
 
-      <Paper elevation={0} className={classes.section} sx={{ p: 3, bgcolor: 'background.paper' }}>
-        <Typography variant='h4' sx={{ mb: 2 }}>{t('trust_section_title_threshold')}</Typography>
-        <Typography variant='body1' color='textSecondary' sx={{ mb: 2 }}>
+      <Paper component='section' aria-labelledby='trust-threshold-heading' elevation={0} className={classes.section} sx={{ p: 3, bgcolor: 'background.paper' }}>
+        <Typography id='trust-threshold-heading' variant='h4' component='h2' sx={{ mb: 1 }}>{t('trust_section_title_threshold')}</Typography>
+        <Typography variant='body2' color='textSecondary' sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('trust_threshold_description', { totalTrustPoints, pointLabel: totalTrustPoints === 1 ? t('trust_point_singular') : t('trust_point_plural') })}
         </Typography>
         <Box className={classes.trust_threshold}>
           <Box className={classes.slider_label_grid}>
-            <Typography><b>{trustLevel}</b> / {totalTrustPoints}</Typography>
-            <Slider min={1} max={totalTrustPoints} step={1} onChange={(e, v) => setTrustLevel(v as number)} value={trustLevel} />
+            <Typography aria-hidden sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}><b>{trustLevel}</b> / {totalTrustPoints}</Typography>
+            <Slider
+              min={1}
+              max={totalTrustPoints}
+              step={1}
+              onChange={(e, v) => setTrustLevel(v as number)}
+              value={trustLevel}
+              slotProps={{ input: { 'aria-labelledby': 'trust-threshold-heading' } }}
+              getAriaValueText={(v) => t('a11y_trust_threshold_value', { value: v, total: totalTrustPoints })}
+            />
           </Box>
         </Box>
       </Paper>
 
-      <Paper elevation={0} className={classes.section} sx={{ p: 3, bgcolor: 'background.paper', mt: 3 }}>
-        <Typography variant='h4' sx={{ mb: 2 }}>{t('trust_section_title_network')}</Typography>
-        <Typography variant='body1' color='textSecondary' sx={{ mb: 3 }}>
+      <Paper component='section' aria-labelledby='trust-network-heading' elevation={0} className={classes.section} sx={{ p: 3, bgcolor: 'background.paper', mt: 3 }}>
+        <Typography id='trust-network-heading' tabIndex={-1} variant='h4' component='h2' sx={{ mb: 1, '&:focus': { outline: 'none' }, '&:focus-visible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }}>{t('trust_section_title_network')}</Typography>
+        <Typography variant='body2' color='textSecondary' sx={{ mb: 3, maxWidth: '68ch' }}>
           {t('trust_network_description')}
         </Typography>
 
@@ -156,26 +173,31 @@ const Trust = ({ history }) => {
             label={t('trust_search_label')}
             placeholder={t('trust_search_placeholder')}
             fullWidth
+            type='search'
+            autoComplete='off'
             sx={{ flex: 1 }}
+            inputRef={searchField.inputRef}
             slotProps={{
               input: {
-                startAdornment: <SearchIcon color='action' sx={{ mr: 1 }} />
-              }
+                startAdornment: <SearchIcon aria-hidden color='action' sx={{ mr: 1 }} />,
+                endAdornment: searchField.endAdornment
+              },
+              htmlInput: searchField.inputProps
             }}
           />
           <Button
             variant='contained'
             color='primary'
             onClick={() => setAddEntityModalOpen(true)}
-            startIcon={<AddIcon />}
+            startIcon={<AddIcon aria-hidden />}
             sx={{ minWidth: '200px' }}
           >
             {t('trust_button_add_provider')}
           </Button>
         </Box>
-        <Box flex={1}>
+        <Box flex={1} component='ul' {...roving.containerProps} sx={{ listStyle: 'none', p: 0, m: 0, ...ROVING_LIST_SX }} aria-labelledby='trust-network-heading'>
           {shownTrustedEntities.map((entity, i) => (
-            <Box key={`${entity.name}.${entity.description}.${entity.identityKey}`}>
+            <Box component='li' key={`${entity.name}.${entity.description}.${entity.identityKey}`} {...roving.itemProps(i)} aria-label={entity.name} sx={{ borderRadius: 2 }}>
               <TrustedEntity
                 entity={entity}
                 trustedEntities={trustedEntities}
@@ -208,15 +230,10 @@ const Trust = ({ history }) => {
         {settingsLoading
           ? <div>
             <Typography>{t('trust_dialog_saving_message')}</Typography>
-            <LinearProgress style={{ paddingTop: '1em' }} />
+            <LinearProgress aria-label={t('trust_dialog_saving_message')} style={{ paddingTop: '1em' }} />
           </div>
           : t('trust_dialog_unsaved_message')}
       </NavigationConfirmModal>
-
-      <Prompt
-        when={settingsNeedsUpdate}
-        message={t('trust_prompt_unsaved_warning')}
-      />
 
       <AddEntityModal
         open={addEntityModalOpen}

@@ -12,8 +12,10 @@ import {
   Stack
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
-import { toast } from 'react-toastify';
+import { visuallyHidden } from '@mui/utils';
+import { toast } from '../utils/toast'
 import { releaseNotesToHtml } from '../utils/formatReleaseNotes';
+import { rememberReleaseNotes } from './shell/whatsNewStore';
 
 interface UpdateInfo {
   version: string;
@@ -74,6 +76,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
           const state = result.state;
 
           // If update is ready to install
+          rememberReleaseNotes(state.updateInfo);
           if (state.ready && state.updateInfo) {
             setUpdateInfo(state.updateInfo);
             setUpdateReady(true);
@@ -101,6 +104,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     // Listen for update available
     window.electronAPI.updates.onUpdateAvailable((info: UpdateInfo) => {
       console.log('Update available:', info);
+      rememberReleaseNotes(info);
       setUpdateInfo(info);
       setUpdateAvailable(true);
     });
@@ -114,6 +118,8 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     // Listen for update downloaded
     window.electronAPI.updates.onUpdateDownloaded((info: UpdateInfo) => {
       console.log('Update downloaded:', info);
+      // Kept for the "What's new" sheet on this version's first launch.
+      rememberReleaseNotes(info);
       setDownloading(false);
       setUpdateReady(true);
       toast.success(t('update_notification_downloaded_success'));
@@ -123,7 +129,8 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     window.electronAPI.updates.onUpdateError((error: string) => {
       console.error('Update error:', error);
       setDownloading(false);
-      toast.error(`${t('update_notification_error_prefix')}: ${error}`);
+      console.error('[UpdateNotification] Update failed:', error);
+      toast.error(t('update_notification_error_prefix'));
     });
 
     return () => {
@@ -172,15 +179,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
   };
 
-  const linkColor = theme.palette.mode === 'light' ? '#1B365D' : '#8BB4E0';
-  const linkHover = theme.palette.mode === 'light' ? '#2C5282' : '#B7D2F3';
-  const notesInk = theme.palette.mode === 'light' ? '#3D4654' : 'rgba(255,255,255,0.82)';
-  const notesSurface = theme.palette.mode === 'light'
-    ? 'rgba(27,54,93,0.04)'
-    : 'rgba(255,255,255,0.045)';
-  const notesBorder = theme.palette.mode === 'light'
-    ? 'rgba(27,54,93,0.10)'
-    : 'rgba(255,255,255,0.08)';
+  const { tokens } = theme;
 
   const versionChip = updateInfo?.version ? (
     <Box
@@ -188,18 +187,18 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
       sx={{
         display: 'inline-flex',
         alignItems: 'center',
-        px: 1.25,
-        py: 0.35,
+        px: 1.5,
+        py: 0.5,
         borderRadius: '999px',
-        fontSize: 12,
+        typography: 'caption',
+        // Semibold, as the theme's Chip label (footnote 600).
         fontWeight: 600,
-        letterSpacing: '0.01em',
         fontVariantNumeric: 'tabular-nums',
-        color: '#FFFFFF',
-        backgroundColor: 'rgba(255,255,255,0.16)',
-        border: '1px solid rgba(255,255,255,0.18)'
+        color: 'text.secondary',
+        backgroundColor: tokens.fillSecondary
       }}
     >
+      <Box component="span" sx={visuallyHidden}>{t('a11y_update_version_prefix')} </Box>
       {updateInfo.version}
     </Box>
   ) : null;
@@ -212,120 +211,42 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         onClose={handleDismiss}
         fullWidth
         PaperProps={{ sx: dialogPaperSx }}
+        aria-labelledby="update-available-title"
+        aria-describedby="update-available-description"
       >
-        <DialogTitle component="div" sx={{ px: 3, py: 2 }}>
+        <DialogTitle component="div">
           <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
-            <Typography component="h2" variant="h6" fontWeight={700} sx={{ color: 'inherit' }}>
+            <Typography id="update-available-title" component="h2" variant="inherit">
               {t('update_notification_available_title')}
             </Typography>
             {versionChip}
           </Stack>
         </DialogTitle>
-        <DialogContent sx={{ p: 0 }}>
-          <Box sx={{ px: 3, pt: 3, pb: 1.5 }}>
-          <Typography variant="body1" sx={{ mb: 2.5, lineHeight: 1.55 }}>
+        <DialogContent>
+          <Typography id="update-available-description" variant="body2" color="text.primary">
             {t('update_notification_available_body')}
           </Typography>
           {notesHtml ? (
-            <Box sx={{ mb: 2.5 }}>
+            <Box sx={{ mt: 3 }}>
               <Typography
+                id="update-release-notes-label"
                 variant="overline"
                 sx={{
                   display: 'block',
                   mb: 1,
-                  color: 'text.secondary',
-                  letterSpacing: '0.08em',
-                  fontWeight: 600
+                  color: 'text.secondary'
                 }}
               >
                 {t('update_notification_release_notes_label')}
               </Typography>
-              <Box
-                className="update-release-notes"
-                sx={{
-                  px: 2.5,
-                  py: 2,
-                  maxHeight: 300,
-                  overflow: 'auto',
-                  borderRadius: '8px',
-                  backgroundColor: notesSurface,
-                  border: '1px solid',
-                  borderColor: notesBorder,
-                  color: notesInk,
-                  fontSize: '0.9rem',
-                  lineHeight: 1.6,
-                  '& > :first-of-type': { mt: 0 },
-                  '& > :last-child': { mb: 0 },
-                  '& h1, & h2, & h3': {
-                    color: theme.palette.mode === 'light' ? '#1B365D' : '#FFFFFF',
-                    fontWeight: 600,
-                    letterSpacing: '-0.015em',
-                    textWrap: 'balance',
-                    mt: 2,
-                    mb: 1
-                  },
-                  '& h1': { fontSize: '1.15rem' },
-                  '& h2': { fontSize: '1.02rem' },
-                  '& h3': { fontSize: '0.95rem' },
-                  '& p': { my: 1.25 },
-                  '& ul, & ol': { my: 1.25, pl: 2.5 },
-                  '& li': { mb: 0.75, pl: 0.25 },
-                  '& li::marker': { color: alpha(linkColor, 0.7) },
-                  '& a': {
-                    color: `${linkColor} !important`,
-                    textDecoration: 'underline',
-                    textDecorationColor: alpha(linkColor, 0.35),
-                    textUnderlineOffset: '3px',
-                    fontWeight: 500
-                  },
-                  '& a:hover': {
-                    color: `${linkHover} !important`,
-                    textDecorationColor: linkHover
-                  },
-                  '& a:visited': {
-                    color: `${linkColor} !important`
-                  },
-                  '& code': {
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    fontSize: '0.82em',
-                    px: 0.6,
-                    py: 0.15,
-                    borderRadius: '4px',
-                    backgroundColor: theme.palette.mode === 'light'
-                      ? 'rgba(27,54,93,0.08)'
-                      : 'rgba(255,255,255,0.08)'
-                  },
-                  '& pre': {
-                    my: 1.5,
-                    px: 1.5,
-                    py: 1.25,
-                    overflow: 'auto',
-                    borderRadius: '6px',
-                    backgroundColor: theme.palette.mode === 'light'
-                      ? 'rgba(27,54,93,0.06)'
-                      : 'rgba(0,0,0,0.28)'
-                  },
-                  '& pre code': {
-                    px: 0,
-                    backgroundColor: 'transparent'
-                  },
-                  '& hr': {
-                    border: 0,
-                    borderTop: `1px solid ${notesBorder}`,
-                    my: 2
-                  },
-                  '& strong': { fontWeight: 600, color: theme.palette.mode === 'light' ? '#1B365D' : '#FFFFFF' }
-                }}
-                dangerouslySetInnerHTML={{ __html: notesHtml }}
-              />
+              <ReleaseNotes html={notesHtml} labelledBy="update-release-notes-label" />
             </Box>
           ) : null}
-          <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: notesHtml ? 2 : 1.5 }}>
             {t('update_notification_data_preserved')}
           </Typography>
-          </Box>
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
+        <DialogActions>
           <Button onClick={handleDismiss} color="primary">
             {t('update_notification_later')}
           </Button>
@@ -336,42 +257,43 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
       </Dialog>
 
       {/* Downloading Dialog */}
-      <Dialog open={downloading} disableEscapeKeyDown fullWidth PaperProps={{ sx: dialogPaperSx }}>
-        <DialogTitle component="div" sx={{ px: 3, py: 2 }}>
+      <Dialog open={downloading} disableEscapeKeyDown fullWidth PaperProps={{ sx: dialogPaperSx }} aria-labelledby="update-downloading-title" aria-describedby="update-downloading-description">
+        <DialogTitle component="div">
           <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
-            <Typography component="h2" variant="h6" fontWeight={700} sx={{ color: 'inherit' }}>
+            <Typography id="update-downloading-title" component="h2" variant="inherit">
               {t('update_notification_downloading_title')}
             </Typography>
             {versionChip}
           </Stack>
         </DialogTitle>
-        <DialogContent sx={{ p: 0 }}>
-          <Box sx={{ px: 3, pt: 3, pb: 3 }}>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3, lineHeight: 1.55 }}>
+        <DialogContent sx={{ pb: 3 }}>
+          <Typography id="update-downloading-description" variant="body2" color="text.secondary" sx={{ mb: 3 }}>
             {t('update_notification_downloading_body', { version: updateInfo?.version })}
           </Typography>
           {downloadProgress && (
             <Box>
               <Typography
+                variant="h1"
+                component="p"
                 sx={{
-                  fontSize: 32,
-                  fontWeight: 600,
-                  letterSpacing: '-0.03em',
                   fontVariantNumeric: 'tabular-nums',
-                  lineHeight: 1,
                   mb: 2,
-                  color: theme.palette.mode === 'light' ? '#1B365D' : '#FFFFFF'
+                  color: 'text.primary'
                 }}
+                aria-hidden="true"
               >
                 {downloadProgress.percent.toFixed(0)}%
               </Typography>
+              {/* Progressbar exposes the percentage itself (WCAG 4.1.2), so the big number above is hidden. */}
               <LinearProgress
                 variant="determinate"
                 value={downloadProgress.percent}
+                color="info"
+                aria-labelledby="update-downloading-title"
                 sx={{
                   height: 6,
                   borderRadius: 999,
-                  backgroundColor: notesSurface,
+                  backgroundColor: tokens.fill,
                   '& .MuiLinearProgress-bar': { borderRadius: 999 }
                 }}
               />
@@ -387,7 +309,6 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
               </Typography>
             </Box>
           )}
-          </Box>
         </DialogContent>
       </Dialog>
 
@@ -397,26 +318,26 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         onClose={handleDismissReady}
         fullWidth
         PaperProps={{ sx: dialogPaperSx }}
+        aria-labelledby="update-ready-title"
+        aria-describedby="update-ready-description"
       >
-        <DialogTitle component="div" sx={{ px: 3, py: 2 }}>
+        <DialogTitle component="div">
           <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
-            <Typography component="h2" variant="h6" fontWeight={700} sx={{ color: 'inherit' }}>
+            <Typography id="update-ready-title" component="h2" variant="inherit">
               {t('update_notification_ready_title')}
             </Typography>
             {versionChip}
           </Stack>
         </DialogTitle>
-        <DialogContent sx={{ p: 0 }}>
-          <Box sx={{ px: 3, pt: 3, pb: 1.5 }}>
-          <Typography variant="body1" sx={{ mb: 1.5, lineHeight: 1.55 }}>
+        <DialogContent>
+          <Typography id="update-ready-description" variant="body2" color="text.primary" sx={{ mb: 1.5 }}>
             {t('update_notification_ready_body')}
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.55 }}>
+          <Typography variant="body2" color="text.secondary">
             {t('update_notification_ready_restart_note')}
           </Typography>
-          </Box>
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
+        <DialogActions>
           <Button onClick={handleDismissReady} color="primary">
             {t('update_notification_install_later')}
           </Button>
@@ -426,5 +347,121 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         </DialogActions>
       </Dialog>
     </>
+  );
+};
+
+/**
+ * Sanitized release notes (see formatReleaseNotes.ts) in a scrolling panel. Shared by the update
+ * dialog and the "What's new" sheet. Theme tokens, so the notes follow light/dark mode and keep
+ * AA contrast (WCAG 1.4.3).
+ */
+/** GitHub's mark (octicon mark-github), as a mask for release-note links. */
+const GITHUB_MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>')}`
+
+export const ReleaseNotes: React.FC<{ html: string; labelledBy: string; maxHeight?: number; plain?: boolean }> = ({ html, labelledBy, maxHeight = 300, plain = false }) => {
+  const theme = useTheme();
+  const { tokens } = theme;
+  const linkColor = tokens.info;
+  /**
+   * Plain: the notes read straight on the sheet (it scrolls them), each list item with a small
+   * check, section headings with room above. Otherwise a sunken panel that scrolls on its own.
+   */
+  const plainStyle = plain ? {
+    typography: 'body1',
+    lineHeight: 1.6,
+    '& h1, & h2, & h3': { color: tokens.textPrimary, textWrap: 'balance', mt: 3.5, mb: 1.25, typography: 'subtitle1', fontWeight: 600 },
+    '& ul, & ol': { my: 1.5, pl: 0, listStyle: 'none' },
+    '& > ul > li, & > ol > li': {
+      position: 'relative', pl: '32px', mb: 1.25,
+      '&::before': {
+        content: '"✓"', position: 'absolute', left: 0, top: '0.15em', width: 20, height: 20, borderRadius: '50%',
+        display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 700, lineHeight: 1,
+        color: tokens.success, backgroundColor: alpha(tokens.success, theme.palette.mode === 'dark' ? 0.18 : 0.12),
+      },
+    },
+    '& li li': { position: 'relative', pl: 2, mb: 0.5, color: tokens.textSecondary, '&::before': { content: '""', position: 'absolute', left: 4, top: '0.7em', width: 4, height: 4, borderRadius: '50%', backgroundColor: 'currentColor' } },
+    '& li > ul': { mt: 0.75, mb: 0 },
+  } : {};
+  return (
+    // Scrollable region: focusable so keyboard users can scroll it (WCAG 2.1.1). Plain notes
+    // scroll with their sheet, so they're a plain labelled region.
+    <Box
+      className="update-release-notes"
+      role="region"
+      aria-labelledby={labelledBy}
+      tabIndex={plain ? undefined : 0}
+      sx={{
+        ...(plain ? {} : { px: 2.5, py: 2, maxHeight, overflow: 'auto', borderRadius: '12px', backgroundColor: tokens.surfaceSunken }),
+        color: tokens.textPrimary,
+        typography: 'body2',
+        '& > :first-of-type': { mt: 0 },
+        '& > :last-child': { mb: 0 },
+        '& h1, & h2, & h3': {
+          color: tokens.textPrimary,
+          textWrap: 'balance',
+          mt: 3,
+          mb: 1
+        },
+        '& h1': { typography: 'subtitle1' },
+        '& h2, & h3': { typography: 'subtitle2' },
+        '& p': { my: 1.5 },
+        '& ul, & ol': { my: 1.5, pl: 2.5 },
+        '& li': { mb: 0.5 },
+        '& li::marker': { color: alpha(linkColor, 0.7) },
+        '& a': {
+          color: `${linkColor} !important`,
+          textDecoration: 'underline',
+          textDecorationColor: alpha(linkColor, 0.35),
+          textUnderlineOffset: '3px'
+        },
+        '& a:hover': {
+          color: `${linkColor} !important`,
+          textDecorationColor: linkColor
+        },
+        '& a:visited': {
+          color: `${linkColor} !important`
+        },
+        '& code': {
+          fontFamily: theme.fonts.mono,
+          // Mono glyphs run large beside the system font; size inline code to the text around it.
+          fontSize: '0.88em',
+          px: 0.5,
+          py: 0.25,
+          borderRadius: '4px',
+          backgroundColor: tokens.fill
+        },
+        '& pre': {
+          my: 1.5,
+          px: 1.5,
+          py: 1,
+          overflow: 'auto',
+          borderRadius: '6px',
+          backgroundColor: tokens.fillSecondary
+        },
+        '& pre code': {
+          px: 0,
+          backgroundColor: 'transparent'
+        },
+        '& hr': {
+          border: 0,
+          // A divider inside the notes, not an outline around them.
+          borderTop: `1px solid ${theme.palette.divider}`,
+          my: 2
+        },
+        // Semibold, the theme's emphasis weight, rather than the browser's 700 for <strong>.
+        '& strong': { fontWeight: 600, color: tokens.textPrimary },
+        // A GitHub link written out in full, shown as the GitHub mark (formatReleaseNotes.ts names it).
+        '& a.notes-gh': {
+          display: 'inline-grid', placeItems: 'center', width: 22, height: 22, ml: 0.5, verticalAlign: '-5px', borderRadius: '6px',
+          textDecoration: 'none', color: `${tokens.textSecondary} !important`, backgroundColor: tokens.fillTertiary,
+          transition: 'background-color 120ms, color 120ms',
+          '&::before': { content: '""', width: 14, height: 14, backgroundColor: 'currentColor', mask: `url("${GITHUB_MARK}") center / contain no-repeat`, WebkitMask: `url("${GITHUB_MARK}") center / contain no-repeat` },
+          '&:hover': { color: `${tokens.textPrimary} !important`, backgroundColor: tokens.fillSecondary },
+          '&:focus-visible': { outline: `2px solid ${tokens.focusRing}`, outlineOffset: 2 },
+        },
+        ...plainStyle
+      }}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 };

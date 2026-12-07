@@ -28,11 +28,15 @@ export function useWalletOverview(limit = 30) {
       setTotalActions(recent.totalActions)
       setError('')
     } catch (error) {
-      if (current === generation.current) setError(error.message || 'Your wallet could not be refreshed. Try again.')
+      if (current === generation.current) setError(error.message || "Couldn't refresh your wallet. Try again.")
     } finally { if (current === generation.current) setLoading(false) }
   }, [managers.permissionsManager, adminOriginator, chain, activeProfile?.identityKey, limit])
+  // Another wallet, network or profile: what was shown is not theirs. Loading more (a higher
+  // `limit`) keeps the list on screen and the next read adds the older actions under it.
   useEffect(() => {
     setBalance(null); setActions([]); setTotalActions(0)
+  }, [managers.permissionsManager, chain, activeProfile?.identityKey])
+  useEffect(() => {
     void refresh()
     const update = () => { void refresh() }
     window.addEventListener('balance-changed', update)

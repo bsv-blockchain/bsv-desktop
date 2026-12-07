@@ -1,0 +1,139 @@
+/**
+ * One contact: who they are, Pay and Request, star, rename, copy their key or address, the
+ * payments this wallet sent them, and Remove (with Undo). What people come for first (paying them)
+ * is the first button; removing is last and quiet.
+ *
+ * Payments sent are found by the labels the Pay form writes: the identity key for identity
+ * payments, `to-address:<address>` for address payments.
+ */
+import { useContext, useEffect, useState } from 'react'
+import { Box, Button, ButtonBase, IconButton, Stack, Switch, TextField, Tooltip, Typography } from '@mui/material'
+import { useTranslation } from 'react-i18next'
+import type { WalletAction } from '@bsv/sdk'
+
+import BottomSheet from '../../../components/BottomSheet'
+import { ArrowDownIcon, ArrowUpIcon, CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon } from '../../../components/icons'
+import { toast } from '../../../utils/toast'
+import { WalletContext } from '../../../WalletContext'
+import { ActivityList } from '../Activity'
+import { copyFromCommand } from '../copyCommand'
+import { useHideBalance } from '../activity/useHideBalance'
+import ContactAvatar from './ContactAvatar'
+import { cleanName, contactLabel, NAME_MAX, type Contact } from './contactsModel'
+import { useContacts } from './useContacts'
+import { permissionFor, useRequestPermissions } from '../Payments/useRequestPermissions'
+import { toAddressLabel } from '../../../components/sigil/sigilModel'
+
+/** The labels a payment to them carries: their key, or for an address its hex label (and the older lower-cased form). */
+export const paymentLabels = (contact: Pick<Contact, 'kind' | 'recipient'>): string[] => {
+  if (contact.kind === 'identity') return [contact.recipient.toLowerCase()]
+  try { return [toAddressLabel(contact.recipient), `to-address:${contact.recipient}`] } catch { return [`to-address:${contact.recipient}`] }
+}
+
+export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
+  contact: Contact | null
+  onClose: () => void
+  onPay: (contact: Contact) => void
+  onRequest: (contact: Contact) => void
+}) {
+  const { t } = useTranslation()
+  const { managers, adminOriginator } = useContext(WalletContext)
+  const { save, remove } = useContacts()
+  const requests = useRequestPermissions()
+  const [masked] = useHideBalance()
+  const [renaming, setRenaming] = useState(false)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState<{ actions: WalletAction[]; loading: boolean; failed: boolean }>({ actions: [], loading: true, failed: false })
+  // Keep showing the contact while the sheet slides away.
+  const [shown, setShown] = useState<Contact | null>(contact)
+  useEffect(() => { if (contact) setShown(contact) }, [contact])
+  useEffect(() => { setRenaming(false) }, [contact?.recipient])
+
+  useEffect(() => {
+    const wallet = managers.permissionsManager
+    if (!contact || !wallet) return
+    let alive = true
+    setSent({ actions: [], loading: true, failed: false })
+    wallet.listActions({ labels: paymentLabels(contact), labelQueryMode: 'any', includeLabels: true, limit: 25 }, adminOriginator)
+      .then(result => { if (alive) setSent({ actions: [...result.actions].reverse(), loading: false, failed: false }) })
+      .catch(() => { if (alive) setSent({ actions: [], loading: false, failed: true }) })
+    return () => { alive = false }
+  }, [contact?.recipient, managers.permissionsManager, adminOriginator]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true)
+    try { await work() } catch (error) { toast.error((error as Error)?.message || t('contacts_save_failed')) } finally { setBusy(false) }
+  }
+  const view = contact ?? shown
+  if (!view) return null
+  const label = contactLabel(view)
+  const permission = permissionFor(requests.rows, view.recipient)
+  const allowed = !!permission?.allowed
+  const rename = () => run(async () => { const next = cleanName(name); if (next !== view.name) await save({ ...view, name: next }); setRenaming(false) })
+  const star = () => run(() => save({ ...view, favourite: !view.favourite }))
+  const drop = () => run(async () => {
+    await remove(view)
+    onClose()
+    toast.info(t('contacts_removed_toast', { name: label }), { action: { label: t('contacts_undo'), onClick: () => { void save(view).catch(error => toast.error((error as Error)?.message || t('contacts_save_failed'))) } } })
+  })
+
+  return <BottomSheet open={!!contact} onClose={onClose} busy={busy} width="sm" labelledBy="contact-sheet-name">
+    <Stack alignItems="center" spacing={1} sx={{ pt: 2, textAlign: 'center' }}>
+      <ContactAvatar contact={view} size={64} />
+      {renaming
+        ? <Box component="form" onSubmit={event => { event.preventDefault(); void rename() }} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', width: '100%', maxWidth: 360 }}>
+            <TextField size="small" label={t('contacts_name')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: NAME_MAX }} />
+            <IconButton type="submit" aria-label={t('contacts_rename_save')} disabled={busy}><CheckmarkIcon /></IconButton>
+            <IconButton aria-label={t('contacts_rename_cancel')} onClick={() => setRenaming(false)} disabled={busy}><CloseIcon /></IconButton>
+          </Box>
+        : <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Typography id="contact-sheet-name" variant="h4" component="h2" sx={{ wordBreak: 'break-word' }}>{label}</Typography>
+            <IconButton size="small" aria-label={t('contacts_rename', { name: label })} onClick={() => { setName(view.name); setRenaming(true) }} disabled={busy} sx={{ color: 'text.secondary' }}><PencilOutlineIcon fontSize="small" /></IconButton>
+          </Stack>}
+      {renaming && <Typography id="contact-sheet-name" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{label}</Typography>}
+      <Typography variant="body2" color="text.secondary">
+        {[view.kind === 'identity' ? t('contacts_kind_identity') : t('contacts_kind_address'), view.certifiedName && view.certifiedName !== view.name ? t('contacts_certified_as', { name: view.certifiedName }) : view.badgeLabel].filter(Boolean).join(' · ')}
+      </Typography>
+    </Stack>
+
+    <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 2.5 }}>
+      <Button variant="contained" startIcon={<ArrowUpIcon />} onClick={() => { onClose(); onPay(view) }} sx={{ minWidth: 120 }}>{t('contacts_pay')}</Button>
+      {view.kind === 'identity' && <Button variant="outlined" startIcon={<ArrowDownIcon />} onClick={() => { onClose(); onRequest(view) }} sx={{ minWidth: 120 }}>{t('contacts_request')}</Button>}
+      <Tooltip title={view.favourite ? t('contacts_unfavourite') : t('contacts_favourite')}>
+        <IconButton aria-label={t('contacts_favourite')} aria-pressed={view.favourite} onClick={() => void star()} disabled={busy} sx={{ bgcolor: theme => theme.tokens.fillTertiary, color: view.favourite ? 'text.primary' : 'text.secondary', '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
+          {view.favourite ? <StarIcon /> : <StarOutlineIcon />}
+        </IconButton>
+      </Tooltip>
+    </Stack>
+
+    {/* The whole row copies; the key is cut in the middle so both ends can be checked. */}
+    <ButtonBase onClick={() => void copyFromCommand(view.recipient, t)} aria-label={t(view.kind === 'identity' ? 'contacts_copy_key' : 'contacts_copy_address')}
+      sx={{ mt: 3, width: '100%', display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, borderRadius: 3, textAlign: 'left', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="caption" color="text.secondary">{t(view.kind === 'identity' ? 'contacts_kind_identity_key' : 'contacts_kind_address')}</Typography>
+        <Typography variant="body2" title={view.recipient} sx={{ fontFamily: theme => theme.fonts.mono }}>{view.recipient.length > 30 ? `${view.recipient.slice(0, 14)}…${view.recipient.slice(-14)}` : view.recipient}</Typography>
+      </Box>
+      <CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 18, color: 'text.secondary' }} />
+    </ButtonBase>
+
+    {/* Whether they may send you payment requests (the message box's allow / block), for people only. */}
+    {view.kind === 'identity' && requests.available && <Stack component="label" direction="row" alignItems="center" gap={2} sx={{ mt: 1.5, px: 2, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, cursor: 'pointer' }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="subtitle2">{t('contacts_allow_requests')}</Typography>
+        <Typography variant="caption" color="text.secondary">{allowed ? t('contacts_allow_requests_on') : permission ? t('requests_status_blocked') : t('contacts_allow_requests_off')}</Typography>
+      </Box>
+      <Switch checked={allowed} disabled={busy || !requests.loaded} onChange={event => void run(async () => { await requests.set(view.recipient, event.target.checked); toast.success(t(event.target.checked ? 'requests_allowed_toast' : 'requests_blocked_toast', { name: label })) })} inputProps={{ 'aria-label': t('contacts_allow_requests') }} />
+    </Stack>}
+
+    <Typography component="h3" variant="subtitle2" sx={{ mt: 3, mb: 1 }}>{t('contacts_payments_sent')}</Typography>
+    {!sent.loading && !sent.failed && !sent.actions.length
+      ? <Typography variant="body2" color="text.secondary">{t('contacts_payments_none', { name: label })}</Typography>
+      : <Box sx={{ mx: -3 }}><ActivityList actions={sent.actions} loading={sent.loading} skeletonRows={2} masked={masked} /></Box>}
+
+    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} sx={{ mt: 3 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ textWrap: 'pretty' }}>{t(view.kind === 'identity' ? 'contacts_stored_wallet_short' : 'contacts_stored_device_short')}</Typography>
+      <Button size="small" onClick={() => void drop()} disabled={busy} sx={{ color: theme => theme.tokens.error, flexShrink: 0 }}>{t('contacts_remove')}</Button>
+    </Stack>
+  </BottomSheet>
+}

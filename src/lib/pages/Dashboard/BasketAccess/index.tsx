@@ -1,17 +1,19 @@
 import React, { useEffect, useState, useContext } from 'react';
-import { Button, Typography, IconButton, Grid, Link, Paper, Box, CircularProgress, MenuItem } from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import CheckIcon from '@mui/icons-material/Check';
-import DownloadIcon from '@mui/icons-material/Download';
+import { Button, Typography, Grid, Link, Paper, Box } from '@mui/material';
+
 import { useHistory, useParams, useLocation } from 'react-router-dom';
-import { toast } from 'react-toastify';
+import { toast } from '../../../utils/toast'
+import { useTranslation } from 'react-i18next';
 import PageHeader from '../../../components/PageHeader';
 import { WalletContext } from '../../../WalletContext';
 import { UserContext } from '../../../UserContext';
 import { WalletOutput } from '@bsv/sdk';
 import BasketAccessList from '../../../components/BasketAccessList';
 import { RegistryClient } from '@bsv/sdk';
-import AppLogo from '../../../components/AppLogo';
+import { DownloadOutlineIcon } from '../../../components/icons'
+import CopyButton from '../../../components/CopyButton';
+import AccessPageSkeleton from '../AccessPageSkeleton';
+import { useBackCommand } from '../useBackCommand';
 // Placeholder type for basket details - adjust based on actual SDK response
 interface BasketDetails {
   id: string;
@@ -28,6 +30,8 @@ interface BasketDetails {
 const BasketAccess: React.FC = () => {
   const { basketId } = useParams<{ basketId: string }>();
   const history = useHistory();
+  useBackCommand(history);
+  const { t } = useTranslation();
   const location = useLocation<{
     id?: string;
     name?: string;
@@ -40,18 +44,8 @@ const BasketAccess: React.FC = () => {
 
   const [basketDetails, setBasketDetails] = useState<BasketDetails | null>(null);
   const [itemsInBasket, setItemsInBasket] = useState<WalletOutput[]>([]);
-  const [copied, setCopied] = useState<{ [key: string]: boolean }>({ id: false });
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-
-  // Copies the data and timeouts the checkmark icon
-  const handleCopy = (data: string, type: string) => {
-    navigator.clipboard.writeText(data);
-    setCopied(prev => ({ ...prev, [type]: true }));
-    setTimeout(() => {
-      setCopied(prev => ({ ...prev, [type]: false }));
-    }, 2000);
-  };
 
   useEffect(() => {
     const fetchBasketData = async () => {
@@ -79,8 +73,9 @@ const BasketAccess: React.FC = () => {
           // Use the data passed via router state
           setBasketDetails({
             id: basketId,
-            name: location.state.name || `Basket ${basketId.substring(0, 6)}...`,
-            description: location.state.description || 'No description available',
+            // No name: the full id, not a cut-off one; no description: none shown.
+            name: location.state.name || basketId,
+            description: location.state.description || '',
             documentationURL: location.state.documentationURL,
             iconURL: location.state.iconURL,
           });
@@ -101,27 +96,29 @@ const BasketAccess: React.FC = () => {
               maxTrustPoints = resultTrustLevel
             }
           }
+          // Not in the registry: the raw id as the name, and no description or link.
           const basket = results[mostTrustedIndex]
           const placeholderDetails: BasketDetails = {
             id: basketId,
-            name: basket.name,
-            description: basket.description,
-            documentationURL: basket.documentationURL,
-            iconURL: basket.iconURL, // Add a default icon URL if available
+            name: basket?.name || basketId,
+            description: basket?.description || '',
+            documentationURL: basket?.documentationURL,
+            iconURL: basket?.iconURL,
           };
           setBasketDetails(placeholderDetails);
         }
 
       } catch (err: any) {
         console.error('Failed to fetch basket data:', err);
-        setError(`Failed to load basket data: ${err.message}`);
-        toast.error(`Failed to load basket data: ${err.message}`);
+        setError(`Couldn't load basket data: ${err.message}`);
+        console.error('[BasketAccess] Load failed:', err);
+        toast.error("Couldn't load basket data");
+         // No placeholder text or made-up links: just the id.
          const placeholderDetails: BasketDetails = {
             id: basketId,
-            name: `Basket ${basketId.substring(0, 6)}...`,
-            description: 'default description.',
-            documentationURL: 'https://docs.default.com/basket',
-            iconURL: '', // Add a default icon URL if available
+            name: basketId,
+            description: '',
+            iconURL: '',
           };
           setBasketDetails(placeholderDetails);
       } finally {
@@ -140,14 +137,15 @@ const BasketAccess: React.FC = () => {
       onDownloadFile(blob, `basket_${basketId}_contents.json`);
     } catch (err: any) {
       console.error('Failed to export data:', err);
-      toast.error(`Failed to export data: ${err.message}`);
+      console.error('[BasketAccess] Export failed:', err);
+      toast.error("Couldn't export data");
     }
   };
 
   // TODO: Implement revoke logic using managers.permissionsManager
   const handleRevokeAll = () => {
     // Example: Use a confirmation dialog
-    if (window.confirm('Are you sure you want to revoke all access to this basket? This action cannot be undone.')) {
+    if (window.confirm('Revoke all access to this basket? You cannot undo this.')) {
       console.warn('Revoke All Access functionality not implemented yet.');
       // try {
       //   await managers.permissionsManager.revokeBasketAccess({ basketId }); // Adjust method name and params
@@ -159,8 +157,8 @@ const BasketAccess: React.FC = () => {
     }
   };
 
-  if (loading) {
-    return <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={100} /></Box>;
+  if (loading && !basketDetails) {
+    return <AccessPageSkeleton label={t('access_loading_basket')} />;
   }
 
   // if (error) {
@@ -183,48 +181,48 @@ const BasketAccess: React.FC = () => {
           subheading={
             <Box>
               <Typography variant='caption' color='textSecondary' display='block'>
-                {`Items in Basket: ${itemsInBasket.length}`}
+                {`Items in basket: ${itemsInBasket.length}`}
               </Typography>
-              <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', mt: -0.5 }}>
-                Basket ID: {id}
-                <IconButton size='small' onClick={() => handleCopy(id, 'id')} disabled={copied.id} sx={{ ml: 0.5 }}>
-                  {copied.id ? <CheckIcon fontSize='small' /> : <ContentCopyIcon fontSize='small' />}
-                </IconButton>
+              <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', wordBreak: 'break-all', mt: -0.5 }}>
+                Basket ID: <Box component='span' sx={{ ml: 0.5, fontFamily: theme => theme.fonts.mono }}>{id}</Box>
+                <CopyButton value={id} label={t('a11y_access_copy_basket_id')} sx={{ ml: 0.5 }} />
               </Typography>
             </Box>
           }
           icon={iconURL} // Pass icon URL
-          buttonTitle='Export Contents'
-          buttonIcon={<DownloadIcon />}
+          buttonTitle='Export contents'
+          buttonIcon={<DownloadOutlineIcon aria-hidden />}
           onClick={handleExport}
         />
       </Grid>
 
-      <Grid item>
-        <Typography variant='h5' gutterBottom>
-          Basket Description
-        </Typography>
-        <Typography variant='body1' gutterBottom> {/* Changed to body1 */}
-          {description}
-        </Typography>
-      </Grid>
+      {description && (
+        <Grid item>
+          <Typography variant='h5' component='h2' sx={{ mb: 1 }}>
+            Basket description
+          </Typography>
+          <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
+            {description}
+          </Typography>
+        </Grid>
+      )}
 
       {documentationURL && (
         <Grid item>
-          <Typography variant='h5' gutterBottom>
-            Learn More
+          <Typography variant='h5' component='h2' sx={{ mb: 1 }}>
+            Learn more
           </Typography>
-          <Typography variant='body1'> {/* Changed to body1 */}
-            You can learn more about how to manipulate and use the items in this basket from the following URL:
+          <Typography variant='body2' color='textSecondary'>
+            Learn how to use the items in this basket:
           </Typography>
-          <Link href={documentationURL} target='_blank' rel='noopener noreferrer' sx={{ display: 'block', mt: 1 }}>{documentationURL}</Link>
+          <Link href={documentationURL} target='_blank' rel='noopener noreferrer' variant='body2' sx={{ display: 'block', mt: 1, overflowWrap: 'anywhere' }}>{documentationURL}</Link>
         </Grid>
       )}
 
       <Grid item>
-        <Paper elevation={3} sx={{ padding: 2, borderRadius: 2 }}>
-          <Typography variant='h4' gutterBottom sx={{ pl: 0.5 }}>
-            Apps with Access
+        <Paper component='section' aria-labelledby='basket-apps-heading' elevation={3} sx={{ p: 3, borderRadius: 2 }}>
+          <Typography id='basket-apps-heading' variant='h4' component='h2' sx={{ mb: 1.5 }}>
+            Apps with access
           </Typography>
           <BasketAccessList
             basket={id}
@@ -237,7 +235,7 @@ const BasketAccess: React.FC = () => {
 
       <Grid item alignSelf='center'>
         <Button color='error' onClick={handleRevokeAll}>
-          Revoke All Access
+          Revoke all access
         </Button>
       </Grid>
 

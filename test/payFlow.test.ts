@@ -33,7 +33,7 @@ describe('payIdentity', () => {
 
   it('fails with the network copy when the signal could not be posted, offering no fallback', async () => {
     const messageBox = vi.fn(async () => {})
-    await expect(payIdentity({ direct: dialFails('network'), messageBox })).resolves.toEqual({ kind: 'failed', message: "Couldn't reach the payment network — check your connection." })
+    await expect(payIdentity({ direct: dialFails('network'), messageBox })).resolves.toEqual({ kind: 'failed', message: "Couldn't reach the payment network. Check your connection." })
     expect(messageBox).not.toHaveBeenCalled()
   })
 
@@ -64,7 +64,7 @@ describe('payIdentity', () => {
 
   it('reports a message box failure, and asks for a message box when there is neither route', async () => {
     await expect(payIdentity({ messageBox: async () => { throw new Error('host down') } })).resolves.toEqual({ kind: 'failed', message: 'host down' })
-    await expect(payIdentity({})).resolves.toEqual({ kind: 'failed', message: 'Connect your message box in Settings to pay a wallet identity. Address payments are available.' })
+    await expect(payIdentity({})).resolves.toEqual({ kind: 'failed', message: 'To pay a wallet identity, connect your message box in Settings. You can still pay a BSV address.' })
   })
 })
 

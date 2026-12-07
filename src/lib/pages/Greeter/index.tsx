@@ -1,22 +1,47 @@
-import { useContext, useEffect, useRef, useState } from 'react'
-import { Alert, Box, Button, Checkbox, CircularProgress, Container, FormControlLabel, Link, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
-import { ArrowBack, ArrowForward, ShieldOutlined, ContentCopy, KeyOutlined, QrCodeScannerOutlined } from '@mui/icons-material'
-import { Utils } from '@bsv/sdk'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Box, Button, Checkbox, CircularProgress, Container, FormControlLabel, IconButton, Link, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
+
+import { PrivateKey, Utils } from '@bsv/sdk'
 import { PrivilegedKeyManager } from '@bsv/wallet-toolbox-client'
 import { Link as RouterLink } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import { alpha } from '@mui/material/styles'
+import { visuallyHidden } from '@mui/utils'
 import { WalletContext, createDisabledPrivilegedManager } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { DEFAULT_CHAIN, MESSAGEBOX_HOST } from '../../config'
+import type { WalletNetwork as WalletChain } from '../../networkConfig'
+import { GREETER_START_KEY } from '../../components/LeaveTryOutDialog'
 import * as secrets from '../../services/secrets'
-import { deriveMnemonicWallet, generateRecoveryPhrase, parseShare, recoverSecretFromShares, verifyMnemonicWallet } from '../../utils/mnemonicRecovery'
+import { deriveMnemonicWallet, normalizeRecoveryPhrase, generateEntropyShares, generateRecoveryPhrase, parseShare, recoverSecretFromShares, verifyMnemonicWallet } from '../../utils/mnemonicRecovery'
 import { MnemonicProfileWalletManager } from '../../services/MnemonicProfileWalletManager'
 import { classifyImportInput, isDesktopV2ByDefault, keySecretFromBytes, looksLikeHexKey, countWords, type ImportSecret } from '../../utils/importSecret'
 import RecoveryPhrase from '../../components/RecoveryPhrase'
+import { dragRegion } from '../../components/shell/windowChrome'
 import AppLogo from '../../components/AppLogo'
 import { getWalletService } from '../../hooks/useWalletService'
 import QrScanner from '../Dashboard/Payments/QrScanner'
 import { recoveryOptionsFor } from '../Recovery/recoveryOptions'
 import { derivePresentationKeyFromMnemonic } from '../../utils/keyMaterial'
+import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CodeSlashOutlineIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, LockClosedOutlineIcon, PeopleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../components/icons'
+import OfflineBanner from '../../components/shell/OfflineBanner'
+import { markFirstRunSeen, markWalletCreated } from '../../components/firstRun/firstRunStore'
+import { toast } from '../../utils/toast'
+import { useExportDataToFile } from '../../utils/exportDataToFile'
+import { QRCodeSVG } from 'qrcode.react'
+import { markWalletBackedUp } from '../../services/walletCheck/backupMarker'
+import { markTryOutWallet } from '../../services/walletCheck/tryOutMarker'
+import PhraseCheck from './PhraseCheck'
+import { makePhraseCheck, phraseCheckPassed } from './phraseCheckModel'
+import { LockArt } from '../../components/art/LockArt'
+import { BrowserSignArt } from '../../components/art/BrowserSignArt'
+import { ErrorArt } from '../../components/art/ErrorArt'
+import { RestoreArt } from '../../components/art/RestoreArt'
+import DriftBackground from '../../components/art/DriftBackground'
+import { pillTabs } from '../../components/pillTabs'
+import KeyCap from '../../components/shell/KeyCap'
+import { hasOpenOverlay, isMacPlatform } from '../../components/shell/shortcuts'
+import { ExplainerPanel, ProgressSteps, TwoColumn, type ExplainerItem } from './GreeterLayout'
 
 type EntryMode = 'welcome' | 'create' | 'import'
 
@@ -24,12 +49,46 @@ type EntryMode = 'welcome' | 'create' | 'import'
 export default function Greeter({ history, initialMode = 'welcome' }: { history: any; initialMode?: EntryMode }) {
   const { managers, loginType, finalizeConfig, saveEnhancedSnapshot, initializingBackendServices, snapshotLoaded } = useContext(WalletContext)
   const { appVersion } = useContext(UserContext)
+  const { t } = useTranslation()
   const [mode, setMode] = useState<EntryMode>(initialMode)
+  const [phraseCopied, setPhraseCopied] = useState(false)
   const [phrase, setPhrase] = useState('')
   // null: decided by word count (see isDesktopV2ByDefault).
   const [desktopV2, setDesktopV2] = useState<boolean | null>(null)
   const [saved, setSaved] = useState(false)
-  const [importMethod, setImportMethod] = useState<'phrase' | 'shares'>('phrase')
+  // The new phrase starts blurred; one press shows it (then the same button copies it).
+  const [revealed, setRevealed] = useState(false)
+  // How to back up the new wallet: its recovery phrase, or three backup shares made from it.
+  const [backupMethod, setBackupMethod] = useState<'phrase' | 'shares'>('phrase')
+  const [shares, setShares] = useState<string[]>([])
+  const exportFile = useExportDataToFile()
+  // "Try out BSV Browser first": a new wallet opened straight away, its phrase saved for later
+  // (Home keeps asking to back it up). The welcome stays on screen while it opens.
+  /** "Try out" in progress: with real coins ('main') or free test coins ('test'). */
+  const [tryingOut, setTryingOut] = useState<false | 'main' | 'test'>(false)
+  // Blurred again while the window is in the background (as 1Password does).
+  const [away, setAway] = useState(false)
+  // After "I saved it": pick the right word for three positions, or skip for now.
+  const [createStep, setCreateStep] = useState<'show' | 'check'>('show')
+  const [picks, setPicks] = useState<Record<number, string>>({})
+  const questions = useMemo(() => makePhraseCheck(phrase), [phrase])
+  const checkPassed = phraseCheckPassed(questions, picks)
+  const showingPhrase = mode === 'create' && !!phrase
+  // While the phrase is on screen the window is kept out of screenshots and screen recordings.
+  useEffect(() => {
+    if (!showingPhrase) return
+    void window.electronAPI?.setContentProtection?.(true)
+    return () => { void window.electronAPI?.setContentProtection?.(false) }
+  }, [showingPhrase])
+  useEffect(() => {
+    if (!showingPhrase) return
+    const blur = () => setAway(true)
+    const focus = () => setAway(false)
+    window.addEventListener('blur', blur)
+    window.addEventListener('focus', focus)
+    return () => { window.removeEventListener('blur', blur); window.removeEventListener('focus', focus); setAway(false) }
+  }, [showingPhrase])
+  const [importMethod, setImportMethod] = useState<'phrase' | 'shares' | 'file'>('phrase')
   const [shareInputs, setShareInputs] = useState(['', '', ''])
   const currentShares = useRef(shareInputs)
   const [scanShares, setScanShares] = useState(false)
@@ -47,10 +106,10 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       const existing = currentShares.current.filter(s => s.trim()).map(parseShare)
       if (existing.some(share => share.x === nextShare.x && share.y === nextShare.y)) return
       if (existing.some(share => share.integrity !== nextShare.integrity || share.threshold !== nextShare.threshold)) {
-        throw new Error('This share belongs to a different backup. Scan a share from the same set.')
+        throw new Error(t('greeter_error_share_other_backup'))
       }
       const position = currentShares.current.findIndex(share => !share.trim())
-      if (position < 0) throw new Error('Three shares are already entered. Clear a field to use another share.')
+      if (position < 0) throw new Error(t('greeter_error_shares_full'))
       const next = currentShares.current.map((share, index) => index === position ? nextShare.raw : share)
       currentShares.current = next; setShareInputs(next); setError('')
       if (existing.length + 1 >= nextShare.threshold) setScanShares(false)
@@ -61,14 +120,17 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     if (manager?.authenticated && managers.permissionsManager && snapshotLoaded) history.replace('/dashboard')
   }, [manager?.authenticated, managers.permissionsManager, snapshotLoaded, history])
 
-  const configure = (loginType: 'mnemonic' | 'direct-key' = 'mnemonic') => {
+  const configure = (loginType: 'mnemonic' | 'direct-key' = 'mnemonic', network: WalletChain = DEFAULT_CHAIN) => {
     if (hasSavedWallet) return
+    // Already set up for this and waiting for keys (warmed up on the welcome screen): keep it.
+    const current = getWalletService().getSnapshot()
+    if (current.loginType === loginType && current.selectedNetwork === network && current.managers.walletManager && !current.managers.walletManager.authenticated && ['authenticated', 'initializing'].includes(current.lifecycle)) return
     const ok = finalizeConfig({
-      wabUrl: '', wabInfo: null, method: '', network: DEFAULT_CHAIN,
+      wabUrl: '', wabInfo: null, method: '', network,
       storageUrl: '', messageBoxUrl: MESSAGEBOX_HOST,
       loginType, useWab: false, useRemoteStorage: false, useMessageBox: true,
     })
-    if (!ok) throw new Error('Could not prepare your wallet. Please try again.')
+    if (!ok) throw new Error(t('greeter_error_prepare_wallet'))
   }
 
   /**
@@ -90,9 +152,9 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       const check = (s: ReturnType<typeof svc.getSnapshot>) => {
         const manager = managerOf(s)
         if (manager) finish(manager)
-        else if (s.lifecycle === 'error') finish(undefined, new Error(svc.startupError || 'Could not prepare your wallet. Please try again.'))
+        else if (s.lifecycle === 'error') finish(undefined, new Error(svc.startupError || t('greeter_error_prepare_wallet')))
       }
-      const timer = setTimeout(() => finish(undefined, new Error('Your wallet is still getting ready. Try again in a moment.')), 30_000)
+      const timer = setTimeout(() => finish(undefined, new Error(t('greeter_error_still_getting_ready'))), 30_000)
       svc.on('stateChanged', check)
       check(svc.getSnapshot())
     })
@@ -109,25 +171,67 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     else secrets.clearMnemonic()
     await keyManager.providePrimaryKey(secret.keyBytes)
     await keyManager.providePrivilegedKeyManager(createDisabledPrivilegedManager())
-    if (!keyManager.authenticated || !keyManager.underlying) throw new Error('Could not open this wallet. Please try again.')
+    if (!keyManager.authenticated || !keyManager.underlying) throw new Error(t('greeter_error_open_this_wallet'))
     secrets.setSnapshot(saveEnhancedSnapshot())
     setPhrase('')
     setShareInputs(['', '', ''])
     history.replace('/dashboard')
   }
 
+  // Get the wallet manager ready while the welcome is read, so Create, Try out and Restore start
+  // from a prepared service instead of building it after the click. Coming from "Start over" on a
+  // try-out wallet, open straight on the screen that was chosen there.
   useEffect(() => {
-    if (initialMode === 'import' && !hasSavedWallet) configure()
+    if (hasSavedWallet || legacy) return
+    let start = ''
+    try { start = sessionStorage.getItem(GREETER_START_KEY) || ''; sessionStorage.removeItem(GREETER_START_KEY) } catch { /* the welcome, then */ }
+    if (start === 'create' || start === 'import') { begin(start); return }
+    try { configure() } catch { /* a click will try again and show the error */ }
   }, [])
 
-  const begin = (next: EntryMode) => {
+  /**
+   * On the way to Create or Try out (pointer over, or focus on, either button): make the new
+   * wallet's phrase now and create its local storage in the background, so opening it later is
+   * quick. Only once; if neither is clicked, that storage stays empty and unused.
+   */
+  const prepared = useRef<{ phrase: string; network: WalletChain } | null>(null)
+  const prepareNewWallet = (network: WalletChain = DEFAULT_CHAIN) => {
+    if (prepared.current || hasSavedWallet) return
+    try {
+      const phrase = generateRecoveryPhrase()
+      prepared.current = { phrase, network }
+      const identity = new PrivateKey(Utils.toArray(deriveMnemonicWallet(phrase).keyHex, 'hex')).toPublicKey().toString()
+      void window.electronAPI?.storage?.makeAvailable?.(identity, network).catch(() => { /* it's made when the wallet opens */ })
+    } catch { prepared.current = null }
+  }
+
+  // Trying out: once begin('create') has made the phrase, open the wallet with it. If it didn't
+  // open, leave nothing half-saved behind (a phrase and key with no wallet), and go back to the welcome.
+  useEffect(() => {
+    if (!tryingOut || mode !== 'create' || !phrase || busy) return
+    void enterWallet().finally(() => {
+      if (history.location.pathname.startsWith('/dashboard')) return
+      if (!secrets.getSnapshot()) { secrets.clearMnemonic(); secrets.clearKeyHex() }
+      setTryingOut(false); setPhrase(''); setMode('welcome')
+    })
+  }, [tryingOut, mode, phrase]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const begin = (next: EntryMode, network: WalletChain = DEFAULT_CHAIN) => {
     setError('')
     try {
-      configure()
+      configure('mnemonic', network)
       setMode(next)
       if (next === 'create') {
-        setPhrase(generateRecoveryPhrase())
+        // The phrase prepared on the way here (its storage already made), else a fresh one.
+        const ready = prepared.current?.network === network ? prepared.current.phrase : ''
+        prepared.current = null
+        setPhrase(ready || generateRecoveryPhrase())
         setSaved(false)
+        setRevealed(false)
+        setBackupMethod('phrase')
+        setShares([])
+        setCreateStep('show')
+        setPicks({})
       }
     } catch (e: any) { setError(e.message) }
   }
@@ -141,7 +245,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
         // A saved phrase wallet can only be repaired with its own BSV Wallet phrase.
         const secret = classifyImportInput(phrase, hasSavedWallet ? false : desktopV2)
         if (secret.kind === 'key') {
-          if (hasSavedWallet) throw new Error('A private key or BSV Desktop 2 phrase opens a different wallet from the one saved here. Use this wallet\'s BSV Wallet recovery phrase or backup shares; your saved wallet has not been changed.')
+          if (hasSavedWallet) throw new Error(t('greeter_error_key_other_wallet'))
           await openKeyWallet(secret)
           return
         }
@@ -151,7 +255,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
         const recovered = recoverSecretFromShares(shareInputs)
         if (recovered.kind === 'legacy') {
           // Older shares split a raw private key rather than a phrase.
-          if (hasSavedWallet) throw new Error('These shares hold an older private-key backup, which opens a different wallet from the one saved here. Use this wallet\'s recovery phrase or newer backup shares; your saved wallet has not been changed.')
+          if (hasSavedWallet) throw new Error(t('greeter_error_legacy_shares_other_wallet'))
           await openKeyWallet(keySecretFromBytes(recovered.primaryKey, 'legacy-shares'))
           return
         }
@@ -159,7 +263,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       }
       // An earlier key import may have switched a new wallet to direct-key; switch back.
       const manager: any = hasSavedWallet ? managers.walletManager : await walletManagerFor('mnemonic')
-      if (!manager || (hasSavedWallet && loginType !== 'mnemonic')) throw new Error('Your wallet is still getting ready. Try again in a moment.')
+      if (!manager || (hasSavedWallet && loginType !== 'mnemonic')) throw new Error(t('greeter_error_still_getting_ready'))
       // Profile 0 anchors the phrase (the saved key); the snapshot holds the open profile's key.
       const material = deriveMnemonicWallet(recoveryPhrase)
       const profileIndex = manager instanceof MnemonicProfileWalletManager ? manager.activeProfileIndex : 0
@@ -168,7 +272,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       if (hasSavedWallet) {
         const snapshotHex = manager.primaryKey ? Utils.toHex(manager.primaryKey) : ''
         const storedHex = secrets.getKeyHex() || ''
-        if (!snapshotHex && !storedHex) throw new Error('The saved identity could not be verified. Recover from a wallet data file to preserve the current wallet.')
+        if (!snapshotHex && !storedHex) throw new Error(t('greeter_error_verify_identity'))
         if (snapshotHex) verifyMnemonicWallet(active.mnemonic, snapshotHex, undefined, profileIndex)
         if (storedHex) verifyMnemonicWallet(material.mnemonic, storedHex)
       }
@@ -188,83 +292,423 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
           await manager.providePrivilegedKeyManager(new PrivilegedKeyManager(async () => material.privilegedKey))
         }
       }
-      if (!manager.authenticated || !manager.underlying) throw new Error('Could not open your wallet. Your recovery phrase is still shown here; please try again.')
+      if (!manager.authenticated || !manager.underlying) throw new Error(t('greeter_error_open_wallet_retry'))
       secrets.setSnapshot(saveEnhancedSnapshot())
+      // A brand-new wallet: the first-run welcome opens on "Your wallet is ready".
+      if (mode === 'create' && tryingOut) {
+        // Straight to the empty wallet, as asked: no first-run welcome over it.
+        try { (manager.listProfiles?.() ?? []).forEach((profile: any) => { markFirstRunSeen(profile.id); markTryOutWallet(profile.id) }) } catch { /* it shows once, which is harmless */ }
+      } else if (mode === 'create') {
+        markWalletCreated()
+        // Words checked back: the phrase counts as backed up, for every profile it restores. Skipped: Home keeps asking.
+        if (checkPassed || sharesChecked) { try { (manager.listProfiles?.() ?? []).forEach((profile: any) => markWalletBackedUp(profile.id)) } catch { /* the reminder stays, which is safe */ } }
+      }
       setPhrase('')
       setShareInputs(['', '', ''])
       history.replace('/dashboard')
-    } catch (e: any) { setError(e.message || 'Could not open your wallet.') }
+    } catch (e: any) { setError(e.message || t('greeter_error_open_wallet')) }
     finally { setBusy(false) }
   }
 
+  /** Copies a secret (the words or a share), then clears it from the clipboard after a minute if it's still there. */
+  const copySecret = async (copied: string, title = t('copy_copied')) => {
+    try {
+      await navigator.clipboard.writeText(copied)
+      setPhraseCopied(true)
+      toast.success(t('greeter_toast_copied_clears', { title }))
+      window.setTimeout(() => setPhraseCopied(false), 3000)
+      window.setTimeout(async () => {
+        // The main process does it, so it works with the window in the background too.
+        try { await window.electronAPI?.clearClipboardIf?.(copied) } catch { /* leave it */ }
+      }, 60_000)
+    } catch { setError(t('greeter_error_copy')) }
+  }
+
+  /** The identity the phrase opens, written into the backup files so it's clear which wallet they're for. */
+  const identityOf = (words: string) => { try { return new PrivateKey(Utils.toArray(deriveMnemonicWallet(words).keyHex, 'hex')).toPublicKey().toString() } catch { return '' } }
+  const savePhraseFile = async () => {
+    const data = t('greeter_phrase_file_contents', { phrase, identity: identityOf(phrase) })
+    await exportFile({ data, filename: `${t('greeter_phrase_file_name')}.txt`, type: 'text/plain' })
+  }
+  const makeShares = () => {
+    setError('')
+    try { setShares(generateEntropyShares(phrase)); setSaved(false) } catch (e: any) { setError(e.message || t('greeter_error_create_shares')) }
+  }
+  const saveShareFile = async (share: string, index: number) => {
+    const data = t('greeter_share_file_contents', { n: index + 1, share, identity: identityOf(phrase) })
+    await exportFile({ data, filename: `${t('greeter_share_file_name', { n: index + 1 })}.txt`, type: 'text/plain' })
+  }
+
   const isWorking = busy || initializingBackendServices
+  /** Backup shares, checked: two of the saved shares, pasted or scanned back, must restore this phrase. */
+  const shareCheck = useMemo((): { tone: 'hint' | 'ok' | 'bad'; text: string } | null => {
+    if (mode !== 'create' || createStep !== 'check' || backupMethod !== 'shares') return null
+    const filled = shareInputs.filter(share => share.trim()).length
+    if (filled < 2) return { tone: 'hint', text: filled === 1 ? t('greeter_share_check_one_in') : t('greeter_share_check_hint') }
+    try {
+      const recovered = recoverSecretFromShares(shareInputs)
+      const same = recovered.kind === 'entropy' && normalizeRecoveryPhrase(recovered.mnemonic) === normalizeRecoveryPhrase(phrase)
+      return same ? { tone: 'ok', text: t('greeter_share_check_ok') } : { tone: 'bad', text: t('greeter_share_check_other_backup') }
+    } catch (problem) { return { tone: 'bad', text: (problem as Error).message } }
+  }, [mode, createStep, backupMethod, shareInputs, phrase, t])
+  const sharesChecked = shareCheck?.tone === 'ok'
+  /** What the restore field holds, said as it is typed. */
+  const check = useMemo((): { tone: 'hint' | 'ok' | 'bad'; text: string } => {
+    const text = phrase.trim()
+    if (!text) return { tone: 'hint', text: t('greeter_check_hint') }
+    const words = countWords(text)
+    if (!looksLikeHexKey(text) && !/^[0-9a-f]+$/i.test(text) && words < 12) return { tone: 'hint', text: words === 1 ? t('greeter_check_one_word_so_far') : t('greeter_check_words_so_far', { n: words }) }
+    try {
+      const secret = classifyImportInput(text, desktopV2)
+      return { tone: 'ok', text: secret.kind === 'phrase' ? t('greeter_check_valid_phrase', { n: words }) : (secret as any).source === 'desktop-v2-phrase' ? t('greeter_check_valid_desktop_v2_phrase', { n: words }) : t('greeter_check_valid_key') }
+    } catch (problem) { return { tone: 'bad', text: (problem as Error).message } }
+  }, [phrase, desktopV2, t])
+  const welcome = ((mode === 'welcome' && !hasSavedWallet) || tryingOut) && !legacy
+  /** The saved wallet is opening (or failed to): it stands on the page, over the livelier drifting lights. */
+  const opening = !legacy && hasSavedWallet && mode === 'welcome' && !tryingOut
   const hexEntry = looksLikeHexKey(phrase)
   const desktopV2Selected = desktopV2 ?? isDesktopV2ByDefault(phrase)
-  return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
-      <Box sx={{ px: { xs: 3, sm: 5 }, py: 3, display: 'flex', alignItems: 'center', gap: 1.25 }}>
-        <Box aria-hidden sx={{ display: 'grid', placeItems: 'center', height: 38, width: 38, flexShrink: 0, color: 'primary.main' }}><AppLogo size={38} color="currentColor" /></Box>
-        <Typography fontWeight={750} letterSpacing={-0.4}>BSV Desktop</Typography>
-      </Box>
-      <Container maxWidth="sm" sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', py: 5 }}>
-        <Paper elevation={0} sx={{ p: { xs: 3, sm: 4.5 }, border: '1px solid', borderColor: 'divider', borderRadius: 4, boxShadow: '0 20px 70px rgba(15, 23, 42, 0.045)' }}>
-          {mode !== 'welcome' && !legacy && <Button size="small" startIcon={<ArrowBack />} onClick={() => { setMode('welcome'); setPhrase(''); setError('') }} disabled={isWorking} sx={{ mb: 3, ml: -1 }}>Back</Button>}
-          {legacy ? <LegacyUnlock onReady={() => history.replace('/dashboard')} /> : hasSavedWallet && mode === 'welcome' ? (
-            <Stack spacing={2.5} alignItems="center" sx={{ py: 3, textAlign: 'center' }}>
-              {!startupError && <CircularProgress size={32} />}<Typography variant="h5">{startupError ? 'Your wallet needs attention' : 'Opening your wallet'}</Typography>
-              <Typography color="text.secondary">Your saved wallet and recovery material are kept on this device.</Typography>
-              {startupError && <><Alert severity="error">{startupError}</Alert><Button variant="contained" onClick={() => getWalletService().retrySavedWallet()}>Try again</Button>{loginType === 'mnemonic' && <Button onClick={() => setMode('import')}>Recover with phrase or shares</Button>}<Button component={RouterLink} to="/recovery/wallet-data">Open wallet data files</Button></>}
-              {error && <Alert severity="error">{error}</Alert>}
+  // ── Layout and keys ────────────────────────────────────────────────────────
+  const restoring = mode === 'import' && !legacy
+  const creating = mode === 'create' && !legacy && !tryingOut
+  /** The deciding screens get an explainer column; the doing steps get one focused card. */
+  const twoColumn = welcome || opening || restoring || creating
+  const goBack = () => {
+    if (creating && createStep === 'check') { setCreateStep('show'); setError(''); return }
+    setMode('welcome'); setPhrase(''); setError('')
+  }
+  const restoreReady = importMethod === 'phrase' ? !!phrase.trim() : importMethod === 'shares' ? shareInputs.filter(v => v.trim()).length >= 2 : false
+  const primaryDisabled = isWorking || (hasSavedWallet && !manager) || (creating && !saved) || (creating && createStep === 'check' && (backupMethod === 'shares' ? !sharesChecked : !checkPassed)) || (restoring && !restoreReady)
+  const runPrimary = () => { if (creating && createStep === 'show') { setPicks({}); setShareInputs(['', '', '']); setCreateStep('check') } else void enterWallet() }
+  const mac = isMacPlatform()
+  const modEnter = mac ? '⌘↵' : 'Ctrl ↵'
+  const TONAL = { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }
+
+  // Raycast-style keys: Enter does the screen's main thing, Escape goes back. Buttons, links,
+  // checkboxes and tabs keep Enter for themselves; a multi-line field keeps it for a new line,
+  // so ⌘↵ / Ctrl+↵ submits from there. Escape in a field with text leaves the field first, so
+  // a half-typed phrase isn't thrown away.
+  const keys = useRef<{ enter?: () => void; escape?: () => void }>({})
+  keys.current = {
+    enter: welcome ? (tryingOut ? undefined : () => begin('create'))
+      : creating && createStep === 'show' && backupMethod === 'phrase' && !revealed ? () => setRevealed(true)
+      : creating && createStep === 'show' && backupMethod === 'shares' && !shares.length ? makeShares
+      : (creating || restoring) && !primaryDisabled ? runPrimary
+      : opening && startupError ? () => getWalletService().retrySavedWallet()
+      : undefined,
+    escape: (creating || restoring) && !isWorking ? goBack : undefined,
+  }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || hasOpenOverlay()) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const field = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') ? target as HTMLInputElement : null
+      if (event.key === 'Escape') {
+        if (field && field.type !== 'checkbox' && field.value) { field.blur(); return }
+        if (keys.current.escape) { event.preventDefault(); keys.current.escape() }
+        return
+      }
+      if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
+      const mod = event.metaKey || event.ctrlKey
+      const role = target?.getAttribute('role')
+      if (!mod && (target?.tagName === 'BUTTON' || target?.tagName === 'A' || target?.tagName === 'TEXTAREA' || field?.type === 'checkbox' || role === 'radio' || role === 'tab' || role === 'button')) return
+      if (keys.current.enter) { event.preventDefault(); keys.current.enter() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Opening: real progress from the wallet service (read the saved wallet → open the keys → connect).
+  const [lifecycle, setLifecycle] = useState(() => getWalletService().getSnapshot().lifecycle)
+  useEffect(() => {
+    if (!opening && !tryingOut) return
+    const svc = getWalletService()
+    const changed = (s: ReturnType<typeof svc.getSnapshot>) => setLifecycle(s.lifecycle)
+    setLifecycle(svc.getSnapshot().lifecycle)
+    svc.on('stateChanged', changed)
+    return () => { svc.off('stateChanged', changed) }
+  }, [opening, tryingOut])
+  // Try out: what the button says while the new wallet opens (it stays on the welcome screen).
+  const tryLabel = lifecycle === 'ready' ? t('greeter_try_out_almost_there') : t('greeter_try_out_setting_up')
+  const openingStep = lifecycle === 'unconfigured' ? 0 : lifecycle === 'configured' ? 1 : 2
+
+  // Back, as on the Terms page: a round arrow floating at the top left (below the macOS window
+  // buttons), outside the card. Esc does the same.
+  const backButton = <IconButton onClick={goBack} disabled={isWorking} aria-label={t('back_button')} aria-keyshortcuts="Escape"
+    sx={theme => ({ position: 'fixed', top: mac ? 56 : 20, left: 20, zIndex: 3, width: 44, height: 44, WebkitAppRegion: 'no-drag',
+      color: 'text.primary', bgcolor: theme.tokens.surfaceRaised, boxShadow: '0 4px 14px rgba(0, 0, 0, 0.14)', transition: 'transform 300ms ease, background-color 150ms',
+      '&:hover': { bgcolor: theme.tokens.surfaceRaised, transform: 'translateX(-2px)' },
+      '&.Mui-focusVisible': { outline: `2px solid ${theme.tokens.focusRing}`, outlineOffset: 2 } } as any)}><ArrowBackIcon /></IconButton>
+  const comesBack: ExplainerItem[] = [
+    { icon: <KeyOutlineIcon />, title: t('settings_v2_identity_title'), text: t('greeter_comes_back_identity_text') },
+    { icon: <WalletOutlineIcon />, title: t('greeter_comes_back_money_title'), text: t('greeter_comes_back_money_text') },
+    ...(importMethod === 'phrase' ? [{ icon: <PeopleOutlineIcon />, title: t('greeter_comes_back_profiles_title'), text: t('greeter_profiles_same_order') }] : []),
+    ...(importMethod === 'file' ? [{ icon: <TimeOutlineIcon />, title: t('greeter_comes_back_history_title'), text: t('greeter_comes_back_history_text') }] : []),
+  ]
+  const restoreFrom: ExplainerItem[] = importMethod === 'phrase' ? [
+    { icon: <DocumentTextOutlineIcon />, title: t('greeter_restore_from_phrase_title'), text: t('greeter_restore_from_phrase_text') },
+    { icon: <CodeSlashOutlineIcon />, title: t('greeter_restore_from_key_title'), text: t('greeter_restore_from_key_text') },
+  ] : importMethod === 'shares' ? [
+    { icon: <QrCodeOutlineIcon />, title: t('greeter_restore_from_shares_title'), text: t('greeter_restore_from_shares_text') },
+    { icon: <LayersOutlineIcon />, title: t('greeter_restore_from_legacy_shares_title'), text: t('greeter_restore_from_legacy_shares_text') },
+  ] : [
+    { icon: <DocumentTextOutlineIcon />, title: t('greeter_restore_from_file_title'), text: t('greeter_restore_from_file_text') },
+  ]
+
+  // ── Save step: the phrase, or backup shares made from it ──────────────────
+  const sharesView = createStep === 'show' && backupMethod === 'shares'
+  const shareCard = (share: string, index: number) => <Stack key={share} direction="row" gap={2} alignItems="center" sx={{ p: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+    {/* QR codes stay dark on a white tile in both modes so they scan. */}
+    <Box sx={{ p: 1, bgcolor: '#fff', borderRadius: 2, flexShrink: 0, lineHeight: 0 }}><QRCodeSVG value={share} size={88} level="M" role="img" aria-label={t('greeter_share_qr_aria', { n: index + 1 })} /></Box>
+    <Box sx={{ minWidth: 0, flex: 1 }}>
+      <Typography variant="subtitle2">{t('greeter_share_n_of_3', { n: index + 1 })}</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontFamily: theme => theme.fonts.mono, overflowWrap: 'anywhere', mb: 1 }}>{share}</Typography>
+      <Stack direction="row" gap={1}>
+        <Button size="small" startIcon={<DownloadOutlineIcon />} onClick={() => void saveShareFile(share, index)} sx={{ borderRadius: 999, px: 1.5, ...TONAL }}>{t('trust_button_save')}</Button>
+        <Button size="small" startIcon={<CopyOutlineIcon />} onClick={() => void copySecret(share, t('greeter_share_n_copied', { n: index + 1 }))} sx={{ borderRadius: 999, px: 1.5, ...TONAL }}>{t('activity_v2_copy_prefix')}</Button>
+      </Stack>
+    </Box>
+  </Stack>
+
+  /** "I saved it": right under the words (above Show / Copy), or under the shares. */
+  const savedCheckbox = <FormControlLabel sx={{ mt: -1 }} control={<Checkbox checked={saved} disabled={backupMethod === 'phrase' ? !revealed : !shares.length} onChange={e => setSaved(e.target.checked)} />}
+    label={<Typography variant="body2">{backupMethod === 'phrase' ? t('greeter_saved_phrase_confirm') : t('greeter_saved_shares_confirm')}</Typography>} />
+
+  const createCard = <Paper elevation={0} sx={{ p: { xs: 2.5, sm: 4 }, bgcolor: 'background.paper', borderRadius: 4, boxShadow: theme => `0 20px 70px ${alpha(theme.palette.common.black, 0.045)}` }}>
+    {backButton}
+    {/* The step's mark sits in a tile beside its title, so it belongs to it. */}
+    <Stack direction="row" alignItems="center" gap={1.75} sx={{ mb: 1.25 }}>
+      <Box aria-hidden sx={{ width: 44, height: 44, borderRadius: 3, display: 'grid', placeItems: 'center', flexShrink: 0, color: 'text.primary', bgcolor: theme => theme.tokens.fillSecondary }}><KeyOutlineIcon sx={{ fontSize: 22 }} /></Box>
+      <Typography variant="h3" component="h1">{createStep === 'check' ? (backupMethod === 'shares' ? t('greeter_check_shares_title') : t('greeter_check_phrase_title')) : t('greeter_backup_title')}</Typography>
+    </Stack>
+    <Typography color="text.secondary" sx={{ mb: 3, maxWidth: '68ch', textWrap: 'balance' }}>{createStep === 'check' ? (backupMethod === 'shares' ? t('greeter_check_shares_body') : t('greeter_check_phrase_body')) : sharesView ? t('greeter_backup_shares_body') : t('greeter_backup_phrase_body')}</Typography>
+    {createStep === 'check' && backupMethod === 'shares' ? (
+      <Stack spacing={2}>
+        <Button variant="outlined" startIcon={<ScanOutlineIcon />} onClick={() => setScanShares(true)} sx={{ alignSelf: 'flex-start', borderRadius: 999, px: 2 }}>{t('greeter_scan_shares')}</Button>
+        {[0, 1].map(index => <TextField key={index} label={t('greeter_share_n', { n: index + 1 })} value={shareInputs[index]} onChange={e => setShareInputs(values => values.map((v, i) => i === index ? e.target.value : v))}
+          multiline minRows={2} fullWidth autoComplete="off" autoFocus={index === 0} inputProps={{ spellCheck: false, 'aria-describedby': 'share-check' }} />)}
+        <Stack id="share-check" role="status" direction="row" alignItems="center" gap={1} sx={{ px: 0.5, minHeight: 20, typography: 'caption', color: shareCheck?.tone === 'ok' ? 'success.main' : shareCheck?.tone === 'bad' ? 'error.main' : 'text.secondary' }}>
+          {shareCheck?.tone === 'ok' && <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 16 }} />}
+          <span>{shareCheck?.text}</span>
+        </Stack>
+      </Stack>
+    ) : createStep === 'check' ? (
+      <PhraseCheck questions={questions} picks={picks} onPick={(position, word) => setPicks(current => ({ ...current, [position]: word }))} />
+    ) : (
+      <Stack spacing={2.5}>
+        <Tabs value={backupMethod} onChange={(_, value) => { setBackupMethod(value); setSaved(false); setError('') }} variant="fullWidth" sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch' })}>
+          <Tab label={t('recover_password_input_label_mnemonic')} value="phrase" id="backup-tab-phrase" aria-controls="backup-tabpanel" />
+          <Tab label={t('greeter_backup_shares')} value="shares" id="backup-tab-shares" aria-controls="backup-tabpanel" />
+        </Tabs>
+        <Stack spacing={2.5} role="tabpanel" id="backup-tabpanel" aria-labelledby={`backup-tab-${backupMethod}`}>
+          {backupMethod === 'phrase' ? <>
+            {/* Until the words are shown, the warning sits on top of them: read it, then show them. */}
+            <Box sx={{ position: 'relative' }}>
+              <RecoveryPhrase phrase={phrase} concealed={!revealed || away} />
+              {!revealed && <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', p: 2, pointerEvents: 'none' }}>
+                <Alert severity="warning" sx={theme => {
+                  // The usual warning tint, laid over the card's own colour so the blurred words don't show through.
+                  const tint = alpha(theme.tokens.warning, theme.palette.mode === 'dark' ? 0.16 : 0.09)
+                  return { maxWidth: 420, backgroundColor: theme.palette.background.paper, backgroundImage: `linear-gradient(${tint}, ${tint})`, boxShadow: '0 12px 32px -12px rgba(0,0,0,0.45)', pointerEvents: 'auto' }
+                }}>{t('greeter_warning_phrase')}</Alert>
+              </Box>}
+            </Box>
+            {savedCheckbox}
+            {/* Centred under the words: first Show (pinging, so it's found), then Copy and Save. */}
+            {revealed
+              ? <Stack direction="row" gap={1} justifyContent="center" flexWrap="wrap">
+                  <Button startIcon={<CopyOutlineIcon />} onClick={() => void copySecret(phrase)} sx={{ borderRadius: 999, px: 2.25, ...TONAL }}>{phraseCopied ? t('copy_copied') : t('activity_v2_copy_prefix')}</Button>
+                  <Button startIcon={<DownloadOutlineIcon />} onClick={() => void savePhraseFile()} sx={{ borderRadius: 999, px: 2.25, ...TONAL }}>{t('greeter_save_as_file')}</Button>
+                </Stack>
+              : <Box sx={{ alignSelf: 'center', position: 'relative', borderRadius: 999,
+                  '&::before, &::after': { content: '""', position: 'absolute', inset: 0, borderRadius: 'inherit', border: '2px solid', borderColor: 'text.primary', pointerEvents: 'none', animation: 'phrasePing 2.2s cubic-bezier(0, 0, 0.2, 1) infinite' }, '&::after': { animationDelay: '1.1s' },
+                  '@keyframes phrasePing': { '0%': { transform: 'scale(1)', opacity: 0.45 }, '80%, 100%': { transform: 'scale(1.35, 1.7)', opacity: 0 } },
+                  '@media (prefers-reduced-motion: reduce)': { '&::before, &::after': { animation: 'none', opacity: 0 } } }}>
+                  <Button variant="contained" startIcon={<EyeOutlineIcon />} onClick={() => setRevealed(true)} aria-keyshortcuts="Enter" sx={{ borderRadius: 999, px: 2.5 }}>{t('greeter_show_phrase')}<KeyCap>↵</KeyCap></Button>
+                </Box>}
+          </> : shares.length === 0 ? (
+            <Stack alignItems="center" spacing={1.5} sx={{ py: 3, px: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, textAlign: 'center' }}>
+              <LayersOutlineIcon aria-hidden="true" sx={{ fontSize: 32, color: 'text.secondary' }} />
+              <Typography variant="body2" color="text.secondary" sx={{ maxWidth: '40ch', textWrap: 'balance' }}>{t('greeter_shares_intro')}</Typography>
+              <Button variant="contained" startIcon={<LayersOutlineIcon />} onClick={makeShares} aria-keyshortcuts="Enter" sx={{ borderRadius: 999, px: 2.5 }}>{t('greeter_create_shares')}<KeyCap>↵</KeyCap></Button>
             </Stack>
-          ) : mode === 'welcome' ? (
-            <>
-              <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.8, bgcolor: 'action.hover', borderRadius: 20, px: 1.5, py: 0.8, mb: 3, color: 'primary.main' }}><ShieldOutlined sx={{ fontSize: 16 }} /><Typography variant="caption" fontWeight={600}>Your money. Your keys.</Typography></Box>
-              <Typography variant="h3" sx={{ fontWeight: 750, fontSize: { xs: 34, sm: 42 }, lineHeight: 1.1, letterSpacing: -1.5, mb: 2 }}>A simpler home<br />for your BSV.</Typography>
-              <Typography color="text.secondary" sx={{ lineHeight: 1.75, mb: 4 }}>Pay people, connect with apps, and keep your wallet close. Start with a recovery phrase that works with BSV Wallet.</Typography>
-              <Stack spacing={1.5}>
-                <Button fullWidth variant="contained" size="large" endIcon={<ArrowForward />} onClick={() => begin('create')} sx={{ py: 1.6 }}>Create a wallet</Button>
-                <Button fullWidth variant="outlined" size="large" onClick={() => begin('import')} sx={{ py: 1.5 }}>Import an existing wallet</Button>
-              </Stack>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 3, textAlign: 'center' }}>No account or phone number needed.</Typography>
-            </>
           ) : (
-            <>
-              <Box sx={{ display: 'inline-flex', mb: 2, color: 'primary.main' }}><KeyOutlined /></Box>
-              <Typography variant="h4" sx={{ fontWeight: 700, letterSpacing: -0.9, mb: 1.2 }}>{mode === 'create' ? 'Your wallet starts here.' : 'Welcome back.'}</Typography>
-              <Typography color="text.secondary" sx={{ mb: 3, lineHeight: 1.7 }}>{mode === 'create' ? 'Write down these twelve words in order. They restore your wallet on any device.' : 'Restore with your recovery phrase, a private key, or two backup shares.'}</Typography>
-              {mode === 'create' ? (
-                <Stack spacing={2.5}>
-                  <RecoveryPhrase phrase={phrase} />
-                  <Button size="small" startIcon={<ContentCopy />} onClick={async () => { try { await navigator.clipboard.writeText(phrase) } catch { setError('Could not copy. You can write the words down instead.') } }} sx={{ alignSelf: 'flex-start' }}>Copy phrase</Button>
-                  <Alert severity="warning" icon={<ShieldOutlined />}>Keep these words private. Anyone with your phrase can spend your funds.</Alert>
-                  <FormControlLabel control={<Checkbox checked={saved} onChange={e => setSaved(e.target.checked)} />} label={<Typography variant="body2">I saved my recovery phrase somewhere safe.</Typography>} />
-                </Stack>
-              ) : (
-                <Stack spacing={2.5}>
-                  <Tabs value={importMethod} onChange={(_, value) => { setImportMethod(value); setError('') }} variant="fullWidth" sx={{ mb: 1, borderBottom: '1px solid', borderColor: 'divider' }}><Tab label="Recovery phrase" value="phrase" /><Tab label="Backup shares" value="shares" /></Tabs>
-                  {importMethod === 'phrase' ? <>
-                    <TextField label="Recovery phrase or private key" value={phrase} onChange={e => setPhrase(e.target.value)} multiline={!hexEntry} minRows={hexEntry ? undefined : 3} fullWidth autoFocus placeholder="Enter your words in order, or paste a private key" helperText={hexEntry ? 'Private key (64 hex characters). It opens as a single-key wallet, as in BSV Desktop 2.' : '12, 15, 18, 21 or 24 words, or a 64-character hex private key. No BIP39 passphrase.'} autoComplete="off" inputProps={{ spellCheck: false, autoCapitalize: 'none' }} />
-                    {!hasSavedWallet && !hexEntry && countWords(phrase) >= 12 && <Box>
-                      <FormControlLabel control={<Checkbox checked={desktopV2Selected} onChange={e => setDesktopV2(e.target.checked)} />} label={<Typography variant="body2">Created in BSV Desktop 2</Typography>} />
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 4 }}>{desktopV2Selected ? 'Opens the key BSV Desktop 2 made from these words. Wallet profiles and backup shares are not available for it.' : 'Opens these words as a BSV Wallet recovery phrase.'}</Typography>
-                    </Box>}
-                  </> : <>
-                    <Button variant="outlined" startIcon={<QrCodeScannerOutlined />} onClick={() => setScanShares(true)}>Scan backup shares</Button>
-                    {shareInputs.map((share, index) => <TextField key={index} label={`Backup share ${index + 1}${index === 2 ? ' (optional)' : ''}`} value={share} onChange={e => setShareInputs(values => values.map((v, i) => i === index ? e.target.value : v))} multiline minRows={2} fullWidth autoComplete="off" inputProps={{ spellCheck: false }} />)}
-                    <Typography variant="caption" color="text.secondary">Paste complete shares from the same backup. Any two of the three BSV Wallet shares restore your phrase. Older private-key shares open as a single-key wallet.</Typography>
-                  </>}
-                </Stack>
-              )}
-              {error && <Alert severity="error" sx={{ mt: 2.5 }}>{error}</Alert>}
-              <Button variant="contained" fullWidth size="large" onClick={enterWallet} disabled={isWorking || (hasSavedWallet && !manager) || (mode === 'create' && !saved) || (mode === 'import' && importMethod === 'phrase' && !phrase.trim()) || (mode === 'import' && importMethod === 'shares' && shareInputs.filter(v => v.trim()).length < 2)} sx={{ py: 1.6, mt: 3 }} endIcon={isWorking ? undefined : <ArrowForward />}>{isWorking ? <CircularProgress size={22} color="inherit" /> : mode === 'create' ? 'Open my wallet' : 'Restore wallet'}</Button>
-              {mode === 'import' && <Button component={RouterLink} to="/recovery/wallet-data" fullWidth sx={{ mt: 1.5 }}>Recover from a wallet data file</Button>}
-            </>
+            <Stack spacing={1} sx={{ transition: 'filter 320ms ease', ...(away && { filter: 'blur(8px)', userSelect: 'none' }) }} aria-hidden={away || undefined}>
+              {shares.map(shareCard)}
+            </Stack>
           )}
-          {mode === 'welcome' && error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
-        </Paper>
+          {backupMethod === 'shares' && savedCheckbox}
+          {/* Confirms a copy to screen readers (WCAG 4.1.3). */}
+          <Box role="status" sx={visuallyHidden}>{phraseCopied ? t('a11y_phrase_copied') : ''}</Box>
+          {backupMethod === 'shares' && <Alert severity="warning">{t('greeter_warning_shares')}</Alert>}
+        </Stack>
+      </Stack>
+    )}
+    {error && <Alert severity="error" sx={{ mt: 2.5 }}>{error}</Alert>}
+    <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts="Enter" sx={{ mt: 3 }} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
+      {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{createStep === 'check' ? t('greeter_open_my_wallet') : t('first_run_continue')}{(createStep === 'check' || (backupMethod === 'phrase' ? revealed : shares.length > 0)) && <KeyCap>↵</KeyCap>}</>}
+    </Button>
+    {/* Skipping is allowed; Home then keeps a "Back up your wallet" reminder until it's done. */}
+    {createStep === 'check' && <Button fullWidth onClick={() => void enterWallet()} disabled={isWorking} sx={{ mt: 1, color: 'text.secondary' }}>{t('greeter_skip_for_now')}</Button>}
+  </Paper>
+
+  /** The right-hand column while backing up: what each way is good for, and what to watch out for. */
+  const backupAside = <ExplainerPanel live groups={createStep === 'check' && backupMethod === 'shares' ? [
+    { heading: t('greeter_why_check'), items: [
+      { icon: <AlertCircleOutlineIcon />, tone: 'watch' as const, title: t('greeter_why_check_shares_risk_title'), text: t('greeter_why_check_shares_risk_text') },
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_why_check_shares_proof_title'), text: t('greeter_why_check_shares_proof_text') },
+    ] },
+  ] : createStep === 'check' ? [
+    { heading: t('greeter_why_check'), items: [
+      { icon: <AlertCircleOutlineIcon />, tone: 'watch' as const, title: t('greeter_why_check_phrase_risk_title'), text: t('greeter_why_check_phrase_risk_text') },
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_why_check_phrase_proof_title'), text: t('greeter_why_check_phrase_proof_text') },
+    ] },
+  ] : backupMethod === 'phrase' ? [
+    { heading: t('greeter_good_for'), items: [
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_phrase_good_everywhere_title'), text: t('greeter_phrase_good_everywhere_text') },
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_phrase_good_paper_title'), text: t('greeter_phrase_good_paper_text') },
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_phrase_good_profiles_title'), text: t('greeter_profiles_same_order') },
+    ] },
+    { heading: t('greeter_watch_out_for'), items: [
+      { icon: <AlertCircleOutlineIcon />, tone: 'watch' as const, title: t('greeter_phrase_watch_single_title'), text: t('greeter_phrase_watch_single_text') },
+      { icon: <AlertCircleOutlineIcon />, tone: 'watch' as const, title: t('greeter_phrase_watch_finder_title'), text: t('greeter_phrase_watch_finder_text') },
+    ] },
+  ] : [
+    { heading: t('greeter_good_for'), items: [
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_shares_good_lose_one_title'), text: t('greeter_shares_good_lose_one_text') },
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_shares_good_alone_title'), text: t('greeter_shares_good_alone_text') },
+      { icon: <CheckmarkCircleOutlineIcon />, tone: 'good' as const, title: t('greeter_shares_good_scan_title'), text: t('greeter_shares_good_scan_text') },
+    ] },
+    { heading: t('greeter_watch_out_for'), items: [
+      { icon: <AlertCircleOutlineIcon />, tone: 'watch' as const, title: t('greeter_shares_watch_places_title'), text: t('greeter_shares_watch_places_text') },
+      { icon: <AlertCircleOutlineIcon />, tone: 'watch' as const, title: t('greeter_shares_watch_apps_title'), text: t('greeter_shares_watch_apps_text') },
+    ] },
+  ]} />
+
+  const restoreMain = <Stack spacing={2.5}>
+    {backButton}
+    <Box>
+      <Typography variant="h2" component="h1" sx={{ mb: 1 }}>{t('greeter_restore_title')}</Typography>
+      <Typography color="text.secondary" sx={{ maxWidth: '44ch', textWrap: 'pretty' }}>{t('greeter_restore_body')}</Typography>
+    </Box>
+    <Tabs value={importMethod} onChange={(_, value) => { setImportMethod(value); setError('') }} variant="fullWidth" sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch' })}><Tab label={t('recover_password_input_label_mnemonic')} value="phrase" id="import-tab-phrase" aria-controls="import-tabpanel" /><Tab label={t('greeter_backup_shares')} value="shares" id="import-tab-shares" aria-controls="import-tabpanel" /><Tab label={t('greeter_restore_tab_file')} value="file" id="import-tab-file" aria-controls="import-tabpanel" /></Tabs>
+    <Stack spacing={2.5} role="tabpanel" id="import-tabpanel" aria-labelledby={`import-tab-${importMethod}`}>
+      {importMethod === 'file' ? (
+        <Stack alignItems="center" spacing={1.5} sx={{ py: 3, px: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, textAlign: 'center' }}>
+          <DocumentTextOutlineIcon aria-hidden="true" sx={{ fontSize: 32, color: 'text.secondary' }} />
+          <Typography variant="body2" color="text.secondary" sx={{ maxWidth: '42ch', textWrap: 'balance' }}>{t('greeter_restore_file_body')}</Typography>
+          <Button variant="contained" component={RouterLink} to="/recovery/wallet-data" startIcon={<DocumentTextOutlineIcon />} sx={{ borderRadius: 999, px: 2.5 }}>{t('greeter_open_data_file')}</Button>
+        </Stack>
+      ) : importMethod === 'phrase' ? <>
+        <TextField label={t('greeter_restore_field_label')} value={phrase} onChange={e => setPhrase(e.target.value)} multiline={!hexEntry} minRows={hexEntry ? undefined : 3} fullWidth autoFocus placeholder={t('greeter_restore_field_placeholder')} autoComplete="off" inputProps={{ spellCheck: false, autoCapitalize: 'none', 'aria-describedby': 'import-check', 'aria-keyshortcuts': mac ? 'Meta+Enter' : 'Control+Enter' }}
+          InputProps={{ endAdornment: !phrase && <Button size="small" startIcon={<ClipboardOutlineIcon />} onClick={async () => { try { const text = await navigator.clipboard.readText(); if (text) setPhrase(text.trim()) } catch { /* the field still takes a paste */ } }} sx={{ alignSelf: 'flex-start', borderRadius: 999, px: 1.5, ...TONAL }}>{t('greeter_paste')}</Button> }} />
+        {/* A live check as the words go in: how many so far, then whether they make a valid phrase or key. */}
+        <Stack id="import-check" role="status" direction="row" alignItems="center" gap={1} sx={{ mt: -1.5, px: 1.75, minHeight: 20, typography: 'caption', color: check.tone === 'ok' ? 'success.main' : check.tone === 'bad' ? 'error.main' : 'text.secondary' }}>
+          {check.tone === 'ok' && <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 16 }} />}
+          <span>{check.text}</span>
+        </Stack>
+        {!hasSavedWallet && !hexEntry && countWords(phrase) >= 12 && <Box>
+          <FormControlLabel control={<Checkbox checked={desktopV2Selected} onChange={e => setDesktopV2(e.target.checked)} />} label={<Typography variant="body2">{t('greeter_desktop_v2_label')}</Typography>} />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 4 }}>{desktopV2Selected ? t('greeter_desktop_v2_on') : t('greeter_desktop_v2_off')}</Typography>
+        </Box>}
+      </> : <>
+        <Button variant="outlined" startIcon={<ScanOutlineIcon />} onClick={() => setScanShares(true)}>{t('greeter_scan_backup_shares')}</Button>
+        {shareInputs.map((share, index) => <TextField key={index} label={index === 2 ? t('greeter_backup_share_n_optional', { n: index + 1 }) : t('greeter_backup_share_n', { n: index + 1 })} value={share} onChange={e => setShareInputs(values => values.map((v, i) => i === index ? e.target.value : v))} multiline minRows={2} fullWidth autoComplete="off" inputProps={{ spellCheck: false }} />)}
+        <Typography variant="caption" color="text.secondary">{t('greeter_restore_shares_hint')}</Typography>
+      </>}
+    </Stack>
+    {error && <Alert severity="error">{error}</Alert>}
+    {importMethod !== 'file' && <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts={mac ? 'Meta+Enter Enter' : 'Control+Enter Enter'} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
+      {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{t('greeter_restore_button')}<KeyCap>{hexEntry || importMethod === 'shares' ? '↵' : modEnter}</KeyCap></>}
+    </Button>}
+  </Stack>
+
+  const openingMain = <Stack alignItems="flex-start" spacing={3}>
+    <Box>
+      <Typography variant="h1" sx={{ mb: 1.5 }}>{startupError ? t('greeter_opening_failed_title') : t('greeter_opening_title')}</Typography>
+      <Typography color="text.secondary" sx={{ maxWidth: '44ch', textWrap: 'pretty' }}>{startupError ? t('greeter_opening_failed_body') : t('greeter_opening_body')}</Typography>
+    </Box>
+    {!startupError && <ProgressSteps label={t('greeter_opening_title')} current={openingStep} steps={[t('greeter_opening_step_read'), t('greeter_opening_step_keys'), t('greeter_opening_step_connect')]} />}
+    {startupError && <>
+      <Alert severity="error" sx={{ alignSelf: 'stretch' }}>{startupError}</Alert>
+      <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 340 }}>
+        <Button fullWidth variant="contained" size="large" onClick={() => getWalletService().retrySavedWallet()} aria-keyshortcuts="Enter">{t('try_again')}<KeyCap>↵</KeyCap></Button>
+        {loginType === 'mnemonic' && <Button fullWidth size="large" onClick={() => setMode('import')} sx={TONAL}>{t('greeter_use_recovery_phrase')}</Button>}
+        <Button fullWidth size="large" component={RouterLink} to="/recovery/wallet-data" sx={TONAL}>{t('greeter_open_data_files')}</Button>
+      </Stack>
+    </>}
+    {error && <Alert severity="error" sx={{ alignSelf: 'stretch' }}>{error}</Alert>}
+  </Stack>
+
+  const footerLinks = <><Typography variant="caption">v{appVersion}</Typography><Link component={RouterLink} to="/privacy" variant="caption" color="inherit">{t('greeter_footer_privacy')}</Link><Link component={RouterLink} to="/usage" variant="caption" color="inherit">{t('greeter_footer_terms')}</Link></>
+
+  return (
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', pb: welcome ? { xs: '240px', md: 0 } : 0 }}>
+      {/* The onboarding's drifting lights on every screen of this flow; livelier while the wallet opens. */}
+      <DriftBackground speed={opening ? 3 : 1} />
+      <OfflineBanner />
+      {/* The wordmark, centred (clear of the macOS traffic lights); the window can be dragged from this strip. */}
+      <Box component="header" sx={{ position: 'relative', zIndex: 1, px: { xs: 3, sm: 5 }, py: 3, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.25, ...dragRegion }}>
+        <Box aria-hidden sx={{ display: 'grid', placeItems: 'center', height: 38, width: 38, flexShrink: 0, color: 'primary.main' }}><AppLogo size={38} color="currentColor" /></Box>
+        <Typography variant="h5" component="p">BSV Browser</Typography>
+      </Box>
+      <Container component="main" maxWidth={twoColumn ? 'lg' : 'sm'} sx={{ position: 'relative', zIndex: welcome ? 2 : 1, flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', py: welcome ? { xs: 1, md: 5 } : 5, px: { xs: 2, sm: 3 } }}>
+        {legacy ? (
+          <Paper elevation={0} sx={{ p: { xs: 2.5, sm: 4.5 }, bgcolor: 'background.paper', borderRadius: 4, boxShadow: theme => `0 20px 70px ${alpha(theme.palette.common.black, 0.045)}` }}>
+            <LegacyUnlock onReady={() => history.replace('/dashboard')} />
+          </Paper>
+        ) : opening ? (
+          <TwoColumn main={openingMain} aside={<ExplainerPanel bare
+            art={startupError ? <ErrorArt /> : <Box role="progressbar" aria-label={t('greeter_opening_title')}><LockArt /></Box>}
+            groups={[{ items: [
+              { icon: <LockClosedOutlineIcon />, title: t('greeter_opening_kept_title'), text: t('greeter_opening_kept_text') },
+              { icon: <ShieldCheckmarkOutlineIcon />, title: t('greeter_opening_apps_wait_title'), text: t('greeter_opening_apps_wait_text') },
+            ] }]} />} />
+        ) : welcome ? (
+          <TwoColumn
+            main={<Stack alignItems={{ xs: 'center', md: 'flex-start' }} sx={{ textAlign: { xs: 'center', md: 'left' } }}>
+              <Typography variant="h1" sx={{ mb: 1.5, textWrap: 'balance' }}>{t('greeter_welcome_title_start')}{' '}<Box component="span" sx={{ whiteSpace: 'nowrap' }}>{t('greeter_welcome_title_end')}</Box></Typography>
+              <Typography color="text.secondary" sx={{ mb: { xs: 1, md: 4 }, maxWidth: 460, textWrap: 'balance' }}>{t('greeter_welcome_body')}</Typography>
+              {/* In one column the choice docks to the bottom of the window (a full-width bar over a fade),
+                  so it's always in view; the page is padded by the bar's height (see the root Box). */}
+              <Box sx={theme => ({ width: '100%', position: { xs: 'fixed', md: 'static' }, left: 0, right: 0, bottom: 0, zIndex: 2,
+                px: { xs: 2, md: 0 }, pt: { xs: 4, md: 0 }, pb: { xs: 2, md: 0 },
+                background: { xs: `linear-gradient(to top, ${theme.palette.background.default} 72%, transparent)`, md: 'none' } })}>
+              <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 340, mx: { xs: 'auto', md: 0 } }}>
+                <Button fullWidth variant="contained" size="large" onClick={() => begin('create')} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut} aria-keyshortcuts="Enter">{t('greeter_create_wallet')}<KeyCap>↵</KeyCap></Button>
+                <Button fullWidth size="large" onClick={() => begin('import')} disabled={!!tryingOut} sx={TONAL}>{t('greeter_have_wallet')}</Button>
+                {/* Straight in with a new, empty wallet; backing it up can wait (Home keeps reminding). */}
+                <Button fullWidth onClick={() => { setTryingOut('main'); begin('create') }} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut} sx={{ color: 'text.secondary' }}>
+                  {tryingOut === 'main' ? <><CircularProgress size={16} color="inherit" aria-hidden="true" sx={{ mr: 1.25 }} />{tryLabel}</> : t('greeter_try_out')}
+                </Button>
+                {/* The same, on the test network: free coins from the faucet, nothing real at stake. */}
+                <Button size="small" onClick={() => { setTryingOut('test'); begin('create', 'test') }} onPointerEnter={() => prepareNewWallet('test')} onFocus={() => prepareNewWallet('test')} disabled={!!tryingOut}
+                  sx={{ alignSelf: 'center', mt: -0.5, color: 'text.secondary', fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: '3px', textDecorationColor: theme => alpha(theme.palette.text.secondary, 0.4), '&:hover': { bgcolor: 'transparent', textDecorationColor: 'currentColor' } }}>
+                  {tryingOut === 'test' ? <><CircularProgress size={14} color="inherit" aria-hidden="true" sx={{ mr: 1 }} />{t('greeter_try_test_progress')}</> : t('greeter_try_test_coins')}
+                </Button>
+                <Box role="status" sx={visuallyHidden}>{tryingOut === 'test' ? t('greeter_try_test_progress') : tryingOut ? tryLabel : ''}</Box>
+              </Stack>
+              {/* The page's footer, at the bottom of the docked bar in one column. */}
+              <Stack direction="row" spacing={2} justifyContent="center" sx={{ display: { xs: 'flex', md: 'none' }, mt: 1.5, color: 'text.secondary' }}>{footerLinks}</Stack>
+              </Box>
+              {error && <Alert severity="error" sx={{ mt: 2, alignSelf: 'stretch' }}>{error}</Alert>}
+            </Stack>}
+            aside={<ExplainerPanel bare listOnWide art={<BrowserSignArt />} inline groups={[{ items: [
+              // Longest line first, so the three stack into a tidy taper under the picture.
+              { icon: null, title: t('greeter_welcome_pay_title'), text: t('greeter_welcome_pay_text') },
+              { icon: null, title: t('greeter_welcome_approve_title'), text: t('greeter_welcome_approve_text') },
+              { icon: null, title: t('greeter_welcome_keys_title'), text: t('greeter_welcome_keys_text') },
+            ] }]} />} />
+        ) : restoring ? (
+          <TwoColumn main={restoreMain} aside={<ExplainerPanel live art={<RestoreArt source={importMethod} />} groups={[
+            { heading: t('greeter_restore_what_you_can_use'), items: restoreFrom },
+            { heading: t('greeter_restore_what_comes_back'), items: comesBack },
+          ]} />} />
+        ) : <TwoColumn wideMain main={createCard} aside={backupAside} />}
       </Container>
-      <Stack direction="row" spacing={2} justifyContent="center" sx={{ pb: 3, color: 'text.secondary' }}><Typography variant="caption">v{appVersion}</Typography><Link component={RouterLink} to="/privacy" variant="caption" color="inherit">Privacy</Link><Link component={RouterLink} to="/usage" variant="caption" color="inherit">Terms</Link></Stack>
-      <QrScanner open={scanShares} onClose={() => setScanShares(false)} onRead={collectShare} continuous title="Scan backup shares" description="Scan the QR code on each of two different backup shares. You can also import an image of a share." progress={`${shareInputs.filter(s => s.trim()).length} shares collected`} />
+      {/* On the one-column welcome this sits in the docked bar instead, at the very bottom. */}
+      <Stack component="footer" direction="row" spacing={2} justifyContent="center" sx={{ position: 'relative', zIndex: 1, pb: 3, color: 'text.secondary', display: welcome ? { xs: 'none', md: 'flex' } : 'flex' }}>{footerLinks}</Stack>
+      <QrScanner open={scanShares} onClose={() => setScanShares(false)} onRead={collectShare} continuous title={t('greeter_scan_backup_shares')} description={t('greeter_scanner_description')} progress={t('greeter_scanner_progress', { n: shareInputs.filter(s => s.trim()).length })} />
     </Box>
   )
 }
@@ -280,6 +724,7 @@ function LegacyUnlock({ onReady }: { onReady: () => void }) {
   const [step, setStep] = useState<'key' | 'code' | 'password'>('key')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { t } = useTranslation()
   const wab = loginType === 'wab'
   // Only link flows this login type's manager can run (#88).
   const recovery = recoveryOptionsFor(loginType)
@@ -287,28 +732,28 @@ function LegacyUnlock({ onReady }: { onReady: () => void }) {
     event.preventDefault()
     setBusy(true); setError('')
     try {
-      if (!manager) throw new Error('The wallet is still getting ready.')
+      if (!manager) throw new Error(t('greeter_error_still_getting_ready'))
       if (step === 'key') {
         if (wab) { await manager.startAuth({ phoneNumber: phone }); setStep('code') }
         else { await manager.providePresentationKey(derivePresentationKeyFromMnemonic(phrase)); setStep('password') }
       } else if (step === 'code') { await manager.completeAuth({ phoneNumber: phone, otp: code }); setStep('password') }
       else {
         await manager.providePassword(password)
-        if (!manager.authenticated) throw new Error('Could not unlock this wallet.')
+        if (!manager.authenticated) throw new Error(t('greeter_legacy_error_unlock'))
         secrets.setSnapshot(saveEnhancedSnapshot()); onReady()
       }
     } catch (e: any) { setError(e.message) } finally { setBusy(false) }
   }
   return <Stack component="form" onSubmit={submit} spacing={2.5}>
-    <Typography variant="h4" fontWeight={700}>Unlock your saved wallet</Typography>
-    <Typography color="text.secondary">This wallet uses an earlier recovery method. Your identity and funds stay available with the credentials you used before.</Typography>
-    {step === 'key' && (wab ? <TextField label="Phone number" value={phone} onChange={e => setPhone(e.target.value)} autoComplete="tel" required /> : <TextField label="Presentation recovery phrase" value={phrase} onChange={e => setPhrase(e.target.value)} multiline rows={3} autoComplete="off" required />)}
-    {step === 'code' && <TextField label="Verification code" value={code} onChange={e => setCode(e.target.value)} autoComplete="one-time-code" required />}
-    {step === 'password' && <TextField label="Wallet password" value={password} onChange={e => setPassword(e.target.value)} type="password" autoComplete="current-password" required />}
+    <Typography variant="h3" component="h1">{t('greeter_legacy_title')}</Typography>
+    <Typography color="text.secondary">{t('greeter_legacy_body')}</Typography>
+    {step === 'key' && (wab ? <TextField label={t('greeter_legacy_phone')} value={phone} onChange={e => setPhone(e.target.value)} autoComplete="tel" required /> : <TextField label={t('greeter_legacy_presentation_phrase')} value={phrase} onChange={e => setPhrase(e.target.value)} multiline rows={3} autoComplete="off" inputProps={{ spellCheck: false, autoCapitalize: 'none' }} required />)}
+    {step === 'code' && <TextField label={t('greeter_legacy_code')} value={code} onChange={e => setCode(e.target.value)} autoComplete="one-time-code" inputProps={{ inputMode: 'numeric' }} required />}
+    {step === 'password' && <TextField label={t('greeter_legacy_password')} value={password} onChange={e => setPassword(e.target.value)} type="password" autoComplete="current-password" required />}
     {(error || startupError) && <Alert severity="error">{error || startupError}</Alert>}
-    {startupError && <Button onClick={() => getWalletService().retrySavedWallet()} disabled={busy}>Try opening the saved wallet again</Button>}
-    <Button variant="contained" type="submit" disabled={busy || !manager} size="large">{busy ? <CircularProgress size={20} /> : step === 'password' ? 'Unlock wallet' : 'Continue'}</Button>
-    <Stack direction="row" spacing={1} justifyContent="center">{recovery.includes('password') && <Button component={RouterLink} to="/recovery/password" size="small">Recover original password</Button>}{recovery.includes('presentation-key') && <Button component={RouterLink} to="/recovery/presentation-key" size="small">Recover original credentials</Button>}</Stack>
-    <Button component={RouterLink} to="/recovery/wallet-data" size="small">Open wallet data files</Button>
+    {startupError && <Button onClick={() => getWalletService().retrySavedWallet()} disabled={busy}>{t('try_again')}</Button>}
+    <Button variant="contained" type="submit" disabled={busy || !manager} size="large">{busy ? <CircularProgress size={20} color="inherit" aria-label={t('a11y_working')} /> : step === 'password' ? t('greeter_legacy_unlock') : t('first_run_continue')}</Button>
+    <Stack direction="row" spacing={1} justifyContent="center">{recovery.includes('password') && <Button component={RouterLink} to="/recovery/password" size="small">{t('greeter_legacy_recover_password')}</Button>}{recovery.includes('presentation-key') && <Button component={RouterLink} to="/recovery/presentation-key" size="small">{t('greeter_legacy_recover_credentials')}</Button>}</Stack>
+    <Button component={RouterLink} to="/recovery/wallet-data" size="small">{t('greeter_open_data_files')}</Button>
   </Stack>
 }

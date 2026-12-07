@@ -1,54 +1,69 @@
 import { useContext } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogContent, DialogActions, Button, Box, Stack, Tooltip, Avatar, Divider } from '@mui/material'
-import CustomDialog from '../CustomDialog/index'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
-import AppChip from '../AppChip/index'
-import ProtoChip from '../ProtoChip/index'
-import VerifiedUserIcon from '@mui/icons-material/VerifiedUser'
-import CodeIcon from '@mui/icons-material/Code'
-import CachedIcon from '@mui/icons-material/Cached'
-import ShoppingBasketIcon from '@mui/icons-material/ShoppingBasket'
-import deterministicColor from '../../utils/deterministicColor'
 import { getWalletService } from '../../hooks/useWalletService'
+import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
+import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
+import { describeProtocolPrompt } from '../permissions/protocolPrompt'
+import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
+import { catchPermissionSave } from '../permissions/saveErrors'
 
-// Permission request types
-type PermissionType = 'identity' | 'protocol' | 'renewal' | 'basket';
-
-// Permission type documents are built inside the component so t() is available
-
+/**
+ * Protocol access: "Let example.com use your wallet keys?" (a BRC-29 payment key gets its own
+ * wording). Granted as before, for the site, so there is no scope choice. Escape, the close
+ * button and dragging the sheet down all count as "deny".
+ */
 const ProtocolPermissionHandler = () => {
   const { t } = useTranslation()
-  const permissionTypeDocs = {
-    identity: {
-      title: t('protocol_access_identity_title'),
-      description: t('protocol_access_identity_description'),
-      icon: <VerifiedUserIcon fontSize="medium" />
-    },
-    renewal: {
-      title: 'Protocol Access Renewal',
-      description: t('protocol_access_renewal_description'),
-      icon: <CachedIcon fontSize="medium" />
-    },
-    basket: {
-      title: t('protocol_access_basket_title'),
-      description: t('protocol_access_basket_description'),
-      icon: <ShoppingBasketIcon fontSize="medium" />
-    },
-    protocol: {
-      title: t('protocol_access_request_title'),
-      icon: <CodeIcon fontSize="medium" />
-    }
-  }
   const { protocolRequests, advanceProtocolQueue, managers } = useContext(WalletContext)
   const { protocolAccessModalOpen } = useContext(UserContext)
+  const moreCount = useMoreRequestCount()
+
+  /** Grants one request exactly as the Allow button does. */
+  const grantOne = (request: any) => {
+    const { requestID, originator, protocolID, protocolSecurityLevel, counterparty, colorLinkage } = request
+    // A Mandala token sending prompt (D20) grants ephemerally and records a
+    // 30-minute linkage grant, so later sends of this app do not prompt. If
+    // it is no longer known (double-click, wallet rebuilt) the click still
+    // answers this one request, ephemerally.
+    const p = colorLinkage
+      ? getWalletService().permissionQueue.approveColorLinkage(requestID)
+        .catch(() => managers.permissionsManager?.grantPermission({ requestID, ephemeral: true }))
+        .catch(() => {})
+      : catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID }), 'protocol grant')
+    p?.finally(() => {
+      window.dispatchEvent(new CustomEvent('protocol-permissions-changed', {
+        detail: {
+          op: 'grant',
+          originator,
+          protocolID,
+          protocolSecurityLevel,
+          counterparty
+        }
+      }))
+    })
+    return p
+  }
+
+  // "Allow all" covers the same site's other protocol requests that are granted the plain
+  // way: not Mandala token sending (its own linkage grant) and not BRC-29 payment keys,
+  // which are always answered one at a time.
+  const { targets, skipping, markGranted, unmark } = useAllowAll(
+    protocolRequests,
+    (r: any, active: any) => r.originator === active.originator && !r.colorLinkage && !describeProtocolPrompt(r.protocolID ?? '', r.counterparty).askEveryTime,
+    advanceProtocolQueue
+  )
+
+  // What the registry says about the protocol on screen: its name, icon and description.
+  const registry = useRegistryInfo('protocol', protocolRequests[0]?.protocolID, protocolRequests[0]?.protocolSecurityLevel)
 
   // Handle denying the top request in the queue
   const handleDeny = () => {
     if (protocolRequests.length > 0) {
       const { requestID, originator, protocolID, protocolSecurityLevel, counterparty } = protocolRequests[0]
-      const p = managers.permissionsManager?.denyPermission(requestID)
+      const p = catchPermissionSave(managers.permissionsManager?.denyPermission(requestID), 'protocol deny')
       p?.finally(() => {
         window.dispatchEvent(new CustomEvent('protocol-permissions-changed', {
           detail: {
@@ -61,132 +76,91 @@ const ProtocolPermissionHandler = () => {
         }))
       })
     }
-    advanceProtocolQueue()
+    advanceProtocolQueue(protocolRequests[0]?.requestID)
   }
 
   // Handle granting the top request in the queue
   const handleGrant = () => {
     if (protocolRequests.length > 0) {
-      const { requestID, originator, protocolID, protocolSecurityLevel, counterparty, colorLinkage } = protocolRequests[0]
-      // A Mandala token sending prompt (D20) grants ephemerally and records a
-      // 30-minute linkage grant, so later sends of this app do not prompt. If
-      // it is no longer known (double-click, wallet rebuilt) the click still
-      // answers this one request, ephemerally.
-      const p = colorLinkage
-        ? getWalletService().permissionQueue.approveColorLinkage(requestID)
-          .catch(() => managers.permissionsManager?.grantPermission({ requestID, ephemeral: true }))
-          .catch(() => {})
-        : managers.permissionsManager?.grantPermission({ requestID })
-      p?.finally(() => {
-        window.dispatchEvent(new CustomEvent('protocol-permissions-changed', {
-          detail: {
-            op: 'grant',
-            originator,
-            protocolID,
-            protocolSecurityLevel,
-            counterparty
-          }
-        }))
-      })
+      grantOne(protocolRequests[0])
     }
-    advanceProtocolQueue()
+    advanceProtocolQueue(protocolRequests[0]?.requestID)
   }
 
-  if (!protocolAccessModalOpen || !protocolRequests.length) return null
-  const currentPerm = protocolRequests[0]
-  // Get permission type document
-  const getPermissionTypeDoc = () => {
-    // Default to protocol if type is undefined
-    const type = currentPerm.type || 'protocol';
-    return permissionTypeDocs[type];
-  };
+  const handleAllowAll = () => {
+    const others = targets.filter(r => r.requestID !== protocolRequests[0]?.requestID)
+    markGranted(others.map(r => r.requestID))
+    for (const r of others) {
+      grantOne(r)?.catch(error => {
+        console.error('Error granting protocol permission:', error)
+        unmark(r.requestID)
+      })
+    }
+    handleGrant()
+  }
 
-  const getIconAvatar = () => (
-    <Avatar
-      sx={{
-        width: 40,
-        height: 40,
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center'
-      }}
-    >
-      {getPermissionTypeDoc().icon}
-    </Avatar>
-  );
+  if (!protocolAccessModalOpen || !protocolRequests.length || skipping) return null
+  const currentPerm = protocolRequests[0]
+  const site = siteLabel(currentPerm.originator)
+  const insecure = isInsecureOrigin(currentPerm.originator)
+  const prompt = describeProtocolPrompt(currentPerm.protocolID ?? '', currentPerm.counterparty)
+  const type = currentPerm.type || 'protocol'
+
+  const question = currentPerm.colorLinkage
+    ? t('perm_q_tokens', { site })
+    : prompt.askEveryTime ? t('perm_q_sign', { site }) : t('perm_q_protocol', { site })
+
+  // What the wallet itself says about the request.
+  const walletNote = prompt.description
+    ? `${site} ${prompt.description}`
+    : type === 'identity' ? t('protocol_access_identity_description')
+      : type === 'basket' ? t('protocol_access_basket_description')
+        : undefined
+
+  const scopeText = (level: number) =>
+    level === 2 ? t('proto_chip_scope_app_and_counterparty')
+      : level === 1 ? t('proto_chip_scope_app_only')
+        : level === 0 ? t('proto_chip_scope_general')
+          : t('proto_chip_scope_unknown')
+
+  const details: DetailRow[] = [
+    { label: t('proto_chip_protocol'), value: <RegistryLabel info={registry} id={String(currentPerm.protocolID ?? '')} fallbackName={prompt.protocolLabel} /> },
+    { label: t('proto_chip_scope'), value: scopeText(currentPerm.protocolSecurityLevel) },
+  ]
+  if (currentPerm.counterparty) {
+    details.push({ label: t('counterparty_label'), value: prompt.counterpartyLabel ?? currentPerm.counterparty, mono: !prompt.counterpartyLabel })
+  }
 
   return (
-    <CustomDialog
+    <PermissionSheet
       open={protocolAccessModalOpen}
-      title={currentPerm.colorLinkage ? 'Mandala token sending' : getPermissionTypeDoc().title}
-      icon={getPermissionTypeDoc().icon}
-      onClose={handleDeny} // If the user closes via the X, treat as "deny"
+      onClose={handleDeny} // Escape, the close button and dragging the sheet down all count as "deny"
+      originator={currentPerm.originator || 'unknown'}
+      moreCount={moreCount}
+      question={question}
+      summaryId="protocol-access-summary"
+      details={<PermissionDetails key={currentPerm.requestID} rows={details} />}
+      actions={
+        <PermissionActions
+          denyLabel={t('dont_allow')}
+          onDeny={handleDeny}
+          primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+          onPrimary={handleGrant}
+          requestKey={currentPerm.requestID}
+          allowAll={targets.length > 1 ? { count: targets.length, site, onClick: handleAllowAll } : null}
+        />
+      }
     >
-      <DialogContent>
-        {/* Main content with app and protocol details */}
-        <Stack spacing={1}>
-          {/* App section */}
-          {currentPerm.description && <Stack>
-            {currentPerm.description}
-          </Stack>}
-
-          <AppChip
-            size={1.5}
-            showDomain
-            label={currentPerm.originator || 'unknown'}
-            clickable={false}
-          />
-
-          <Divider />
-
-          {/* Protocol details */}
-          <ProtoChip
-            protocolID={currentPerm.protocolID}
-            securityLevel={currentPerm.protocolSecurityLevel}
-          />
-
-          {/* Counterparty section (if available) */}
-          {currentPerm.counterparty && (
-            <>
-              <Divider />
-              <Stack direction="row" alignItems="center" spacing={1} justifyContent="space-between" sx={{
-                height: '3em',
-                width: '100%'
-              }}>
-                <Box sx={{ fontWeight: 'bold' }}>
-                  {t('protocol_access_counterparty_label')}
-                </Box>
-                <Stack px={3}>
-                  {currentPerm.counterparty}
-                </Stack>
-              </Stack>
-            </>
-          )}
-        </Stack>
-      </DialogContent>
-
-      {/* Visual signature */}
-      <Tooltip title={t('protocol_access_visual_signature_tooltip')} placement="top">
-        <Box sx={{ mb: 3, py: 0.5, background: deterministicColor(JSON.stringify(currentPerm)) }} />
-      </Tooltip>
-
-      <DialogActions sx={{ justifyContent: 'space-between' }}>
-        <Button
-          onClick={handleDeny}
-          variant="outlined"
-          color="inherit"
-        >
-          {t('protocol_access_deny_button')}
-        </Button>
-        <Button
-          onClick={handleGrant}
-          variant="contained"
-          color="primary"
-        >
-          {t('protocol_access_grant_button')}
-        </Button>
-      </DialogActions>
-    </CustomDialog>
+      {currentPerm.colorLinkage && <PermissionNote strong>Mandala token sending</PermissionNote>}
+      <RegistryDescription info={registry} />
+      {walletNote && <PermissionNote>{walletNote}</PermissionNote>}
+      {/* A Mandala token sending prompt carries the wallet's own description of what it allows. */}
+      {currentPerm.description && (currentPerm.colorLinkage
+        ? <PermissionNote>{currentPerm.description}</PermissionNote>
+        : <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>)}
+      {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
+      <VisualSignature seed={JSON.stringify(currentPerm)} label={t('protocol_access_visual_signature_tooltip')} />
+    </PermissionSheet>
   )
 }
 

@@ -69,7 +69,7 @@ vi.mock('../src/lib/pages/Dashboard/Payments/directPayments', () => ({
   retryReceivedDirectPayments: (...args: unknown[]) => h.retry(...args),
   RetryStopped: class RetryStopped extends Error {}
 }))
-vi.mock('react-toastify', () => ({ toast: { warning: (...args: unknown[]) => h.warning(...args) } }))
+vi.mock('../src/lib/utils/toast', () => ({ toast: { warning: (...args: unknown[]) => h.warning(...args) } }))
 
 import { DIAL_MS, DirectPayManager, RELAY_RETRY_FIRST_MS, RELAY_RETRY_MAX_MS, RELAY_STABLE_MS, RELAY_START_MS } from '../src/lib/services/DirectPayManager'
 import * as fs from 'fs'
@@ -917,10 +917,9 @@ describe('DirectPayManager.start', () => {
     expect(warn).not.toHaveBeenCalled()
     expect(h.warning).toHaveBeenCalledOnce()
     const notice = h.warning.mock.calls[0][0]
-    expect(notice).toContain('1,500 satoshis')
-    expect(notice).toContain(SENDER.slice(0, 12))
-    expect(notice).toMatch(/needs attention/)
-    expect(notice).toMatch(/Payments/)
+    expect(notice).toContain('1,500 sats')
+    expect(notice).toContain(SENDER.slice(0, 6))
+    expect(notice).toMatch(/not added/)
     expect(notice).not.toContain('AQID')
   })
 })

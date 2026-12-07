@@ -13,12 +13,10 @@ import React, {
 import {
   Grid,
   Typography,
-  IconButton,
 } from '@mui/material'
-import CheckIcon from '@mui/icons-material/Check'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+
 import { useLocation } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { History } from 'history'
 
 import { WalletContext } from '../../../WalletContext'
@@ -28,6 +26,9 @@ import PageHeader from '../../../components/PageHeader'
 import RecentActions from '../../../components/RecentActions'
 import AccessAtAGlance from '../../../components/AccessAtAGlance'
 import fetchAndCacheAppData from '../../../utils/fetchAndCacheAppData'
+import { OpenOutlineIcon } from '../../../components/icons'
+import CopyButton from '../../../components/CopyButton'
+import { useBackCommand } from '../useBackCommand'
 
 /* ------------------------------------------------------------------
  *  Constants & helpers
@@ -107,6 +108,8 @@ interface AppsProps {
  * ------------------------------------------------------------------ */
 const App: React.FC<AppsProps> = ({ history }) => {
   /* ---------- Router & persisted params -------------------------- */
+  const { t } = useTranslation()
+  useBackCommand(history)
   const { state } = useLocation<LocationState>()
   const initialDomain =
     state?.domain || sessionStorage.getItem('lastAppDomain') || 'unknown.com'
@@ -135,7 +138,6 @@ const App: React.FC<AppsProps> = ({ history }) => {
   const [page, setPage] = useState(0)
   const [isFetching, setIsFetching] = useState(false)
   const [allActionsShown, setAllActionsShown] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   /* ---------- Refs to avoid stale closures ---------------------- */
   const abortRef = useRef<AbortController | null>(null)
@@ -175,16 +177,6 @@ const App: React.FC<AppsProps> = ({ history }) => {
     sessionStorage.setItem('lastAppName', appName)
     sessionStorage.setItem('lastAppIcon', appIcon)
   }, [appDomain, appName, appIcon])
-
-  /* ---------- Clipboard helper ---------------------------------- */
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-    } finally {
-      setTimeout(() => setCopied(false), 2_000)
-    }
-  }
 
   /* ---------- Core: fetch a page of actions --------------------- */
   const fetchPage = useCallback(
@@ -332,20 +324,14 @@ const App: React.FC<AppsProps> = ({ history }) => {
           history={history}
           title={appName}
           subheading={
-            <Typography variant="caption" color="textSecondary">
+            <Typography variant="caption" color="textSecondary" sx={{ wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>
               {url}
-              <IconButton size="small" onClick={handleCopy} disabled={copied}>
-                {copied ? (
-                  <CheckIcon fontSize="small" />
-                ) : (
-                  <ContentCopyIcon fontSize="small" />
-                )}
-              </IconButton>
+              <CopyButton value={url} label={t('a11y_access_copy_url')} />
             </Typography>
           }
           icon={appIcon}
           buttonTitle="Launch"
-          buttonIcon={<OpenInNewIcon />}
+          buttonIcon={<OpenOutlineIcon aria-hidden />}
           onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
         />
       </Grid>

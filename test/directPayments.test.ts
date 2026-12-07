@@ -204,7 +204,7 @@ describe('deliverDirect dial failures', () => {
     const payer = await makePayer(), payee = await makePayee()
     const cases: Array<[unknown, string, RegExp]> = [
       [new WebRTPayError('rejected', 'no', { reason: 'not_receiving' }), 'not_receiving', /not taking direct payments right now\. Nothing was spent/],
-      [new WebRTPayError('unavailable'), 'network', /^Couldn't reach the payment network — check your connection\. Nothing was spent\.$/],
+      [new WebRTPayError('unavailable'), 'network', /^Couldn't reach the payment network\. Check your connection\. Nothing was spent\.$/],
       [new WebRTPayError('timeout'), 'link_failed', /could not be reached directly\. Nothing was spent/]
     ]
     for (const [cause, failure, message] of cases) {
@@ -347,7 +347,7 @@ describe('deliverDirect', () => {
     payer.createAction.mockImplementation(async (args: any) => ({ sendWithResults: args.options.sendWith.map((txid: string) => ({ txid, status: 'failed' })) }))
     const box = outbox()
     const error = await deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 2500, existing, persist: box.persist, markDelivered: box.markDelivered }).catch(e => e)
-    expect(error.message).toBe('The payment could not be broadcast yet; retry when you are online. Retrying reuses the same transaction.')
+    expect(error.message).toBe('Couldn\'t broadcast the payment yet. Retry when you are online; retrying reuses the same transaction.')
     expect(error).not.toBeInstanceOf(NotSentError)
     expect(box.markDelivered).not.toHaveBeenCalled()
     expect(payee.internalizeAction).not.toHaveBeenCalled()

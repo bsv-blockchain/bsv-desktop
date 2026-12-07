@@ -1,0 +1,176 @@
+/**
+ * Contacts: the people and addresses this wallet pays.
+ *
+ * Ordered by what people come here for:
+ *   most often   find someone and pay them (search, a click, Pay), favourites first
+ *   now and then save someone just paid (suggestions), rename, star
+ *   rarely       copy a key, see what was sent to them, remove
+ *
+ * People are saved in the wallet, addresses on this computer (contactsModel.ts). Pay, Request and
+ * the row's Pay button only fill in the Payments form: every payment is still reviewed.
+ */
+import { useContext, useEffect, useMemo, useState } from 'react'
+import { useHistory, useLocation } from 'react-router-dom'
+import { Alert, Box, Button, IconButton, InputAdornment, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
+import { alpha } from '@mui/material/styles'
+import { visuallyHidden } from '@mui/utils'
+import { useTranslation } from 'react-i18next'
+
+import { WalletContext } from '../../../WalletContext'
+import { pillTabs } from '../../../components/pillTabs'
+import { EmptyState } from '../../../components/art/EmptyState'
+import { ContactsArt } from '../../../components/art/ContactsArt'
+import { NoMatchArt } from '../../../components/art/NoMatchArt'
+import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
+import { ArrowDownIcon, ArrowUpIcon, CopyOutlineIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { usePageCommands, type Command } from '../../../components/shell/commands'
+import { toast } from '../../../utils/toast'
+import { ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from '../useRovingList'
+import { pageSearchSx, useSearchField } from '../useSearchField'
+import { RowMenu, useRowMenu } from '../RowMenu'
+import { readChoice, writeChoice } from '../viewState'
+import { readRecents, recentsStorageKey, subscribeRecents, type RecentRecipient } from '../Payments/recentRecipients'
+import AddContactSheet, { type AddContactInitial } from './AddContactSheet'
+import ContactAvatar from './ContactAvatar'
+import ContactSheet from './ContactSheet'
+import { contactLabel, matchesContact, shortRecipient, sortContacts, suggestedPeople, type Contact } from './contactsModel'
+import { useContacts } from './useContacts'
+
+type ContactsTab = 'all' | 'favourites'
+const TAB_KEY = 'view.contacts.tab'
+
+/** Where Pay and Request lead: the Payments form, filled in. */
+export const payPath = (contact: Pick<Contact, 'recipient'>) => `/dashboard/payments?tab=send&to=${encodeURIComponent(contact.recipient)}`
+export const requestPath = (contact: Pick<Contact, 'recipient'>) => `/dashboard/payments?tab=receive&from=${encodeURIComponent(contact.recipient)}`
+
+export default function Contacts() {
+  const { t, i18n } = useTranslation()
+  const history = useHistory(), location = useLocation()
+  const { chain } = useContext(WalletContext)
+  const { contacts, loaded, error, identity, save, remove, reload } = useContacts()
+  const [tab, setTabState] = useState<ContactsTab>(() => readChoice(TAB_KEY, ['all', 'favourites'] as const, 'all'))
+  const setTab = (next: ContactsTab) => { setTabState(next); writeChoice(TAB_KEY, next) }
+  const [search, setSearch] = useState('')
+  const searchField = useSearchField({ value: search, onChange: setSearch, onDown: () => roving.focusActive() })
+  const [adding, setAdding] = useState<AddContactInitial | null | false>(false)
+  const [open, setOpen] = useState<Contact | null>(null)
+  const menu = useRowMenu<Contact>()
+
+  // "New contact" from elsewhere (⌘K, a payment's toast) arrives as ?add=<recipient>&name=…
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (!params.has('add')) return
+    setAdding({ recipient: params.get('add') || '', name: params.get('name') || undefined, source: params.get('add') ? 'pay' : 'manual' })
+    history.replace({ pathname: location.pathname, search: '' })
+  }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // People paid from this device who aren't saved yet.
+  const recentsKey = identity ? recentsStorageKey(identity, chain) : ''
+  const [recents, setRecents] = useState<RecentRecipient[]>([])
+  useEffect(() => { if (!recentsKey) return; setRecents(readRecents(recentsKey)); return subscribeRecents(key => { if (key === recentsKey) setRecents(readRecents(recentsKey)) }) }, [recentsKey])
+  const suggestions = useMemo(() => suggestedPeople(recents, contacts, identity), [recents, contacts, identity])
+
+  const favourites = contacts.filter(contact => contact.favourite)
+  const shown = useMemo(() => sortContacts((tab === 'favourites' ? favourites : contacts).filter(contact => matchesContact(contact, search)), i18n.language), [contacts, favourites, tab, search, i18n.language]) // eslint-disable-line react-hooks/exhaustive-deps
+  const roving = useRovingList(shown.length)
+  // An open contact follows its saved changes (rename, star).
+  const current = open ? contacts.find(contact => contact.recipient === open.recipient) ?? open : null
+
+  const pay = (contact: Contact) => history.push(payPath(contact))
+  const request = (contact: Contact) => history.push(requestPath(contact))
+  const star = (contact: Contact) => void save({ ...contact, favourite: !contact.favourite }).catch(problem => toast.error((problem as Error)?.message || t('contacts_save_failed')))
+  const drop = (contact: Contact) => void remove(contact).then(() => toast.info(t('contacts_removed_toast', { name: contactLabel(contact) }), { action: { label: t('contacts_undo'), onClick: () => { void save(contact).catch(problem => toast.error((problem as Error)?.message || t('contacts_save_failed'))) } } })).catch(problem => toast.error((problem as Error)?.message || t('contacts_save_failed')))
+
+  usePageCommands('contacts', [
+    { id: 'contacts.add', title: t('contacts_add_title'), section: 'page', icon: PersonAddOutlineIcon, keywords: ['new', 'save', 'person', 'address book'], perform: () => setAdding(null) },
+    { id: 'contacts.search', title: t('contacts_search'), section: 'page', icon: SearchIcon, shortcut: '/', keywords: ['find'], perform: () => { searchField.inputRef.current?.focus() } },
+    ...favourites.slice(0, 5).map(contact => ({ id: `contacts.pay.${contact.recipient}`, title: t('contacts_pay_name', { name: contactLabel(contact) }), section: 'page', icon: ArrowUpIcon, keywords: ['send', 'pay', contact.name], perform: () => pay(contact) } satisfies Command)),
+  ], [t, favourites.map(contact => contact.recipient + contact.name).join()])
+
+  const count = (n: number) => <Box component="span" sx={{ ml: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{n}</Box>
+  const announcement = search.trim() && loaded ? t('contacts_results', { count: shown.length }) : ''
+
+  return <Box sx={{ maxWidth: 880 }}>
+    <Stack direction="row" alignItems="flex-start" gap={2} sx={{ mb: 3 }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="h1">{t('contacts_title')}</Typography>
+        <Typography color="text.secondary" sx={{ mt: 1 }}>{t('contacts_subtitle')}</Typography>
+      </Box>
+      <Button variant="contained" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)} sx={{ flexShrink: 0, mt: 1 }}>{t('contacts_add')}</Button>
+    </Stack>
+
+    {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={() => void reload()}>{t('try_again')}</Button>}>{t('contacts_load_failed')}</Alert>}
+
+    {(contacts.length > 0 || !loaded) && <Stack direction="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={1.5} sx={{ mb: 2 }}>
+      <Tabs value={tab} onChange={(_, next: ContactsTab) => setTab(next)} aria-label={t('contacts_title')} sx={theme => pillTabs(theme)}>
+        <Tab value="all" id="contacts-tab-all" aria-controls="contacts-panel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('contacts_tab_all')}{count(contacts.length)}</Box>} />
+        <Tab value="favourites" id="contacts-tab-favourites" aria-controls="contacts-panel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('contacts_tab_favourites')}{count(favourites.length)}</Box>} />
+      </Tabs>
+      <TextField size="small" type="search" placeholder={t('contacts_search')} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('contacts_search') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={{ ...pageSearchSx, ml: 'auto', flex: '0 1 280px', minWidth: 200 }} />
+    </Stack>}
+    <Box role="status" sx={visuallyHidden}>{announcement}</Box>
+
+    <Paper id="contacts-panel" role={contacts.length ? 'tabpanel' : undefined} aria-labelledby={contacts.length ? `contacts-tab-${tab}` : undefined} sx={{ borderRadius: 4, overflow: 'hidden' }}>
+      {!loaded ? <SkeletonRegion label={t('contacts_loading')}><SkeletonList count={4} /></SkeletonRegion>
+        : !contacts.length ? <EmptyState art={<ContactsArt />} headingComponent="h2" title={t('contacts_empty_title')} body={t('contacts_empty_body')} action={{ label: t('contacts_add'), onClick: () => setAdding(null) }} />
+        : !shown.length && search.trim() ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('contacts_no_match')} body={t('contacts_no_match_body')} action={{ label: t('contacts_add_named', { name: search.trim() }), onClick: () => setAdding({ recipient: search.trim(), source: 'manual' }) }} /></Box>
+        : !shown.length ? <EmptyState compact headingComponent="h2" art={<ContactsArt scale={0.8} />} title={t('contacts_no_favourites')} body={t('contacts_no_favourites_body')} />
+        : <Box {...roving.containerProps} sx={ROVING_LIST_SX}>{shown.map((contact, index) => {
+          const label = contactLabel(contact)
+          return <Box key={contact.recipient} sx={{ position: 'relative', '&:hover .row-actions, &:focus-within .row-actions': { opacity: 1 } }}>
+            <Box component="button" type="button" onClick={() => setOpen(contact)} {...menu.rowProps(contact)} {...roving.itemProps(index)}
+              sx={{ width: '100%', display: 'flex', alignItems: 'center', gap: 2, textAlign: 'left', px: 2, py: 1.5, pr: 22, border: 0, bgcolor: 'transparent', color: 'text.primary', font: 'inherit', cursor: 'pointer', '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, ...ROVING_ROW_SX }}>
+              <ContactAvatar contact={contact} />
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="subtitle2" noWrap>{label}</Typography>
+                <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
+                  {[contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
+                </Typography>
+              </Box>
+            </Box>
+            {/* Star and Pay at the row's end: the star always shows when on, otherwise on hover or focus. */}
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)' }}>
+              <Tooltip title={contact.favourite ? t('contacts_unfavourite') : t('contacts_favourite')}>
+                <IconButton size="small" aria-label={t('contacts_favourite_name', { name: label })} aria-pressed={contact.favourite} onClick={() => star(contact)}
+                  className={contact.favourite ? undefined : 'row-actions'} sx={{ color: contact.favourite ? 'text.primary' : 'text.secondary', opacity: contact.favourite ? 1 : 0, '&:focus-visible': { opacity: 1 }, '@media (hover: none)': { opacity: 1 } }}>
+                  {contact.favourite ? <StarIcon fontSize="small" /> : <StarOutlineIcon fontSize="small" />}
+                </IconButton>
+              </Tooltip>
+              <Button size="small" startIcon={<ArrowUpIcon />} aria-label={t('contacts_pay_name', { name: label })} onClick={() => pay(contact)}
+                sx={{ borderRadius: 999, px: 1.5, color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>{t('contacts_pay')}</Button>
+            </Stack>
+          </Box>
+        })}</Box>}
+    </Paper>
+
+    {/* People paid from this device who aren't saved yet: one click to save them. */}
+    {loaded && suggestions.length > 0 && !search.trim() && <Box component="section" aria-labelledby="contacts-suggested-title" sx={{ mt: 4 }}>
+      <Typography id="contacts-suggested-title" variant="subtitle2" component="h2" sx={{ mb: 0.25 }}>{t('contacts_suggested_title')}</Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.25 }}>{t('contacts_suggested_hint')}</Typography>
+      <Paper sx={{ borderRadius: 4, overflow: 'hidden' }}>
+        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>{suggestions.map(row => {
+          const label = row.name || shortRecipient(row.recipient)
+          return <Stack component="li" key={row.recipient} direction="row" alignItems="center" gap={2} sx={{ px: 2, py: 1.25 }}>
+            <ContactAvatar contact={{ name: row.name, recipient: row.recipient, kind: row.kind }} size={36} />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" fontWeight={600} noWrap>{label}</Typography>
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{row.kind === 'address' ? t('contacts_kind_address') : t('contacts_kind_identity')}{row.name ? ` · ${shortRecipient(row.recipient)}` : ''}</Typography>
+            </Box>
+            <Button size="small" startIcon={<PersonAddOutlineIcon />} aria-label={t('contacts_save_name', { name: label })} onClick={() => setAdding({ recipient: row.recipient, name: row.name || undefined, source: 'suggested' })}
+              sx={{ borderRadius: 999, px: 1.5, color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>{t('contacts_save')}</Button>
+          </Stack>
+        })}</Box>
+      </Paper>
+    </Box>}
+
+    <AddContactSheet open={adding !== false} initial={adding || null} onClose={() => setAdding(false)} onOpenContact={setOpen} />
+    <ContactSheet contact={current} onClose={() => setOpen(null)} onPay={pay} onRequest={request} />
+    <RowMenu menu={menu} label={menu.opened ? contactLabel(menu.opened.item) : ''} items={contact => [
+      { label: t('contacts_pay'), icon: <ArrowUpIcon fontSize="small" />, onClick: () => pay(contact) },
+      ...(contact.kind === 'identity' ? [{ label: t('contacts_request'), icon: <ArrowDownIcon fontSize="small" />, onClick: () => request(contact) }] : []),
+      { label: contact.favourite ? t('contacts_unfavourite') : t('contacts_favourite'), icon: contact.favourite ? <StarIcon fontSize="small" /> : <StarOutlineIcon fontSize="small" />, onClick: () => star(contact) },
+      { label: t(contact.kind === 'identity' ? 'contacts_copy_key' : 'contacts_copy_address'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => contact.recipient },
+      { label: t('contacts_remove'), icon: <TrashOutlineIcon fontSize="small" />, onClick: () => drop(contact) },
+    ]} />
+  </Box>
+}

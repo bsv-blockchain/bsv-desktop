@@ -14,14 +14,14 @@ import {
   CircularProgress,
   Collapse
 } from '@mui/material'
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
-import ExpandLessIcon from '@mui/icons-material/ExpandLess'
-import { toast } from 'react-toastify'
+
+import { toast } from '../../utils/toast'
 import { WalletContext } from '../../WalletContext'
 import { beginUserWalletOperation } from '../../services/httpBridgeSession'
 import { loadDirectPaySettings, type DirectPaySettings } from '../../utils/directPaySettings'
 import { followStoredSettings, formFromSettings, relayUrlError, saveDirectPayForm, showsTurn, type DirectPayForm } from './form'
 import { DIRECT_PAY_STATE_COLOR, directPayState } from './status'
+import { ChevronDownIcon, ChevronUpIcon } from '../icons'
 
 interface DirectPayConfigProps {
   showTitle?: boolean
@@ -94,16 +94,17 @@ export default function DirectPayConfig({ showTitle = true, embedded = false }: 
     <>
       {showTitle && (
         <>
-          <Typography variant="h4" sx={{ mb: 2 }}>
+          <Typography variant="h4" sx={{ mb: 1 }}>
             {t('directpay_title')}
           </Typography>
-          <Typography variant="body1" color="textSecondary" sx={{ mb: 3 }}>
+          <Typography variant="body2" color="textSecondary" sx={{ mb: 3, maxWidth: '68ch' }}>
             {t('directpay_description')}
           </Typography>
         </>
       )}
 
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+      {/* Status changes (starting, online, failed) are announced (WCAG 4.1.3). */}
+      <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
         <Typography variant="body2" color="textSecondary">
           {t('directpay_status_label')}
         </Typography>
@@ -150,7 +151,7 @@ export default function DirectPayConfig({ showTitle = true, embedded = false }: 
             }
             label={t('directpay_local_label')}
           />
-          <Typography variant="body2" color="textSecondary" sx={{ mt: 0.5 }}>
+          <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mt: 0.5, maxWidth: '68ch' }}>
             {t('directpay_local_helper')}
           </Typography>
         </Box>
@@ -192,12 +193,14 @@ export default function DirectPayConfig({ showTitle = true, embedded = false }: 
         <Box>
           <Button
             size="small"
+            aria-expanded={showTurn}
+            aria-controls="directpay-turn-settings"
             onClick={() => setShowTurn(!showTurn)}
-            endIcon={showTurn ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+            endIcon={showTurn ? <ChevronUpIcon /> : <ChevronDownIcon />}
           >
             {t('directpay_turn_title')}
           </Button>
-          <Collapse in={showTurn}>
+          <Collapse in={showTurn} id="directpay-turn-settings">
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 2 }}>
               <TextField
                 fullWidth
@@ -233,7 +236,7 @@ export default function DirectPayConfig({ showTitle = true, embedded = false }: 
             variant="contained"
             onClick={() => void handleSave()}
             disabled={busy}
-            startIcon={saving ? <CircularProgress size={16} /> : null}
+            startIcon={saving ? <CircularProgress size={16} color="inherit" aria-hidden /> : null}
           >
             {saving ? t('directpay_saving') : t('directpay_save')}
           </Button>

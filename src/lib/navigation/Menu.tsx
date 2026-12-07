@@ -1,37 +1,65 @@
-import React, { useContext, useEffect, useState } from 'react'
-import { NavLink, useHistory } from 'react-router-dom'
-import { AccountBalanceWalletOutlined, SwapHorizRounded, ReceiptLongOutlined, AppsRounded, SettingsOutlined, UnfoldMoreRounded, AddRounded, CheckRounded, LogoutRounded, CloseRounded, EditOutlined } from '@mui/icons-material'
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, TextField, Typography, alpha, useMediaQuery } from '@mui/material'
-import { toast } from 'react-toastify'
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link as RouterLink, NavLink, useHistory, useLocation } from 'react-router-dom'
+
+import { Box, Button, ClickAwayListener, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography, alpha } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
+import { toast } from '../utils/toast'
+import { Trans, useTranslation } from 'react-i18next'
+import { useTour } from '../components/tour/TourContext'
 import { WalletContext } from '../WalletContext'
-import { UserContext } from '../UserContext'
 import AppLogo from '../components/AppLogo'
+import WalletAvatar from '../components/WalletAvatar'
+import { TRAFFIC_LIGHT_INSET, dragRegion, macWindowChrome } from '../components/shell/windowChrome'
+import BottomSheet from '../components/BottomSheet'
 import type { WalletProfile } from '../types/WalletProfile'
 import * as secrets from '../services/secrets'
 import { getWalletService } from '../hooks/useWalletService'
 import RemoveWalletDialog from '../components/RemoveWalletDialog'
+import TryOutChip from '../components/tryout/TryOutChip'
 import { MnemonicProfileWalletManager } from '../services/MnemonicProfileWalletManager'
 import { beginUserWalletOperation, setHttpBridgePaused, walletChangeBlocker } from '../services/httpBridgeSession'
+import { usePaymentsWaiting } from '../components/shell/usePaymentsWaiting'
+import { registerCommands } from '../components/shell/commands'
+import { LOCK_WALLET_EVENT, rememberLockScreenHasProfiles, rememberLockScreenProfileName, takeProfilesAfterUnlock, type LockWalletDetail } from '../components/shell/autoLock'
+import { ShortcutTooltip } from '../components/shell/Kbd'
+import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
+import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
 
-export const SIDEBAR_WIDTH = 248
+/** Each page's shortcut is shown in its tooltip (shell/shortcuts.ts). */
 const items = [
-  { label: 'Wallet', path: '/dashboard', icon: AccountBalanceWalletOutlined, exact: true },
-  { label: 'Payments', path: '/dashboard/payments', icon: SwapHorizRounded },
-  { label: 'Activity', path: '/dashboard/activity', icon: ReceiptLongOutlined },
-  { label: 'Apps', path: '/dashboard/apps', icon: AppsRounded },
-  { label: 'Settings', path: '/dashboard/settings', icon: SettingsOutlined },
+  { label: 'Wallet', path: '/dashboard', icon: WalletOutlineIcon, exact: true, shortcut: 'mod+1' },
+  { label: 'Payments', path: '/dashboard/payments', icon: SwapHorizontalOutlineIcon, shortcut: 'mod+2' },
+  { label: 'Contacts', path: '/dashboard/contacts', icon: PeopleOutlineIcon, shortcut: 'mod+3' },
+  { label: 'Activity', path: '/dashboard/activity', icon: TimeOutlineIcon, shortcut: 'mod+4' },
+  { label: 'Apps', path: '/dashboard/apps', icon: AppsOutlineIcon, shortcut: 'mod+5' },
+  { label: 'Settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+6' },
 ]
 
-export default function Menu({ menuOpen, setMenuOpen }: { menuOpen: boolean; setMenuOpen: (open: boolean) => void; menuRef?: React.RefObject<HTMLDivElement> }) {
-  const compact = useMediaQuery('(max-width:900px)')
+/** The motion every part of the sidebar shares, so labels, width and page move as one. */
+const motion = (properties: string) => ({ transition: properties.split(',').map(p => `${p.trim()} ${SIDEBAR_DURATION_MS}ms ${SIDEBAR_EASE}`).join(', '), '@media (prefers-reduced-motion: reduce)': { transition: 'none' } })
+
+const SETTINGS_PATH = '/dashboard/settings'
+
+export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle, onPeekClose, toggleLabel }: { menuOpen: boolean; setMenuOpen: (open: boolean) => void; layout: SidebarLayout; expanded: boolean; onToggle: () => void; onPeekClose: () => void; toggleLabel: string }) {
+  const compact = layout === 'drawer'
+  // The rail's expanded state floats over the page: it gets a shadow and closes on a click outside or Esc.
+  const floating = layout === 'rail' && expanded
+  /** Labels and other wide-only parts fade with the width; they stay in the accessibility tree. */
+  const fade = { opacity: expanded ? 1 : 0, ...motion('opacity'), transitionDelay: expanded ? '40ms' : '0ms', whiteSpace: 'nowrap' as const }
   const history = useHistory()
+  const { t } = useTranslation()
+  // While the tour drives the mobile drawer, its focus trap must not pull focus away from the tour card.
+  const tour = useTour()
   const { activeProfile, loginType, managers, saveEnhancedSnapshot, setActiveProfile, switchingNetwork, basketRequests, protocolRequests, certificateRequests, spendingRequests, groupPermissionRequests, counterpartyPermissionRequests, refreshAppWallet } = useContext(WalletContext)
-  const { appVersion } = useContext(UserContext)
+  // Payment requests and saved or kept payments waiting on the open wallet.
+  const waiting = usePaymentsWaiting()
   const [profileOpen, setProfileOpen] = useState(false)
   const [profiles, setProfiles] = useState<WalletProfile[]>([])
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [removeOpen, setRemoveOpen] = useState(false)
+  /** Add profile shows its name field in the sheet's foot. */
+  const [adding, setAdding] = useState(false)
   const [renaming, setRenaming] = useState<{ key: string; id: number[]; name: string } | null>(null)
   const supportsProfiles = typeof managers.walletManager?.listProfiles === 'function'
   // Phrase wallets keep profile names in the snapshot config, so any of them, Default included, can be renamed.
@@ -63,9 +91,9 @@ export default function Menu({ menuOpen, setMenuOpen }: { menuOpen: boolean; set
       setHttpBridgePaused(true)
       await managers.walletManager.switchProfile(profile.id)
       const current = getWalletService().getSnapshot()
-      if (!current.wallet || current.lifecycle !== 'ready' || !current.managers.permissionsManager) throw new Error('This profile could not be opened. Reopen your saved wallet to try again.')
+      if (!current.wallet || current.lifecycle !== 'ready' || !current.managers.permissionsManager) throw new Error("This profile couldn't be opened. Reopen your saved wallet and try again.")
       const { publicKey } = await current.managers.permissionsManager.getPublicKey({ identityKey: true }, current.adminOriginator)
-      if (publicKey !== profile.identityKey) throw new Error('The selected profile identity could not be verified. App connections remain paused.')
+      if (publicKey !== profile.identityKey) throw new Error("Couldn't verify this profile's identity. App connections stay paused.")
       profileVerified = true
       setActiveProfile(profile)
       await secrets.persistSnapshot(saveEnhancedSnapshot())
@@ -74,13 +102,14 @@ export default function Menu({ menuOpen, setMenuOpen }: { menuOpen: boolean; set
       setProfileOpen(false)
       history.push('/dashboard')
       window.dispatchEvent(new Event('balance-changed'))
+      toast.success(t('profiles_switched_toast', { name: profile.name }))
     } catch (error) {
       // A phrase wallet reopens the previous profile after a failed switch; reconnect apps to it.
       if (release && (profileVerified || getWalletService().getSnapshot().lifecycle === 'ready')) {
         try { await refreshAppWallet(); bridgeReady = true }
-        catch { toast.error('App connections are paused. Reopen the wallet to reconnect safely.') }
+        catch { toast.error('Apps paused. Reopen the wallet.') }
       }
-      toast.error(error.message || 'Could not switch profiles.')
+      toast.error(error.message || "Couldn't switch profiles. Try again.")
     }
     finally { if (release) { if (bridgeReady) setHttpBridgePaused(false); release() }; setBusy(false) }
   }
@@ -98,13 +127,14 @@ export default function Menu({ menuOpen, setMenuOpen }: { menuOpen: boolean; set
       await refreshAppWallet()
       bridgeReady = true
       setProfiles(await managers.walletManager.listProfiles())
+      toast.success(t('profiles_added_toast', { name: name.trim() }))
       setName('')
     } catch (error) {
       if (release) {
         try { await refreshAppWallet(); bridgeReady = true }
-        catch { toast.error('App connections are paused. Reopen the wallet to reconnect safely.') }
+        catch { toast.error('Apps paused. Reopen the wallet.') }
       }
-      toast.error(error.message || 'Could not create a profile.')
+      toast.error(error.message || "Couldn't create the profile. Try again.")
     }
     finally { if (release) { if (bridgeReady) setHttpBridgePaused(false); release() }; setBusy(false) }
   }
@@ -120,11 +150,15 @@ export default function Menu({ menuOpen, setMenuOpen }: { menuOpen: boolean; set
       if (renamed && renamed.name !== activeProfile.name) setActiveProfile({ ...activeProfile, name: renamed.name })
       setRenaming(null)
     } catch (error) {
-      toast.error(error.message || 'Could not rename the profile.')
+      toast.error(error.message || "Couldn't rename the profile")
     }
     finally { setBusy(false) }
   }
-  const lockWallet = async () => {
+  /**
+   * `auto` from the idle timer (shell/useAutoLock.ts): if the wallet is busy it stays open without
+   * an error toast, and the timer asks again later. A lock that started and then failed still says so.
+   */
+  const lockWallet = async ({ auto = false }: LockWalletDetail = {}) => {
     setBusy(true)
     let release: (() => void) | undefined
     try {
@@ -136,55 +170,164 @@ export default function Menu({ menuOpen, setMenuOpen }: { menuOpen: boolean; set
       window.location.reload()
     } catch (error) {
       if (release) { setHttpBridgePaused(false); release() }
-      toast.error(error.message || 'Could not lock wallet.')
+      if (!auto || release) toast.error(error.message || "Couldn't lock the wallet. Try again.")
       setBusy(false)
     }
   }
 
+  // "Lock wallet" and "Wallet profiles" in the command palette run the same code as this menu,
+  // and, like its Lock button, not while a profile switch or lock is already under way. So do
+  // Cmd/Ctrl+L, File → Lock wallet and the idle timer, through LOCK_WALLET_EVENT.
+  const palette = { lockWallet: (detail?: LockWalletDetail) => { if (!busy) void lockWallet(detail) }, openProfiles: () => setProfileOpen(true) }
+  const actions = useRef(palette)
+  actions.current = palette
+  useEffect(() => registerCommands('wallet-menu', [
+    { id: 'wallet.profiles', section: 'wallet', title: t('cmd_profiles'), subtitle: activeProfile?.name, icon: PersonCircleOutlineIcon, keywords: ['profile', 'switch', 'identity', 'account'], perform: () => actions.current.openProfiles() },
+    { id: 'wallet.lock', section: 'wallet', title: t('cmd_lock'), icon: LockClosedOutlineIcon, shortcut: 'mod+L', keywords: ['lock', 'sign out', 'log out', 'close'], perform: () => actions.current.lockWallet() },
+  ]), [t, activeProfile?.name])
+  useEffect(() => {
+    const onLock = (event: Event) => actions.current.lockWallet((event as CustomEvent<LockWalletDetail>).detail || {})
+    window.addEventListener(LOCK_WALLET_EVENT, onLock)
+    return () => window.removeEventListener(LOCK_WALLET_EVENT, onLock)
+  }, [])
+  // Wallet settings → Switch profile opens this menu's profiles sheet.
+  useEffect(() => {
+    const onOpenProfiles = () => actions.current.openProfiles()
+    window.addEventListener(OPEN_WALLET_PROFILES_EVENT, onOpenProfiles)
+    return () => window.removeEventListener(OPEN_WALLET_PROFILES_EVENT, onOpenProfiles)
+  }, [])
+  // The lock screen greets the open profile by name (never its key). Removing the wallet clears
+  // local storage, this entry included; no profile (mid-removal) leaves it alone.
+  useEffect(() => { rememberLockScreenProfileName(activeProfile?.name) }, [activeProfile?.name])
+  // Whether there is more than one profile to open (only that fact, for the lock screen's offer).
+  useEffect(() => {
+    if (!supportsProfiles) { rememberLockScreenHasProfiles(false); return }
+    let alive = true
+    Promise.resolve(managers.walletManager.listProfiles()).then((list: unknown[]) => { if (alive) rememberLockScreenHasProfiles(Array.isArray(list) && list.length > 1) }).catch(() => {})
+    return () => { alive = false }
+  }, [supportsProfiles, managers.walletManager, activeProfile?.identityKey])
+  // "Open a different profile" on the lock screen: the Profiles sheet, as soon as the wallet is open.
+  useEffect(() => { if (activeProfile && takeProfilesAfterUnlock()) setProfileOpen(true) }, [activeProfile?.identityKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** One page in the sidebar (the same row up top and for Settings at the bottom). */
+  const navItem = ({ label, path, icon: Icon, exact, shortcut }: (typeof items)[number]) => <ListItem key={path} disablePadding><ShortcutTooltip shortcut={shortcut} placement="right"><ListItemButton data-tour={`nav-${label.toLowerCase()}`} component={NavLink} exact={exact} to={path} activeClassName="wallet-nav-active" onClick={() => { setMenuOpen(false); if (floating) onPeekClose() }} sx={{ borderRadius: 2.5, my: 0.25, py: 1, px: 1.5, minHeight: 40, color: 'text.secondary', overflow: 'hidden', transition: 'background-color 120ms ease, color 120ms ease', '& .MuiListItemIcon-root': { color: 'inherit', transition: 'inherit' }, '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.04), color: 'text.primary' }, '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, '&.Mui-focusVisible': { bgcolor: theme => alpha(theme.palette.text.primary, 0.06), outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }, /* Current page: a soft fill and heavier label (NavLink also sets aria-current), no edge accent. */ '&.wallet-nav-active': { bgcolor: 'transparent', color: 'text.primary', '& .MuiListItemText-primary': { fontWeight: 600 } }, '&.wallet-nav-active:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.02) } }}>
+          <ListItemIcon sx={{ minWidth: 38, color: 'inherit', position: 'relative' }}><Icon sx={{ fontSize: 21 }} />
+            {/* On the rail the count has no room: a dot on the icon stands in for it. */}
+            {path === '/dashboard/payments' && waiting > 0 && <Box component="span" aria-hidden="true" sx={{ position: 'absolute', top: -2, left: 15, width: 9, height: 9, borderRadius: '50%', bgcolor: theme => theme.tokens.warning, boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`, opacity: expanded ? 0 : 1, ...motion('opacity') }} />}
+          </ListItemIcon>
+          <ListItemText primary={label} sx={fade} />
+          {/* Named "Payments, 2 waiting": the count is read from the hidden text, not the pill. */}
+          {path === '/dashboard/payments' && waiting > 0 && <>
+            <Box component="span" sx={visuallyHidden}>, {t('nav_badge_waiting', { count: waiting })}</Box>
+            <Box component="span" aria-hidden="true" sx={{ ml: 1, minWidth: 22, height: 22, px: 0.75, borderRadius: 11, display: 'inline-grid', placeItems: 'center', flexShrink: 0, typography: 'caption', fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums', bgcolor: theme => theme.tokens.warning, color: theme => theme.tokens.textOnAccent, ...fade }}>{waiting > 99 ? '99+' : waiting}</Box>
+          </>}
+        </ListItemButton></ShortcutTooltip></ListItem>
+
+  // The sliding pill follows the current page's row: measured after each navigation and resize.
+  const location = useLocation()
+  const [navEl, setNavEl] = useState<HTMLElement | null>(null)
+  const navRef = useRef<HTMLElement | null>(null)
+  navRef.current = navEl
+  const [pill, setPill] = useState<{ top: number; left: number; width: number; height: number; visible: boolean; animate: boolean } | null>(null)
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const place = (animate: boolean) => {
+      const row = nav.querySelector<HTMLElement>('.wallet-nav-active')
+      if (!row) { setPill(current => current ? { ...current, visible: false } : null); return }
+      const box = nav.getBoundingClientRect(), r = row.getBoundingClientRect()
+      setPill(current => ({ top: r.top - box.top, left: r.left - box.left, width: r.width, height: r.height, visible: true, animate: animate && !!current?.visible }))
+    }
+    place(true)
+    const observer = new ResizeObserver(() => place(false))
+    observer.observe(nav)
+    return () => observer.disconnect()
+  }, [location.pathname, expanded, menuOpen, compact, navEl])
+
   return <>
-    <Drawer open={compact ? menuOpen : true} onClose={() => setMenuOpen(false)} variant={compact ? 'temporary' : 'permanent'} sx={{ width: compact ? 0 : SIDEBAR_WIDTH, flexShrink: 0, '& .MuiDrawer-paper': { width: SIDEBAR_WIDTH, borderRight: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' } }}>
-      <Box sx={{ p: 3, pb: 2, display: 'flex', alignItems: 'center', gap: 1.25, height: 96 }}>
-        <Box aria-hidden sx={{ width: 38, height: 38, flexShrink: 0, color: 'primary.main', display: 'grid', placeItems: 'center' }}><AppLogo size={38} color="currentColor" /></Box>
-        <Box><Typography sx={{ fontSize: 18, fontWeight: 700, letterSpacing: '-0.04em', lineHeight: 1.2 }}>BSV Desktop</Typography></Box>
-        {compact && <IconButton aria-label="Close navigation" size="small" onClick={() => setMenuOpen(false)} sx={{ ml: 'auto' }}><CloseRounded fontSize="small" /></IconButton>}
+    <ClickAwayListener onClickAway={event => { if (floating && !(event.target as Element)?.closest?.('[aria-controls="app-sidebar"]')) onPeekClose() }} mouseEvent={floating ? 'onMouseDown' : false} touchEvent={floating ? 'onTouchStart' : false}>
+    <Drawer open={compact ? menuOpen : true} onClose={() => setMenuOpen(false)} variant={compact ? 'temporary' : 'permanent'} ModalProps={{ disableEnforceFocus: tour.active, disableAutoFocus: tour.active }}
+      PaperProps={{ id: 'app-sidebar', ...(compact ? { role: 'dialog', 'aria-modal': true, 'aria-label': t('a11y_nav_label') } : {}) } as any}
+      sx={{ width: 0, flexShrink: 0, '& .MuiDrawer-paper': { top: 0, height: 'calc(100% - var(--announcement-height, 0px))', width: expanded ? SIDEBAR_WIDTH : SIDEBAR_RAIL_WIDTH, overflowX: 'hidden', borderRight: 0, bgcolor: theme => (floating || compact ? theme.palette.background.paper : theme.tokens.sidebar), boxShadow: floating ? theme => (theme.palette.mode === 'dark' ? '0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06)' : '0 24px 64px rgba(0, 0, 0, 0.16)') : 'none', ...motion('width, box-shadow') } }}>
+      {/* Logo and nav icons keep their place as the width changes; only the words fade. */}
+      {/* On macOS the traffic lights sit in this corner: keep it clear, and let the window be dragged from here. */}
+      <Box sx={{ pl: '15px', pr: 2, pt: macWindowChrome ? `${TRAFFIC_LIGHT_INSET}px` : 3, pb: 2, display: 'flex', alignItems: 'center', gap: 1.25, minHeight: macWindowChrome ? 96 + TRAFFIC_LIGHT_INSET - 24 : 96, ...dragRegion }}>
+        {/* The logo is the sidebar's toggle (Cmd/Ctrl+B too): collapse it to the rail, or expand it. */}
+        <IconButton aria-label={toggleLabel} aria-keyshortcuts="Meta+B Control+B" aria-expanded={expanded} aria-controls="app-sidebar" onClick={compact ? () => setMenuOpen(false) : onToggle}
+          sx={{ width: 38, height: 38, p: 0, flexShrink: 0, color: 'primary.main', borderRadius: 2.5, '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.06) } }}><AppLogo size={34} color="currentColor" /></IconButton>
+        <Typography variant="h5" component="p" sx={fade}>BSV Browser</Typography>
+        {compact && <IconButton aria-label={t('sidebar_close')} size="small" onClick={() => setMenuOpen(false)} sx={{ ml: 'auto' }}><CloseIcon fontSize="small" /></IconButton>}
       </Box>
-      <Typography variant="overline" color="text.secondary" sx={{ px: 3.5, mt: 3, fontSize: 10, letterSpacing: '0.12em' }}>YOUR WALLET</Typography>
-      <List sx={{ px: 2, pt: 1 }}>
-        {items.map(({ label, path, icon: Icon, exact }) => <ListItemButton key={path} data-tour={`nav-${label.toLowerCase()}`} component={NavLink} exact={exact} to={path} activeClassName="wallet-nav-active" onClick={() => setMenuOpen(false)} sx={{ borderRadius: 2.5, my: 0.5, py: 1.25, color: 'text.secondary', '&.wallet-nav-active': { bgcolor: theme => alpha(theme.palette.primary.main, 0.09), color: 'primary.main', '& .MuiListItemIcon-root': { color: 'primary.main' } } }}>
-          <ListItemIcon sx={{ minWidth: 38, color: 'inherit' }}><Icon sx={{ fontSize: 21 }} /></ListItemIcon><ListItemText primary={label} primaryTypographyProps={{ fontSize: 14, fontWeight: 550 }} />
-        </ListItemButton>)}
+      {/* NavLink marks the current page with aria-current="page" (WCAG 1.3.1, 4.1.2). */}
+      <Box component="nav" ref={setNavEl} aria-label={t('a11y_nav_label')} sx={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      {/* The current page's pill: one shape that glides to the page you pick (as the pill tabs do),
+          drawn under the rows. Still under reduced motion. */}
+      {pill && <Box aria-hidden="true" sx={{ position: 'absolute', left: pill.left, top: pill.top, width: pill.width, height: pill.height, borderRadius: 2.5, pointerEvents: 'none',
+        bgcolor: theme => alpha(theme.palette.text.primary, 0.07), opacity: pill.visible ? 1 : 0,
+        transition: pill.animate ? 'top 260ms cubic-bezier(0.32, 0.72, 0, 1), height 260ms cubic-bezier(0.32, 0.72, 0, 1), width 200ms ease, opacity 150ms ease' : 'none',
+        '@media (prefers-reduced-motion: reduce)': { transition: 'opacity 150ms ease' } }} />}
+      {/* Rows use the theme's list-row text (body 17/24); the current page's label is semibold. */}
+      <List sx={{ position: 'relative', px: 1.5, pt: 1 }}>
+        {items.filter(item => item.path !== SETTINGS_PATH).map(navItem)}
       </List>
-      <Box sx={{ mt: 'auto', px: 2.5, pb: 2.5 }}>
-        <Box sx={{ p: 2, mb: 3, borderRadius: 3, bgcolor: 'background.default' }}>
-          <Typography variant="body2" fontWeight={600}>Your keys. Your wallet.</Typography><Typography variant="caption" color="text.secondary">Payments, identity, and apps.<br />Together on your desktop.</Typography>
-        </Box>
-        <Button fullWidth onClick={() => setProfileOpen(true)} endIcon={<UnfoldMoreRounded />} sx={{ textAlign: 'left', color: 'text.primary', justifyContent: 'space-between', px: 0.75 }}>
-          <Box sx={{ display: 'flex', gap: 1.2, alignItems: 'center', minWidth: 0 }}><Box sx={{ width: 32, height: 32, borderRadius: '50%', bgcolor: 'primary.main', color: 'primary.contrastText', display: 'grid', placeItems: 'center', flexShrink: 0 }}>{(activeProfile?.name || 'My wallet')[0].toUpperCase()}</Box><Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={600} noWrap>{activeProfile?.name || 'My wallet'}</Typography><Typography variant="caption" color="text.secondary">Wallet profile</Typography></Box></Box>
-        </Button>
-        <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 2, px: 0.75 }}>BSV Desktop{appVersion ? ` · ${appVersion}` : ''}</Typography>
+      {/* Settings sits at the bottom, just above the wallet selector. */}
+      <List sx={{ position: 'relative', px: 1.5, mt: 'auto', pb: 1 }}>{items.filter(item => item.path === SETTINGS_PATH).map(navItem)}</List>
       </Box>
+      {/* A subtle divider, then the wallet selector at the very bottom. */}
+      <Box aria-hidden="true" sx={{ height: '1px', mx: 3, bgcolor: 'divider' }} />
+      <Box sx={{ px: 1.5, pt: 1, pb: 1.5 }}>
+        <Button fullWidth onClick={() => setProfileOpen(true)} aria-haspopup="dialog" aria-label={expanded ? undefined : activeProfile?.name || 'My wallet'} endIcon={<ChevronForwardIcon sx={{ fontSize: '18px !important', color: 'text.secondary', ...fade }} /> /* opens another view (the Profiles sheet), like every row that leads somewhere */} sx={{ textAlign: 'left', color: 'text.primary', justifyContent: 'space-between', px: expanded ? 1.5 : 0.75 /* the rail fits the avatar alone */, py: 1, borderRadius: 2.5, transition: 'padding 200ms ease', minWidth: 0, overflow: 'hidden', '& .MuiButton-endIcon': { ml: 1, mr: 0 } }}>
+          <Box sx={{ display: 'flex', gap: 1.2, alignItems: 'center', minWidth: 0 }}><WalletAvatar name={activeProfile?.name || 'My wallet'} size={32} /><Box sx={{ minWidth: 0, ...fade }}><Typography variant="subtitle2" noWrap title={activeProfile?.name || 'My wallet'}>{activeProfile?.name || 'My wallet'}</Typography><Stack direction="row" alignItems="center" gap={0.75}><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Wallet profile</Typography><TryOutChip /></Stack></Box></Box>
+        </Button>
+      </Box>
+      {/* The edge is a handle too, as in shadcn/ui: click it to collapse or expand. Mouse only;
+          the header button and Cmd/Ctrl+B do the same from the keyboard. */}
+      {!compact && <Box component="button" type="button" tabIndex={-1} aria-hidden="true" title={expanded ? t('sidebar_collapse') : t('sidebar_expand')} onClick={onToggle}
+        sx={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: 10, p: 0, border: 0, bgcolor: 'transparent', cursor: expanded ? 'w-resize' : 'e-resize', '&::after': { content: '""', position: 'absolute', top: 0, bottom: 0, right: 0, width: 2, bgcolor: 'transparent', transition: 'background-color 150ms ease' }, '&:hover::after': { bgcolor: 'divider' } }} />}
     </Drawer>
-    <Dialog open={profileOpen} onClose={() => !busy && setProfileOpen(false)} fullWidth maxWidth="xs">
-      <DialogTitle>Wallet profiles</DialogTitle><DialogContent>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{supportsProfiles ? 'Use a separate identity for each part of your life.' : 'Your wallet identity is protected on this device.'}</Typography>
-        <List>{profiles.map(profile => {
+    </ClickAwayListener>
+    {/* Profiles, as Phantom's account switcher: pick one to switch (the sheet closes), the open one
+        marked; Add profile at the foot. No Done: × and Esc close it. Lock and Remove live in
+        Settings and Wallet settings. */}
+    <BottomSheet open={profileOpen} onClose={() => { setProfileOpen(false); setAdding(false) }} busy={busy} width="xs" title={t('profiles_title')} description={supportsProfiles ? t('profiles_hint') : undefined}
+      actions={supportsProfiles ? (adding
+        ? <Box component="form" onSubmit={event => { event.preventDefault(); void createProfile().then(() => setAdding(false)) }} sx={{ display: 'flex', gap: 1, width: '100%' }}>
+            <TextField size="small" label={t('profiles_new_name')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setAdding(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
+            <Button type="submit" variant="contained" disabled={!name.trim() || busy} sx={{ flexShrink: 0 }}>{t('profiles_add_button')}</Button>
+          </Box>
+        : <Button size="large" variant="outlined" fullWidth startIcon={<AddIcon />} onClick={() => setAdding(true)} disabled={busy}>{t('profiles_add')}</Button>) : undefined}>
+        <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>{profiles.map(profile => {
           const key = profile.id.join(',')
           if (renaming?.key === key) return <ListItem key={key} disablePadding sx={{ py: 0.5 }}>
             <Box component="form" onSubmit={event => { event.preventDefault(); void renameProfile() }} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', width: '100%' }}>
-              {/* Escape cancels the rename instead of closing the dialog. */}
+              {/* Escape cancels the rename instead of closing the sheet. */}
               <TextField size="small" label="Profile name" value={renaming.name} onChange={event => setRenaming({ ...renaming, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
-              <IconButton type="submit" aria-label="Save profile name" disabled={!renaming.name.trim() || busy}><CheckRounded /></IconButton>
-              <IconButton aria-label="Cancel renaming" onClick={() => setRenaming(null)} disabled={busy}><CloseRounded /></IconButton>
+              <IconButton type="submit" aria-label="Save profile name" disabled={!renaming.name.trim() || busy}><CheckmarkIcon /></IconButton>
+              <IconButton aria-label="Cancel renaming" onClick={() => setRenaming(null)} disabled={busy}><CloseIcon /></IconButton>
             </Box>
           </ListItem>
-          return <ListItem key={key} disablePadding secondaryAction={phraseProfiles && <IconButton edge="end" aria-label={`Rename ${profile.name}`} disabled={busy} onClick={() => setRenaming({ key, id: profile.id, name: profile.name })}><EditOutlined fontSize="small" /></IconButton>}>
-            <ListItemButton disabled={busy || profile.active} onClick={() => switchProfile(profile)} sx={{ borderRadius: 2 }}><ListItemText primary={profile.name} secondary={`${profile.identityKey?.slice(0, 16)}…`} />{profile.active && <CheckRounded color="primary" />}</ListItemButton>
+          // At the row's end: rename (recovery-phrase profiles), this wallet's settings (the open one), and its check.
+          const tools = (phraseProfiles ? 1 : 0) + (profile.active ? 1 : 0)
+          return <ListItem key={key} disablePadding secondaryAction={(phraseProfiles || profile.active) && <Stack direction="row" alignItems="center" gap={0.25}>
+              {phraseProfiles && <IconButton aria-label={t('profiles_rename', { name: profile.name })} disabled={busy} onClick={() => setRenaming({ key, id: profile.id, name: profile.name })} sx={{ color: 'text.secondary' }}><PencilOutlineIcon fontSize="small" /></IconButton>}
+              {profile.active && <Tooltip title={t('wallet_settings_title')}><IconButton aria-label={t('wallet_settings_title')} disabled={busy} onClick={() => { setProfileOpen(false); setMenuOpen(false); history.push('/dashboard/wallet-settings') }} sx={{ color: 'text.secondary' }}><SettingsOutlineIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>}
+              {profile.active && <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 26, color: 'text.primary', ml: 0.5 } /* ink disc, its check cut out: white with a dark check in dark mode, black with a light check in light */} />}
+            </Stack>} sx={{ '& .MuiListItemSecondaryAction-root': { right: 12 } }}>
+            <ListItemButton aria-current={profile.active ? 'true' : undefined} disabled={busy} onClick={() => profile.active ? setProfileOpen(false) : void switchProfile(profile)}
+              sx={{ borderRadius: 2, gap: 1.5, py: 1, pr: 2 + tools * 5 + (profile.active ? 3.5 : 0), ...(profile.active ? { bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } } : {}) }}>
+              <WalletAvatar name={profile.name} size={40} />
+              <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${profile.identityKey?.slice(0, 8)}…${profile.identityKey?.slice(-6)}`} secondaryTypographyProps={{ title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
+            </ListItemButton>
           </ListItem>
         })}</List>
-        {supportsProfiles && loginType === 'mnemonic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Every profile comes from your recovery phrase. On a new device, add profiles in the same order to bring them back.</Typography>}
-        {supportsProfiles && <Box component="form" onSubmit={event => { event.preventDefault(); void createProfile() }} sx={{ display: 'flex', gap: 1, mt: 2 }}><TextField size="small" label="New profile name" value={name} onChange={event => setName(event.target.value)} fullWidth inputProps={{ maxLength: 60 }} /><IconButton type="submit" aria-label="Create profile" disabled={!name.trim() || busy}><AddRounded /></IconButton></Box>}
-      </DialogContent><DialogActions><Button startIcon={<LogoutRounded />} onClick={lockWallet} disabled={busy}>Lock wallet</Button><Button color="error" onClick={() => { setProfileOpen(false); setRemoveOpen(true) }} disabled={busy} sx={{ mr: 'auto' }}>Remove wallet…</Button><Button onClick={() => setProfileOpen(false)} disabled={busy}>Done</Button></DialogActions>
-    </Dialog>
+        {/* A single-key wallet can't derive more identities: say why there is no Add profile rather than hide it silently. */}
+        {/* "recovery phrase" leads to Back up, where this wallet's phrase or key is shown and copied. (The tag is <backup>, not <link>: the translation parser treats <link> as an empty HTML element.) */}
+        {!supportsProfiles && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, px: 2, fontSize: 12, textAlign: 'center', textWrap: 'balance' }}>
+          <Trans i18nKey="profiles_single_key_note" components={{ backup: <Box component={RouterLink} to="/dashboard/settings/backup" onClick={() => { setProfileOpen(false); setMenuOpen(false) }}
+            sx={{ color: 'text.primary', fontWeight: 600, textDecoration: 'underline', textDecorationColor: theme => theme.tokens.separator, textUnderlineOffset: 3, borderRadius: 0.5, '&:hover': { textDecorationColor: 'currentColor' }, '&:focus-visible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }} /> }} />
+        </Typography>}
+        {supportsProfiles && loginType === 'mnemonic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5 }}>{t('profiles_phrase_note')}</Typography>}
+    </BottomSheet>
     <RemoveWalletDialog open={removeOpen} onClose={() => setRemoveOpen(false)} />
   </>
 }

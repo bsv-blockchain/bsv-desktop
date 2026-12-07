@@ -199,9 +199,9 @@ describe('Direct payments card wiring', () => {
     card = read('src/lib/components/DirectPayConfig/index.tsx')
   })
 
-  it('sits right below the message box card in Advanced settings', () => {
+  it('sits right below the fee settings in the device part of Advanced settings (one setting per device)', () => {
     expect(settingsPage).toMatch(/import DirectPayConfig from '\.\.\/\.\.\/\.\.\/components\/DirectPayConfig\/index\.tsx'/)
-    expect(settingsPage).toMatch(/<MessageBoxConfig \/>\s*<\/Box>\s*<Box sx=\{\{ my: 3 \}\}>\s*<DirectPayConfig \/>\s*<\/Box>/)
+    expect(settingsPage).toMatch(/\{!wallet && <>\s*<FeeSettings[^>]*\/>\s*<Box id="direct-payments"[^>]*>\s*<DirectPayConfig \/>\s*<\/Box>/)
   })
 
   it('starts from the stored settings and saves the whole form, then applies it, while holding a wallet operation', () => {

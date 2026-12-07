@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isFocused: () => ipcRenderer.invoke('is-focused'),
   requestFocus: () => ipcRenderer.invoke('request-focus'),
   relinquishFocus: () => ipcRenderer.invoke('relinquish-focus'),
+  clearClipboardIf: (expected: string) => ipcRenderer.invoke('clipboard:clear-if', expected),
+  setContentProtection: (enabled: boolean) => ipcRenderer.invoke('window:set-content-protection', enabled),
 
   // File operations
   downloadFile: (fileName: string, content: number[]) =>
@@ -53,6 +55,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     removeOpenSettingsListener: (callback: () => void) => {
       ipcRenderer.removeListener('network-settings:open', callback);
+    }
+  },
+
+  // Commands from the native app menu (Go, View → Command palette and Refresh, Help → Keyboard shortcuts).
+  appCommands: {
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean }) => callback(payload);
+      ipcRenderer.on('app-command', listener);
+      return () => { ipcRenderer.removeListener('app-command', listener); };
     }
   },
 
@@ -246,6 +257,10 @@ export interface ElectronAPI {
     setProxySettings: (settings: { mode: 'direct' | 'fixed_servers'; proxyRules: string; lastProxyRules?: string }) => Promise<{ success: boolean; settings?: { mode: 'direct' | 'fixed_servers'; proxyRules: string; lastProxyRules?: string }; restartRequired?: boolean; error?: string }>;
     onOpenSettings: (callback: () => void) => void;
     removeOpenSettingsListener: (callback: () => void) => void;
+  };
+  /** Commands from the native app menu; `viaAccelerator` when its keyboard shortcut chose it. Returns the unsubscribe. */
+  appCommands: {
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => () => void;
   };
   fees: {
     get: (chain: 'main' | 'test' | 'ttn' | 'tstn') => Promise<FeeSettingsView>;

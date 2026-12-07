@@ -185,6 +185,27 @@ export async function updateRecentApp(
 }
 
 /**
+ * Pins or unpins a saved app in place. Unlike updateRecentApp, it keeps the app's position and
+ * "last used" time: pinning is not using the app. Returns the saved list, or [] if it failed.
+ */
+export function setRecentAppPinned(profileId: string, domain: string, isPinned: boolean, storage: Pick<Storage, "getItem" | "setItem"> | undefined = typeof window === "undefined" ? undefined : window.localStorage): RecentApp[] {
+  try {
+    if (!storage) return [];
+    const key = getRecentAppsStorageKey(profileId);
+    const raw = storage.getItem(key);
+    const apps: RecentApp[] = raw ? (JSON.parse(raw) as RecentAppsStorage).apps ?? [] : [];
+    const bare = domain.replace(/^https?:\/\//, "");
+    if (!apps.some(app => app.domain === bare)) return [];
+    const updated = apps.map(app => (app.domain === bare ? { ...app, isPinned } : app));
+    storage.setItem(key, JSON.stringify({ apps: updated }));
+    return updated;
+  } catch (error) {
+    console.error("Error pinning recent app in localStorage:", error);
+    return [];
+  }
+}
+
+/**
  * Utility to resolve an array of domains in parallel (kept for existing callers)
  */
 export const resolveAppDataFromDomain = async ({

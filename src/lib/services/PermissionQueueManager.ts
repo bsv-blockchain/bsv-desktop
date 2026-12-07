@@ -138,6 +138,31 @@ const GROUP_GRACE_MS = 20_000
 const GROUP_COOLDOWN_MS = 5 * 60 * 1000
 const PACT_COOLDOWN_MS = 5 * 60 * 1000
 
+/**
+ * `queue` with `requeued` appended, skipping any request already in it (same requestID).
+ * Returns `queue` itself when there is nothing to add.
+ */
+export function mergeQueue<T extends { requestID: string }>(queue: T[], requeued: T[]): T[] {
+  if (!requeued.length) return queue
+  const ids = new Set(queue.map(r => r.requestID))
+  const added: T[] = []
+  for (const r of requeued) {
+    if (ids.has(r.requestID)) continue
+    ids.add(r.requestID)
+    added.push(r)
+  }
+  return added.length ? [...queue, ...added] : queue
+}
+
+/**
+ * The queue once the request a prompt answered is gone: `requestID` removed wherever it is
+ * (the queue unchanged when it is no longer there), or the front request when no id is given.
+ */
+export function dropAnswered<T extends { requestID: string }>(queue: T[], requestID?: string): T[] {
+  if (requestID === undefined) return queue.slice(1)
+  return queue.some(r => r.requestID === requestID) ? queue.filter(r => r.requestID !== requestID) : queue
+}
+
 export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents> {
   // ---- Queue state (previously useState) ----
   private _basketRequests: BasketAccessRequest[] = []
@@ -528,13 +553,14 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     this._deferred = { basket: [], certificate: [], protocol: [], spending: [], counterparty: [] }
     this._groupPhase = 'idle'
 
-    // Re-queue uncovered items
-    if (requeue.basket.length) this._basketRequests = requeue.basket
-    if (requeue.certificate.length) this._certificateRequests = requeue.certificate
-    if (requeue.protocol.length) this._protocolRequests = requeue.protocol
-    if (requeue.spending.length) this._spendingRequests = requeue.spending
+    // Re-queue uncovered items after anything already queued: replacing the queue would drop
+    // requests that are waiting for an answer, leaving their callers hanging for good.
+    this._basketRequests = mergeQueue(this._basketRequests, requeue.basket)
+    this._certificateRequests = mergeQueue(this._certificateRequests, requeue.certificate)
+    this._protocolRequests = mergeQueue(this._protocolRequests, requeue.protocol)
+    this._spendingRequests = mergeQueue(this._spendingRequests, requeue.spending)
     if (requeue.counterparty.length) {
-      this._counterpartyRequests = requeue.counterparty
+      this._counterpartyRequests = mergeQueue(this._counterpartyRequests, requeue.counterparty)
       this._hadCounterpartyRequest = true
     }
 
@@ -543,50 +569,55 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
   // ------------------------------------------------------------------
   // Advance queue functions (previously inline functions in WalletContext)
+  //
+  // Each takes the requestID the prompt answered and removes that request only, wherever it
+  // is: if the front request left the queue while the answer was in flight (its client went
+  // away), dropping the front would drop the next request unanswered. Without an id the
+  // front request is dropped, as before.
   // ------------------------------------------------------------------
 
-  advanceBasketQueue() {
-    this._basketRequests = this._basketRequests.slice(1)
+  advanceBasketQueue(requestID?: string) {
+    this._basketRequests = dropAnswered(this._basketRequests, requestID)
     if (this._basketRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceCertificateQueue() {
-    this._certificateRequests = this._certificateRequests.slice(1)
+  advanceCertificateQueue(requestID?: string) {
+    this._certificateRequests = dropAnswered(this._certificateRequests, requestID)
     if (this._certificateRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceProtocolQueue() {
-    this._protocolRequests = this._protocolRequests.slice(1)
+  advanceProtocolQueue(requestID?: string) {
+    this._protocolRequests = dropAnswered(this._protocolRequests, requestID)
     if (this._protocolRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceSpendingQueue() {
-    this._spendingRequests = this._spendingRequests.slice(1)
+  advanceSpendingQueue(requestID?: string) {
+    this._spendingRequests = dropAnswered(this._spendingRequests, requestID)
     if (this._spendingRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceGroupQueue() {
-    this._groupRequests = this._groupRequests.slice(1)
+  advanceGroupQueue(requestID?: string) {
+    this._groupRequests = dropAnswered(this._groupRequests, requestID)
     if (this._groupRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceCounterpartyPermissionQueue() {
-    this._counterpartyRequests = this._counterpartyRequests.slice(1)
+  advanceCounterpartyPermissionQueue(requestID?: string) {
+    this._counterpartyRequests = dropAnswered(this._counterpartyRequests, requestID)
     if (this._counterpartyRequests.length === 0 && this._hadCounterpartyRequest) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
@@ -611,7 +642,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         console.debug('Failed to dismiss grouped permission during cooldown:', error)
       } finally {
         this._groupRequestCooldownKeyById.delete(current.requestID)
-        this.advanceGroupQueue()
+        this.advanceGroupQueue(current.requestID)
       }
     })()
   }

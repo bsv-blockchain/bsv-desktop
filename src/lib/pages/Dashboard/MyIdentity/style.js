@@ -22,20 +22,17 @@ export default theme => ({
     margin: '0 auto',
     minWidth: '10em',
     padding: '0.8em',
-    border: `1px solid ${theme.palette.primary.secondary}`,
-    borderRadius: '8px',
+    // A filled tile, not an outlined one: the fill deepens on hover.
+    backgroundColor: theme.tokens.fillTertiary,
+    borderRadius: '12px',
     '&:hover': {
-      border: '1px solid #eeeeee00',
-      background: theme.palette.background.default
+      backgroundColor: theme.tokens.fillSecondary
     }
   },
   oracle_icon: {
     width: '2em',
     height: '2em',
     borderRadius: '6px'
-  },
-  oracle_title: {
-    fontSize: '0.7em'
   },
   oracle_button: {
     borderRadius: '10px'

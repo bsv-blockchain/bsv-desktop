@@ -119,6 +119,10 @@ The React app uses two primary contexts:
 - Backward compatible with Version 1/2 snapshots
 - Saved on: authentication, password change, profile switch, logout
 
+### Contacts (address book)
+
+`/dashboard/contacts` (`src/lib/pages/Dashboard/Contacts/`). People (identity keys) are saved in the wallet's encrypted `contacts` basket through the SDK's contacts API (`IdentityClient.getContacts` / `saveContact` / `removeContact`; `ContactsManager` itself isn't exported), so they follow the wallet to other devices and other BRC-100 apps can show the names. Each save or removal is a small transaction (it shows in Activity as "Add Contact" / "Update Contact" / "Delete Contact"). BSV addresses can't go in that basket, so address contacts are kept in localStorage per identity and network (`contacts-addresses-v1:<identityKey>:<chain>`). Our fields (favourite, source, addedAt, certifiedName) ride in the SDK record's `metadata`. Before paying a saved person, `keyCheck.ts` looks up the identity overlay (3 s cap, never blocks); the review warns only when the saved key lost its certificate and exactly one other key now carries the certified name. Payments to an address are labelled `to-address:<hex of version byte + hash160>` (`toAddressLabel` in `components/sigil/sigilModel.ts`), because the wallet lower-cases labels and that spoils base58; older payments carry the lower-cased address. Pay and Request link to `/dashboard/payments?tab=send&to=…` / `?tab=receive&from=…`; `/dashboard/contacts?add=<recipient>&name=…` opens the add sheet filled in.
+
 ### Storage Architecture
 
 **Local Storage** (`useRemoteStorage: false`):
@@ -338,6 +342,10 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
   -H "Content-Type: application/json" \
   -d '{"args": [{"basket": "default"}]}'
 ```
+
+### Try-out wallets
+
+"Try out BSV Browser first" opens a new wallet without the backup step and marks it (`services/walletCheck/tryOutMarker.ts`, per profile). Until it's backed up, the announcement bar says so and offers "Make this my wallet" (→ Settings → Backup); once it holds money that reminder goes to the top (`homeAttention({ tryOut, hasFunds })`).
 
 ### Debugging
 

@@ -14,7 +14,7 @@ export type Delivery = 'messagebox' | 'direct'
  * can. Direct sending needs a client with a signaler (`via`), but not receiving.
  */
 export function deliveryProblem(delivery: Delivery, o: { messageBoxAvailable: boolean; directPay: Pick<DirectPaySnapshot, 'via' | 'error' | 'notice'> & { client: unknown } }): string {
-  if (delivery === 'messagebox') return o.messageBoxAvailable ? '' : 'Connect your message box in Settings to pay a wallet identity. Address payments are available.'
+  if (delivery === 'messagebox') return o.messageBoxAvailable ? '' : 'To pay a wallet identity, connect your message box in Settings. You can still pay a BSV address.'
   const { client, via, error, notice } = o.directPay
   if (!client) return error || notice || 'Direct payments are not ready yet. Try again in a moment.'
   if (via === null) return error || notice || 'Direct payments are not set up. Check Direct payments in Settings.'
@@ -25,12 +25,12 @@ export type LiveStatus = { tone: 'on' | 'off' | 'starting' | 'error'; title: str
 
 const OPEN = 'People can pay you directly while this screen is open.'
 
-/** The Receive tab's card about receiving live (direct) payments, naming the way it receives. */
+/** The Receive tab's card about receiving live (direct) payments. How it connects (relay or message box) is in Settings → Direct payments, not here. */
 export function liveStatus(s: Pick<DirectPaySnapshot, 'status' | 'via' | 'error' | 'notice'> & { relayUnreachable?: boolean }): LiveStatus {
   switch (directPayState(s)) {
-    case 'online_relay': return { tone: 'on', title: 'Open to live payments', body: `${OPEN} Connected via relay.` }
-    case 'online_messagebox': return { tone: 'on', title: 'Open to live payments', body: `${OPEN} Connected via message box.` }
-    case 'online_fallback': return { tone: 'on', title: 'Open to live payments', body: `${OPEN} Connected via message box (relay unreachable).` }
+    case 'online_relay': return { tone: 'on', title: 'Open to live payments', body: OPEN }
+    case 'online_messagebox': return { tone: 'on', title: 'Open to live payments', body: OPEN }
+    case 'online_fallback': return { tone: 'on', title: 'Open to live payments', body: OPEN }
     case 'starting': return { tone: 'starting', title: 'Connecting…', body: 'Getting ready to take live payments.' }
     // No message box to signal through: off, and the notice says why.
     case 'not_set_up': return { tone: 'off', title: 'Live payments are off', body: s.notice }

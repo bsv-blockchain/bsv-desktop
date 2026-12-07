@@ -1,21 +1,26 @@
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  DialogContent,
-  DialogActions,
-  Button,
-  Box,
-  Stack,
-  Collapse,
-  Typography,
-} from '@mui/material'
-import AmountDisplay from '../AmountDisplay/index.js'
-import CustomDialog from '../CustomDialog/index.js'
 import { WalletContext } from '../../WalletContext.js'
-import AppChip from '../AppChip/index.js'
 import { UserContext } from '../../UserContext.js'
-import PaymentsIcon from '@mui/icons-material/Payments'
+import PermissionSheet, { AmountBlock, PermissionActions, PermissionDetails, PermissionNote, SpendContextBlock } from '../permissions/PermissionSheet'
+import { useAmountFormat, useMoreRequestCount, useSpendContext } from '../permissions/hooks'
+import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { scopeFor } from '../permissions/queueChoice'
+import { catchPermissionSave } from '../permissions/saveErrors'
 
+type Scope = 'once' | 'monthly'
+
+/**
+ * A payment, or a monthly spending limit to set or raise.
+ *
+ * A payment asks "Pay example.com?" with the amount, where it leaves the wallet, and how long
+ * the answer applies: "Just this payment" (the default, an ephemeral grant, as before) or "Up
+ * to X a month" (a persistent grant of that amount, the grant a limit request already makes).
+ * A limit request is persistent only, so it has no scope choice.
+ *
+ * Answered only with its own buttons: no close button, and Escape, the scrim and the handle do
+ * nothing. Focus starts on the sheet, never on the pay button.
+ */
 const SpendingAuthorizationHandler: React.FC = () => {
   const { t } = useTranslation()
   const {
@@ -23,175 +28,117 @@ const SpendingAuthorizationHandler: React.FC = () => {
   } = useContext(WalletContext)
 
   const { spendingAuthorizationModalOpen } = useContext(UserContext)
+  const moreCount = useMoreRequestCount()
+  const amounts = useAmountFormat()
 
-  const [detailsOpen, setDetailsOpen] = useState(false)
+  const currentPerm = spendingRequests[0]
+  const isSpendingLimitIncrease = currentPerm?.description === 'Increase spending limit'
+  const isCreateSpendingLimit = currentPerm?.description === 'Create a spending limit'
+  const isPayment = !!currentPerm && !isSpendingLimitIncrease && !isCreateSpendingLimit
+
+  // Each request starts on "Just this payment", today's answer. The choice is kept with the
+  // request it was made for, so a "monthly" picked for one payment never carries over to the
+  // next one (not even for the render before an effect could reset it).
+  const [chosen, setChosen] = useState<{ requestID?: string; scope: Scope }>({ scope: 'once' })
+  const scope: Scope = scopeFor(chosen, currentPerm?.requestID, 'once')
+  const setScope = (next: Scope) => setChosen({ requestID: currentPerm?.requestID, scope: next })
+
+  // A payment shows the balance it leaves and the site's monthly limit; a limit increase shows the current limit.
+  const spendContext = useSpendContext(currentPerm?.originator, currentPerm?.requestID, {
+    balance: isPayment,
+    allowance: isPayment || isSpendingLimitIncrease,
+  })
 
   const handleCancel = () => {
     if (spendingRequests.length > 0) {
-      managers.permissionsManager!.denyPermission(spendingRequests[0].requestID)
+      void catchPermissionSave(managers.permissionsManager!.denyPermission(spendingRequests[0].requestID), 'spending deny')
     }
-    advanceSpendingQueue()
+    advanceSpendingQueue(spendingRequests[0]?.requestID)
   }
 
   const handleGrant = async ({ singular = true, amount }: { singular?: boolean, amount?: number }) => {
     if (spendingRequests.length > 0) {
-      managers.permissionsManager!.grantPermission({
+      void catchPermissionSave(managers.permissionsManager!.grantPermission({
         requestID: spendingRequests[0].requestID,
         ephemeral: singular,
         amount
-      })
+      }), 'spending grant')
     }
-    advanceSpendingQueue()
+    advanceSpendingQueue(spendingRequests[0]?.requestID)
   }
 
   if (spendingRequests.length === 0) {
     return null
   }
 
-  const currentPerm = spendingRequests[0]
+  const site = siteLabel(currentPerm.originator)
+  const insecure = isInsecureOrigin(currentPerm.originator)
+  const amount: number = currentPerm.authorizationAmount
+  const limitRequest = isSpendingLimitIncrease || isCreateSpendingLimit
+  const amountText = amounts.text(amount, { fiatInteger: limitRequest })
+  const formatSats = (sats: number) => amounts.text(sats)
 
-  const isSpendingLimitIncrease = currentPerm.description === 'Increase spending limit'
-  const isCreateSpendingLimit = currentPerm.description === 'Create a spending limit'
+  const question = isSpendingLimitIncrease ? t('spending_limit_increase_title')
+    : isCreateSpendingLimit ? t('spending_limit_set_title')
+      : t('perm_q_pay', { site })
 
-  const getDialogTitle = () => {
-    if (isSpendingLimitIncrease) return t('spending_limit_increase_title')
-    if (isCreateSpendingLimit) return t('spending_limit_set_title')
-    return !currentPerm.renewal ? t('spending_request_title') : t('spending_checkin_title')
-  }
+  const primaryLabel = isSpendingLimitIncrease ? t('spending_approve_increase_button')
+    : isCreateSpendingLimit ? t('spending_set_limit_button')
+      : insecure ? t('perm_pay_anyway', { amount: amountText }) : t('perm_pay', { amount: amountText })
+
+  const onPrimary = limitRequest || scope === 'monthly'
+    ? () => handleGrant({ singular: false, amount: currentPerm.authorizationAmount })
+    : () => handleGrant({ singular: true })
+
+  const lineItems: { description?: string; satoshis: number }[] = currentPerm.lineItems ?? []
 
   return (
-    <CustomDialog
+    <PermissionSheet<Scope>
       open={spendingAuthorizationModalOpen}
-      title={getDialogTitle()}
-      icon={<PaymentsIcon fontSize="medium" />}
+      // Answered only with its own buttons: no close button, and Escape, the scrim and the handle do nothing.
+      onClose={() => {}}
+      hideClose
+      originator={currentPerm.originator}
+      moreCount={moreCount}
+      question={question}
+      // Announce who is asking and how much when the prompt opens (WCAG 1.3.1, 4.1.2).
+      summaryId="spending-request-summary"
+      scope={isPayment ? {
+        value: scope,
+        onChange: setScope,
+        options: [
+          { key: 'once', label: t('perm_scope_once_payment') },
+          { key: 'monthly', label: t('perm_scope_monthly', { amount: amountText }) },
+        ],
+      } : null}
+      details={isPayment && lineItems.length > 0 ? (
+        <PermissionDetails key={currentPerm.requestID} rows={lineItems.map(item => ({
+          label: item.description || t('a11y_no_description'),
+          value: formatSats(item.satoshis),
+        }))} />
+      ) : null}
+      actions={
+        <PermissionActions
+          denyLabel={t('dont_allow')}
+          onDeny={handleCancel}
+          primaryLabel={primaryLabel}
+          onPrimary={onPrimary}
+          requestKey={currentPerm.requestID}
+        />
+      }
     >
-      <DialogContent>
-        <Stack spacing={1.5}>
-          <AppChip
-            size={1.5}
-            label={currentPerm.originator}
-            clickable={false}
-            showDomain
-          />
-
-          {isSpendingLimitIncrease ? (
-            <Stack alignItems="center" spacing={1} py={2}>
-              <Typography variant="body2" color="text.secondary">
-                {t('spending_limit_increase_text')}
-              </Typography>
-              <Typography variant="h3" fontWeight="bold">
-                <AmountDisplay showFiatAsInteger>{currentPerm.authorizationAmount}</AmountDisplay>
-              </Typography>
-              <Typography variant="caption" color="text.secondary">{t('spending_limit_monthly_suffix')}</Typography>
-            </Stack>
-          ) : isCreateSpendingLimit ? (
-            <Stack alignItems="center" spacing={1} py={2}>
-              <Typography variant="body2" color="text.secondary">
-                {t('spending_limit_create_text')}
-              </Typography>
-              <Typography variant="h3" fontWeight="bold">
-                <AmountDisplay showFiatAsInteger>{currentPerm.authorizationAmount}</AmountDisplay>
-              </Typography>
-              <Typography variant="caption" color="text.secondary">{t('spending_limit_monthly_suffix')}</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic', maxWidth: 280, textAlign: 'center' }}>
-                {t('spending_limit_create_note')}
-              </Typography>
-            </Stack>
-          ) : (
-            <Stack alignItems="center" spacing={0.5} py={2}>
-              {currentPerm.description && (
-                <Typography variant="h6" color="text.secondary" sx={{ mb: 0.5 }}>
-                  {currentPerm.description}
-                </Typography>
-              )}
-              <Typography variant="h2" fontWeight="bold">
-                <AmountDisplay>{currentPerm.authorizationAmount}</AmountDisplay>
-              </Typography>
-
-              {currentPerm.lineItems?.length > 1 && (
-                <Box sx={{ width: '100%', mt: 1 }}>
-                  <Button
-                    size="small"
-                    variant="text"
-                    onClick={() => setDetailsOpen(o => !o)}
-                    sx={{ color: 'text.secondary', fontSize: '0.75rem', px: 0 }}
-                  >
-                    {detailsOpen ? t('spending_details_button_collapse') : t('spending_details_button_expand')}
-                  </Button>
-                  <Collapse in={detailsOpen}>
-                    <Stack spacing={0} sx={{ mt: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-                      {currentPerm.lineItems.map((item, idx) => (
-                        <Box
-                          key={idx}
-                          sx={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            px: 2,
-                            py: 1,
-                            borderBottom: idx < currentPerm.lineItems.length - 1 ? '1px solid' : 'none',
-                            borderColor: 'divider',
-                          }}
-                        >
-                          <Typography variant="body2" color="text.secondary">{item.description || '—'}</Typography>
-                          <Typography variant="body2" fontWeight={500}>
-                            <AmountDisplay>{item.satoshis}</AmountDisplay>
-                          </Typography>
-                        </Box>
-                      ))}
-                    </Stack>
-                  </Collapse>
-                </Box>
-              )}
-            </Stack>
-          )}
-        </Stack>
-      </DialogContent>
-
-      <DialogActions sx={{ justifyContent: 'space-between', borderTop: 'none', px: 3, pb: 3 }}>
-        <Button
-          variant="outlined"
-          color="inherit"
-          size="large"
-          onClick={handleCancel}
-          sx={{ minWidth: 120 }}
-        >
-          {isSpendingLimitIncrease || isCreateSpendingLimit ? t('spending_cancel_button') : t('spending_deny_button')}
-        </Button>
-
-        {isSpendingLimitIncrease ? (
-          <Button
-            variant="contained"
-            color="success"
-            size="large"
-            onClick={() => handleGrant({ singular: false, amount: currentPerm.authorizationAmount })}
-            sx={{ minWidth: 160, backgroundColor: '#2e7d32 !important', color: '#fff !important', '&:hover': { backgroundColor: '#1b5e20 !important' } }}
-          >
-            {t('spending_approve_increase_button')}
-          </Button>
-        ) : isCreateSpendingLimit ? (
-          <Button
-            variant="contained"
-            color="success"
-            size="large"
-            onClick={() => handleGrant({ singular: false, amount: currentPerm.authorizationAmount })}
-            sx={{ minWidth: 160, backgroundColor: '#2e7d32 !important', color: '#fff !important', '&:hover': { backgroundColor: '#1b5e20 !important' } }}
-          >
-            {t('spending_set_limit_button')}
-          </Button>
-        ) : (
-          <Button
-            variant="contained"
-            color="success"
-            size="large"
-            onClick={() => handleGrant({ singular: true })}
-            sx={{ minWidth: 160, backgroundColor: '#2e7d32 !important', color: '#fff !important', '&:hover': { backgroundColor: '#1b5e20 !important' } }}
-          >
-            {t('spending_authorize_button')}
-          </Button>
-        )}
-      </DialogActions>
-    </CustomDialog>
+      {isSpendingLimitIncrease && <PermissionNote>{t('spending_limit_increase_text')}</PermissionNote>}
+      {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_text')}</PermissionNote>}
+      <AmountBlock
+        parts={amounts.parts(amount, { fiatInteger: limitRequest })}
+        suffix={limitRequest ? t('spending_limit_monthly_suffix') : undefined}
+        secondary={amounts.secondary(amount) || undefined}
+      />
+      <SpendContextBlock context={spendContext} amount={isPayment ? amount : undefined} format={formatSats} />
+      {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_note')}</PermissionNote>}
+      {isPayment && currentPerm.description && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
+      {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
+    </PermissionSheet>
   )
 }
 

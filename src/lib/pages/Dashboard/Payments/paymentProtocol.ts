@@ -33,7 +33,7 @@ function satsFromBsv(text: string): number {
   if (!/^\d+(?:\.\d{1,8})?$/.test(text)) throw new Error('The payment amount must have at most 8 decimal places.')
   const [whole, fraction = ''] = text.split('.')
   const sats = Number(whole) * 100_000_000 + Number(fraction.padEnd(8, '0'))
-  if (!validAmount(sats)) throw new Error('The payment amount must be a positive number of satoshis.')
+  if (!validAmount(sats)) throw new Error('The payment amount must be a positive number of sats.')
   return sats
 }
 
@@ -66,7 +66,7 @@ function nearbyRequestTarget(text: string, chain: string): PaymentTarget {
   let value: any
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(Utils.toArray(text.slice(8).replace(/-/g, '+').replace(/_/g, '/'), 'base64')))) } catch { throw new Error('This payment code could not be read. Scan it again.') }
   if (!value || typeof value !== 'object' || value.v !== 1) throw new Error('This payment code uses a version this wallet does not support.')
-  if (value.t !== undefined) throw new Error('This is a token request. Payments supports BSV.')
+  if (value.t !== undefined) throw new Error('This is a token request. You can only send BSV from Payments.')
   if (value.n !== undefined && value.n !== chain) throw new Error(networkMismatch(String(value.n), chain))
   if (value.a !== undefined && !validAmount(value.a)) throw new Error('This payment code has an invalid amount.')
   return { kind: 'identity', recipient: identityKey(String(value.i ?? '')), ...(value.a === undefined ? {} : { amount: value.a }) }
@@ -80,7 +80,7 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
   if (/^peerpay:/i.test(text)) {
     const [key, query = ''] = text.slice(8).split('?')
     const params = new URLSearchParams(query)
-    if (params.has('asset') || params.has('amount')) throw new Error('This is a token request. Payments supports BSV.')
+    if (params.has('asset') || params.has('amount')) throw new Error('This is a token request. You can only send BSV from Payments.')
     const amountText = params.get('sats')
     if (params.getAll('sats').length > 1 || params.getAll('url').length > 1) throw new Error('This payment link contains duplicate fields.')
     const amount = amountText === null ? undefined : /^\d+$/.test(amountText) ? Number(amountText) : NaN

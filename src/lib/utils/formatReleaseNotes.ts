@@ -124,6 +124,33 @@ function inline(text: string): string {
     })
 }
 
+/** What a GitHub link points at, said briefly: "Pull request #12", "Issue #3", "Commit 1a2b3c4". */
+export function githubLinkLabel(href: string): string {
+  const match = href.match(/^https:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues|commit|compare|releases)\/?([^/?#]*)/)
+  if (!match) return 'View on GitHub'
+  const [, kind, rest] = match
+  if (kind === 'pull' && rest) return `Pull request #${rest}`
+  if (kind === 'issues' && rest) return `Issue #${rest}`
+  if (kind === 'commit' && rest) return `Commit ${rest.slice(0, 7)}`
+  if (kind === 'compare') return 'All changes'
+  return 'View on GitHub'
+}
+
+/**
+ * A GitHub link written out in full (as auto-generated notes do: "… by @name in https://github.com/…/pull/12")
+ * becomes a small GitHub mark (drawn by ReleaseNotes' styles), named for what it opens. Runs on the
+ * sanitized HTML; it only rewrites links whose text is their own address.
+ */
+function compactGithubLinks(html: string): string {
+  return html.replace(/<a ([^>]*?)href="(https:\/\/github\.com\/[^"]+)"([^>]*)>\s*(https?:\/\/[^<]+?)\s*<\/a>/g, (whole, before: string, href: string, after: string, text: string) => {
+    if (text.replace(/&amp;/g, '&') !== href.replace(/&amp;/g, '&')) return whole
+    const label = githubLinkLabel(href.replace(/&amp;/g, '&'))
+    return `<a ${before}href="${href}"${after} class="notes-gh" aria-label="${label}" title="${label}"></a>`
+  })
+    // "by @name in [mark]" reads oddly once the address is gone: drop the dangling "in".
+    .replace(/\s+in\s+(<a [^>]*class="notes-gh")/g, ' $1')
+}
+
 function addLinkTargets(html: string): string {
   return html.replace(/<a\s+/gi, '<a target="_blank" rel="noopener noreferrer" ')
 }
@@ -139,5 +166,5 @@ export function releaseNotesToHtml(raw: unknown): string {
       USE_PROFILES: { html: true },
       ADD_ATTR: ['target', 'rel']
     })
-  return addLinkTargets(cleaned)
+  return addLinkTargets(compactGithubLinks(cleaned))
 }

@@ -101,7 +101,7 @@ function validateProxySettings(settings: NetworkProxySettings): NetworkProxySett
   }
 
   if (!normalized.proxyRules) {
-    throw new Error('Proxy server is required');
+    throw new Error('Enter a proxy URL, or turn off the proxy.');
   }
 
   if (!isValidHttpProxyUrl(normalized.proxyRules)) {

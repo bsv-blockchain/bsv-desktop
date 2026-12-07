@@ -16,17 +16,21 @@ import {
   Divider,
   Tooltip,
   Chip,
+  ButtonBase,
   alpha
 } from '@mui/material'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import { useTranslation } from 'react-i18next'
+
 import { Img } from '@bsv/uhrp-react'
 import CounterpartyChip from '../../../components/CounterpartyChip'
+import BottomSheet from '../../../components/BottomSheet'
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps'
 import { useHistory } from 'react-router-dom'
 import { WalletContext } from '../../../WalletContext'
 import { CertificateDefinitionData, CertificateFieldDescriptor, IdentityCertificate, RegistryClient } from '@bsv/sdk'
-import DeleteIcon from '@mui/icons-material/Delete'
-import { Description } from '@mui/icons-material'
+import { DocumentTextOutlineIcon, IdCardOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import SigilFace from '../../../components/sigil/SigilFace'
+import CopyButton from '../../../components/CopyButton'
 
 // Props for the CertificateCard component.
 interface CertificateCardProps {
@@ -60,11 +64,17 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
   onRevoke
 }) => {
   const history = useHistory()
-  const [certName, setCertName] = useState<string>('Custom Certificate')
+  const { t } = useTranslation()
+  const [certName, setCertName] = useState<string>(t('a11y_identity_custom_certificate'))
+  const [confirmRevokeOpen, setConfirmRevokeOpen] = useState<boolean>(false)
   const [iconURL, setIconURL] = useState<string>(DEFAULT_APP_ICON)
+  const [iconFailed, setIconFailed] = useState(false)
   const [description, setDescription] = useState<string>('')
   const [fields, setFields] = useState<{ [key: string]: CertificateFieldDescriptor }>({})
   const { managers, settings, adminOriginator, activeProfile } = useContext(WalletContext)
+  // The issuer, when it is one of your trusted certifiers.
+  const issuer = settings?.trustSettings?.trustedCertifiers?.find((entry: any) => entry.identityKey === certificate.certifier) as { name?: string; iconUrl?: string } | undefined
+  const fieldNames = Object.keys(certificate.fields || {}).map(key => fields[key]?.friendlyName || key)
   const [modalOpen, setModalOpen] = useState<boolean>(false)
   const [isRevoked, setIsRevoked] = useState<boolean>(false)
   const [documentationURL, setDocumentationURL] = useState<string>('')
@@ -156,10 +166,10 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
     })()
   }, [certificate, settings, managers.walletManager])
 
-  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     if (clickable) {
       if (typeof onClick === 'function') {
-        onClick(e)
+        onClick(e as React.MouseEvent<HTMLDivElement>)
       } else {
         e.stopPropagation()
         history.push(`/dashboard/certificate/${encodeURIComponent(certificate.type)}`)
@@ -178,55 +188,71 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
         cursor: clickable ? 'pointer' : 'default',
         transition: 'all 0.2s ease',
         p: 2.5,
-        borderRadius: 3,
-        backgroundColor: (theme) => alpha(theme.palette.background.paper, 0.6),
+        borderRadius: 4,
+        backgroundColor: 'background.paper',
         position: 'relative',
+        // Told apart from the canvas by fill; hover deepens the fill rather than lifting a shadow.
         '&:hover': clickable ? {
-          backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.06),
-          transform: 'translateY(-2px)',
-          boxShadow: (theme) => `0 8px 24px ${alpha(theme.palette.common.black, 0.2)}`,
+          backgroundColor: (theme) => theme.tokens.surfaceRaisedPressed,
         } : {},
-        '&:hover .cert-actions': {
+        '&:hover .cert-actions, &:focus-within .cert-actions': {
           opacity: 1,
+        },
+        '@media (prefers-reduced-motion: reduce)': {
+          transition: 'none',
+          '&:hover': { transform: 'none' },
+        },
+        '@media (hover: none)': {
+          '& .cert-actions': { opacity: 1 },
         },
       }}
       onClick={handleClick}
     >
       {/* Top row: icon + name + actions */}
       <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 1.5 }}>
-        <Avatar
-          sx={{
-            width: 44,
-            height: 44,
-            mr: 1.5,
-            flexShrink: 0,
-            borderRadius: 2,
-          }}
-        >
-          <Img
-            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-            src={iconURL}
-          />
-        </Avatar>
+        {/* The type's icon, or a clean certificate mark when there is none or it won't load. */}
+        <Box aria-hidden="true" sx={{ width: 44, height: 44, mr: 1.5, flexShrink: 0, borderRadius: 2, overflow: 'hidden', display: 'grid', placeItems: 'center', bgcolor: theme => theme.tokens.fillSecondary }}>
+          {iconURL && iconURL !== DEFAULT_APP_ICON && !iconFailed
+            ? <Img style={{ width: '100%', height: '100%', objectFit: 'contain' }} src={iconURL} alt="" onError={() => setIconFailed(true)} />
+            : <IdCardOutlineIcon sx={{ fontSize: 24, color: 'text.secondary' }} />}
+        </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography
             variant="subtitle1"
+            component="h3"
+            title={certName}
             sx={{
-              fontWeight: 600,
-              lineHeight: 1.3,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
             }}
           >
-            {certName}
+            {clickable ? (
+              <ButtonBase
+                onClick={(e) => handleClick(e)}
+                sx={{
+                  font: 'inherit',
+                  color: 'inherit',
+                  textAlign: 'left',
+                  maxWidth: '100%',
+                  minHeight: 24,
+                  borderRadius: 1,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  display: 'block',
+                }}
+              >
+                {certName}
+              </ButtonBase>
+            ) : certName}
           </Typography>
           {description && (
             <Typography
               variant="caption"
+              title={description}
               sx={{
-                color: 'text.disabled',
-                fontSize: '0.7rem',
+                color: 'text.secondary',
                 display: '-webkit-box',
                 WebkitLineClamp: 1,
                 WebkitBoxOrient: 'vertical',
@@ -250,80 +276,64 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
             flexShrink: 0,
           }}
         >
-          <Tooltip title="View Details">
+          <Tooltip title={t('a11y_identity_view_details')}>
             <IconButton
               size="small"
+              aria-label={t('a11y_identity_view_details_for', { name: certName })}
               onClick={(e) => {
                 e.stopPropagation()
                 handleModalOpen()
               }}
               sx={{
-                color: 'text.disabled',
+                color: 'text.secondary',
                 p: 0.5,
-                '&:hover': { color: 'primary.main' },
+                minWidth: 28,
+                minHeight: 28,
+                '&:hover': { color: 'info.main' },
               }}
             >
-              <Description sx={{ fontSize: 18 }} />
+              <DocumentTextOutlineIcon aria-hidden sx={{ fontSize: 18 }} />
             </IconButton>
           </Tooltip>
           {canRevoke && (
-            <Tooltip title="Revoke">
+            <Tooltip title={t('certificate_chip_revoke')}>
               <IconButton
                 size="small"
+                aria-label={t('a11y_identity_revoke_certificate', { name: certName })}
                 onClick={(e) => {
                   e.stopPropagation()
-                  handleRelinquishCertificate()
+                  setConfirmRevokeOpen(true)
                 }}
                 sx={{
-                  color: 'text.disabled',
+                  color: 'text.secondary',
                   p: 0.5,
+                  minWidth: 28,
+                  minHeight: 28,
                   '&:hover': {
                     color: 'error.main',
                     backgroundColor: (theme) => alpha(theme.palette.error.main, 0.08),
                   },
                 }}
               >
-                <DeleteIcon sx={{ fontSize: 18 }} />
+                <TrashOutlineIcon aria-hidden sx={{ fontSize: 18 }} />
               </IconButton>
             </Tooltip>
           )}
         </Box>
       </Box>
 
-      {/* Issuer row */}
-      <Box sx={{ mb: 1.5 }}>
-        <CounterpartyChip
-          counterparty={certificate.certifier}
-          label="Issuer"
-        />
-      </Box>
-
-      {/* Footer: type chip + truncated serial */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-        <Chip
-          label={certificate.type?.slice(0, 12) + '...'}
-          size="small"
-          sx={{
-            height: 22,
-            fontSize: '0.65rem',
-            fontFamily: 'monospace',
-            backgroundColor: (theme) => alpha(theme.palette.text.primary, 0.06),
-            color: 'text.secondary',
-            border: 'none',
-          }}
-        />
-        <Typography
-          variant="caption"
-          sx={{
-            color: 'text.disabled',
-            fontFamily: 'monospace',
-            fontSize: '0.6rem',
-            ml: 'auto',
-          }}
-        >
-          #{certificate.serialNumber?.slice(0, 8)}...
+      {/* Who issued it, by name when it is a certifier you trust (else their sigil and short key). */}
+      <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1.25 }}>
+        <SigilFace recipient={certificate.certifier} kind="identity" photo={issuer?.iconUrl || undefined} size={24} />
+        <Typography variant="body2" color="text.secondary" noWrap title={certificate.certifier}>
+          {t('identity_cert_issued_by', { name: issuer?.name || `${certificate.certifier.slice(0, 8)}…${certificate.certifier.slice(-6)}` })}
         </Typography>
-      </Box>
+      </Stack>
+
+      {/* What it says about you, by field name (the values open in the details). */}
+      {fieldNames.length > 0 && <Stack direction="row" flexWrap="wrap" gap={0.75}>
+        {fieldNames.map(name => <Box key={name} component="span" sx={{ typography: 'caption', px: 1, py: 0.25, borderRadius: 999, color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary }}>{name}</Box>)}
+      </Stack>}
 
       <CertificateDetailsModal
         open={modalOpen}
@@ -336,6 +346,39 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
         serialNumber={certificate.serialNumber}
         certificateType={certificate.type}
       />
+
+      <Dialog
+        open={confirmRevokeOpen}
+        onClose={(e: React.SyntheticEvent) => { e?.stopPropagation?.(); setConfirmRevokeOpen(false) }}
+        onClick={(e) => e.stopPropagation()}
+        aria-labelledby={`revoke-cert-title-${certificate.serialNumber}`}
+        aria-describedby={`revoke-cert-body-${certificate.serialNumber}`}
+        PaperProps={{ role: 'alertdialog' }}
+      >
+        <DialogTitle id={`revoke-cert-title-${certificate.serialNumber}`}>
+          {t('a11y_identity_revoke_confirm_title', { name: certName })}
+        </DialogTitle>
+        <DialogContent>
+          <Typography id={`revoke-cert-body-${certificate.serialNumber}`} variant="body2" color="text.secondary">
+            {t('a11y_identity_revoke_confirm_body')}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmRevokeOpen(false)} autoFocus>
+            {t('trust_entity_cancel')}
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => {
+              setConfirmRevokeOpen(false)
+              handleRelinquishCertificate()
+            }}
+          >
+            {t('certificate_chip_revoke')}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }
@@ -351,6 +394,7 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
   serialNumber,
   certificateType
 }) => {
+  const { t } = useTranslation()
   // Merge the field details with the actual data
   const mergedFields: Record<string, any> = {}
 
@@ -362,7 +406,7 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
           description: fieldDetail.description || '',
           type: fieldDetail.type || 'text',
           fieldIcon: fieldDetail.fieldIcon || '',
-          value: actualData && key in actualData ? actualData[key] : 'No data available'
+          value: actualData && key in actualData ? actualData[key] : t('a11y_identity_no_data')
         }
       }
     })
@@ -395,13 +439,13 @@ const MetaRow: React.FC<{
           my: 0.5
         }}
       >
-        <Typography variant="body2" sx={{ whiteSpace: 'nowrap' }}>
-          <b>{label}</b>
+        <Typography variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>
+          {label}
         </Typography>
         <Box />
         <Typography
           variant="body2"
-          sx={{ textAlign: 'right', whiteSpace: 'nowrap' }}
+          sx={{ textAlign: 'right', overflowWrap: 'anywhere' }}
           title={typeof value === 'string' ? value : undefined}
         >
           {value}
@@ -418,10 +462,6 @@ const CopyableMetaRow: React.FC<{
   dividerBelow?: boolean
 }> = ({ label, value, dividerBelow = false }) => {
   if (!value && value !== 0) return null
-  const copy = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    navigator.clipboard?.writeText(String(value ?? ''))
-  }
   return (
     <>
       <Box
@@ -433,23 +473,22 @@ const CopyableMetaRow: React.FC<{
           my: 0.5
         }}
       >
-        <Typography variant="body2" sx={{ whiteSpace: 'nowrap' }}>
-          <b>{label}</b>
+        <Typography variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>
+          {label}
         </Typography>
         <Box />
         <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, justifyContent: 'flex-end' }}>
           <Typography
             variant="body2"
-            sx={{ whiteSpace: 'nowrap' }}
+            sx={{ overflowWrap: 'anywhere', minWidth: 0, fontFamily: (theme) => theme.fonts.mono }}
             title={typeof value === 'string' ? value : undefined}
           >
             {value}
           </Typography>
-          <Tooltip title="Copy">
-            <IconButton size="small" onClick={copy}>
-              <ContentCopyIcon fontSize="inherit" />
-            </IconButton>
-          </Tooltip>
+          {/* the card underneath opens on click; keep the copy's click to itself */}
+          <Box component="span" onClick={(e: React.MouseEvent) => e.stopPropagation()} sx={{ display: 'inline-flex' }}>
+            <CopyButton value={String(value ?? '')} label={t('a11y_identity_copy_value', { label: typeof label === 'string' ? label.replace(/:$/, '') : '' })} sx={{ minWidth: 28, minHeight: 28 }} />
+          </Box>
         </Box>
       </Box>
       {dividerBelow && <Divider sx={{ my: 2 }} />}
@@ -459,10 +498,25 @@ const CopyableMetaRow: React.FC<{
   const CT = certificateType ?? actualData?.certType ?? actualData?.type ?? ''
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle sx={{justifySelf: 'center', textAlign: 'center', variant: 'h6', fontWeight: 'bold'}}>Certificate Details</DialogTitle>
-
-      <DialogContent dividers onClick={(e) => e.stopPropagation()} sx={{ cursor: 'default' }}>
+    <BottomSheet
+      open={open}
+      onClose={() => onClose()}
+      width="md"
+      title={t('a11y_identity_certificate_details')}
+      // The sheet portals out of the card; keep its clicks from reaching the card.
+      DialogProps={{ onClick: (e: React.MouseEvent) => e.stopPropagation(), sx: { cursor: 'default' } }}
+      actions={
+        <Button
+          variant="contained"
+          onClick={(e) => {
+            e.stopPropagation()
+            onClose(e)
+          }}
+        >
+          {t('sync_progress_close_button')}
+        </Button>
+      }
+    >
         <Box
           sx={{
             display: 'grid',
@@ -476,18 +530,18 @@ const CopyableMetaRow: React.FC<{
           <Box sx={{ justifySelf: 'start' }}>
             {iconURL ? (
               <Avatar sx={{ width: 48, height: 48 }}>
-                <Img style={{ width: '100%', height: '100%', objectFit: 'contain' }} src={iconURL} />
+                <Img style={{ width: '100%', height: '100%', objectFit: 'contain' }} src={iconURL} alt="" />
               </Avatar>
             ) : (
-              <Avatar sx={{ width: 48, height: 48 }}>
+              <Avatar aria-hidden sx={{ width: 48, height: 48 }}>
                 {(certName?.[0] ?? 'C').toUpperCase()}
               </Avatar>
             )}
           </Box>
 
           {/* Center: Name */}
-          <Typography variant="h6" fontWeight={700} sx={{ justifySelf: 'center', textAlign: 'center' }}>
-            {certName || 'Certificate'}
+          <Typography variant="h5" component="h3" sx={{ justifySelf: 'center', textAlign: 'center' }}>
+            {certName || t('certificate_chip_certificate')}
           </Typography>
 
           {/* Right spacer: match avatar width so center is truly centered */}
@@ -497,9 +551,9 @@ const CopyableMetaRow: React.FC<{
         <Box sx={{ mt: 1 }}>
         {(() => {
           const rows = [
-            { key: 'ct',     comp: 'copy' as const, label: 'Certificate Type:', value: CT },
-            { key: 'serial', comp: 'copy' as const, label: 'Serial Number:',    value: serialNumber },
-            { key: 'desc',   comp: 'plain' as const, label: 'Description:',     value: description },
+            { key: 'ct',     comp: 'copy' as const, label: t('a11y_identity_certificate_type_label'), value: CT },
+            { key: 'serial', comp: 'copy' as const, label: t('a11y_identity_serial_number_label'),    value: serialNumber },
+            { key: 'desc',   comp: 'plain' as const, label: t('a11y_identity_description_label'),     value: description },
           ].filter(r => r.value !== undefined && r.value !== null && r.value !== '')
 
           return rows.map((r, i) => {
@@ -524,15 +578,15 @@ const CopyableMetaRow: React.FC<{
           }}
         >
           <Box sx={{ width: 48 }} />
-          <Typography variant="h6" fontWeight={700} sx={{ justifySelf: 'center', textAlign: 'center' }}>
-            Fields
+          <Typography variant="h5" component="h3" sx={{ justifySelf: 'center', textAlign: 'center' }}>
+            {t('certificate_chip_fields')}
           </Typography>
           <Box sx={{ width: 48 }} />
         </Box>
 
         {Object.keys(mergedFields).length === 0 ? (
-          <Typography variant="body1" sx={{ p: 2, textAlign: 'center' }}>
-            No certificate fields available to display.
+          <Typography variant="body2" sx={{ p: 2, textAlign: 'center' }}>
+            {t('a11y_identity_no_fields')}
           </Typography>
         ) : (
           <Stack spacing={2}>
@@ -546,14 +600,15 @@ const CopyableMetaRow: React.FC<{
               >
                 {/* Field Icon */}
                 {value.fieldIcon ? (
-                  <Avatar sx={{ width: 36, height: 36 }}>
+                  <Avatar aria-hidden sx={{ width: 36, height: 36 }}>
                     <Img
                       style={{ width: '75%', height: '75%', objectFit: 'contain' }}
                       src={value.fieldIcon}
+                      alt=""
                     />
                   </Avatar>
                 ) : (
-                  <Avatar sx={{ width: 36, height: 36 }}>
+                  <Avatar aria-hidden sx={{ width: 36, height: 36 }}>
                     {(value.friendlyName?.[0] ?? key?.[0] ?? 'F').toUpperCase()}
                   </Avatar>
                 )}
@@ -561,7 +616,7 @@ const CopyableMetaRow: React.FC<{
                 {/* Field content */}
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Stack spacing={0.5}>
-                    <Typography variant="subtitle2" color="textSecondary">
+                    <Typography variant="subtitle2" component="h4" color="textSecondary">
                       {value.friendlyName}
                     </Typography>
 
@@ -581,19 +636,18 @@ const CopyableMetaRow: React.FC<{
                           borderRadius: 8
                         }}
                         src={value.value}
+                        alt={value.friendlyName}
                       />
                     ) : value.type === 'other' || typeof value.value === 'object' ? (
                       <Box
                         sx={{
                           mt: 1,
                           p: 2,
-                          bgcolor: 'background.paper',
-                          borderRadius: 1,
-                          border: '1px solid',
-                          borderColor: 'divider'
+                          bgcolor: (theme) => theme.tokens.fillTertiary,
+                          borderRadius: 2
                         }}
                       >
-                        <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                        <Typography variant="body2" sx={{ fontFamily: (theme) => theme.fonts.mono }}>
                           {typeof value.value === 'object'
                             ? JSON.stringify(value.value, null, 2)
                             : String(value.value)}
@@ -601,8 +655,8 @@ const CopyableMetaRow: React.FC<{
                       </Box>
                     ) : (
                       <Stack direction="row" spacing={1} alignItems="baseline">
-                        <Typography variant="body1">Value:</Typography>
-                        <Typography variant="h6" sx={{ wordBreak: 'break-word' }}>
+                        <Typography variant="body2">{t('a11y_identity_value_label')}</Typography>
+                        <Typography variant="subtitle1" component="span" sx={{ wordBreak: 'break-word' }}>
                           {String(value.value)}
                         </Typography>
                       </Stack>
@@ -613,19 +667,7 @@ const CopyableMetaRow: React.FC<{
             ))}
           </Stack>
         )}
-      </DialogContent>
-      <DialogActions>
-        <Button
-          onClick={(e) => {
-            e.stopPropagation()
-            onClose(e)
-          }}
-          color="primary"
-        >
-          Close
-        </Button>
-      </DialogActions>
-    </Dialog>
+    </BottomSheet>
   )
 }
 

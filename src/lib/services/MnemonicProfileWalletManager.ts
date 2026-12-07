@@ -109,7 +109,7 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
   /** Keys of profile `index` from the saved phrase. */
   deriveProfile(index: number): MnemonicProfileMaterial {
     const mnemonic = this.getMnemonic()?.trim()
-    if (!mnemonic) throw new Error('The recovery phrase is not available on this device.')
+    if (!mnemonic) throw new Error("The recovery phrase isn't saved on this device.")
     return deriveMnemonicWallet(mnemonic, index)
   }
 
@@ -137,7 +137,7 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
   async addProfile(name: string): Promise<number[]> {
     const trimmed = this.checkName(name)
     const index = this._profiles.profiles.length
-    if (index >= MAX_MNEMONIC_PROFILES) throw new Error('No more profiles can be added.')
+    if (index >= MAX_MNEMONIC_PROFILES) throw new Error("You've reached the maximum number of profiles.")
     const { identityKey } = this.deriveProfile(index)
     this._profiles = { ...this._profiles, profiles: [...this._profiles.profiles, { index, name: trimmed, identityKey }] }
     return Utils.toArray(identityKey, 'hex')
@@ -200,7 +200,7 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
     // WalletService's builder reports failure by returning null rather than throwing.
     if (!this.hasWallet) {
       this.destroy()
-      throw new Error('This profile could not be opened.')
+      throw new Error("This profile couldn't be opened. Try again.")
     }
   }
 }

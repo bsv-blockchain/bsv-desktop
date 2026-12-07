@@ -117,7 +117,7 @@ function checkRateLimit(): string | null {
   const now = Date.now()
   if (now < nextAttemptAt) {
     const wait = Math.ceil((nextAttemptAt - now) / 1000)
-    return `Too many attempts. Try again in ${wait}s.`
+    return `Too many attempts. Try again in ${wait} seconds.`
   }
   return null
 }
@@ -174,7 +174,7 @@ export function enroll(options: {
   initialSecrets?: SecretMap
 }): VaultResult {
   if (!options.passphrase || options.passphrase.length < 8) {
-    return { ok: false, error: 'Passphrase must be at least 8 characters.' }
+    return { ok: false, error: 'Use at least 8 characters for your device password.' }
   }
 
   const map: SecretMap = {}
@@ -214,7 +214,7 @@ export async function unlockWithPassphrase(passphrase: string): Promise<VaultRes
   if (limited) return { ok: false, error: limited }
 
   const file = readVaultFile()
-  if (!file) return { ok: false, error: 'No vault found.' }
+  if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
 
   try {
     const currentDek = unwrapDekWithPassphrase(passphrase, file.wraps.passphrase.blob, file.kdf)
@@ -223,7 +223,7 @@ export async function unlockWithPassphrase(passphrase: string): Promise<VaultRes
     return { ok: true }
   } catch {
     recordFailure()
-    return { ok: false, error: 'Incorrect passphrase.' }
+    return { ok: false, error: 'Incorrect device password. Try again.' }
   }
 }
 
@@ -232,19 +232,19 @@ export async function unlockWithBiometrics(): Promise<VaultResult> {
   if (limited) return { ok: false, error: limited }
 
   const file = readVaultFile()
-  if (!file) return { ok: false, error: 'No vault found.' }
-  if (!file.wraps.se) return { ok: false, error: 'Biometric unlock is not enrolled.' }
+  if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
+  if (!file.wraps.se) return { ok: false, error: "Biometric unlock isn't set up. Use your device password." }
 
-  const ok = await biometric.promptBiometrics('Unlock BSV Desktop wallet')
+  const ok = await biometric.promptBiometrics('unlock your wallet')
   if (!ok) {
     recordFailure()
-    return { ok: false, error: 'Biometric authentication failed or was cancelled.' }
+    return { ok: false, error: "Biometric unlock was cancelled or didn't match. Try again, or use your device password." }
   }
 
   const currentDek = biometric.unwrapSeWrap(file.wraps.se)
   if (!currentDek) {
     recordFailure()
-    return { ok: false, error: 'Biometric key unavailable. Use your unlock passphrase.' }
+    return { ok: false, error: "Biometric unlock isn't available right now. Use your device password." }
   }
 
   try {
@@ -253,7 +253,7 @@ export async function unlockWithBiometrics(): Promise<VaultResult> {
     return { ok: true }
   } catch {
     recordFailure()
-    return { ok: false, error: 'Failed to open vault with biometrics.' }
+    return { ok: false, error: "Biometric unlock couldn't open your wallet. Use your device password." }
   }
 }
 

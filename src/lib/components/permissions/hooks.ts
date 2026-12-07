@@ -1,0 +1,169 @@
+/**
+ * Data the permission prompts share: amounts as the user's chosen unit, where a payment
+ * leaves the wallet, "+N more", and answering several queued requests at once.
+ */
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { WalletContext } from '../../WalletContext'
+import { ExchangeRateContext } from '../AmountDisplay/ExchangeRateContextProvider'
+import { formatSatoshis, formatSatoshisAsFiat } from '../AmountDisplay/amountFormatHelpers'
+import { loadAccountBalance } from '../../utils/loadAccountBalance'
+import { spendingProgress } from '../../utils/spendingProgress'
+import { allowAllTargets, forgetUnqueued } from './queueChoice'
+
+const FIAT = ['USD', 'EUR', 'GBP']
+
+export type AmountParts = { value: string; unit: string }
+
+/**
+ * Amounts in the unit the user picked in Settings (as AmountDisplay shows them), split into
+ * figure and unit so the figure can be set larger, plus the same amount in the other unit.
+ */
+export function useAmountFormat () {
+  const { settings } = useContext(WalletContext)
+  const { satoshisPerUSD, eurPerUSD, gbpPerUSD } = useContext<any>(ExchangeRateContext)
+  const currency = (settings?.currency || '').toString().toUpperCase()
+  const fiat = FIAT.includes(currency)
+
+  const sats = useCallback((amount: number): AmountParts => {
+    const text = formatSatoshis(amount, false, true, null, fiat || !currency ? 'SATS' : currency)
+    const space = text.lastIndexOf(' ')
+    return space > 0 ? { value: text.slice(0, space), unit: text.slice(space + 1) } : { value: text, unit: '' }
+  }, [currency, fiat])
+
+  const money = useCallback((amount: number, code: string, integer = false): string => {
+    if (!satoshisPerUSD) return ''
+    const text = formatSatoshisAsFiat(amount, satoshisPerUSD, null, code, eurPerUSD, gbpPerUSD, integer)
+    return text && text !== '...' ? text : ''
+  }, [satoshisPerUSD, eurPerUSD, gbpPerUSD])
+
+  /** the amount in the user's unit; fiat falls back to sats until a rate is known */
+  const parts = useCallback((amount: number, opts: { fiatInteger?: boolean } = {}): AmountParts => {
+    if (fiat) {
+      const text = money(amount, currency, opts.fiatInteger)
+      if (text) return { value: text, unit: '' }
+    }
+    return sats(amount)
+  }, [fiat, currency, money, sats])
+
+  const text = useCallback((amount: number, opts: { fiatInteger?: boolean } = {}): string => {
+    const p = parts(amount, opts)
+    return p.unit ? `${p.value} ${p.unit}` : p.value
+  }, [parts])
+
+  /** the same amount in the other unit: sats when showing money, money when showing sats */
+  const secondary = useCallback((amount: number): string => {
+    if (fiat && money(amount, currency)) {
+      const s = sats(amount)
+      return `${s.value} ${s.unit}`.trim()
+    }
+    return fiat ? '' : money(amount, 'USD')
+  }, [fiat, currency, money, sats])
+
+  return { parts, text, secondary }
+}
+
+export type SpendContext = {
+  balance: number | null
+  limit: number | null
+  spent: number | null
+  percent: number | null
+}
+
+/**
+ * Where a payment leaves the user: the wallet balance (the wallet-balance special op, one
+ * cheap storage query) and, when the site already holds a monthly spending authorization,
+ * its limit and what it has spent this month (the queries the app's spending settings use).
+ * Anything that fails to load is left out rather than guessed.
+ */
+export function useSpendContext (
+  originator: string | undefined,
+  requestID: string | undefined,
+  want: { balance: boolean; allowance: boolean }
+): SpendContext | null {
+  const { managers, adminOriginator } = useContext(WalletContext)
+  const [context, setContext] = useState<SpendContext | null>(null)
+  const { balance: wantBalance, allowance: wantAllowance } = want
+
+  useEffect(() => {
+    setContext(null)
+    const pm = managers.permissionsManager
+    if (!requestID || !pm || (!wantBalance && !wantAllowance)) return
+    let cancelled = false
+    ;(async () => {
+      let balance: number | null = null
+      let limit: number | null = null
+      let spent: number | null = null
+      let percent: number | null = null
+      if (wantBalance) {
+        try {
+          const total = await loadAccountBalance(pm, adminOriginator)
+          if (Number.isFinite(total)) balance = total
+        } catch { /* left out */ }
+      }
+      if (wantAllowance && originator) {
+        try {
+          const auths = await pm.listSpendingAuthorizations({ originator })
+          const auth = auths?.[0]
+          const spentSince = auth && Number.isFinite(auth.authorizedAmount) ? await pm.querySpentSince(auth) : undefined
+          // Only a usable total: a missing or non-numeric answer would show "NaN" in the meter.
+          if (typeof spentSince === 'number' && Number.isFinite(spentSince)) {
+            const progress = spendingProgress(spentSince, auth.authorizedAmount)
+            limit = auth.authorizedAmount
+            spent = progress.spent
+            percent = progress.percent
+          }
+        } catch { /* left out */ }
+      }
+      if (!cancelled) setContext({ balance, limit, spent, percent })
+    })()
+    return () => { cancelled = true }
+  }, [requestID, originator, wantBalance, wantAllowance, managers.permissionsManager, adminOriginator])
+
+  return context
+}
+
+/** How many permission requests are waiting besides the one on screen ("+N more"). */
+export function useMoreRequestCount (): number {
+  const {
+    protocolRequests, basketRequests, certificateRequests, spendingRequests,
+    groupPermissionRequests, counterpartyPermissionRequests
+  } = useContext(WalletContext)
+  const total =
+    (protocolRequests?.length ?? 0) + (basketRequests?.length ?? 0) + (certificateRequests?.length ?? 0) +
+    (spendingRequests?.length ?? 0) + (groupPermissionRequests?.length ?? 0) + (counterpartyPermissionRequests?.length ?? 0)
+  return Math.max(0, total - 1)
+}
+
+/**
+ * "Allow all N from this site": the requests in `queue` that `matches` the one on screen
+ * (always including it). The handler grants each of the others exactly as its Allow button
+ * would, and calls `markGranted` with their ids; as each then reaches the front of the queue
+ * it is passed straight through (`skipping`) instead of being asked again. If a grant fails,
+ * `unmark` puts that request back so it is still asked.
+ */
+export function useAllowAll<R extends { requestID: string; originator?: string }> (
+  queue: R[],
+  matches: (request: R, active: R) => boolean,
+  advance: (requestID?: string) => void
+) {
+  const granted = useRef(new Set<string>())
+  const active = queue[0] as R | undefined
+  // Requests already granted (and only waiting to be passed through) are not counted again.
+  const targets = allowAllTargets(queue, granted.current, matches)
+  const skipping = !!active && granted.current.has(active.requestID)
+
+  // A granted request that left the queue some other way is forgotten (see forgetUnqueued).
+  useEffect(() => { forgetUnqueued(granted.current, queue) }, [queue])
+
+  useEffect(() => {
+    if (!active || !granted.current.has(active.requestID)) return
+    granted.current.delete(active.requestID)
+    advance(active.requestID)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.requestID])
+
+  const markGranted = useCallback((ids: string[]) => { ids.forEach(id => granted.current.add(id)) }, [])
+  const unmark = useCallback((id: string) => { granted.current.delete(id) }, [])
+
+  return { targets, skipping, markGranted, unmark }
+}

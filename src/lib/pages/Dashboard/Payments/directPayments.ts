@@ -157,7 +157,7 @@ export async function deliverDirect(o: {
       await broadcastPayment(o.wallet, payment.txid, o.originator)
     } catch (error) {
       const why = messageOf(error)
-      throw new Error(`The payment could not be broadcast yet${why.startsWith('Broadcast is pending.') ? '' : ` (${why.replace(/\.$/, '')})`}; retry when you are online. Retrying reuses the same transaction.`)
+      throw new Error(`Couldn't broadcast the payment yet${why.startsWith('Broadcast is pending.') ? '' : ` (${why.replace(/\.$/, '')})`}. Retry when you are online; retrying reuses the same transaction.`)
     }
     let ack: PaymentAck
     try {
@@ -192,8 +192,8 @@ async function connect(client: DirectPayClient, recipient: string, saved: boolea
     // The signal could not be posted at all: this side's network or the message box host.
     if (failure === 'network') {
       throw new NotSentError(saved
-        ? "Couldn't reach the payment network — check your connection. Your saved payment is unchanged; retry when you are online."
-        : "Couldn't reach the payment network — check your connection. Nothing was spent.", '', failure)
+        ? "Couldn't reach the payment network. Check your connection. Your saved payment is unchanged; retry when you are online."
+        : "Couldn't reach the payment network. Check your connection. Nothing was spent.", '', failure)
     }
     const why = failure === 'not_receiving' ? "The recipient's wallet is not taking direct payments right now." : "The recipient's wallet could not be reached directly."
     throw new NotSentError(saved

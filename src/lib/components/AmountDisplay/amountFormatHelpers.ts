@@ -39,7 +39,7 @@ export const satoshisOptions = {
       // string to insert every three digits from decimal, null for locale default
       group: null,
       // full unit label
-      label: 'satoshis',
+      label: 'sats',
       // abbreviated unit label
       abbrev: 'sats'
     },
@@ -48,7 +48,7 @@ export const satoshisOptions = {
       unit: 'SATS',
       decimal: '.',
       group: '_',
-      label: 'satoshis',
+      label: 'sats',
       abbrev: 'sats'
     },
     {

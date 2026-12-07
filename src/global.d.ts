@@ -63,6 +63,10 @@ export interface ElectronAPI {
   isFocused: () => Promise<boolean>;
   requestFocus: () => Promise<void>;
   relinquishFocus: () => Promise<void>;
+  /** Keep the window out of screenshots and screen recordings (macOS, Windows). */
+  /** Clear the clipboard if it still holds exactly this text. */
+  clearClipboardIf?: (expected: string) => Promise<void>;
+  setContentProtection?: (enabled: boolean) => Promise<void>;
   downloadFile: (fileName: string, content: number[]) => Promise<{ success: boolean; path?: string; error?: string }>;
   saveFile: (defaultPath: string, content: number[]) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
   proxyFetchManifest: (url: string) => Promise<{ status: number; headers: [string, string][]; body: string }>;

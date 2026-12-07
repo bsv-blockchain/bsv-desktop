@@ -1,107 +1,96 @@
 import { useContext } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogContent, DialogActions, Button, Typography, Divider, Box, Stack, Tooltip } from '@mui/material'
-import CustomDialog from '../CustomDialog'
-import AppChip from '../AppChip/index'
-import BasketChip from '../BasketChip/index'
-import ShoppingBasketIcon from '@mui/icons-material/ShoppingBasket'
-import deterministicColor from '../../utils/deterministicColor'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
+import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature } from '../permissions/PermissionSheet'
+import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
+import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
+import { catchPermissionSave } from '../permissions/saveErrors'
 
-
+/**
+ * Basket access: "Let example.com keep items in your wallet?". Granted as before, for the
+ * site, so there is no scope choice. Escape, the close button and dragging the sheet down
+ * all count as "deny".
+ */
 const BasketAccessHandler = () => {
     const { t } = useTranslation()
     const { basketRequests, advanceBasketQueue, managers } = useContext(WalletContext)
     const { basketAccessModalOpen } = useContext(UserContext)
+    const moreCount = useMoreRequestCount()
+
+    // "Allow all": the same site's other basket requests, each granted as Allow grants one.
+    const { targets, skipping, markGranted, unmark } = useAllowAll(
+        basketRequests,
+        (r: any, active: any) => r.originator === active.originator,
+        advanceBasketQueue
+    )
+
+    // What the registry says about the basket on screen: its name, icon and description.
+    const registry = useRegistryInfo('basket', basketRequests[0]?.basket)
 
     // Handle denying the top request in the queue
     const handleDeny = async () => {
         if (basketRequests.length > 0) {
-            managers.permissionsManager?.denyPermission(basketRequests[0].requestID)
+            void catchPermissionSave(managers.permissionsManager?.denyPermission(basketRequests[0].requestID), 'basket deny')
         }
-        advanceBasketQueue()
+        advanceBasketQueue(basketRequests[0]?.requestID)
     }
 
     // Handle granting the top request in the queue
     const handleGrant = async () => {
         if (basketRequests.length > 0) {
-            managers.permissionsManager?.grantPermission({
+            void catchPermissionSave(managers.permissionsManager?.grantPermission({
                 requestID: basketRequests[0].requestID
-            })
+            }), 'basket grant')
         }
-        advanceBasketQueue()
+        advanceBasketQueue(basketRequests[0]?.requestID)
     }
 
-    if (!basketAccessModalOpen || !basketRequests.length) return null
+    const handleAllowAll = () => {
+        const others = targets.filter(r => r.requestID !== basketRequests[0]?.requestID)
+        markGranted(others.map(r => r.requestID))
+        for (const r of others) {
+            managers.permissionsManager?.grantPermission({ requestID: r.requestID })
+                ?.catch(error => {
+                    console.error('Error granting basket access:', error)
+                    unmark(r.requestID)
+                })
+        }
+        void handleGrant()
+    }
 
-    const { basket, originator, reason, renewal } = basketRequests[0]
+    if (!basketAccessModalOpen || !basketRequests.length || skipping) return null
+
+    const { basket, originator, reason, renewal, requestID } = basketRequests[0]
+    const site = siteLabel(originator)
+    const insecure = isInsecureOrigin(originator)
 
     return (
-        <CustomDialog
+        <PermissionSheet
             open={basketAccessModalOpen}
-            title={renewal ? t('basket_access_renewal_title') : t('basket_access_request_title')}
-            onClose={handleDeny} // If the user closes via the X, treat as "deny"
-            icon={<ShoppingBasketIcon fontSize="medium" />}
+            onClose={handleDeny} // Escape, the close button and dragging the sheet down all count as "deny"
+            originator={originator || 'unknown'}
+            moreCount={moreCount}
+            question={t('perm_q_basket', { site })}
+            summaryId="basket-access-summary"
+            details={<PermissionDetails key={requestID} rows={basket ? [{ label: t('basket_chip_label'), value: <RegistryLabel info={registry} id={basket} /> }] : []} />}
+            actions={
+                <PermissionActions
+                    denyLabel={t('dont_allow')}
+                    onDeny={handleDeny}
+                    primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+                    onPrimary={handleGrant}
+                    requestKey={requestID}
+                    allowAll={targets.length > 1 ? { count: targets.length, site, onClick: handleAllowAll } : null}
+                />
+            }
         >
-            <DialogContent>
-                <Stack spacing={1}>
-                    {/* App section */}
-                    <AppChip
-                        size={1.5}
-                        showDomain
-                        label={originator || 'unknown'}
-                        clickable={false}
-                    />
-                    
-                    <Divider />
-
-                    {/* Basket section */}
-                    <BasketChip basketId={basket} />
-
-                    {/* Reason section */}
-                    {reason && (
-                        <>
-                         <Divider />
-                            <Stack direction="row" alignItems="center" spacing={1} justifyContent="space-between" sx={{
-                                height: '3em', width: '100%'
-                            }}>
-                                <Typography variant="body1" fontWeight="bold">
-                                    {t('basket_access_reason_label')}
-                                </Typography>
-                                <Stack px={3}>
-                                    <Typography variant="body1">
-                                        {reason}
-                                    </Typography>
-                                </Stack>
-                            </Stack>
-                        </>
-                    )}
-                </Stack>
-            </DialogContent>
-
-            {/* Visual signature */}
-            <Tooltip title={t('basket_access_visual_signature_tooltip')} placement="top">
-                <Box sx={{ mb: 3, py: 0.5, background: deterministicColor(JSON.stringify(basketRequests[0])) }} />
-            </Tooltip>
-
-            <DialogActions sx={{ justifyContent: 'space-between' }}>
-                <Button 
-                    onClick={handleDeny}
-                    variant="outlined"
-                    color="inherit"
-                >
-                    {t('basket_access_deny_button')}
-                </Button>
-                <Button
-                    onClick={handleGrant}
-                    variant="contained"
-                    color="primary"
-                >
-                    {t('basket_access_grant_button')}
-                </Button>
-            </DialogActions>
-        </CustomDialog>
+            <RegistryDescription info={registry} />
+            {reason && <PermissionNote>{t('perm_reason', { reason })}</PermissionNote>}
+            {renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
+            <VisualSignature seed={JSON.stringify(basketRequests[0])} label={t('basket_access_visual_signature_tooltip')} />
+        </PermissionSheet>
     )
 }
 

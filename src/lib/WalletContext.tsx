@@ -28,7 +28,6 @@ import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
 import type { DirectPaySnapshot } from './services/DirectPayManager'
 import type { ReceivedRecord } from './services/MessageBoxAutoReceiver'
 import type { DirectPaySettings } from './utils/directPaySettings'
-import 'react-toastify/dist/ReactToastify.css'
 
 import { ADMIN_ORIGINATOR, DEFAULT_SETTINGS, MESSAGEBOX_HOST } from './config'
 import { UserContext } from './UserContext'
@@ -154,17 +153,18 @@ export interface WalletContextValue {
   groupPermissionRequests: GroupPermissionRequest[];
   counterpartyPermissionRequests: CounterpartyPermissionRequest[];
   startPactCooldownForCounterparty: (originator: string, counterparty: string) => void;
-  advanceBasketQueue: () => void;
-  advanceCertificateQueue: () => void;
-  advanceProtocolQueue: () => void;
-  advanceSpendingQueue: () => void;
+  /** Drops the request answered (`requestID`), or the front one when no id is given. */
+  advanceBasketQueue: (requestID?: string) => void;
+  advanceCertificateQueue: (requestID?: string) => void;
+  advanceProtocolQueue: (requestID?: string) => void;
+  advanceSpendingQueue: (requestID?: string) => void;
   setWalletFunder: (funder: (presentationKey: number[], wallet: WalletInterface, adminOriginator: string) => Promise<void>) => void;
   setUseWab: (use: boolean) => void;
   useWab: boolean;
   loginType: LoginType;
   setLoginType: (type: LoginType) => void;
-  advanceGroupQueue: () => void;
-  advanceCounterpartyPermissionQueue: () => void;
+  advanceGroupQueue: (requestID?: string) => void;
+  advanceCounterpartyPermissionQueue: (requestID?: string) => void;
   recentApps: any[];
   /** Refresh the HTTP bridge from the current service snapshot after a profile change. */
   refreshAppWallet: () => Promise<void>;

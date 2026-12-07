@@ -1,14 +1,12 @@
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogContent, DialogActions, Button, Typography, Divider, Box, Stack, Tooltip, CircularProgress } from '@mui/material'
-import CustomDialog from '../CustomDialog'
-import AppChip from '../AppChip'
-import CertificateChip from '../CertificateChip'
-import VerifiedUserIcon from '@mui/icons-material/VerifiedUser'
-import deterministicColor from '../../utils/deterministicColor'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
-import { PermissionRequest } from '@bsv/wallet-toolbox-client'
+import PermissionSheet, { FieldChips, PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
+import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
+import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
+import { catchPermissionSave } from '../permissions/saveErrors'
 
 type CertificateAccessRequest = {
   requestID: string
@@ -21,24 +19,43 @@ type CertificateAccessRequest = {
   renewal?: boolean
 }
 
+/**
+ * Certificate access: "Share your details with example.com?" and the fields asked for.
+ * Granted as before, for the site, so there is no scope choice. Escape, the close button and
+ * dragging the sheet down all count as "deny"; none of them work while an answer is in flight.
+ */
 const CertificateAccessHandler = () => {
   const { t } = useTranslation()
   const { certificateRequests, advanceCertificateQueue, managers } = useContext(WalletContext)
   const { certificateAccessModalOpen } = useContext(UserContext)
+  const moreCount = useMoreRequestCount()
 
   const [granting, setGranting] = useState(false)
   const [denying, setDenying] = useState(false)
 
+  // "Allow all": the same site's other certificate requests, each granted as Allow grants one.
+  const { targets, skipping, markGranted, unmark } = useAllowAll(
+    certificateRequests as CertificateAccessRequest[],
+    (r, active) => r.originator === active.originator,
+    advanceCertificateQueue
+  )
+
+  // What the registry says about the certificate type on screen: its name, icon, description and field names.
+  const registry = useRegistryInfo('certificate', (certificateRequests[0] as CertificateAccessRequest | undefined)?.certificateType)
+
   const handleDeny = async () => {
     if (!certificateRequests.length) return
+    const answered = certificateRequests[0].requestID
     try {
       setDenying(true)
       await managers.permissionsManager?.denyPermission(certificateRequests[0].requestID)
       const { originator } = certificateRequests[0] as CertificateAccessRequest
       window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'deny', originator } }))
+    } catch (error) {
+      void catchPermissionSave(Promise.reject(error), 'certificate deny')
     } finally {
       setDenying(false)
-      advanceCertificateQueue()
+      advanceCertificateQueue(answered)
     }
   }
 
@@ -49,68 +66,76 @@ const CertificateAccessHandler = () => {
       setGranting(true)
       await managers.permissionsManager?.grantPermission({ requestID })
       window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } }))
+    } catch (error) {
+      void catchPermissionSave(Promise.reject(error), 'certificate grant')
     } finally {
       setGranting(false)
-      advanceCertificateQueue()
+      advanceCertificateQueue(requestID)
     }
   }
 
-  if (!certificateAccessModalOpen || !certificateRequests.length) return null
+  const handleAllowAll = async () => {
+    const others = targets.filter(r => r.requestID !== certificateRequests[0]?.requestID)
+    markGranted(others.map(r => r.requestID))
+    for (const { requestID, originator } of others) {
+      managers.permissionsManager?.grantPermission({ requestID })
+        ?.then(() => { window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } })) })
+        ?.catch(error => {
+          console.error('Error granting certificate access:', error)
+          unmark(requestID)
+        })
+    }
+    await handleGrant()
+  }
 
-  const { originator, verifierPublicKey, certificateType, fieldsArray, description, renewal } =
+  if (!certificateAccessModalOpen || !certificateRequests.length || skipping) return null
+
+  const { requestID, originator, verifierPublicKey, certificateType, fieldsArray, description, renewal } =
     certificateRequests[0] as CertificateAccessRequest
+  const site = siteLabel(originator)
+  const insecure = isInsecureOrigin(originator)
+  const busy = granting || denying
+
+  const details: DetailRow[] = []
+  if (certificateType) details.push({ label: t('certificate_chip_certificate'), value: <RegistryLabel info={registry} id={certificateType} /> })
+  // The definition's readable field names, where it gives them.
+  const fieldLabel = (field: string): string => {
+    const friendly = registry?.fields?.[field]?.friendlyName
+    return typeof friendly === 'string' && friendly.trim() ? friendly : field
+  }
+  if (verifierPublicKey) details.push({ label: t('certificate_chip_verifier'), value: verifierPublicKey, mono: true })
 
   return (
-    <CustomDialog
+    <PermissionSheet
       open={certificateAccessModalOpen}
-      title={renewal ? t('certificate_access_renewal_title') : t('certificate_access_request_title')}
-      onClose={handleDeny}
-      icon={<VerifiedUserIcon fontSize="medium" />}
+      onClose={handleDeny} // Escape, the close button and dragging the sheet down all count as "deny"
+      // Not dismissible while an answer is in flight (the buttons are disabled too).
+      busy={busy}
+      originator={originator || 'unknown'}
+      moreCount={moreCount}
+      question={t('perm_q_certificate', { site })}
+      summaryId="certificate-access-summary"
+      details={<PermissionDetails key={requestID} rows={details} />}
+      actions={
+        <PermissionActions
+          denyLabel={t('dont_allow')}
+          onDeny={handleDeny}
+          primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+          onPrimary={handleGrant}
+          requestKey={requestID}
+          disabled={busy}
+          primaryBusy={granting}
+          busyLabel={t('group_permission_granting_button')}
+          allowAll={targets.length > 1 ? { count: targets.length, site, onClick: handleAllowAll } : null}
+        />
+      }
     >
-      <DialogContent>
-        <Stack spacing={1}>
-          <AppChip size={1.5} showDomain label={originator || 'unknown'} clickable={false} />
-          <Divider />
-
-          <CertificateChip
-            certType={certificateType}
-            certVerifier={verifierPublicKey}
-          />
-
-          {description && (
-            <>
-              <Divider />
-              <Stack
-                direction="row"
-                alignItems="center"
-                spacing={1}
-                justifyContent="space-between"
-                sx={{ height: '3em', width: '100%' }}
-              >
-                <Typography variant="body1" fontWeight="bold">{t('certificate_access_reason_label')}</Typography>
-                <Stack px={3}>
-                  <Typography variant="body1">{description}</Typography>
-                </Stack>
-              </Stack>
-            </>
-          )}
-        </Stack>
-      </DialogContent>
-
-      <Tooltip title={t('certificate_access_visual_signature_tooltip')} placement="top">
-        <Box sx={{ mb: 3, py: 0.5, background: deterministicColor(JSON.stringify(certificateRequests[0])) }} />
-      </Tooltip>
-
-      <DialogActions sx={{ justifyContent: 'space-between' }}>
-        <Button onClick={handleDeny} variant="outlined" color="inherit" disabled={granting || denying}>
-          {t('certificate_access_deny_button')}
-        </Button>
-
-        <Button onClick={handleGrant} variant="contained" color="primary" disabled={granting || denying}>
-          {granting ? <CircularProgress size={18} /> : t('certificate_access_grant_button')}
-        </Button>
-      </DialogActions>
-    </CustomDialog>
+      <RegistryDescription info={registry} />
+      <FieldChips fields={[...new Set((fieldsArray ?? []).map(fieldLabel))]} />
+      {description && <PermissionNote>{t('perm_reason', { reason: description })}</PermissionNote>}
+      {renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
+      <VisualSignature seed={JSON.stringify(certificateRequests[0])} label={t('certificate_access_visual_signature_tooltip')} />
+    </PermissionSheet>
   )
 }
 

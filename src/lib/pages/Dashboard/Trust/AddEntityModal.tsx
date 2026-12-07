@@ -1,19 +1,15 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Typography, Button, TextField, DialogContent, DialogContentText, DialogActions, LinearProgress, InputAdornment, Box } from '@mui/material'
-import DomainIcon from '@mui/icons-material/Public'
-import ExpandMore from '@mui/icons-material/ExpandMore'
-import ExpandLess from '@mui/icons-material/ExpandLess'
-import GetTrust from '@mui/icons-material/DocumentScanner'
-import Shield from '@mui/icons-material/Security'
-import NameIcon from '@mui/icons-material/Person'
-import PictureIcon from '@mui/icons-material/InsertPhoto'
-import PublicKeyIcon from '@mui/icons-material/Key'
+import { Typography, Button, TextField, DialogContentText, LinearProgress, InputAdornment, Box } from '@mui/material'
+
 import CustomDialog from '../../../components/CustomDialog'
-import { toast } from 'react-toastify'
+import { toast } from '../../../utils/toast'
 import validateTrust from '../../../utils/validateTrust'
 import { Certifier } from '@bsv/wallet-toolbox-client'
 import { buildTrustedCertifier } from './certifier'
+import { useSubmitShortcut } from '../../../components/shell/useSubmitShortcut'
+import SubmitHint, { submitKeyShortcuts } from '../SubmitHint'
+import { ChevronDownIcon, ChevronUpIcon, GlobeOutlineIcon, ImageOutlineIcon, KeyOutlineIcon, PersonIcon, ScanOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
 
 const AddEntityModal = ({
   open, setOpen, trustedEntities, setTrustedEntities
@@ -49,7 +45,7 @@ const AddEntityModal = ({
       clearTimeout(id)
       const json = await result.json()
       if (!json.babbage || !json.babbage.trust || typeof json.babbage.trust !== 'object') {
-        throw new Error('This domain does not support importing a trust relationship (it needs to follow the BRC-68 protocol)')
+        throw new Error(t('a11y_trust_domain_unsupported'))
       }
       await validateTrust(json.babbage.trust)
       setName(json.babbage.trust.name)
@@ -117,19 +113,35 @@ const AddEntityModal = ({
     })
   }
 
+  // Cmd/Ctrl+Enter adds the certifier once it has been checked (it still needs Save on the page).
+  useSubmitShortcut(() => { void handleTrust() }, open && fieldsValid && !loading)
+
   return (
     <CustomDialog
       title={t('trust_add_entity_title')}
       open={open}
       onClose={() => setOpen(false)}
       style={{ minWidth: 'lg' }}
+      sheet
+      actions={<>
+        <Button size='large' sx={{ flex: 1 }} onClick={() => setOpen(false)}>{t('trust_add_entity_cancel')}</Button>
+        <Button
+          size='large'
+          sx={{ flex: 1 }}
+          disabled={!fieldsValid}
+          variant='contained'
+          endIcon={<ShieldCheckmarkOutlineIcon aria-hidden />}
+          onClick={handleTrust}
+          aria-keyshortcuts={fieldsValid ? submitKeyShortcuts() : undefined}
+        >
+          {t('trust_add_entity_add_certifier')}
+          {fieldsValid && <SubmitHint />}
+        </Button>
+      </>}
     >
-      <DialogContent>
-        <Box sx={{ mb: 2 }} />
         {!advanced &&
-          <form onSubmit={handleDomainSubmit}>
+          <Box component='form' onSubmit={handleDomainSubmit} sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <DialogContentText>{t('trust_add_entity_domain_prompt')}</DialogContentText>
-            <Box sx={{ mt: 2 }} />
             <Box sx={{ display: 'flex', justifyContent: 'center' }}>
               <TextField
                 label={t('trust_add_entity_domain_label')}
@@ -141,42 +153,42 @@ const AddEntityModal = ({
                   setFieldsValid(false)
                 }}
                 fullWidth
+                autoComplete='url'
                 error={!!domainError}
                 helperText={domainError}
                 variant='outlined'
                 slotProps={{
+                  formHelperText: { role: 'alert' },
                   input: {
                     startAdornment: (
                       <InputAdornment position='start'>
-                        <DomainIcon />
+                        <GlobeOutlineIcon aria-hidden />
                       </InputAdornment>
                     )
                   }
                 }}
               />
             </Box>
-            <Box sx={{ mt: 2 }} />
             {loading
-              ? <LinearProgress />
+              ? <LinearProgress aria-label={t('a11y_trust_checking_provider')} />
               : <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                 <Button
                   variant='contained'
                   size='large'
-                  endIcon={<GetTrust />}
+                  endIcon={<ScanOutlineIcon aria-hidden />}
                   type='submit'
                   disabled={loading}
                 >
                   {t('trust_add_entity_get_details')}
                 </Button>
               </Box>}
-          </form>}
+          </Box>}
         {advanced && (
-          <form onSubmit={handleDirectSubmit}>
+          <Box component='form' onSubmit={handleDirectSubmit} sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <DialogContentText>{t('trust_add_entity_advanced_prompt')}</DialogContentText>
-            <Box sx={{ mt: 2 }} />
             <TextField
               label={t('trust_add_entity_name_label')}
-              placeholder='Identity Certifier'
+              placeholder='Identity certifier'
               value={name}
               onChange={e => {
                 setName(e.target.value)
@@ -188,16 +200,16 @@ const AddEntityModal = ({
               helperText={nameError}
               variant='outlined'
               slotProps={{
+                formHelperText: { role: 'alert' },
                 input: {
                   startAdornment: (
                     <InputAdornment position='start'>
-                      <NameIcon />
+                      <PersonIcon aria-hidden />
                     </InputAdornment>
                   )
                 }
               }}
             />
-            <Box sx={{ mt: 2 }} />
             <TextField
               label={t('trust_add_entity_icon_label')}
               placeholder='https://trustedentity.com/icon.png'
@@ -212,16 +224,16 @@ const AddEntityModal = ({
               helperText={iconError}
               variant='outlined'
               slotProps={{
+                formHelperText: { role: 'alert' },
                 input: {
                   startAdornment: (
                     <InputAdornment position='start'>
-                      <PictureIcon />
+                      <ImageOutlineIcon aria-hidden />
                     </InputAdornment>
                   )
                 }
               }}
             />
-            <Box sx={{ mt: 2 }} />
             <TextField
               label={t('trust_add_entity_public_key_label')}
               placeholder='0295bf1c7842d14babf60daf2c733956c331f9dcb2c79e41f85fd1dda6a3fa4549'
@@ -232,49 +244,50 @@ const AddEntityModal = ({
                 setFieldsValid(false)
               }}
               fullWidth
+              autoComplete='off'
+              spellCheck={false}
               error={!!publicKeyError}
               helperText={publicKeyError}
               variant='outlined'
               slotProps={{
+                formHelperText: { role: 'alert' },
                 input: {
                   startAdornment: (
                     <InputAdornment position='start'>
-                      <PublicKeyIcon />
+                      <KeyOutlineIcon aria-hidden />
                     </InputAdornment>
                   )
                 }
               }}
             />
-            <Box sx={{ mt: 2 }} />
             {loading
-              ? <LinearProgress />
+              ? <LinearProgress aria-label={t('a11y_trust_checking_provider')} />
               : <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                 <Button
                   variant='contained'
                   size='large'
-                  endIcon={<GetTrust />}
+                  endIcon={<ScanOutlineIcon aria-hidden />}
                   type='submit'
                   disabled={loading}
                 >
                   {t('trust_add_entity_validate_details')}
                 </Button>
               </Box>}
-          </form>
+          </Box>
         )}
-        <Box sx={{ mt: 2 }} />
         <Button
+          sx={{ mt: 2 }}
           onClick={() => setAdvanced(x => !x)}
-          startIcon={!advanced ? <ExpandMore /> : <ExpandLess />}
+          aria-expanded={advanced}
+          startIcon={!advanced ? <ChevronDownIcon aria-hidden /> : <ChevronUpIcon aria-hidden />}
         >
           {advanced ? t('trust_add_entity_hide_advanced') : t('trust_add_entity_show_advanced')}
         </Button>
         {fieldsValid && (
-          <Box sx={{
+          <Box role='status' sx={{
             padding: 2,
-            backgroundColor: 'background.paper',
-            border: 1,
-            borderColor: 'divider',
-            borderRadius: 1,
+            backgroundColor: theme => theme.tokens.fillTertiary,
+            borderRadius: 3,
             marginTop: 2
           }}>
             <Box sx={{
@@ -285,14 +298,14 @@ const AddEntityModal = ({
               padding: 1,
               borderRadius: '6px'
             }}>
-              <img src={icon} style={{ width: '4em', height: '4em', borderRadius: '6px' }} />
+              <img src={icon} alt='' style={{ width: '4em', height: '4em', borderRadius: '6px' }} />
               <Box>
-                <Typography><b>{name}</b></Typography>
-                <Typography variant='caption' color='textSecondary'>{identityKey}</Typography>
+                <Typography variant='subtitle1'>{name}</Typography>
+                <Typography variant='caption' component='p' color='textSecondary' sx={{ wordBreak: 'break-all', mt: 0.25, fontFamily: theme => theme.fonts.mono }}>{identityKey}</Typography>
               </Box>
             </Box>
-            <Box sx={{ mt: 2 }} />
             <TextField
+              sx={{ mt: 2 }}
               value={description}
               onChange={e => setDescription(e.target.value)}
               label={t('trust_add_entity_description_label')}
@@ -301,10 +314,11 @@ const AddEntityModal = ({
               helperText={description.length < 5 || description.length > 50 ? t('trust_add_entity_description_error') : null}
               variant='outlined'
               slotProps={{
+                formHelperText: { role: 'alert' },
                 input: {
                   startAdornment: (
                     <InputAdornment position='start'>
-                      <NameIcon />
+                      <PersonIcon aria-hidden />
                     </InputAdornment>
                   )
                 }
@@ -312,18 +326,6 @@ const AddEntityModal = ({
             />
           </Box>
         )}
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={() => setOpen(false)}>{t('trust_add_entity_cancel')}</Button>
-        <Button
-          disabled={!fieldsValid}
-          variant='contained'
-          endIcon={<Shield />}
-          onClick={handleTrust}
-        >
-          {t('trust_add_entity_add_certifier')}
-        </Button>
-      </DialogActions>
     </CustomDialog>
   )
 }

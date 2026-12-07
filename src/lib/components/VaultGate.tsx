@@ -6,37 +6,54 @@
  * - vault-needs-enroll event (first secret write) → Enroll
  * - otherwise → children
  *
- * Styled to match Greeter / AppThemeProvider. VaultGate mounts above the
- * wallet tree (and often before AppThemeProvider), so it carries its own
- * ThemeProvider using the same palette tokens as Theme.tsx.
+ * Laid out like the first-run welcome (canvas gradient, wordmark row, a centred column).
+ * VaultGate mounts above the wallet tree (and often before AppThemeProvider), so it carries
+ * its own ThemeProvider using the same palette tokens as Theme.tsx.
+ *
+ * Biometrics come first: on a cold start with biometrics enrolled the prompt opens once by
+ * itself. Not after the user locked the app (the `vault-locked` event), and never again
+ * after a cancel or a failure.
+ *
+ * A forgotten device password has a way out: reset this computer's lock and restore the
+ * wallet with its recovery phrase (services/resetLockedDevice.ts), behind a confirmation.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Alert,
   Box,
   Button,
   Checkbox,
+  Chip,
   CircularProgress,
-  Container,
   CssBaseline,
   FormControlLabel,
-  Paper,
-  TextField,
-  Typography,
-  Alert,
+  IconButton,
+  InputAdornment,
   Stack,
+  TextField,
   ThemeProvider,
+  Typography,
   createTheme,
   useMediaQuery,
-  InputAdornment,
-  IconButton,
 } from '@mui/material'
 import type { PaletteMode } from '@mui/material'
-import FingerprintIcon from '@mui/icons-material/Fingerprint'
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
-import Visibility from '@mui/icons-material/Visibility'
-import VisibilityOff from '@mui/icons-material/VisibilityOff'
+import { keyframes } from '@emotion/react'
+import { visuallyHidden } from '@mui/utils'
+import { useTranslation } from 'react-i18next'
+import WalletAvatar from './WalletAvatar'
+import { dragRegion } from './shell/windowChrome'
+import { askProfilesAfterUnlock, readLockScreenHasProfiles } from './shell/autoLock'
+
 import AppLogo from './AppLogo'
+import BottomSheet from './BottomSheet'
+import { LockArt } from './art/LockArt'
 import * as secrets from '../services/secrets'
+import { resetForgottenDevicePassword } from '../services/resetLockedDevice'
+import { biometricPlatform, passwordStrength, rateLimitSeconds, type PasswordStrength } from '../utils/lockScreen'
+import { createAppTheme } from './Theme'
+import { ArrowForwardIcon, CheckmarkCircleIcon, EllipseOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, FingerPrintOutlineIcon, WarningOutlineIcon } from './icons'
+import DriftBackground from './art/DriftBackground'
+import { ExplainerPanel, TwoColumn } from '../pages/Greeter/GreeterLayout'
 
 type Mode = 'loading' | 'ready' | 'unlock' | 'enroll'
 
@@ -46,22 +63,33 @@ interface Props {
   appName?: string
 }
 
-/** Mirror of AppThemeProvider palette so unlock UI matches the rest of the app. */
+/** Written by the app when a wallet opens, so the lock screen can say which wallet it is. */
+const PROFILE_NAME_KEY = 'lockScreenProfileName'
+const INCORRECT_PASSWORD = 'Incorrect device password. Try again.'
+const NETWORK_NAMES: Record<string, string> = { test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
+const ERROR_ID = 'vault-gate-error'
+const CAPS_ID = 'vault-gate-caps'
+const TITLE_ID = 'vault-gate-title'
+const BODY_ID = 'vault-gate-body'
+
+/** A short horizontal shake for a wrong password (skipped under reduced motion). */
+const shake = keyframes`
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+`
+
+/**
+ * The app theme (same colour and type as everywhere else; see createAppTheme), with the
+ * unlock screen's own rounder corners: its `sx` radii are written against a 12px base.
+ */
 function buildVaultTheme(mode: PaletteMode) {
-  const dark = mode === 'dark'
-  return createTheme({
-    palette: {
-      mode,
-      primary: { main: dark ? '#93B4F4' : '#1B365D', contrastText: dark ? '#0D1B3A' : '#FFFFFF' },
-      background: { default: dark ? '#0F172A' : '#F5F7FB', paper: dark ? '#172238' : '#FFFFFF' },
-      text: { primary: dark ? '#EEF2FA' : '#1E293B', secondary: dark ? '#A8B5CC' : '#607086' },
-      divider: dark ? '#2B3953' : '#E2E8F0',
-    },
+  return createTheme(createAppTheme(mode), {
     shape: { borderRadius: 12 },
-    typography: { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
     components: {
-      MuiButton: { styleOverrides: { root: { textTransform: 'none', borderRadius: 12, fontWeight: 600, boxShadow: 'none', '&:hover': { boxShadow: 'none' } } } },
-      MuiPaper: { styleOverrides: { root: { backgroundImage: 'none' } } },
+      MuiButton: { styleOverrides: { root: { borderRadius: 12, boxShadow: 'none', '&:hover': { boxShadow: 'none' } } } },
       MuiOutlinedInput: { styleOverrides: { root: { borderRadius: 12 } } },
     },
   })
@@ -77,10 +105,20 @@ function resolveMode(prefersDark: boolean): PaletteMode {
   return prefersDark ? 'dark' : 'light'
 }
 
-const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop' }) => {
+function readProfileName(): string {
+  try {
+    return (localStorage.getItem(PROFILE_NAME_KEY) || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser' }) => {
+  const { t } = useTranslation()
   const prefersDark = useMediaQuery('(prefers-color-scheme: dark)')
   const mode = useMemo(() => resolveMode(prefersDark), [prefersDark])
   const theme = useMemo(() => buildVaultTheme(mode), [mode])
+  const platform = useMemo(() => biometricPlatform(), [])
 
   const [gateMode, setGateMode] = useState<Mode>('loading')
   const [status, setStatus] = useState<secrets.VaultStatus | null>(null)
@@ -89,8 +127,27 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop'
   const [enableBio, setEnableBio] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [bioBusy, setBioBusy] = useState(false)
   const [showPass, setShowPass] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
+  const [capsLock, setCapsLock] = useState(false)
+  const [shaking, setShaking] = useState(false)
+  // Rate limit: Unlock stays off until this time, counting down once a second.
+  const [lockedUntil, setLockedUntil] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
+  // Which wallet this is: the saved profile name and the network from the boot config.
+  const [profileName, setProfileName] = useState('')
+  const [boot, setBoot] = useState<{ loginType?: string; network?: string } | null>(null)
+  // The forgotten-password sheet
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetConfirmed, setResetConfirmed] = useState(false)
+  const [resetBusy, setResetBusy] = useState(false)
+  const [resetError, setResetError] = useState<string | null>(null)
+
+  const passwordRef = useRef<HTMLInputElement>(null)
+  // The biometric prompt opens by itself at most once, and never after the user locked.
+  const autoPrompted = useRef(false)
+  const shakeTimer = useRef<ReturnType<typeof setTimeout>>()
 
   const finishReady = useCallback(async () => {
     await secrets.rehydrate()
@@ -119,10 +176,10 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop'
       }
     } catch (err: any) {
       console.error('[VaultGate] status failed:', err)
-      setError(err?.message || 'Failed to read vault status')
+      setError(err?.message || t('vault_gate_status_failed'))
       setGateMode('unlock')
     }
-  }, [finishReady, onReady])
+  }, [finishReady, onReady, t])
 
   useEffect(() => {
     void refresh()
@@ -134,7 +191,9 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop'
       setError(null)
     }
     const onLocked = () => {
-      // Logout / lock: show unlock (biometrics or passphrase), never re-enroll.
+      // The user locked the app (or logged out): show unlock, never re-enroll, and don't
+      // open the biometric prompt by itself; they're right here and chose to lock.
+      autoPrompted.current = true
       setPassphrase('')
       setConfirm('')
       setError(null)
@@ -156,48 +215,140 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop'
     }
   }, [])
 
+  const isEnroll = gateMode === 'enroll'
+  const [hasProfiles] = useState(() => readLockScreenHasProfiles())
+  const [otherProfile, setOtherProfile] = useState(false)
+  const isUnlock = gateMode === 'unlock'
+  const showGate = isEnroll || isUnlock || gateMode === 'loading'
+  const showBioUnlock =
+    isUnlock &&
+    !!status?.biometricsAvailable &&
+    !!status?.methods?.includes('se')
+
+  // Which wallet: read each time the unlock screen appears (the app keeps the name current).
+  useEffect(() => {
+    if (!isUnlock) return
+    setProfileName(readProfileName())
+    let live = true
+    void Promise.resolve(window.electronAPI?.bootConfig?.get?.())
+      .then((config) => { if (live) setBoot(config || null) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [isUnlock])
+
+  // Caps Lock: keyboard and pointer events both carry the modifier state, so the warning is
+  // right as soon as the field is clicked or tabbed into, not only after a keystroke.
+  useEffect(() => {
+    if (!showGate) return
+    const read = (event: KeyboardEvent | MouseEvent) => {
+      if (typeof event.getModifierState === 'function') setCapsLock(event.getModifierState('CapsLock'))
+    }
+    window.addEventListener('keydown', read, true)
+    window.addEventListener('keyup', read, true)
+    window.addEventListener('mousedown', read, true)
+    return () => {
+      window.removeEventListener('keydown', read, true)
+      window.removeEventListener('keyup', read, true)
+      window.removeEventListener('mousedown', read, true)
+    }
+  }, [showGate])
+
+  // Rate-limit countdown
+  const waitSeconds = lockedUntil > now ? Math.ceil((lockedUntil - now) / 1000) : 0
+  useEffect(() => {
+    if (!lockedUntil) return
+    const timer = setInterval(() => {
+      const current = Date.now()
+      setNow(current)
+      if (current >= lockedUntil) {
+        setLockedUntil(0)
+        setError(null)
+      }
+    }, 250)
+    return () => clearInterval(timer)
+  }, [lockedUntil])
+
+  useEffect(() => () => clearTimeout(shakeTimer.current), [])
+
+  /** Show a vault error: a rate limit counts down, a wrong password shakes and selects the field. */
+  const showVaultError = useCallback((message: string, { fromPassword }: { fromPassword: boolean }) => {
+    const seconds = rateLimitSeconds(message)
+    if (seconds != null) {
+      const current = Date.now()
+      setNow(current)
+      setLockedUntil(current + seconds * 1000)
+      setError(null)
+      return
+    }
+    if (message === INCORRECT_PASSWORD) {
+      setError(t('vault_gate_wrong_password'))
+    } else {
+      setError(message)
+    }
+    if (fromPassword) {
+      clearTimeout(shakeTimer.current)
+      setShaking(true)
+      shakeTimer.current = setTimeout(() => setShaking(false), 320)
+      requestAnimationFrame(() => {
+        passwordRef.current?.focus()
+        passwordRef.current?.select()
+      })
+    }
+  }, [t])
+
   const handleUnlockPassphrase = async () => {
+    if (busy || waitSeconds > 0 || !passphrase) return
     setBusy(true)
     setError(null)
     try {
       const r = await secrets.unlockWithPassphrase(passphrase)
       if (r.ok === false) {
-        setError(r.error)
+        showVaultError(r.error, { fromPassword: true })
         return
       }
       setPassphrase('')
       await finishReady()
     } catch (err: any) {
-      setError(err?.message || 'Unlock failed')
+      setError(err?.message || t('vault_gate_error_unlock'))
     } finally {
       setBusy(false)
     }
   }
 
-  const handleUnlockBiometrics = async () => {
+  const handleUnlockBiometrics = useCallback(async () => {
     setBusy(true)
+    setBioBusy(true)
     setError(null)
     try {
       const r = await secrets.unlockWithBiometrics()
       if (r.ok === false) {
-        setError(r.error)
+        showVaultError(r.error, { fromPassword: false })
         return
       }
       await finishReady()
     } catch (err: any) {
-      setError(err?.message || 'Biometric unlock failed')
+      setError(err?.message || t('vault_gate_error_bio'))
     } finally {
       setBusy(false)
+      setBioBusy(false)
     }
-  }
+  }, [finishReady, showVaultError, t])
+
+  // Cold start with biometrics enrolled: open the prompt once by itself.
+  useEffect(() => {
+    if (!showBioUnlock || autoPrompted.current) return
+    autoPrompted.current = true
+    void handleUnlockBiometrics()
+  }, [showBioUnlock, handleUnlockBiometrics])
 
   const handleEnroll = async () => {
+    if (busy) return
     if (passphrase.length < 8) {
-      setError('Use at least 8 characters for your device password.')
+      setError(t('vault_gate_error_too_short'))
       return
     }
     if (passphrase !== confirm) {
-      setError('Device passwords do not match.')
+      setError(t('vault_gate_error_mismatch'))
       return
     }
     setBusy(true)
@@ -216,248 +367,327 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop'
       setConfirm('')
       await finishReady()
     } catch (err: any) {
-      setError(err?.message || 'Enrollment failed')
+      setError(err?.message || t('vault_gate_error_enroll'))
     } finally {
       setBusy(false)
     }
   }
 
-  const isEnroll = gateMode === 'enroll'
-  const isUnlock = gateMode === 'unlock'
-  const showGate = isEnroll || isUnlock || gateMode === 'loading'
-  const showBioUnlock =
-    isUnlock &&
-    !!status?.biometricsAvailable &&
-    !!status?.methods?.includes('se')
+  const isWab = boot?.loginType === 'wab'
+  const openReset = () => {
+    setResetConfirmed(false)
+    setResetError(null)
+    setResetOpen(true)
+  }
+  const handleReset = async () => {
+    if (!resetConfirmed || resetBusy) return
+    setResetBusy(true)
+    setResetError(null)
+    try {
+      await resetForgottenDevicePassword()
+      // Start clean, as removing a wallet does: a fresh window with no vault opens the
+      // Greeter, whose Import restores the wallet. A wallet left open in this window
+      // behind a manual lock is dropped with it.
+      window.location.hash = '#/'
+      window.location.reload()
+    } catch (err) {
+      console.error('[VaultGate] reset failed:', err)
+      setResetError(t('vault_gate_forgot_failed'))
+      setResetBusy(false)
+    }
+  }
 
-  const accent = mode === 'dark' ? '#93B4F4' : '#1B365D'
-  const logoColor = accent
+  // Copy that names this platform's biometrics
+  const bioButtonLabel = platform === 'mac' ? t('vault_gate_bio_touch_id') : platform === 'windows' ? t('vault_gate_bio_hello') : t('vault_gate_bio_generic')
+  const unlockBody = !showBioUnlock
+    ? t('vault_gate_unlock_body')
+    : platform === 'mac' ? t('vault_gate_unlock_body_touch_id') : platform === 'windows' ? t('vault_gate_unlock_body_hello') : t('vault_gate_unlock_body_biometrics')
+  const enrollBioLabel = platform === 'mac' ? t('vault_gate_enroll_bio_touch_id') : platform === 'windows' ? t('vault_gate_enroll_bio_hello') : t('vault_gate_enroll_bio_generic')
+
+  const rateLimited = waitSeconds > 0
+  const alertMessage = rateLimited ? t('vault_gate_rate_limited', { seconds: waitSeconds }) : error
+  const describedBy = [alertMessage ? ERROR_ID : null, capsLock ? CAPS_ID : null].filter(Boolean).join(' ') || undefined
+
+  const lengthOk = passphrase.length >= 8
+  const matchOk = confirm.length > 0 && passphrase === confirm
+  const strength: PasswordStrength = passwordStrength(passphrase)
+  const networkName = boot?.network && boot.network !== 'main' ? (NETWORK_NAMES[boot.network] ?? boot.network) : ''
+
+  const fieldShake = {
+    ...(shaking ? { animation: `${shake} 300ms ease-in-out` } : {}),
+    '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+  }
+
+  const visibilityToggle = (shown: boolean, toggle: () => void, label: string) => (
+    <InputAdornment position="end">
+      <IconButton aria-label={label} aria-pressed={shown} onClick={toggle} edge="end" size="small" sx={{ color: 'text.secondary' }}>
+        {shown ? <EyeOffOutlineIcon fontSize="small" aria-hidden="true" /> : <EyeOutlineIcon fontSize="small" aria-hidden="true" />}
+      </IconButton>
+    </InputAdornment>
+  )
+
+  // Unlocking: the arrow sits inside the field, after the show-password eye (as on macOS's login
+  // screen and in 1Password). Enter does the same. Setting up a password keeps its full-width button.
+  const passBusy = busy && !bioBusy
+  const canUnlock = !!passphrase && !busy && !rateLimited
+  const unlockAdornment = (
+    <InputAdornment position="end" sx={{ gap: 0.5, mr: -0.75 }}>
+      <IconButton aria-label={t('password_toggle_aria_label')} aria-pressed={showPass} onClick={() => setShowPass((v) => !v)} size="small" sx={{ color: 'text.secondary' }}>
+        {showPass ? <EyeOffOutlineIcon fontSize="small" aria-hidden="true" /> : <EyeOutlineIcon fontSize="small" aria-hidden="true" />}
+      </IconButton>
+      <IconButton aria-label={t('vault_gate_unlock')} aria-busy={passBusy} onClick={() => void handleUnlockPassphrase()} disabled={!canUnlock}
+        sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: 'text.primary', color: 'background.paper', transition: 'background-color 150ms, opacity 150ms',
+          '&:hover': { bgcolor: 'text.primary', opacity: 0.88 },
+          '&.Mui-disabled': { bgcolor: passBusy ? 'text.primary' : 'action.disabledBackground', color: passBusy ? 'background.paper' : 'text.disabled' } }}>
+        {passBusy ? <CircularProgress size={16} sx={{ color: 'inherit' }} aria-hidden="true" /> : <ArrowForwardIcon sx={{ fontSize: 18 }} aria-hidden="true" />}
+      </IconButton>
+    </InputAdornment>
+  )
+
+  const busyLabel = (label: string) => (
+    <Stack direction="row" alignItems="center" gap={1} component="span">
+      <CircularProgress size={18} sx={{ color: 'inherit' }} aria-hidden="true" />
+      <span>{label}</span>
+    </Stack>
+  )
+
+  const check = (met: boolean, label: string) => (
+    <Box component="li" aria-atomic="true" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      {met
+        ? <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 18, color: 'success.main' }} />
+        : <EllipseOutlineIcon aria-hidden="true" sx={{ fontSize: 18, color: 'text.secondary' }} />}
+      <Box component="span" sx={visuallyHidden}>{met ? t('vault_gate_check_met') : t('vault_gate_check_unmet')} </Box>
+      <Typography component="span" variant="body2" color={met ? 'text.primary' : 'text.secondary'}>{label}</Typography>
+    </Box>
+  )
+
+  const strengthLevel = strength === 'strong' ? 3 : strength === 'fair' ? 2 : 1
+  const strengthColor = strength === 'strong' ? 'success.main' : strength === 'fair' ? 'warning.main' : 'error.main'
+  const strengthWord = strength === 'strong' ? t('vault_gate_strength_strong') : strength === 'fair' ? t('vault_gate_strength_fair') : t('vault_gate_strength_weak')
+
+  const form = (
+    <Stack spacing={2} alignItems="stretch" sx={{ textAlign: 'left' }}>
+      {alertMessage && (
+        <Alert id={ERROR_ID} severity="error" role="alert">
+          {alertMessage}
+        </Alert>
+      )}
+
+      {showBioUnlock && (
+        <>
+          <Button
+            variant="contained"
+            size="large"
+            startIcon={bioBusy ? undefined : <FingerPrintOutlineIcon aria-hidden="true" />}
+            onClick={() => void handleUnlockBiometrics()}
+            disabled={busy || rateLimited}
+            aria-busy={bioBusy}
+            sx={{ py: 1.25 }}
+          >
+            {bioBusy ? busyLabel(t('vault_gate_unlocking')) : bioButtonLabel}
+          </Button>
+          <Stack direction="row" alignItems="center" gap={1.5} role="separator" aria-label={t('vault_gate_or_password')}>
+            <Box aria-hidden="true" sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+            <Typography aria-hidden="true" variant="caption" color="text.secondary">{t('vault_gate_or_password')}</Typography>
+            <Box aria-hidden="true" sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+          </Stack>
+        </>
+      )}
+
+      <Box>
+      <Box sx={fieldShake}>
+        <TextField
+          id="vault-gate-password"
+          inputRef={passwordRef}
+          label={t('vault_gate_password_label')}
+          type={showPass ? 'text' : 'password'}
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+          fullWidth
+          // Link the error to the field and state the rule up front (WCAG 3.3.1, 3.3.2).
+          error={!!error}
+          inputProps={{ 'aria-describedby': describedBy }}
+          autoFocus={!showBioUnlock}
+          autoComplete={isEnroll ? 'new-password' : 'current-password'}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !isEnroll) void handleUnlockPassphrase()
+          }}
+          InputProps={{ endAdornment: isEnroll ? visibilityToggle(showPass, () => setShowPass((v) => !v), t('password_toggle_aria_label')) : unlockAdornment }}
+        />
+      </Box>
+        {/* Always present, so the warning is announced when it appears. */}
+        <Box id={CAPS_ID} aria-live="polite" sx={{ px: 1.75, mt: capsLock ? 0.75 : 0 }}>
+          {capsLock && (
+            <Stack direction="row" alignItems="center" gap={0.75}>
+              <WarningOutlineIcon aria-hidden="true" sx={{ fontSize: 16, color: 'warning.main' }} />
+              <Typography variant="caption" color="text.primary">{t('vault_gate_caps_lock')}</Typography>
+            </Stack>
+          )}
+        </Box>
+      </Box>
+
+      {isEnroll && (
+        <TextField
+          id="vault-gate-confirm"
+          label={t('vault_gate_confirm_label')}
+          type={showConfirm ? 'text' : 'password'}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          fullWidth
+          error={!!error}
+          inputProps={{ 'aria-describedby': describedBy }}
+          autoComplete="new-password"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void handleEnroll()
+          }}
+          InputProps={{ endAdornment: visibilityToggle(showConfirm, () => setShowConfirm((v) => !v), t('a11y_toggle_confirm_password_visibility')) }}
+        />
+      )}
+
+      {isEnroll && (
+        <Stack spacing={1.5}>
+          <Box component="ul" aria-live="polite" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            {check(lengthOk, t('vault_gate_check_length'))}
+            {check(matchOk, t('vault_gate_check_match'))}
+          </Box>
+          {passphrase && (
+            <Stack direction="row" alignItems="center" gap={1.5}>
+              <Stack direction="row" gap={0.5} aria-hidden="true">
+                {[1, 2, 3].map((segment) => (
+                  <Box key={segment} sx={{ width: 28, height: 6, borderRadius: 3, bgcolor: segment <= strengthLevel ? strengthColor : 'divider' }} />
+                ))}
+              </Stack>
+              <Typography variant="body2" color="text.secondary" aria-live="polite">
+                <Box component="span" sx={visuallyHidden}>{t('vault_gate_strength_label')} </Box>
+                {strengthWord}
+              </Typography>
+            </Stack>
+          )}
+          {status?.biometricsAvailable && (
+            <FormControlLabel
+              control={<Checkbox checked={enableBio} onChange={(e) => setEnableBio(e.target.checked)} />}
+              label={<Typography variant="body2" color="text.primary">{enrollBioLabel}</Typography>}
+            />
+          )}
+          {status?.needsMigration && (
+            <Alert severity="warning" role="note">
+              {t('vault_gate_migration_note')}
+            </Alert>
+          )}
+        </Stack>
+      )}
+
+      {isEnroll && <Button
+        variant={showBioUnlock ? 'outlined' : 'contained'}
+        size="large"
+        onClick={isEnroll ? handleEnroll : handleUnlockPassphrase}
+        disabled={busy || !passphrase || (isEnroll && !confirm) || (!isEnroll && rateLimited)}
+        aria-busy={busy && !bioBusy}
+        sx={{ py: 1.25 }}
+      >
+        {busy && !bioBusy
+          ? busyLabel(isEnroll ? t('vault_gate_protecting') : t('vault_gate_unlocking'))
+          : isEnroll ? t('vault_gate_protect') : t('vault_gate_unlock')}
+      </Button>}
+
+      {isUnlock && (
+        <Button variant="text" onClick={openReset} disabled={busy} sx={{ alignSelf: 'center', color: 'text.secondary' }}>
+          {t('vault_gate_forgot')}
+        </Button>
+      )}
+    </Stack>
+  )
 
   const gatePanel = (
-    <Container
-      maxWidth="sm"
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        py: 3,
-      }}
-    >
-      <Paper
-        elevation={0}
-        sx={{
-          p: { xs: 3, sm: 4 },
-          borderRadius: 4,
-          bgcolor: 'background.paper',
-          border: mode === 'dark' ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(0,0,0,0.06)',
-          boxShadow: '0 20px 70px rgba(15, 23, 42, 0.06)',
-        }}
+    <Stack sx={{ minHeight: '100%', px: { xs: 3, sm: 5 }, py: { xs: 3, sm: 4 } }}>
+      {/* The wordmark, centred (clear of the macOS traffic lights); the window can be dragged from this strip. */}
+      <Stack direction="row" alignItems="center" justifyContent="center" gap={1.25} sx={{ minHeight: 44, ...dragRegion }}>
+        <Box aria-hidden="true" sx={{ width: 28, height: 28, color: 'text.primary' }}><AppLogo color="currentColor" /></Box>
+        <Typography variant="h5" component="p">{appName}</Typography>
+      </Stack>
+
+      <Box
+        component="main"
+        aria-labelledby={gateMode === 'loading' ? undefined : TITLE_ID}
+        aria-describedby={gateMode === 'loading' ? undefined : BODY_ID}
+        sx={{ flex: 1, display: 'grid', placeItems: 'center', py: 4 }}
       >
-        {/* Header — matches Greeter */}
-        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', mb: 3 }}>
-          <Box sx={{ mb: 2, width: 80, height: 80 }}>
-            <AppLogo size="80px" color={logoColor} />
-          </Box>
-          <Typography
-            variant="h2"
-            fontFamily="inherit"
-            fontSize="1.75em"
-            sx={{
-              mb: 0.5,
-              fontWeight: 750,
-              letterSpacing: -0.8,
-            }}
-          >
-            {appName}
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 1, color: 'text.secondary' }}>
-            <LockOutlinedIcon sx={{ fontSize: 16, color: accent }} />
-            <Typography variant="body2" color="text.secondary" fontWeight={500}>
-              {gateMode === 'loading'
-                ? 'Loading…'
-                : isEnroll
-                  ? 'Protect your wallet'
-                  : 'Unlock wallet'}
-            </Typography>
-          </Box>
-        </Box>
-
         {gateMode === 'loading' ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-            <CircularProgress sx={{ color: accent }} />
-          </Box>
+          <CircularProgress color="info" aria-label={t('a11y_vault_loading')} />
         ) : (
-          <Stack spacing={2.5} alignItems="stretch">
-            <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', lineHeight: 1.6 }}>
-              {isEnroll
-                ? 'Choose a password to protect your wallet on this computer. Your recovery phrase restores your wallet on other devices.'
-                : 'Your wallet is protected on this computer. Unlock it to pick up where you left off.'}
-            </Typography>
+          // Two columns like the other entry screens: unlocking on the left, and on the right the
+          // lock picture with what being locked means. One column when narrow, the picture on top.
+          <Box sx={{ width: '100%', maxWidth: 1100 }}>
+          <TwoColumn
+            aside={<ExplainerPanel bare art={<LockArt />} groups={[]} />}
+            main={<Box sx={{ width: '100%', maxWidth: 440, mx: { xs: 'auto', md: 0 }, textAlign: { xs: 'center', md: 'left' } }}>
 
-            {error && (
-              <Alert
-                severity="error"
-                sx={{
-                  bgcolor: mode === 'dark' ? 'rgba(211,47,47,0.12)' : undefined,
-                  color: mode === 'dark' ? '#ffcdd2' : undefined,
-                }}
-              >
-                {error}
-              </Alert>
+            {isUnlock && (profileName || networkName) && (
+              <Stack direction="row" alignItems="center" justifyContent={{ xs: 'center', md: 'flex-start' }} gap={1} sx={{ mb: 1.5 }}>
+                {profileName && (
+                  <>
+                    <WalletAvatar name={profileName} size={28} />
+                    <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 220 }}>{profileName}</Typography>
+                  </>
+                )}
+                {networkName && <Chip size="small" variant="outlined" label={networkName} aria-label={t('vault_gate_network_label', { name: networkName })} />}
+              </Stack>
             )}
 
-            {showBioUnlock && (
-              <Button
-                variant="contained"
-                size="large"
-                startIcon={<FingerprintIcon />}
-                onClick={handleUnlockBiometrics}
-                disabled={busy}
-                sx={{
-                  py: 1.25,
-                  // Match the app's navy primary action.
-                  backgroundColor: accent,
-                  color: mode === 'dark' ? '#0D1B3A' : '#FFFFFF',
-                  '&:hover': {
-                    backgroundColor: mode === 'dark' ? '#B3CBFA' : '#2C5282',
-                  },
-                }}
-              >
-                Unlock with biometrics
+            <Typography id={TITLE_ID} variant="h1" sx={{ textWrap: 'balance' }}>
+              {isEnroll ? t('vault_gate_enroll_title') : t('vault_gate_unlock_title')}
+            </Typography>
+            <Typography id={BODY_ID} variant="body1" color="text.secondary" sx={{ mt: 1.5, mb: 4, mx: { xs: 'auto', md: 0 }, maxWidth: '44ch', textWrap: 'pretty' }}>
+              {isEnroll ? t('vault_gate_enroll_body') : unlockBody}
+            </Typography>
+
+            {form}
+            {/* More than one profile: choose which to open, in the Profiles sheet, straight after unlocking.
+                Nothing about the profiles is shown before then (only that there is more than one). */}
+            {isUnlock && hasProfiles && (
+              <Button size="small" onClick={() => { const next = !otherProfile; setOtherProfile(next); askProfilesAfterUnlock(next) }} aria-pressed={otherProfile}
+                startIcon={otherProfile ? <CheckmarkCircleIcon sx={{ fontSize: '18px !important' }} /> : undefined}
+                sx={{ mt: 2, color: otherProfile ? 'text.primary' : 'text.secondary', fontWeight: otherProfile ? 600 : 500 }}>
+                {otherProfile ? t('vault_gate_other_profile_on') : t('vault_gate_other_profile')}
               </Button>
             )}
+          </Box>} />
+          </Box>
+        )}
+      </Box>
 
-            {showBioUnlock && (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ textAlign: 'center', textTransform: 'uppercase', letterSpacing: 1 }}
-              >
-                or use your password
-              </Typography>
-            )}
-
-            <TextField
-              label="Device password"
-              type={showPass ? 'text' : 'password'}
-              value={passphrase}
-              onChange={(e) => setPassphrase(e.target.value)}
-              fullWidth
-              autoFocus={!showBioUnlock}
-              autoComplete={isEnroll ? 'new-password' : 'current-password'}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !isEnroll) void handleUnlockPassphrase()
-              }}
-              InputProps={{
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton
-                      aria-label="toggle passphrase visibility"
-                      onClick={() => setShowPass((v) => !v)}
-                      edge="end"
-                      size="small"
-                      sx={{ color: 'text.secondary' }}
-                    >
-                      {showPass ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              }}
-            />
-
-            {isEnroll && (
-              <>
-                <TextField
-                  label="Confirm device password"
-                  type={showConfirm ? 'text' : 'password'}
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  fullWidth
-                  autoComplete="new-password"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleEnroll()
-                  }}
-                  InputProps={{
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton
-                          aria-label="toggle confirm visibility"
-                          onClick={() => setShowConfirm((v) => !v)}
-                          edge="end"
-                          size="small"
-                          sx={{ color: 'text.secondary' }}
-                        >
-                          {showConfirm ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-                {status?.biometricsAvailable && (
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={enableBio}
-                        onChange={(e) => setEnableBio(e.target.checked)}
-                        sx={{
-                          color: accent,
-                          '&.Mui-checked': { color: accent },
-                        }}
-                      />
-                    }
-                    label={
-                      <Typography variant="body2" color="text.primary">
-                        Use biometrics to unlock this computer
-                      </Typography>
-                    }
-                  />
-                )}
-                {!status?.biometricsAvailable && (
-                  <Alert
-                    severity="info"
-                    sx={{
-                      bgcolor: mode === 'dark' ? 'rgba(147,180,244,0.10)' : undefined,
-                      color: mode === 'dark' ? '#D5E2FC' : undefined,
-                      '& .MuiAlert-icon': { color: accent },
-                    }}
-                  >
-                    This computer uses your device password to unlock your wallet.
-                  </Alert>
-                )}
-                {status?.needsMigration && (
-                  <Alert
-                    severity="warning"
-                    sx={{
-                      bgcolor: mode === 'dark' ? 'rgba(237,108,2,0.12)' : undefined,
-                      color: mode === 'dark' ? '#ffe0b2' : undefined,
-                    }}
-                  >
-                    Your existing wallet will be protected with this device password. Your recovery material stays the same.
-                  </Alert>
-                )}
-              </>
-            )}
-
-            <Button
-              variant={showBioUnlock ? 'outlined' : 'contained'}
-              size="large"
-              onClick={isEnroll ? handleEnroll : handleUnlockPassphrase}
-              disabled={busy || !passphrase || (isEnroll && !confirm)}
-              sx={{ py: 1.25 }}
-            >
-              {busy ? (
-                <CircularProgress size={22} sx={{ color: 'inherit' }} />
-              ) : isEnroll ? (
-                'Protect my wallet'
-              ) : (
-                'Unlock wallet'
-              )}
+      <BottomSheet
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        title={t('vault_gate_forgot')}
+        busy={resetBusy}
+        width="xs"
+        // Above the gate's own overlay.
+        DialogProps={{ sx: { zIndex: (z) => z.zIndex.modal + 20 } }}
+        actions={
+          // Two equal buttons across the row, as on the app's other sheets: Cancel, then the reset.
+          <Stack direction="row" gap={1} sx={{ width: '100%' }}>
+            <Button size="large" variant="outlined" onClick={() => setResetOpen(false)} disabled={resetBusy} sx={{ flex: '1 1 0' }}>{t('vault_gate_forgot_cancel')}</Button>
+            <Button size="large" variant="contained" color="error" onClick={handleReset} disabled={!resetConfirmed || resetBusy} aria-busy={resetBusy} sx={{ flex: '1 1 0' }}>
+              {resetBusy ? busyLabel(t('vault_gate_forgot_resetting')) : t('vault_gate_forgot_reset')}
             </Button>
           </Stack>
-        )}
-      </Paper>
-    </Container>
+        }
+      >
+        <Stack spacing={2}>
+          <Typography variant="body1" sx={{ textWrap: 'balance' }}>{isWab ? t('vault_gate_forgot_body_wab') : t('vault_gate_forgot_body')}</Typography>
+          {/* The icon spans the warning's two lines. */}
+          <Alert severity="warning" role="note" sx={{ alignItems: 'center', '& .MuiAlert-icon': { fontSize: 30, py: 0, mr: 1.5 } }}>
+            {isWab ? t('vault_gate_forgot_warning_wab') : t('vault_gate_forgot_warning')}
+          </Alert>
+          <FormControlLabel
+            control={<Checkbox checked={resetConfirmed} onChange={(e) => setResetConfirmed(e.target.checked)} disabled={resetBusy} />}
+            label={<Typography variant="body2" color="text.primary">{isWab ? t('vault_gate_forgot_confirm_wab') : t('vault_gate_forgot_confirm')}</Typography>}
+          />
+          {resetError && <Alert severity="error" role="alert">{resetError}</Alert>}
+        </Stack>
+      </BottomSheet>
+    </Stack>
   )
 
   // Fully unlocked: don't wrap the app in our theme — AppThemeProvider owns that.
@@ -475,12 +705,15 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Desktop'
           sx={{
             position: 'fixed',
             inset: 0,
-            zIndex: (t) => t.zIndex.modal + 10,
+            zIndex: (z) => z.zIndex.modal + 10,
+            overflowY: 'auto',
             bgcolor: 'background.default',
-            minHeight: '100vh',
+            backgroundImage: `linear-gradient(180deg, ${theme.tokens.canvasTop} 0%, ${theme.tokens.canvasBase} 60%)`,
           }}
         >
-          {gatePanel}
+          {/* The same drifting lights as onboarding and the welcome, behind the unlock panel. */}
+          <DriftBackground />
+          <Box sx={{ position: 'relative', zIndex: 1 }}>{gatePanel}</Box>
         </Box>
       )}
     </ThemeProvider>

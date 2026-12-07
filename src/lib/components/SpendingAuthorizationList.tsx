@@ -4,8 +4,8 @@ import {
   Grid, Box, CircularProgress,
   TextField, InputAdornment
 } from '@mui/material';
-import { FC, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'react-toastify';
+import { FC, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { toast } from '../utils/toast'
 import AmountDisplay from './AmountDisplay';
 import { WalletContext } from '../WalletContext';
 import { PermissionToken } from '@bsv/wallet-toolbox-client';
@@ -13,8 +13,13 @@ import { createServices } from '../services/createServices';
 // NOTE: rely on the same exchange-rate provider used by AmountDisplay
 import { useAmountUnit } from './AmountInput';
 import AppLogo from './AppLogo';
+import { EmptyState } from './art/EmptyState';
+import { SkeletonBlock, SkeletonRegion } from './Skeleton';
+import { PermissionsArt } from './art/PermissionsArt';
 import { spendingProgress } from '../utils/spendingProgress';
 import { useTranslation } from 'react-i18next';
+import { usePageCommands, type Command } from './shell/commands';
+import { RemoveCircleOutlineIcon } from './icons';
 
 type Props = {
   app: string;
@@ -32,6 +37,10 @@ export const SpendingAuthorizationList: FC<Props> = ({
 }) => {
   const { t } = useTranslation();
   const { managers, spendingRequests, activeProfile } = useContext(WalletContext);
+  const idBase = useId();
+  const spendingLabelId = `${idBase}-spending`;
+  const dialogTitleId = `${idBase}-revoke-title`;
+  const dialogBodyId = `${idBase}-revoke-body`;
 
   // --------------------------------------------------------------------------
   //   STATE
@@ -122,7 +131,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
     try {
       const sats = inputToSats(limitValue);
       if (Number.isNaN(sats)) {
-        throw new Error('Exchange rate unavailable for the selected currency.');
+        throw new Error("There's no exchange rate for this currency right now. Try again later.");
       }
       await managers.permissionsManager.ensureSpendingAuthorization({
         originator: app,
@@ -136,7 +145,8 @@ export const SpendingAuthorizationList: FC<Props> = ({
       await refreshAuthorizations();
       setIsEditingLimit(false);
     } catch (e: unknown) {
-      toast.error(`${t('spending_auth_list_create_error')}: ${e instanceof Error ? e.message : 'unknown error'}`);
+      console.error('[SpendingAuthorizationList] Create failed:', e);
+      toast.error(t('spending_auth_list_create_error'));
     } finally {
       setBusy(b => ({ ...b, create: false, waitingForAuth: false }));
     }
@@ -152,7 +162,8 @@ export const SpendingAuthorizationList: FC<Props> = ({
       await new Promise(res => setTimeout(res, 2000));
       await createSpendingAuthorization(limitValue);
     } catch (e: unknown) {
-      toast.error(`${t('spending_auth_list_update_error')}: ${e instanceof Error ? e.message : 'unknown error'}`);
+      console.error('[SpendingAuthorizationList] Update failed:', e);
+      toast.error(t('spending_auth_list_update_error'));
     } finally {
       setBusy(b => ({ ...b, renewLimit: false }));
       setIsEditingLimit(false);
@@ -173,7 +184,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
     try {
       const sats = inputToSats(newLimit);
       if (Number.isNaN(sats)) {
-        throw new Error('Exchange rate unavailable for the selected currency.');
+        throw new Error("There's no exchange rate for this currency right now. Try again later.");
       }
       await managers.permissionsManager.ensureSpendingAuthorization({
         originator: app,
@@ -186,7 +197,8 @@ export const SpendingAuthorizationList: FC<Props> = ({
       await refreshAuthorizations();
       setIsEditingLimit(false);
     } catch (e: unknown) {
-      toast.error(`${t('spending_auth_list_increase_error')}: ${e instanceof Error ? e.message : 'unknown error'}`);
+      console.error('[SpendingAuthorizationList] Increase failed:', e);
+      toast.error(t('spending_auth_list_increase_error'));
     } finally {
       setBusy(b => ({ ...b, renewLimit: false }));
     }
@@ -201,7 +213,8 @@ export const SpendingAuthorizationList: FC<Props> = ({
       SPENDING_CACHE.delete(cacheKey);
       await refreshAuthorizations();
     } catch (e: unknown) {
-      toast.error(`${t('spending_auth_list_revoke_error')}: ${e instanceof Error ? e.message : 'unknown error'}`);
+      console.error('[SpendingAuthorizationList] Revoke failed:', e);
+      toast.error(t('spending_auth_list_revoke_error'));
     } finally {
       setBusy(b => ({ ...b, revoke: false }));
     }
@@ -223,30 +236,42 @@ export const SpendingAuthorizationList: FC<Props> = ({
     prevRqRef.current = spendingRequests.length;
   }, [spendingRequests, cacheKey, refreshAuthorizations]);
 
+  // From the ⌘K palette: Revoke… opens the confirmation below (it never revokes by itself).
+  usePageCommands(`spending-${idBase}`, authorization && !busy.list ? [
+    { id: `spending.revoke.${idBase}`, title: t('cmd_spending_revoke', { name: app }), section: 'page', icon: RemoveCircleOutlineIcon, keywords: ['spending limit', 'remove'], perform: () => setDialogOpen(true) } satisfies Command,
+  ] : [], [t, app, !!authorization, busy.list]);
+
   // --------------------------------------------------------------------------
   //   RENDER
   // --------------------------------------------------------------------------
+  // First load only: the limit's shapes where they will land (a cached limit shows at once).
   if (busy.list) {
     return (
-      <Box textAlign="center" pt={6}>
-        <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={50} /></Box>
-        <Typography variant="body1" sx={{ mt: 2 }}>{t('spending_auth_list_loading')}</Typography>
-      </Box>
+      <SkeletonRegion label={t('spending_auth_list_loading')}>
+        <SkeletonBlock width={260} height={26} sx={{ mb: 2 }} />
+        <SkeletonBlock width={220} height={40} radius={4} sx={{ mb: 3 }} />
+        <SkeletonBlock width={140} height={12} sx={{ mb: 1.5 }} />
+        <SkeletonBlock height={8} radius={4} sx={{ mb: 1 }} />
+        <Box aria-hidden="true" display="flex" justifyContent="space-between">
+          <SkeletonBlock width={90} height={12} />
+          <SkeletonBlock width={90} height={12} />
+        </Box>
+      </SkeletonRegion>
     );
   }
 
   return (
     <>
       {/* revoke-confirmation dialog */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)}>
-        <DialogTitle>{t('spending_auth_list_revoke_dialog_title')}</DialogTitle>
+      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} aria-labelledby={dialogTitleId} aria-describedby={dialogBodyId}>
+        <DialogTitle id={dialogTitleId}>{t('spending_auth_list_revoke_dialog_title')}</DialogTitle>
         <DialogContent>
-          <DialogContentText>{t('spending_auth_list_revoke_dialog_body')}</DialogContentText>
+          <DialogContentText id={dialogBodyId}>{t('spending_auth_list_revoke_dialog_body')}</DialogContentText>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogOpen(false)} disabled={busy.revoke}>{t('spending_auth_list_cancel')}</Button>
-          <Button onClick={handleConfirmRevoke} disabled={busy.revoke}>
-            {busy.revoke ? (<><CircularProgress size={16} sx={{ mr: 1 }} />{t('spending_auth_list_revoking')}</>) : t('spending_auth_list_revoke')}
+          <Button onClick={handleConfirmRevoke} disabled={busy.revoke} color="error">
+            {busy.revoke ? (<><CircularProgress size={16} sx={{ mr: 1 }} color="inherit" aria-hidden />{t('spending_auth_list_revoking')}</>) : t('spending_auth_list_revoke')}
           </Button>
         </DialogActions>
       </Dialog>
@@ -255,13 +280,13 @@ export const SpendingAuthorizationList: FC<Props> = ({
       {(authorization || busy.renewLimit) ? (
         <Box>
           {busy.renewLimit ? (
-            <Box textAlign="center" pt={6}>
+            <Box textAlign="center" pt={6} role="status">
               <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={50} /></Box>
               <Typography variant="body1" sx={{ mt: 2 }}>{t('spending_auth_list_updating')}</Typography>
             </Box>
           ) : (
             <>
-              <Typography variant="h2" gutterBottom>
+              <Typography variant="h4" component="h2" sx={{ mb: 2, fontVariantNumeric: 'tabular-nums' }}>
                 {t('spending_auth_list_monthly_limit')}{' '}
                 <AmountDisplay showFiatAsInteger>
                   {authorization.authorizedAmount}
@@ -304,7 +329,11 @@ export const SpendingAuthorizationList: FC<Props> = ({
                   }
                   size="small"
                   type={isEditingLimit ? 'number' : 'text'}
-                  inputProps={isEditingLimit ? { min: 0, step: inputStep } : undefined}
+                  // The placeholder clears on focus, so the field needs a real name (1.3.1, 3.3.2, 4.1.2).
+                  inputProps={{
+                    'aria-label': t('spending_auth_list_new_limit_placeholder', { unit: unitLabel }),
+                    ...(isEditingLimit ? { min: 0, step: inputStep } : {})
+                  }}
                   InputProps={
                     isEditingLimit
                       ? { startAdornment: <InputAdornment position="start">
@@ -314,6 +343,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
                   }
                   sx={{
                     width: 220,
+                    maxWidth: '100%',
                     '& input': { cursor: isEditingLimit ? 'text' : 'pointer' },
                     '& input[type=number]': { MozAppearance: 'textfield' },
                     '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
@@ -332,7 +362,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
                         '&:active': { boxShadow: 1 }
                       }}
                     >
-                      {busy.renewLimit ? (<><CircularProgress size={16} sx={{ mr: 1 }} />{t('spending_auth_list_updating_short')}</>) : t('spending_auth_list_submit')}
+                      {busy.renewLimit ? (<><CircularProgress size={16} sx={{ mr: 1 }} color="inherit" aria-hidden />{t('spending_auth_list_updating_short')}</>) : t('spending_auth_list_submit')}
                     </Button>
                   )}
                 </Box>
@@ -340,13 +370,14 @@ export const SpendingAuthorizationList: FC<Props> = ({
 
               {/* Current spending progress section */}
               <Box>
-                <Typography variant="body1" gutterBottom>{t('spending_auth_list_current_spending')}</Typography>
+                <Typography variant="subtitle2" sx={{ mb: 1 }} id={spendingLabelId}>{t('spending_auth_list_current_spending')}</Typography>
                 <LinearProgress
+                  aria-labelledby={spendingLabelId}
                   variant="determinate"
                   value={spendingProgress(currentSpending, authorization.authorizedAmount).percent}
                   sx={{ height: 8, borderRadius: 4, mb: 1 }}
                 />
-                <Box display="flex" justifyContent="space-between" alignItems="center">
+                <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ fontVariantNumeric: 'tabular-nums' }}>
                   <Typography variant="body2" color="text.secondary">
                     <AmountDisplay showFiatAsInteger>{spendingProgress(currentSpending, authorization.authorizedAmount).spent}</AmountDisplay> {t('spending_auth_list_spent')}
                   </Typography>
@@ -362,6 +393,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
                   color="error"
                   onClick={() => setDialogOpen(true)}
                   size="small"
+                  aria-label={t('a11y_spending_revoke_for', { name: app })}
                 >
                   {t('spending_auth_list_revoke')}
                 </Button>
@@ -371,17 +403,17 @@ export const SpendingAuthorizationList: FC<Props> = ({
         </Box>
       ) : (
         /* unauthorised state -------------------------------------------------- */
-        <Box textAlign="center" pt={6}>
+        <Box textAlign="center" pt={busy.waitingForAuth ? 6 : 0}>
           {busy.waitingForAuth ? (
-            <>
+            <Box role="status">
               <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={50} /></Box>
               <Typography variant="body1" sx={{ mt: 2 }}>{t('spending_auth_list_setting_up')}</Typography>
-            </>
+            </Box>
           ) : (
             <>
-              <Typography variant="body1">{t('spending_auth_list_ask_permission')}</Typography>
-              <Typography variant="body1" gutterBottom sx={{ pt: 2 }}>{t('spending_auth_list_allow_spend')}</Typography>
-              <Box display="flex" alignItems="center" gap={2} justifyContent="center">
+              {/* No spending limit yet: the empty state, then the form to set one. */}
+              <EmptyState compact art={<PermissionsArt scale={0.7} />} title={t('spending_auth_list_ask_permission')} body={t('spending_auth_list_allow_spend')} headingComponent="h2" />
+              <Box display="flex" alignItems="center" gap={2} justifyContent="center" flexWrap="wrap">
                 <TextField
                   value={isEditingLimit ? tempLimit : ''}
                   onChange={(e) => {
@@ -403,12 +435,13 @@ export const SpendingAuthorizationList: FC<Props> = ({
                   placeholder={inputPlaceholder}
                   size="small"
                   type="number"
-                  inputProps={{ min: 0, step: inputStep }}
+                  inputProps={{ min: 0, step: inputStep, 'aria-label': inputPlaceholder }}
                   InputProps={{
                     startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment>
                   }}
                   sx={{
                     width: 220,
+                    maxWidth: '100%',
                     '& input[type=number]': { MozAppearance: 'textfield' },
                     '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
                     '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 }
@@ -420,7 +453,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
                     disabled={busy.create || busy.waitingForAuth || !tempLimit || (unit.kind === 'fiat' && !fiatRatesReady)}
                     size="small"
                   >
-                    {busy.create ? (<><CircularProgress size={16} sx={{ mr: 1 }} />{t('spending_auth_list_creating')}</>) : t('spending_auth_list_submit')}
+                    {busy.create ? (<><CircularProgress size={16} sx={{ mr: 1 }} color="inherit" aria-hidden />{t('spending_auth_list_creating')}</>) : t('spending_auth_list_submit')}
                   </Button>
                 )}
               </Box>

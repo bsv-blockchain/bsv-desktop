@@ -31,6 +31,7 @@ import { useExportDataToFile } from '../../utils/exportDataToFile'
 import { QRCodeSVG } from 'qrcode.react'
 import { markWalletBackedUp } from '../../services/walletCheck/backupMarker'
 import { markTryOutWallet } from '../../services/walletCheck/tryOutMarker'
+import { readSkipBackupCheck } from '../../utils/devSettings'
 import PhraseCheck from './PhraseCheck'
 import { makePhraseCheck, phraseCheckPassed } from './phraseCheckModel'
 import { LockArt } from '../../components/art/LockArt'
@@ -379,7 +380,9 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   }
   const restoreReady = importMethod === 'phrase' ? !!phrase.trim() : importMethod === 'shares' ? shareInputs.filter(v => v.trim()).length >= 2 : false
   const primaryDisabled = isWorking || (hasSavedWallet && !manager) || (creating && !saved) || (creating && createStep === 'check' && (backupMethod === 'shares' ? !sharesChecked : !checkPassed)) || (restoring && !restoreReady)
-  const runPrimary = () => { if (creating && createStep === 'show') { setPicks({}); setShareInputs(['', '', '']); setCreateStep('check') } else void enterWallet() }
+  // Developer setting (Wallet settings → Advanced → Developer): skip the word / shares check.
+  const skipCheck = creating && readSkipBackupCheck()
+  const runPrimary = () => { if (creating && createStep === 'show' && !skipCheck) { setPicks({}); setShareInputs(['', '', '']); setCreateStep('check') } else void enterWallet() }
   const mac = isMacPlatform()
   const modEnter = mac ? '⌘↵' : 'Ctrl ↵'
   const TONAL = { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }
@@ -546,10 +549,11 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     )}
     {error && <Alert severity="error" sx={{ mt: 2.5 }}>{error}</Alert>}
     <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts="Enter" sx={{ mt: 3 }} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
-      {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{createStep === 'check' ? t('greeter_open_my_wallet') : t('first_run_continue')}{(createStep === 'check' || (backupMethod === 'phrase' ? revealed : shares.length > 0)) && <KeyCap>↵</KeyCap>}</>}
+      {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{createStep === 'check' || skipCheck ? t('greeter_open_my_wallet') : t('first_run_continue')}{(createStep === 'check' || (backupMethod === 'phrase' ? revealed : shares.length > 0)) && <KeyCap>↵</KeyCap>}</>}
     </Button>
     {/* Skipping is allowed; Home then keeps a "Back up your wallet" reminder until it's done. */}
     {createStep === 'check' && <Button fullWidth onClick={() => void enterWallet()} disabled={isWorking} sx={{ mt: 1, color: 'text.secondary' }}>{t('greeter_skip_for_now')}</Button>}
+    {createStep === 'show' && skipCheck && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, textAlign: 'center' }}>{t('dev_skip_backup_check_note')}</Typography>}
   </Paper>
 
   /** The right-hand column while backing up: what each way is good for, and what to watch out for. */

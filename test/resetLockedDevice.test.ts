@@ -96,3 +96,16 @@ describe('resetForgottenDevicePassword', () => {
     expect(storage.map.size).toBe(Object.keys({ ...kept, ...payments, ...wallet }).length)
   })
 })
+
+describe('developer settings', () => {
+  it('round-trip, and survive removing the wallet', async () => {
+    const { SKIP_BACKUP_CHECK_KEY, readSkipBackupCheck, writeSkipBackupCheck } = await import('../src/lib/utils/devSettings')
+    expect(readSkipBackupCheck(storage)).toBe(false)
+    writeSkipBackupCheck(true, storage)
+    expect(readSkipBackupCheck(storage)).toBe(true)
+    clearLocalWalletStorage({ preservePayments: false }, storage)
+    expect(storage.map.get(SKIP_BACKUP_CHECK_KEY)).toBe('1')
+    writeSkipBackupCheck(false, storage)
+    expect(readSkipBackupCheck(storage)).toBe(false)
+  })
+})

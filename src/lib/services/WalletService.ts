@@ -73,6 +73,7 @@ import { setWocEndpoints } from '../utils/woc'
 import { isHttpBridgePaused, setHttpBridgePaused, walletChangeBlocker } from './httpBridgeSession'
 import { clearWalletForHttpRoute } from '../../onWalletReady'
 import { readWalletLabel } from './walletLabels'
+import { SKIP_BACKUP_CHECK_KEY } from '../utils/devSettings'
 
 // Device-local payment state a logout must not drop: the MessageBox and nearby outboxes,
 // the direct-pay settings plus its retry and idempotency lists, and the record of message
@@ -89,7 +90,7 @@ function isPaymentStateKey(key: string): boolean {
 // them and only this device has their derivation (Ruling 36); the lists are keyed by identity
 // and network, so the same wallet opened here again adds them, and no other wallet sees them.
 // Also kept: the device's auto-lock choice (a preference of this computer, not of a wallet).
-const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX, 'autoLockMinutes']
+const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX, 'autoLockMinutes', SKIP_BACKUP_CHECK_KEY]
 
 /**
  * Forget this computer's wallet state in local storage. Payment requests and kept direct

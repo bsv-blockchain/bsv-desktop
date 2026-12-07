@@ -33,6 +33,7 @@ import { AddIcon, ArrowBackIcon, CashOutlineIcon, SyncOutlineIcon, ChevronDownIc
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { useSubmitShortcut } from '../../../components/shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../SubmitHint'
+import DeveloperSettings from './DeveloperSettings'
 /** Errors that mean the storage server couldn't be reached at all, rather than a reason it gave. */
 const UNREACHABLE_ERROR = /network ?error|failed to fetch|fetch failed|load failed|ERR_NAME_NOT_RESOLVED|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i
 
@@ -733,6 +734,9 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
       </Paper>
 
       <WalletDiagnosis />
+
+      {/* Switches for testing, kept on this computer. */}
+      <DeveloperSettings />
       </>}
     </Box>
   )

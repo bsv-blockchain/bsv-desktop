@@ -101,7 +101,7 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
           <CopyButton value={identityKey} label={t('cmd_identity_copy_key')} copiedMessage={t('home_identity_copied')} sx={{ color: 'text.secondary' }} />
         </>}
       </Stack>
-      {empty && !hidden && <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, maxWidth: 380 }}>{t('home_empty_hint')}</Typography>}
+      {empty && !hidden && <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, textWrap: 'balance' }}>{t('home_empty_hint')}</Typography>}
     </Box>
     <Stack alignItems={{ xs: 'flex-start', md: 'flex-end' }} gap={1.5} sx={{ position: 'relative', flexShrink: 0 }}>
       {/* People to pay in one click (favourites, then people paid lately), like Revolut's quick transfer. */}

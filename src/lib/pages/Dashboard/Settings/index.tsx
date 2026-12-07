@@ -228,8 +228,8 @@ export default function Settings() {
     </Stack>
     <Box role="status" sx={visuallyHidden}>{filtering ? t('settings_v2_results', { count: matchCount }) : ''}</Box>
 
-    {/* How safe the wallet is: hidden while filtering, so results come first. */}
-    {!filtering && <SecurityCheckup overview={overview} autoLock={autoLock} onTurnOnAutoLock={turnOnAutoLock} onShowAutoLock={focusAutoLock} />}
+    {/* How safe the wallet is: only while something is left to do, and hidden while filtering so results come first. */}
+    {!filtering && overview.next !== null && <SecurityCheckup overview={overview} autoLock={autoLock} onTurnOnAutoLock={turnOnAutoLock} onShowAutoLock={focusAutoLock} />}
 
     <Box id="settings-results" ref={results}>
       {shown.map(section => <SettingsSection key={section.id} section={section} />)}

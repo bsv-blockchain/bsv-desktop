@@ -128,6 +128,10 @@ export interface ElectronAPI {
       enableBiometrics: boolean;
       initialSecrets?: Record<string, string>;
     }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyPassphrase: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
+    enableBiometrics: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    disableBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;

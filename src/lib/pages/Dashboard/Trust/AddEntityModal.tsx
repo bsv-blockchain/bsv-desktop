@@ -188,7 +188,7 @@ const AddEntityModal = ({
             <DialogContentText>{t('trust_add_entity_advanced_prompt')}</DialogContentText>
             <TextField
               label={t('trust_add_entity_name_label')}
-              placeholder='Identity certifier'
+              placeholder={t('i18nfix_trust_name_placeholder')}
               value={name}
               onChange={e => {
                 setName(e.target.value)

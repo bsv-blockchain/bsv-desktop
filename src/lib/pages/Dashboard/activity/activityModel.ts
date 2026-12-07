@@ -183,7 +183,7 @@ export function activityKind(action: Pick<WalletAction, 'labels'>): ActivityKind
 export function isTagLabel(label: string): boolean {
   const value = label.trim()
   if (!value || BOOKKEEPING.has(value.toLowerCase())) return false
-  if (/^(admin |ts:|to-address:|action time )/i.test(value)) return false
+  if (/^(admin |ts:|to-address:|from-address:|action time )/i.test(value)) return false
   if (/^[13mn][1-9a-hj-np-z]{25,34}$/i.test(value)) return false // a BSV address
   if (/^0[23][0-9a-f]{64}$/i.test(value) || /^[0-9a-f]{64}$/i.test(value)) return false // a key or txid
   if (/^[a-z0-9_-]{24,}$/i.test(value) && /\d/.test(value)) return false // a random ID

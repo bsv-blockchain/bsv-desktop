@@ -66,17 +66,17 @@ const WalletDiagnosis = () => {
   }, [])
 
   const getWallet = useCallback(() => {
-    if (!rawWallet) throw new Error('Your wallet is not available. Sign in and try again.')
+    if (!rawWallet) throw new Error(t('i18nfix_diag_wallet_unavailable'))
     return rawWallet
-  }, [rawWallet])
+  }, [rawWallet, t])
 
   const getWalletClass = useCallback((): Wallet => {
     const wallet = getWallet()
     if (!(wallet instanceof Wallet)) {
-      throw new Error('Advanced diagnosis is not available for this wallet type because it needs direct wallet access.')
+      throw new Error(t('i18nfix_diag_needs_direct_access'))
     }
     return wallet
-  }, [getWallet])
+  }, [getWallet, t])
 
   const confirm = useCallback((title: string, message: string, onConfirm: () => void | Promise<void>) => {
     setConfirmation({ open: true, title, message, onConfirm: async () => {
@@ -86,10 +86,10 @@ const WalletDiagnosis = () => {
       try {
         release = beginUserWalletOperation()
         await onConfirm()
-      } catch (error) { toast.error(error.message || 'Couldn\'t start the operation') }
+      } catch (error) { toast.error(error.message || t('i18nfix_diag_start_failed')) }
       finally { release?.(); mutationLock.current = false }
     } })
-  }, [])
+  }, [t])
 
   const closeConfirmation = useCallback(() => {
     setConfirmation({ open: false, title: '', message: '', onConfirm: () => {} })
@@ -98,7 +98,7 @@ const WalletDiagnosis = () => {
   // --- Run Diagnosis ---
   const runDiagnosis = useCallback(async () => {
     setLoading(true)
-    addLog('Starting wallet diagnosis…')
+    addLog(t('i18nfix_diag_log_starting'))
     try {
       const wallet = getWallet()
 
@@ -121,7 +121,7 @@ const WalletDiagnosis = () => {
           else if (action.status === 'nosend') nosendCount++
         }
       } catch (e: any) {
-        addLog(`Warning: could not list actions (${e?.message || String(e)})`)
+        addLog(t('i18nfix_diag_log_list_actions_warning', { error: e?.message || String(e) }))
       }
 
       // Also try Wallet class methods for more accurate counts
@@ -150,7 +150,7 @@ const WalletDiagnosis = () => {
         totalOutputs = readCount(outputRes.totalOutputs, 'Outputs')
         spendableOutputs = outputRes.outputs.filter(o => o.spendable).length
       } catch (e) {
-        addLog(`Warning: could not query outputs (${e instanceof Error ? e.message : String(e)})`)
+        addLog(t('i18nfix_diag_log_query_outputs_warning', { error: e instanceof Error ? e.message : String(e) }))
       }
 
       const results: DiagnosisResults = {
@@ -163,22 +163,22 @@ const WalletDiagnosis = () => {
       }
 
       setDiagnosis(results)
-      addLog(`Diagnosis complete: ${results.failedCount} failed, ${results.unsignedCount} unsigned, ${results.unprocessedCount} unprocessed, ${results.nosendCount} nosend`)
-      addLog(`Outputs: ${results.spendableOutputs} spendable of ${results.totalOutputs} total`)
-      toast.success('Diagnosis complete.')
+      addLog(t('i18nfix_diag_log_complete', { failed: results.failedCount, unsigned: results.unsignedCount, unprocessed: results.unprocessedCount, nosend: results.nosendCount }))
+      addLog(t('i18nfix_diag_log_outputs', { spendable: results.spendableOutputs, total: results.totalOutputs }))
+      toast.success(t('i18nfix_diag_complete_toast'))
     } catch (e: any) {
       const msg = e?.message || String(e)
-      addLog(`Diagnosis failed: ${msg}`)
-      toast.error('Diagnosis failed')
+      addLog(t('i18nfix_diag_log_failed', { error: msg }))
+      toast.error(t('i18nfix_diag_failed_toast'))
     } finally {
       setLoading(false)
     }
-  }, [getWallet, getWalletClass, addLog])
+  }, [getWallet, getWalletClass, addLog, t])
 
   // --- Load Failed & Stuck Transactions ---
   const loadProblematicActions = useCallback(async () => {
     setLoading(true)
-    addLog('Loading problem transactions…')
+    addLog(t('i18nfix_diag_log_loading_transactions'))
     try {
       const wallet = getWallet()
       const problematicStatuses = ['failed', 'unsigned', 'unprocessed', 'nosend']
@@ -195,7 +195,7 @@ const WalletDiagnosis = () => {
 
       const items: ActionItem[] = filteredActions.map(a => ({
         txid: a.txid || 'unknown',
-        description: a.description || 'No description',
+        description: a.description || t('a11y_no_description'),
         status: a.status || 'unknown',
         satoshis: a.satoshis || 0,
         labels: a.labels || [],
@@ -203,101 +203,101 @@ const WalletDiagnosis = () => {
 
       setActions(items)
       setActionsChecked(true)
-      addLog(`Found ${items.length} problem transaction(s)`)
+      addLog(t('i18nfix_diag_log_found_transactions', { count: items.length }))
     } catch (e: any) {
       const msg = e?.message || String(e)
-      addLog(`Failed to load transactions: ${msg}`)
-      toast.error("Couldn't load transactions")
+      addLog(t('i18nfix_diag_log_load_transactions_failed', { error: msg }))
+      toast.error(t('i18nfix_diag_load_transactions_toast'))
     } finally {
       setLoading(false)
     }
-  }, [getWallet, addLog])
+  }, [getWallet, addLog, t])
 
   // --- Abort a stuck (unsigned/unprocessed) transaction ---
   const abortStuckAction = useCallback((txid: string) => {
     confirm(
-      'Abort stuck transaction',
-      `Abort transaction ${txid.substring(0, 16)}…? You cannot undo this.`,
+      t('i18nfix_diag_abort_title'),
+      t('i18nfix_diag_abort_message', { id: txid.substring(0, 16) }),
       async () => {
         closeConfirmation()
         setLoading(true)
-        addLog(`Aborting stuck transaction ${txid.substring(0, 16)}...`)
+        addLog(t('i18nfix_diag_log_aborting', { id: txid.substring(0, 16) }))
         try {
           const wallet = getWallet()
           await wallet.abortAction({ reference: txid })
-          addLog(`Successfully aborted transaction ${txid.substring(0, 16)}...`)
-          toast.success('Transaction aborted.')
+          addLog(t('i18nfix_diag_log_aborted', { id: txid.substring(0, 16) }))
+          toast.success(t('i18nfix_diag_aborted_toast'))
           setActions(prev => prev.filter(a => a.txid !== txid))
         } catch (e: any) {
           const msg = e?.message || String(e)
-          addLog(`Failed to abort transaction: ${msg}`)
-          toast.error("Couldn't abort the transaction")
+          addLog(t('i18nfix_diag_log_abort_failed', { error: msg }))
+          toast.error(t('i18nfix_diag_abort_failed_toast'))
         } finally {
           setLoading(false)
         }
       }
     )
-  }, [confirm, closeConfirmation, getWallet, addLog])
+  }, [confirm, closeConfirmation, getWallet, addLog, t])
 
   // --- Attempt recovery of failed actions ---
   const attemptRecovery = useCallback(() => {
     confirm(
-      'Recover failed transactions',
-      'This queues all failed transactions to be processed again. Continue?',
+      t('i18nfix_diag_recover_title'),
+      t('i18nfix_diag_recover_message'),
       async () => {
         closeConfirmation()
         setLoading(true)
-        addLog('Attempting recovery of failed actions...')
+        addLog(t('i18nfix_diag_log_recovering'))
         try {
           const walletClass = getWalletClass()
           const baseArgs: ListActionsArgs = { labels: [], limit: 100, offset: 0 }
           const result = await walletClass.listFailedActions(baseArgs, true)
           const count = result.totalActions || 0
-          addLog(`Recovery queued for ${count} failed action(s)`)
-          toast.success(`Recovery queued for ${count} ${count === 1 ? 'action' : 'actions'}`)
+          addLog(t('i18nfix_diag_log_recovery_queued', { count }))
+          toast.success(t('i18nfix_diag_log_recovery_queued', { count }))
         } catch (e: any) {
           const msg = e?.message || String(e)
-          addLog(`Recovery attempt failed: ${msg}`)
-          toast.error("Couldn't recover failed actions")
+          addLog(t('i18nfix_diag_log_recovery_failed', { error: msg }))
+          toast.error(t('i18nfix_diag_recovery_failed_toast'))
         } finally {
           setLoading(false)
         }
       }
     )
-  }, [confirm, closeConfirmation, getWalletClass, addLog])
+  }, [confirm, closeConfirmation, getWalletClass, addLog, t])
 
   // --- Abort nosend actions ---
   const abortNosendActions = useCallback(() => {
     confirm(
-      'Abort nosend transactions',
-      'This aborts all nosend transactions, which were created but never broadcast. Continue?',
+      t('i18nfix_diag_abort_nosend_title'),
+      t('i18nfix_diag_abort_nosend_message'),
       async () => {
         closeConfirmation()
         setLoading(true)
-        addLog('Aborting nosend actions...')
+        addLog(t('i18nfix_diag_log_aborting_nosend'))
         try {
           const walletClass = getWalletClass()
           const baseArgs: ListActionsArgs = { labels: [], limit: 100, offset: 0 }
           const result = await walletClass.listNoSendActions(baseArgs, true)
           const count = result.totalActions || 0
-          addLog(`Aborted ${count} nosend action(s)`)
-          toast.success(`Aborted ${count} nosend ${count === 1 ? 'action' : 'actions'}`)
+          addLog(t('i18nfix_diag_log_aborted_nosend', { count }))
+          toast.success(t('i18nfix_diag_log_aborted_nosend', { count }))
           setActions(prev => prev.filter(a => a.status !== 'nosend'))
         } catch (e: any) {
           const msg = e?.message || String(e)
-          addLog(`Failed to abort nosend actions: ${msg}`)
-          toast.error("Couldn't abort nosend actions")
+          addLog(t('i18nfix_diag_log_abort_nosend_failed', { error: msg }))
+          toast.error(t('i18nfix_diag_abort_nosend_failed_toast'))
         } finally {
           setLoading(false)
         }
       }
     )
-  }, [confirm, closeConfirmation, getWalletClass, addLog])
+  }, [confirm, closeConfirmation, getWalletClass, addLog, t])
 
   // --- Load Outputs ---
   const loadOutputs = useCallback(async () => {
     setLoading(true)
-    addLog('Scanning outputs…')
+    addLog(t('i18nfix_diag_log_scanning_outputs'))
     try {
       const wallet = getWallet()
       const result = await wallet.listOutputs({
@@ -309,30 +309,30 @@ const WalletDiagnosis = () => {
       const view: OutputsView = { ...result, totalOutputs: readCount(result.totalOutputs, 'Outputs') }
       setOutputs(view)
       const spendable = view.outputs.filter(o => o.spendable).length
-      addLog(`Found ${view.totalOutputs} output(s), ${spendable} spendable`)
+      addLog(t('i18nfix_diag_log_found_outputs', { total: view.totalOutputs, spendable }))
     } catch (e: any) {
       const msg = e?.message || String(e)
-      addLog(`Failed to load outputs: ${msg}`)
-      toast.error("Couldn't load outputs")
+      addLog(t('i18nfix_diag_log_load_outputs_failed', { error: msg }))
+      toast.error(t('i18nfix_diag_load_outputs_toast'))
     } finally {
       setLoading(false)
     }
-  }, [getWallet, addLog])
+  }, [getWallet, addLog, t])
 
   // --- Relinquish Output ---
   const relinquishOutput = useCallback((outpoint: string) => {
     confirm(
-      'Relinquish output',
-      `Relinquish output ${outpoint.substring(0, 20)}…? This removes it from tracking. You cannot undo this.`,
+      t('i18nfix_diag_relinquish_title'),
+      t('i18nfix_diag_relinquish_message', { id: outpoint.substring(0, 20) }),
       async () => {
         closeConfirmation()
         setLoading(true)
-        addLog(`Relinquishing output ${outpoint.substring(0, 20)}...`)
+        addLog(t('i18nfix_diag_log_relinquishing', { id: outpoint.substring(0, 20) }))
         try {
           const wallet = getWallet()
           await wallet.relinquishOutput({ basket: 'default', output: outpoint })
-          addLog(`Successfully relinquished output ${outpoint.substring(0, 20)}...`)
-          toast.success('Output relinquished.')
+          addLog(t('i18nfix_diag_log_relinquished', { id: outpoint.substring(0, 20) }))
+          toast.success(t('i18nfix_diag_relinquished_toast'))
           // Functional update: a reload that landed while the relinquish was in
           // flight must not be overwritten by the list captured before it.
           setOutputs(prev => prev && prev.outputs.some(o => `${o.outpoint}` === outpoint)
@@ -344,24 +344,24 @@ const WalletDiagnosis = () => {
             : prev)
         } catch (e: any) {
           const msg = e?.message || String(e)
-          addLog(`Failed to relinquish output: ${msg}`)
-          toast.error("Couldn't relinquish the output")
+          addLog(t('i18nfix_diag_log_relinquish_failed', { error: msg }))
+          toast.error(t('i18nfix_diag_relinquish_failed_toast'))
         } finally {
           setLoading(false)
         }
       }
     )
-  }, [confirm, closeConfirmation, getWallet, addLog, outputs])
+  }, [confirm, closeConfirmation, getWallet, addLog, outputs, t])
 
   // --- Data Cleanup ---
   const runCleanup = useCallback(() => {
     confirm(
-      'Clean up wallet data',
-      'This aborts all stuck (unsigned and unprocessed) and nosend transactions. You cannot undo this. Continue?',
+      t('i18nfix_diag_cleanup_title'),
+      t('i18nfix_diag_cleanup_message'),
       async () => {
         closeConfirmation()
         setLoading(true)
-        addLog('Starting data cleanup…')
+        addLog(t('i18nfix_diag_log_cleanup_start'))
         try {
           const wallet = getWallet()
 
@@ -382,76 +382,73 @@ const WalletDiagnosis = () => {
                 await wallet.abortAction({ reference: action.txid })
                 abortedCount++
               } catch (e: any) {
-                addLog(`Warning: could not abort ${action.txid?.substring(0, 16)}… (${e?.message || String(e)})`)
+                addLog(t('i18nfix_diag_log_abort_warning', { id: action.txid?.substring(0, 16), error: e?.message || String(e) }))
               }
             }
           }
-          addLog(`Aborted ${abortedCount} stuck transaction(s)`)
+          addLog(t('i18nfix_diag_log_aborted_stuck', { count: abortedCount }))
 
           // Abort nosend actions
           try {
             const walletClass = getWalletClass()
             const nosendRes = await walletClass.listNoSendActions({ labels: [], limit: 1000, offset: 0 }, true)
-            addLog(`Aborted ${nosendRes.totalActions || 0} nosend action(s)`)
+            addLog(t('i18nfix_diag_log_aborted_nosend', { count: nosendRes.totalActions || 0 }))
           } catch (e: any) {
-            addLog(`Warning: could not abort nosend actions (${e?.message || String(e)})`)
+            addLog(t('i18nfix_diag_log_abort_nosend_warning', { error: e?.message || String(e) }))
           }
 
-          toast.success('Cleanup complete.')
-          addLog('Data cleanup finished')
+          toast.success(t('i18nfix_diag_cleanup_toast'))
+          addLog(t('i18nfix_diag_log_cleanup_done'))
           setActions([])
           setActionsChecked(true)
         } catch (e: any) {
           const msg = e?.message || String(e)
-          addLog(`Cleanup failed: ${msg}`)
-          toast.error("Couldn't finish cleanup")
+          addLog(t('i18nfix_diag_log_cleanup_failed', { error: msg }))
+          toast.error(t('i18nfix_diag_cleanup_failed_toast'))
         } finally {
           setLoading(false)
         }
       }
     )
-  }, [confirm, closeConfirmation, getWallet, getWalletClass, addLog])
+  }, [confirm, closeConfirmation, getWallet, getWalletClass, addLog, t])
 
   // --- Review Spendable Outputs (deep chain sync) ---
   const [reviewResults, setReviewResults] = useState<{ total: number, invalid: number } | null>(null)
 
   const reviewSpendableOutputs = useCallback((release: boolean) => {
-    const action = release
-      ? 'review all spendable outputs and release (mark unspendable) any that are no longer valid UTXOs on-chain'
-      : 'review all spendable outputs against the blockchain to find invalid ones'
     confirm(
-      release ? 'Review and release invalid outputs' : 'Review spendable outputs',
-      `This will ${action}. ${release ? 'You cannot undo this. ' : ''}Continue?`,
+      release ? t('i18nfix_diag_review_release_title') : t('wallet_diagnosis_review_spendable_title'),
+      release ? t('i18nfix_diag_review_release_message') : t('i18nfix_diag_review_message'),
       async () => {
         closeConfirmation()
         setLoading(true)
-        addLog(`Reviewing spendable outputs (all=true, release=${release})...`)
+        addLog(t('i18nfix_diag_log_reviewing', { release: String(release) }))
         try {
           const walletClass = getWalletClass()
           const result = await walletClass.reviewSpendableOutputs(true, release)
           const invalidCount = readCount(result.totalOutputs, 'Invalid outputs')
           setReviewResults({ total: invalidCount, invalid: invalidCount })
           if (invalidCount === 0) {
-            addLog('All spendable outputs verified successfully. No invalid outputs found')
-            toast.success('All outputs are valid.')
+            addLog(t('i18nfix_diag_log_review_ok'))
+            toast.success(t('i18nfix_diag_review_ok_toast'))
           } else {
-            addLog(`Found ${invalidCount} invalid output(s)${release ? ', marked as unspendable' : ''}`)
+            addLog(t(release ? 'i18nfix_diag_log_review_found_released' : 'i18nfix_diag_log_review_found', { count: invalidCount }))
             toast[release ? 'success' : 'warning'](
               release
-                ? `Released ${invalidCount} invalid output(s)`
-                : `Found ${invalidCount} invalid output(s). To fix this, review again and release invalid outputs.`
+                ? t('i18nfix_diag_released_toast', { count: invalidCount })
+                : t('i18nfix_diag_found_invalid_toast', { count: invalidCount })
             )
           }
         } catch (e: any) {
           const msg = e?.message || String(e)
-          addLog(`Review failed: ${msg}`)
-          toast.error("Couldn't review outputs")
+          addLog(t('i18nfix_diag_log_review_failed', { error: msg }))
+          toast.error(t('i18nfix_diag_review_failed_toast'))
         } finally {
           setLoading(false)
         }
       }
     )
-  }, [confirm, closeConfirmation, getWalletClass, addLog])
+  }, [confirm, closeConfirmation, getWalletClass, addLog, t])
 
   // --- Reset Change Parameters ---
   const resetChangeParams = useCallback(async () => {
@@ -461,21 +458,32 @@ const WalletDiagnosis = () => {
     try {
       release = beginUserWalletOperation()
       setLoading(true)
-      addLog('Resetting wallet change parameters to defaults (count=144, satoshis=32)...')
+      addLog(t('i18nfix_diag_log_resetting_change'))
       const walletClass = getWalletClass()
       await walletClass.setWalletChangeParams(144, 32)
-      addLog('Change parameters reset successfully')
-      toast.success('Change settings reset to defaults.')
+      addLog(t('i18nfix_diag_log_change_reset'))
+      toast.success(t('i18nfix_diag_change_reset_toast'))
     } catch (e: any) {
       const msg = e?.message || String(e)
-      addLog(`Failed to reset change parameters: ${msg}`)
-      toast.error("Couldn't reset change settings")
+      addLog(t('i18nfix_diag_log_change_reset_failed', { error: msg }))
+      toast.error(t('i18nfix_diag_change_reset_failed_toast'))
     } finally {
       release?.()
       mutationLock.current = false
       setLoading(false)
     }
-  }, [getWalletClass, addLog])
+  }, [getWalletClass, addLog, t])
+
+  // The wallet's status words, in the user's language; an unknown status shows as it is.
+  const statusLabel = (status: string): string => {
+    switch (status) {
+      case 'failed': return t('i18nfix_diag_status_failed')
+      case 'unsigned': return t('i18nfix_diag_status_unsigned')
+      case 'unprocessed': return t('i18nfix_diag_status_unprocessed')
+      case 'nosend': return t('i18nfix_diag_status_nosend')
+      default: return status
+    }
+  }
 
   const getStatusColor = (status: string): 'error' | 'warning' | 'info' | 'default' => {
     switch (status) {
@@ -529,27 +537,27 @@ const WalletDiagnosis = () => {
           {diagnosis && (
             <Box role="status" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
               <Chip
-                label={`Failed: ${diagnosis.failedCount}`}
+                label={t('i18nfix_diag_chip_failed', { count: diagnosis.failedCount })}
                 color={diagnosis.failedCount > 0 ? 'error' : 'default'}
                 variant="outlined"
               />
               <Chip
-                label={`Unsigned: ${diagnosis.unsignedCount}`}
+                label={t('i18nfix_diag_chip_unsigned', { count: diagnosis.unsignedCount })}
                 color={diagnosis.unsignedCount > 0 ? 'warning' : 'default'}
                 variant="outlined"
               />
               <Chip
-                label={`Unprocessed: ${diagnosis.unprocessedCount}`}
+                label={t('i18nfix_diag_chip_unprocessed', { count: diagnosis.unprocessedCount })}
                 color={diagnosis.unprocessedCount > 0 ? 'warning' : 'default'}
                 variant="outlined"
               />
               <Chip
-                label={`NoSend: ${diagnosis.nosendCount}`}
+                label={t('i18nfix_diag_chip_nosend', { count: diagnosis.nosendCount })}
                 color={diagnosis.nosendCount > 0 ? 'info' : 'default'}
                 variant="outlined"
               />
               <Chip
-                label={`Outputs: ${diagnosis.spendableOutputs} spendable / ${diagnosis.totalOutputs} total`}
+                label={t('i18nfix_diag_chip_outputs', { spendable: diagnosis.spendableOutputs, total: diagnosis.totalOutputs })}
                 color="info"
                 variant="outlined"
               />
@@ -622,7 +630,7 @@ const WalletDiagnosis = () => {
                   }}
                 >
                   <Chip
-                    label={action.status}
+                    label={statusLabel(action.status)}
                     color={getStatusColor(action.status)}
                     size="small"
                     sx={{ minWidth: 90 }}
@@ -686,19 +694,19 @@ const WalletDiagnosis = () => {
             <>
               <Box role="status" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1 }}>
                 <Chip
-                  label={`Spendable: ${outputs.outputs.filter(o => o.spendable).length}`}
+                  label={t('i18nfix_diag_chip_spendable', { count: outputs.outputs.filter(o => o.spendable).length })}
                   color="success"
                   variant="outlined"
                   size="small"
                 />
                 <Chip
-                  label={`Locked: ${outputs.outputs.filter(o => !o.spendable).length}`}
+                  label={t('i18nfix_diag_chip_locked', { count: outputs.outputs.filter(o => !o.spendable).length })}
                   color="warning"
                   variant="outlined"
                   size="small"
                 />
                 <Chip
-                  label={`Total: ${outputs.totalOutputs}`}
+                  label={t('i18nfix_diag_chip_total', { count: outputs.totalOutputs })}
                   color="info"
                   variant="outlined"
                   size="small"
@@ -731,7 +739,7 @@ const WalletDiagnosis = () => {
                     }}
                   >
                     <Chip
-                      label={output.spendable ? 'spendable' : 'locked'}
+                      label={output.spendable ? t('i18nfix_diag_spendable') : t('i18nfix_diag_locked')}
                       color={output.spendable ? 'success' : 'warning'}
                       size="small"
                       sx={{ minWidth: 80 }}

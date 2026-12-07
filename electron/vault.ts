@@ -257,6 +257,99 @@ export async function unlockWithBiometrics(): Promise<VaultResult> {
   }
 }
 
+/**
+ * Re-authentication before showing secrets (the recovery phrase, backup shares, removing the
+ * wallet): proves the person knows this computer's password without changing the vault. The
+ * in-memory DEK, secrets and unlocked flag are left exactly as they were; only the shared
+ * rate limit counts a wrong password, the same as on the lock screen.
+ */
+export async function verifyPassphrase(passphrase: string): Promise<VaultResult> {
+  const limited = checkRateLimit()
+  if (limited) return { ok: false, error: limited }
+
+  const file = readVaultFile()
+  if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
+
+  try {
+    const candidate = unwrapDekWithPassphrase(passphrase || '', file.wraps.passphrase.blob, file.kdf)
+    try {
+      // The DEK must still open this vault (AES-GCM authenticates it).
+      openWithDek(candidate, file)
+    } finally {
+      candidate.fill(0)
+    }
+    recordSuccess()
+    return { ok: true }
+  } catch {
+    recordFailure()
+    return { ok: false, error: 'Incorrect device password. Try again.' }
+  }
+}
+
+/**
+ * Re-authentication with Touch ID: the biometric prompt, then a check that the biometric wrap
+ * still opens this vault. Changes no vault state.
+ */
+export async function verifyBiometrics(reason = 'confirm it’s you'): Promise<VaultResult> {
+  const limited = checkRateLimit()
+  if (limited) return { ok: false, error: limited }
+
+  const file = readVaultFile()
+  if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
+  if (!file.wraps.se) return { ok: false, error: "Biometric unlock isn't set up. Use your device password." }
+
+  const ok = await biometric.promptBiometrics(reason)
+  if (!ok) return { ok: false, error: "Biometrics were cancelled or didn't match. Use your device password." }
+
+  const candidate = biometric.unwrapSeWrap(file.wraps.se)
+  if (!candidate) return { ok: false, error: "Biometrics aren't available right now. Use your device password." }
+  try {
+    openWithDek(candidate, file)
+    return { ok: true }
+  } catch {
+    return { ok: false, error: "Biometrics couldn't confirm it's you. Use your device password." }
+  } finally {
+    candidate.fill(0)
+  }
+}
+
+/**
+ * Turn on Touch ID after setup (Settings). Needs the vault open and this computer's password
+ * once; then the biometric prompt, so the person shows the finger works before it's saved.
+ * Writes a fresh biometric wrap of the same DEK (the passphrase wrap and the secrets are
+ * untouched) and adds 'se' to the boot config's unlock methods.
+ */
+export async function enableBiometrics(passphrase: string): Promise<VaultResult> {
+  if (!unlocked || !dek) return { ok: false, error: 'Unlock your wallet first.' }
+  if (!biometric.biometricsAvailable()) return { ok: false, error: "This computer can't use biometrics." }
+
+  const verified = await verifyPassphrase(passphrase)
+  if (!verified.ok) return verified
+
+  const file = readVaultFile()
+  if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
+
+  const prompted = await biometric.promptBiometrics('turn on Touch ID for BSV Browser')
+  if (!prompted) return { ok: false, error: "Biometrics were cancelled or didn't match. Try again." }
+
+  const se = biometric.createSeWrap(dek)
+  writeVaultFile({ ...file, wraps: { ...file.wraps, se } })
+  updateBootConfig({ unlockMethods: ['passphrase', 'se'] })
+  return { ok: true }
+}
+
+/** Turn Touch ID off: drop the biometric wrap and its key. The password keeps working. */
+export function disableBiometrics(): VaultResult {
+  if (!unlocked) return { ok: false, error: 'Unlock your wallet first.' }
+  const file = readVaultFile()
+  if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
+  const { se: _se, ...rest } = file.wraps
+  writeVaultFile({ ...file, wraps: rest })
+  biometric.deleteBioKey()
+  updateBootConfig({ unlockMethods: ['passphrase'] })
+  return { ok: true }
+}
+
 export function lock(): void {
   if (dek) dek.fill(0)
   dek = null

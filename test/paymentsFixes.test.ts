@@ -62,7 +62,7 @@ describe('a send error', () => {
     expect(payments).toMatch(/useEffect\(\(\) => \{ setError\(''\); setNotice\(''\) \}, \[tab\]\)/)
     expect(payments).toMatch(/const closeReview = \(\) => \{ setReview\(null\); setError\(''\); setNotice\(''\) \}/)
     expect(payments).toMatch(/<BottomSheet open=\{!!review\} onClose=\{closeReview\}/)
-    expect(payments).toMatch(/onClick=\{closeReview\}>Cancel<\/Button>/)
+    expect(payments).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button>/)
     expect(payments).toMatch(/if \(reaching\) cancelReaching\(\); else closeReview\(\)/)
   })
 })

@@ -88,12 +88,12 @@ const AppAccess: React.FC = () => {
 
       } catch (err: any) {
         console.error('Failed to fetch app data:', err);
-        setError(`Couldn't load app data: ${err.message}`);
+        setError(t('i18nfix_app_data_load_error', { message: err?.message ?? String(err) }));
         console.error('[AppAccess] Load failed:', err);
-        toast.error("Couldn't load app data");
+        toast.error(t('access_app_load_failed'));
         // Set default data on error
         setAppData({
-          name: 'Unknown app',
+          name: t('i18nfix_unknown_app'),
           iconURL: DEFAULT_APP_ICON,
           domain: originator
         });
@@ -109,7 +109,7 @@ const AppAccess: React.FC = () => {
       // @ts-ignore - history might have custom property
       history.appAccessTab = undefined;
     };
-  }, [originator, managers.permissionsManager, history, attempt]);
+  }, [originator, managers.permissionsManager, history, attempt, t]);
 
   // Only the first load draws skeletons; a reload keeps the page in place.
   if (loading && !appData) {
@@ -121,7 +121,7 @@ const AppAccess: React.FC = () => {
   }
 
   if (!appData) {
-    return <Typography sx={{ p: 2 }}>App data not found for: {originator}</Typography>;
+    return <Typography sx={{ p: 2 }}>{t('i18nfix_app_not_found', { origin: originator })}</Typography>;
   }
 
   const url = appData.domain.startsWith('http') ? appData.domain : `https://${appData.domain}`;
@@ -142,14 +142,14 @@ const AppAccess: React.FC = () => {
               </Box>
             }
             icon={appData.iconURL || DEFAULT_APP_ICON}
-            buttonTitle='Launch'
+            buttonTitle={t('apps_menu_open')}
             buttonIcon={<OpenOutlineIcon aria-hidden />}
             onClick={handleLaunchApp}
           />
         </Grid>
         <Grid item>
           <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
-            You have the power to decide what each app can do, whether it's using certain tools (protocols), accessing specific bits of your data (baskets), verifying your identity (certificates), or spending amounts.
+            {t('i18nfix_app_access_intro')}
           </Typography>
         </Grid>
       </Grid>
@@ -165,10 +165,10 @@ const AppAccess: React.FC = () => {
         aria-label={t('a11y_access_app_tabs_label', { name: appData.name })}
         sx={{ mb: 2 }}
       >
-        <Tab label='Protocols' value='0' id='app-access-tab-0' aria-controls='app-access-tabpanel-0' />
-        <Tab label='Spending' value='1' id='app-access-tab-1' aria-controls='app-access-tabpanel-1' />
-        <Tab label='Baskets' value='2' id='app-access-tab-2' aria-controls='app-access-tabpanel-2' />
-        <Tab label='Certificates' value='3' id='app-access-tab-3' aria-controls='app-access-tabpanel-3' />
+        <Tab label={t('i18nfix_tab_protocols')} value='0' id='app-access-tab-0' aria-controls='app-access-tabpanel-0' />
+        <Tab label={t('i18nfix_tab_spending')} value='1' id='app-access-tab-1' aria-controls='app-access-tabpanel-1' />
+        <Tab label={t('i18nfix_tab_baskets')} value='2' id='app-access-tab-2' aria-controls='app-access-tabpanel-2' />
+        <Tab label={t('identity_section_title_certificates')} value='3' id='app-access-tab-3' aria-controls='app-access-tabpanel-3' />
       </Tabs>
 
       {tabValue === '0' && (
@@ -214,7 +214,7 @@ const AppAccess: React.FC = () => {
               limit={1}
               displayCount={true}
               counterparty={appData.domain}
-              listHeaderTitle='Certificates'
+              listHeaderTitle={t('identity_section_title_certificates')}
               onEmptyList={() => { }}
             />
           </Box>

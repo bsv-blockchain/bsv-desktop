@@ -8,21 +8,25 @@
  *
  * People are saved in the wallet, addresses on this computer (contactsModel.ts). Pay, Request and
  * the row's Pay button only fill in the Payments form: every payment is still reviewed.
+ *
+ * The header's ⋯ menu (and ⌘K) exports every contact to a CSV file through the Save dialog, and
+ * imports one (contactsCsv.ts): a preview says what will be added and what it costs first.
  */
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useHistory, useLocation } from 'react-router-dom'
-import { Alert, Box, Button, IconButton, InputAdornment, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, IconButton, InputAdornment, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 
 import { WalletContext } from '../../../WalletContext'
+import { UserContext } from '../../../UserContext'
 import { pillTabs } from '../../../components/pillTabs'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { ContactsArt } from '../../../components/art/ContactsArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
-import { ArrowDownIcon, ArrowUpIcon, CopyOutlineIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { ArrowDownIcon, ArrowUpIcon, CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { toast } from '../../../utils/toast'
 import { ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from '../useRovingList'
@@ -35,6 +39,9 @@ import ContactAvatar from './ContactAvatar'
 import ContactSheet from './ContactSheet'
 import { contactLabel, matchesContact, shortRecipient, sortContacts, suggestedPeople, type Contact } from './contactsModel'
 import { useContacts } from './useContacts'
+import ImportContactsSheet from './ImportContactsSheet'
+import { CONTACTS_CSV_MAX_BYTES, contactsCsv, contactsCsvFileName, planContactsImport, type ContactsCsvWords, type ImportPlan, type RecipientCheck } from './contactsCsv'
+import { parsePaymentTarget } from '../Payments/paymentProtocol'
 
 type ContactsTab = 'all' | 'favourites'
 const TAB_KEY = 'view.contacts.tab'
@@ -55,6 +62,43 @@ export default function Contacts() {
   const [adding, setAdding] = useState<AddContactInitial | null | false>(false)
   const [open, setOpen] = useState<Contact | null>(null)
   const menu = useRowMenu<Contact>()
+  const { onDownloadFile } = useContext(UserContext)
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const csvWords = (): ContactsCsvWords => ({
+    headers: [t('actcon_csv_name'), t('actcon_csv_recipient'), t('actcon_csv_kind'), t('actcon_csv_favourite'), t('actcon_csv_added')],
+    kinds: { identity: t('contacts_kind_identity'), address: t('contacts_kind_address') },
+    yes: t('actcon_csv_yes'),
+    no: t('actcon_csv_no'),
+  })
+  /** Every contact (people and addresses, sorted as the list is) to a CSV file, through the Save dialog. */
+  const exportCsv = async () => {
+    if (exporting) return
+    if (!contacts.length) { toast.info(t('actcon_export_nothing')); return }
+    setExporting(true)
+    try {
+      const csv = contactsCsv(sortContacts(contacts, i18n.language), csvWords())
+      await onDownloadFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), contactsCsvFileName(chain, new Date()))
+    } catch { toast.error(t('actcon_export_failed')) } finally { setExporting(false) }
+  }
+  /** A plain identity key or an address valid on this network, as the Add contact sheet takes them. */
+  const checkRecipient: RecipientCheck = value => {
+    const text = value.trim()
+    if (!/^(0[23][0-9a-f]{64}|[1mn][1-9A-HJ-NP-Za-km-z]{24,40})$/i.test(text)) return null
+    try { const target = parsePaymentTarget(text, chain); return { kind: target.kind === 'identity' ? 'identity' : 'address', recipient: target.recipient } } catch { return null }
+  }
+  const chooseFile = () => { if (fileInput.current) { fileInput.current.value = ''; fileInput.current.click() } }
+  const readFile = async (file: File | undefined) => {
+    if (!file) return
+    if (file.size > CONTACTS_CSV_MAX_BYTES) { toast.error(t('actcon_import_too_big')); return }
+    if (!loaded) { toast.error(t('actcon_import_not_ready')); return }
+    try {
+      const text = await file.text()
+      setImportPlan(planContactsImport(text, contacts, checkRecipient, identity, csvWords()))
+    } catch { toast.error(t('actcon_import_read_failed')) }
+  }
 
   // "New contact" from elsewhere (⌘K, a payment's toast) arrives as ?add=<recipient>&name=…
   useEffect(() => {
@@ -100,7 +144,9 @@ export default function Contacts() {
     { id: 'contacts.add', title: t('contacts_add_title'), section: 'page', icon: PersonAddOutlineIcon, keywords: ['new', 'save', 'person', 'address book'], perform: () => setAdding(null) },
     { id: 'contacts.search', title: t('contacts_search'), section: 'page', icon: SearchIcon, shortcut: '/', keywords: ['find'], perform: () => { searchField.inputRef.current?.focus() } },
     ...favourites.slice(0, 5).map(contact => ({ id: `contacts.pay.${contact.recipient}`, title: t('contacts_pay_name', { name: contactLabel(contact) }), section: 'page', icon: ArrowUpIcon, keywords: ['send', 'pay', contact.name], perform: () => pay(contact) } satisfies Command)),
-  ], [t, favourites.map(contact => contact.recipient + contact.name).join()])
+    ...(contacts.length ? [{ id: 'contacts.export-csv', title: t('actcon_cmd_export'), section: 'page', icon: DownloadOutlineIcon, keywords: ['csv', 'export', 'download', 'save', 'spreadsheet', 'backup'], perform: () => void exportCsv() } satisfies Command] : []),
+    ...(loaded ? [{ id: 'contacts.import-csv', title: t('actcon_cmd_import'), section: 'page', icon: CloudUploadOutlineIcon, keywords: ['csv', 'import', 'upload', 'file', 'spreadsheet', 'restore'], perform: chooseFile } satisfies Command] : []),
+  ], [t, favourites.map(contact => contact.recipient + contact.name).join(), contacts, loaded, exporting, identity, chain])
 
   const count = (n: number) => <Box component="span" sx={{ ml: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{n}</Box>
   const announcement = search.trim() && loaded ? t('contacts_results', { count: shown.length }) : ''
@@ -111,8 +157,28 @@ export default function Contacts() {
         <Typography variant="h1">{t('contacts_title')}</Typography>
         <Typography color="text.secondary" sx={{ mt: 1 }}>{t('contacts_subtitle')}</Typography>
       </Box>
-      <Button variant="contained" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)} sx={{ flexShrink: 0, mt: 1 }}>{t('contacts_add')}</Button>
+      <Stack direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0, mt: 1 }}>
+        <Tooltip title={t('actcon_more_actions')}>
+          <IconButton aria-label={t('actcon_more_actions')} aria-haspopup="menu" aria-expanded={moreAnchor ? true : undefined} aria-controls={moreAnchor ? 'contacts-more-menu' : undefined} onClick={event => setMoreAnchor(event.currentTarget)}
+            sx={{ color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
+            <EllipsisHorizontalIcon />
+          </IconButton>
+        </Tooltip>
+        <Button variant="contained" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)}>{t('contacts_add')}</Button>
+      </Stack>
     </Stack>
+    <Menu id="contacts-more-menu" anchorEl={moreAnchor} open={!!moreAnchor} onClose={() => setMoreAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+      <MenuItem disabled={!contacts.length || exporting} onClick={() => { setMoreAnchor(null); void exportCsv() }}>
+        <ListItemIcon><DownloadOutlineIcon fontSize="small" /></ListItemIcon>
+        <ListItemText primary={t('actcon_export')} secondary={t('actcon_export_hint')} />
+      </MenuItem>
+      <MenuItem disabled={!loaded} onClick={() => { setMoreAnchor(null); chooseFile() }}>
+        <ListItemIcon><CloudUploadOutlineIcon fontSize="small" /></ListItemIcon>
+        <ListItemText primary={t('actcon_import')} secondary={t('actcon_import_hint')} />
+      </MenuItem>
+    </Menu>
+    {/* The file picker Import opens: CSV only, read on this computer. */}
+    <input ref={fileInput} type="file" accept=".csv,text/csv,text/plain" hidden aria-hidden="true" tabIndex={-1} onChange={event => void readFile(event.target.files?.[0])} />
 
     {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={() => void reload()}>{t('try_again')}</Button>}>{t('contacts_load_failed')}</Alert>}
 
@@ -180,6 +246,7 @@ export default function Contacts() {
 
     <AddContactSheet open={adding !== false} initial={adding || null} onClose={() => setAdding(false)} onOpenContact={setOpen} />
     <ContactSheet contact={current} onClose={() => setOpen(null)} onPay={pay} onRequest={request} />
+    <ImportContactsSheet plan={importPlan} onClose={() => setImportPlan(null)} onChooseAnother={() => { setImportPlan(null); chooseFile() }} />
     <RowMenu menu={menu} label={menu.opened ? contactLabel(menu.opened.item) : ''} items={contact => [
       { label: t('contacts_pay'), icon: <ArrowUpIcon fontSize="small" />, onClick: () => pay(contact) },
       ...(contact.kind === 'identity' ? [{ label: t('contacts_request'), icon: <ArrowDownIcon fontSize="small" />, onClick: () => request(contact) }] : []),

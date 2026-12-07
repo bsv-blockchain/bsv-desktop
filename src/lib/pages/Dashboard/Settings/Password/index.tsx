@@ -29,11 +29,11 @@ const PasswordSettings = ({ history }) => {
     try {
       setLoading(true)
       if (password !== confirmPassword) {
-        throw new Error('Passwords do not match.')
+        throw new Error(t('recover_password_toast_password_mismatch'))
       }
       await managers.walletManager.changePassword(password)
       secrets.setSnapshot(saveEnhancedSnapshot())
-      toast.success('Password changed.')
+      toast.success(t('recover_password_toast_success'))
       setPassword('')
       setConfirmPassword('')
     } catch (e) {

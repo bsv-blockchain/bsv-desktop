@@ -1,10 +1,10 @@
 /**
  * One contact: who they are, Pay and Request, star, rename, copy their key or address, the
- * payments this wallet sent them, and Remove (with Undo). What people come for first (paying them)
- * is the first button; removing is last and quiet.
+ * payments between you (with what they add up to), and Remove (with Undo). What people come for
+ * first (paying them) is the first button; removing is last and quiet.
  *
- * Payments sent are found by the labels the Pay form writes: the identity key for identity
- * payments, `to-address:<address>` for address payments.
+ * Payments are found by the labels the wallet writes (contactPayments.ts): sent ones for everyone,
+ * received ones for addresses only, since a payment from a person doesn't say who sent it.
  */
 import { useContext, useEffect, useState } from 'react'
 import { Box, Button, ButtonBase, IconButton, Stack, Switch, TextField, Tooltip, Typography } from '@mui/material'
@@ -22,13 +22,11 @@ import ContactAvatar from './ContactAvatar'
 import { cleanName, contactLabel, NAME_MAX, type Contact } from './contactsModel'
 import { useContacts } from './useContacts'
 import { permissionFor, useRequestPermissions } from '../Payments/useRequestPermissions'
-import { toAddressLabel } from '../../../components/sigil/sigilModel'
+import AmountDisplay from '../../../components/AmountDisplay'
+import { canFindReceived, contactTotals, readContactPayments, receivedLabels, sentLabels } from './contactPayments'
 
-/** The labels a payment to them carries: their key, or for an address its hex label (and the older lower-cased form). */
-export const paymentLabels = (contact: Pick<Contact, 'kind' | 'recipient'>): string[] => {
-  if (contact.kind === 'identity') return [contact.recipient.toLowerCase()]
-  try { return [toAddressLabel(contact.recipient), `to-address:${contact.recipient}`] } catch { return [`to-address:${contact.recipient}`] }
-}
+/** The labels a payment to them carries (kept for callers of the older name). */
+export const paymentLabels = sentLabels
 
 export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
   contact: Contact | null
@@ -44,7 +42,7 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sent, setSent] = useState<{ actions: WalletAction[]; loading: boolean; failed: boolean }>({ actions: [], loading: true, failed: false })
+  const [sent, setSent] = useState<{ actions: WalletAction[]; loading: boolean; failed: boolean; total: number; capped: boolean }>({ actions: [], loading: true, failed: false, total: 0, capped: false })
   // Keep showing the contact while the sheet slides away.
   const [shown, setShown] = useState<Contact | null>(contact)
   useEffect(() => { if (contact) setShown(contact) }, [contact])
@@ -54,10 +52,10 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
     const wallet = managers.permissionsManager
     if (!contact || !wallet) return
     let alive = true
-    setSent({ actions: [], loading: true, failed: false })
-    wallet.listActions({ labels: paymentLabels(contact), labelQueryMode: 'any', includeLabels: true, limit: 25 }, adminOriginator)
-      .then(result => { if (alive) setSent({ actions: [...result.actions].reverse(), loading: false, failed: false }) })
-      .catch(() => { if (alive) setSent({ actions: [], loading: false, failed: true }) })
+    setSent({ actions: [], loading: true, failed: false, total: 0, capped: false })
+    readContactPayments(wallet, adminOriginator, [...sentLabels(contact), ...receivedLabels(contact)])
+      .then(result => { if (alive) setSent({ ...result, loading: false, failed: false }) })
+      .catch(() => { if (alive) setSent({ actions: [], loading: false, failed: true, total: 0, capped: false }) })
     return () => { alive = false }
   }, [contact?.recipient, managers.permissionsManager, adminOriginator]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -70,6 +68,9 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
   const label = contactLabel(view)
   const permission = permissionFor(requests.rows, view.recipient)
   const allowed = !!permission?.allowed
+  const both = canFindReceived(view)
+  const totals = contactTotals(sent.actions)
+  const amount = (sats: number) => masked ? <Box component="span" role="img" aria-label={t('home_balance_hidden')}>•••</Box> : <AmountDisplay>{sats}</AmountDisplay>
   const rename = () => run(async () => { const next = cleanName(name); if (next !== view.name) await save({ ...view, name: next }); setRenaming(false) })
   const star = () => run(() => save({ ...view, favourite: !view.favourite }))
   const drop = () => run(async () => {
@@ -126,10 +127,21 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
       <Switch checked={allowed} disabled={busy || !requests.loaded} onChange={event => void run(async () => { await requests.set(view.recipient, event.target.checked); toast.success(t(event.target.checked ? 'requests_allowed_toast' : 'requests_blocked_toast', { name: label })) })} inputProps={{ 'aria-label': t('contacts_allow_requests') }} />
     </Stack>}
 
-    <Typography component="h3" variant="subtitle2" sx={{ mt: 3, mb: 1 }}>{t('contacts_payments_sent')}</Typography>
-    {!sent.loading && !sent.failed && !sent.actions.length
-      ? <Typography variant="body2" color="text.secondary">{t('contacts_payments_none', { name: label })}</Typography>
+    <Typography component="h3" variant="subtitle2" sx={{ mt: 3, mb: 1 }}>{both ? t('actcon_payments') : t('contacts_payments_sent')}</Typography>
+    {/* What the payments found add up to: sent and, for an address, received. Over the newest ones when there are more. */}
+    {!sent.loading && !sent.failed && totals.payments > 0 && <Box sx={{ mb: 1 }}>
+      <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+        {t('actcon_total_sent')} {amount(totals.sent)}{both && <> · {t('actcon_total_received')} {amount(totals.received)}</>}
+      </Typography>
+      {sent.capped && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{t('actcon_totals_last', { count: sent.actions.length, total: sent.total })}</Typography>}
+    </Box>}
+    {sent.failed
+      ? <Typography variant="body2" color="text.secondary">{t('actcon_payments_failed')}</Typography>
+      : !sent.loading && !sent.actions.length
+      ? <Typography variant="body2" color="text.secondary">{both ? t('actcon_payments_none', { name: label }) : t('contacts_payments_none', { name: label })}</Typography>
       : <Box sx={{ mx: -3 }}><ActivityList actions={sent.actions} loading={sent.loading} skeletonRows={2} masked={masked} /></Box>}
+    {/* A payment from a person doesn't record who sent it, so for people only what you sent can be shown. */}
+    {!both && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, textWrap: 'pretty' }}>{t('actcon_received_unknown')}</Typography>}
 
     <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} sx={{ mt: 3 }}>
       <Typography variant="caption" color="text.secondary" sx={{ textWrap: 'pretty' }}>{t(view.kind === 'identity' ? 'contacts_stored_wallet_short' : 'contacts_stored_device_short')}</Typography>

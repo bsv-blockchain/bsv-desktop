@@ -9,7 +9,7 @@
  *
  * The list keeps the wallet's order, cut into days ("Today", "Yesterday", "Tuesday", "12 March")
  * when the wallet can say when each action was made (activity/useActionTimes.ts). Search finds a
- * name (a contact or an app), a description, an amount or a transaction ID, and
+ * name (a contact or an app), a description, a private note, an amount or a transaction ID, and
  * /dashboard/activity?search=… opens with one filled in. Export CSV saves what the search and
  * filters show, reading older activity first so nothing is left out.
  * Amounts follow the home screen's "Hide balance".
@@ -54,6 +54,7 @@ import { actionTimeOf, activityDirection, dayHeading, groupByDay, activityKind, 
 import { ActivityFilterSheet, KIND_LABEL_KEYS, STATE_LABEL_KEYS, tagName } from './activity/ActivityFilterSheet'
 import { readActionTimes, useActionTimes } from './activity/useActionTimes'
 import { activityCsv, activityCsvFileName, type ActivityCsvRow } from './activity/activityCsv'
+import { useActionNotes } from './activity/useActionNotes'
 
 /** The quick actions' icons (each button is named by its tooltip text). */
 const QUICK_ICONS: Record<QuickAction, JSX.Element> = {
@@ -112,6 +113,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
   // A library's own wording ("Anoint host for overlay routing") is shown in plain words.
   const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
   const whoOf = useActionWho()
+  const { noteOf } = useActionNotes()
   /** A saved contact names the row (what it was for goes underneath); otherwise what it was for does. */
   const title = (action: WalletAction) => { const who = whoOf(action); return who.contact ? whoName(who) : describe(action) }
   const KIND_KEYS = { address: 'activity_kind_address', identity: 'activity_kind_identity', funding: 'activity_kind_funding', app: 'activity_kind_app' } as const
@@ -213,6 +215,8 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
               {/* Who or what it was, in words; the transaction ID is in the details (and ⌘C copies it). */}
               {context(action)}
             </Typography>
+            {/* The person's own note on it (kept on this computer), quietly under the rest. */}
+            {noteOf(action.txid) && <Typography variant="caption" color="text.secondary" noWrap title={noteOf(action.txid)} sx={{ display: 'block', mt: 0.25, fontStyle: 'italic' }}><Box component="span" sx={visuallyHidden}>{t('actcon_note_label')}: </Box>{noteOf(action.txid)}</Typography>}
           </Box>
           {/* The amount, with its money value under it (or satoshis, when amounts are shown in money).
               Only on mainnet: test coins have no price. Hidden with the amount. Nothing moved: no "0". */}
@@ -249,7 +253,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
         </Box>
       })
       : actions.map((action, index) => renderRow(action, index, index < actions.length - 1))}</Box>}
-    <ActivityDetails action={selected} onClose={() => setSelected(null)} masked={masked} chain={chain} />
+    <ActivityDetails action={selected} onClose={() => setSelected(null)} masked={masked} chain={chain} time={selected?.txid ? times?.get(selected.txid) : undefined} />
     <RowMenu menu={menu} label={menu.opened ? t('activity_menu_label', { name: title(menu.opened.item) }) : ''} items={action => [
       ...(action.txid ? [{ label: t('a11y_copy_txid'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => action.txid }] : []),
       ...(action.txid && explorer ? [{ label: t('activity_menu_view_woc'), icon: <OpenOutlineIcon fontSize="small" />, href: `${wocExplorerBase(chain)}/tx/${action.txid}` }] : []),
@@ -303,16 +307,17 @@ export default function Activity() {
   const { onDownloadFile } = useContext(UserContext)
   const times = useActionTimes(actions)
   // What search reads besides the action itself: who it was with (a contact's or an app's name,
-  // their key or address) and the description in plain words, as the row shows them.
+  // their key or address), the description in plain words, as the row shows them, and its private note.
   const whoOf = useActionWho()
+  const { noteOf, notes } = useActionNotes()
   const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
   const statusLabel = (status: string) => { const keys = statusKeys(status); return keys ? t(keys.label) : '' }
-  const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action)] }
+  const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action), noteOf(action.txid)] }
   // Tab counts and the sheet's counts are both of what the other filters leave.
   const advancedOnly = useMemo(() => visibleActivity(actions, 'all', '', undefined, advanced), [actions, advanced])
   const counts = useMemo(() => countByFilter(advancedOnly), [advancedOnly])
   const options = useMemo(() => filterOptions(visibleActivity(actions, filter, '')), [actions, filter])
-  const filtered = useMemo(() => visibleActivity(actions, filter, search, statusLabel, advanced, searchText), [actions, filter, search, t, advanced, whoOf]) // eslint-disable-line react-hooks/exhaustive-deps
+  const filtered = useMemo(() => visibleActivity(actions, filter, search, statusLabel, advanced, searchText), [actions, filter, search, t, advanced, whoOf, notes]) // eslint-disable-line react-hooks/exhaustive-deps
   const failed = !!error && !actions.length
   const firstLoad = loading && !actions.length
   // Try again swaps the error for the skeleton: focus stays on the list rather than falling to the page.
@@ -375,7 +380,7 @@ export default function Activity() {
     { id: 'activity.toggle-amounts', title: masked ? t('activity_v2_cmd_show_amounts') : t('activity_v2_cmd_hide_amounts'), section: 'page', icon: masked ? EyeOutlineIcon : EyeOffOutlineIcon, keywords: ['privacy', 'balance', 'hide', 'show'], perform: () => setMasked(!masked) },
     ...(actions.length ? [{ id: 'activity.export-csv', title: t('actx_cmd_export'), section: 'page', icon: DownloadOutlineIcon, keywords: ['csv', 'export', 'download', 'save', 'spreadsheet'], perform: () => void exportCsv() } satisfies Command] : []),
     ...(canLoadMore && !loading ? [{ id: 'activity.load-more', title: t('activity_v2_load_more'), section: 'page', icon: ArrowDownIcon, keywords: ['older', 'more'], perform: loadMore } satisfies Command] : []),
-  ], [t, refresh, latestTxid, filtered.length, filter, masked, canLoadMore, loading, filterKey, filtersOn, advancedKey, actions, search, advanced, exporting, times, whoOf, totalActions])
+  ], [t, refresh, latestTxid, filtered.length, filter, masked, canLoadMore, loading, filterKey, filtersOn, advancedKey, actions, search, advanced, exporting, times, whoOf, totalActions, notes])
 
   const narrowed = !!search.trim() || filter !== 'all' || filtersOn > 0
   const announcement = narrowed && !firstLoad && !failed ? t('activity_v2_results', { shown: filtered.length, total: actions.length }) : ''

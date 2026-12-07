@@ -2,12 +2,13 @@ import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext.js'
 import { UserContext } from '../../UserContext.js'
-import PermissionSheet, { AmountBlock, PermissionActions, PermissionDetails, PermissionNote, SpendContextBlock } from '../permissions/PermissionSheet'
+import PermissionSheet, { AmountBlock, PermissionActions, PermissionNote, SpendContextBlock } from '../permissions/PermissionSheet'
 import { useAmountFormat, useMoreRequestCount, useSpendContext } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { scopeFor } from '../permissions/queueChoice'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, PaymentOutcome, useSiteHistory } from '../permissions/ApprovalInsights'
+import WhereItGoes from './WhereItGoes'
 
 type Scope = 'once' | 'monthly'
 
@@ -99,8 +100,6 @@ const SpendingAuthorizationHandler: React.FC = () => {
     ? () => handleGrant({ singular: false, amount: currentPerm.authorizationAmount })
     : () => handleGrant({ singular: true })
 
-  const lineItems: { description?: string; satoshis: number }[] = currentPerm.lineItems ?? []
-
   return (
     <PermissionSheet<Scope>
       open={spendingAuthorizationModalOpen}
@@ -120,11 +119,11 @@ const SpendingAuthorizationHandler: React.FC = () => {
           { key: 'monthly', label: t('perm_scope_monthly', { amount: amountText }) },
         ],
       } : null}
-      details={isPayment && lineItems.length > 0 ? (
-        <PermissionDetails key={currentPerm.requestID} rows={lineItems.map(item => ({
-          label: item.description || t('a11y_no_description'),
-          value: formatSats(item.satoshis),
-        }))} />
+      // Where the money goes: the app's outputs, its own coins and the network fee (no addresses:
+      // the request carries descriptions and amounts only). Outside the summary, so opening the
+      // prompt doesn't read the whole list.
+      details={isPayment ? (
+        <WhereItGoes key={currentPerm.requestID} lineItems={currentPerm.lineItems} total={amount} format={formatSats} />
       ) : null}
       actions={
         <PermissionActions

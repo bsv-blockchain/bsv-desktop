@@ -107,6 +107,32 @@ export function matchShortcut(event: KeyLike, mac: boolean): AppCommand | null {
   return null
 }
 
+/**
+ * Switching wallet profiles, after 1Password and Raycast accounts: the first nine profiles, in list
+ * order. ⌘1–⌘6 (Ctrl+1–6 off macOS) already go to pages, so profiles take another modifier:
+ *   - macOS: Control+digit (⌃1–⌃9);
+ *   - Windows and Linux: Alt+digit, because Ctrl+digit is the pages' shortcut there and Ctrl+Alt is
+ *     AltGr on many European layouts, where it types characters (@, {, [).
+ * Digits match by position (Digit1–Digit9 only: Alt with the number pad types Alt codes on Windows).
+ */
+export const PROFILE_SHORTCUT_COUNT = 9
+
+/** The shortcut for the profile at `index` (0-based) in the list, or undefined after the ninth. */
+export function profileShortcut(index: number, mac: boolean): string | undefined {
+  if (!Number.isInteger(index) || index < 0 || index >= PROFILE_SHORTCUT_COUNT) return undefined
+  return `${mac ? 'ctrl' : 'alt'}+${index + 1}`
+}
+
+/** The profile position (0-based) a key press asks for, or null. */
+export function matchProfileShortcut(event: KeyLike, mac: boolean): number | null {
+  const modifier = mac
+    ? event.ctrlKey && !event.metaKey && !event.altKey
+    : event.altKey && !event.ctrlKey && !event.metaKey
+  if (!modifier || event.shiftKey) return null
+  const digit = /^Digit([1-9])$/.exec(event.code || '')?.[1] ?? (!event.code && /^[1-9]$/.test(event.key) ? event.key : null)
+  return digit ? Number(digit) - 1 : null
+}
+
 /** Esc on its own: the "go back one level" key (KeyboardShortcuts.tsx decides when it applies). */
 export function isBackKey(event: KeyLike): boolean {
   return event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
@@ -141,12 +167,14 @@ export function modifierSymbol(mac: boolean): string {
 
 /**
  * The keys of a shortcut as shown in kbd chips: 'mod+shift+,' → ['⌘', '⇧', ','] on macOS,
- * ['Ctrl', 'Shift', ','] elsewhere. 'esc' → ['esc'].
+ * ['Ctrl', 'Shift', ','] elsewhere. 'ctrl' is the Control key on every platform (⌃ on macOS).
+ * 'esc' → ['esc'].
  */
 export function formatShortcut(shortcut: string, mac: boolean): string[] {
   return shortcut.split('+').filter(Boolean).map(part => {
     const lower = part.toLowerCase()
     if (lower === 'mod') return modifierSymbol(mac)
+    if (lower === 'ctrl') return mac ? '⌃' : 'Ctrl'
     if (lower === 'shift') return mac ? '⇧' : 'Shift'
     if (lower === 'alt') return mac ? '⌥' : 'Alt'
     if (lower === 'esc' || lower === 'escape') return 'esc'
@@ -163,6 +191,7 @@ export function ariaKeyShortcuts(shortcut: string, mac: boolean): string {
   return shortcut.split('+').filter(Boolean).map(part => {
     const lower = part.toLowerCase()
     if (lower === 'mod') return mac ? 'Meta' : 'Control'
+    if (lower === 'ctrl') return 'Control'
     if (lower === 'shift') return 'Shift'
     if (lower === 'alt') return 'Alt'
     if (lower === 'esc' || lower === 'escape') return 'Escape'

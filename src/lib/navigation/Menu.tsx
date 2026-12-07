@@ -21,7 +21,9 @@ import { beginUserWalletOperation, setHttpBridgePaused, walletChangeBlocker } fr
 import { usePaymentsWaiting } from '../components/shell/usePaymentsWaiting'
 import { registerCommands } from '../components/shell/commands'
 import { LOCK_WALLET_EVENT, rememberLockScreenHasProfiles, rememberLockScreenProfileName, takeProfilesAfterUnlock, type LockWalletDetail } from '../components/shell/autoLock'
-import { ShortcutTooltip } from '../components/shell/Kbd'
+import { ShortcutKeys, ShortcutTooltip } from '../components/shell/Kbd'
+import { ariaKeyShortcuts, hasOpenOverlay, isMacPlatform, matchProfileShortcut } from '../components/shell/shortcuts'
+import { buildProfileCommands, profileForShortcut, profileShortcuts } from '../components/shell/profileCommands'
 import { WALLET_PROFILES_CHANGED_EVENT } from './useProfileCount'
 import { readProfileColor, rememberLastOpenProfileColor, WALLET_COLOR_CHANGED_EVENT } from '../services/walletColors'
 import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
@@ -68,14 +70,24 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   const walletManager: unknown = managers.walletManager
   const phraseProfiles = walletManager instanceof MnemonicProfileWalletManager ? walletManager : null
 
+  const mac = isMacPlatform()
+  /** Bumped when profiles are added or renamed, to read the list again. */
+  const [profilesVersion, setProfilesVersion] = useState(0)
   useEffect(() => {
-    if (!profileOpen) { setRenaming(null); return }
+    const reread = () => setProfilesVersion(version => version + 1)
+    window.addEventListener(WALLET_PROFILES_CHANGED_EVENT, reread)
+    return () => window.removeEventListener(WALLET_PROFILES_CHANGED_EVENT, reread)
+  }, [])
+  // The list is kept while the wallet is open (not only while the sheet is): the palette's
+  // "Switch to …" commands and the profile shortcuts use it too.
+  useEffect(() => {
+    if (!profileOpen) setRenaming(null)
     let cancelled = false
     Promise.resolve(supportsProfiles ? managers.walletManager.listProfiles() : activeProfile ? [activeProfile] : []).then(result => {
       if (!cancelled) setProfiles(result || [])
-    }).catch(error => toast.error(error.message))
+    }).catch(error => { if (profileOpen) toast.error(error.message) })
     return () => { cancelled = true }
-  }, [profileOpen, managers.walletManager, activeProfile, supportsProfiles])
+  }, [profileOpen, managers.walletManager, activeProfile, supportsProfiles, profilesVersion])
 
   /** Refuses while other work holds the wallet; the background retry of kept direct payments is asked to stop. */
   const assertIdle = () => {
@@ -182,13 +194,45 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   // "Lock wallet" and "Wallet profiles" in the command palette run the same code as this menu,
   // and, like its Lock button, not while a profile switch or lock is already under way. So do
   // Cmd/Ctrl+L, File → Lock wallet and the idle timer, through LOCK_WALLET_EVENT.
-  const palette = { lockWallet: (detail?: LockWalletDetail) => { if (!busy) void lockWallet(detail) }, openProfiles: () => setProfileOpen(true) }
+  const palette = {
+    lockWallet: (detail?: LockWalletDetail) => { if (!busy) void lockWallet(detail) },
+    openProfiles: () => setProfileOpen(true),
+    // "Switch to <profile>" and its shortcut: the sheet's own switch (checks, snapshot, app bridge).
+    switchTo: (profile: WalletProfile) => { if (!busy && !profile.active) void switchProfile(profile) },
+    profiles, profileOpen, activeIdentityKey: activeProfile?.identityKey,
+  }
   const actions = useRef(palette)
   actions.current = palette
   useEffect(() => registerCommands('wallet-menu', [
     { id: 'wallet.profiles', section: 'wallet', title: t('cmd_profiles'), subtitle: activeProfile?.name, icon: PersonCircleOutlineIcon, keywords: ['profile', 'switch', 'identity', 'account'], perform: () => actions.current.openProfiles() },
     { id: 'wallet.lock', section: 'wallet', title: t('cmd_lock'), icon: LockClosedOutlineIcon, shortcut: 'mod+L', keywords: ['lock', 'sign out', 'log out', 'close'], perform: () => actions.current.lockWallet() },
   ]), [t, activeProfile?.name])
+  // "Switch to <profile>" for every other profile, with ⌃1–⌃9 (Alt+1–9 off macOS) by list position.
+  useEffect(() => {
+    if (!supportsProfiles) return
+    return registerCommands('wallet-profiles', buildProfileCommands(profiles, {
+      mac, activeIdentityKey: activeProfile?.identityKey, icon: PersonCircleOutlineIcon,
+      title: profileName => t('idprof_switch_to', { name: profileName }),
+      perform: profile => actions.current.switchTo(profile as WalletProfile),
+    }))
+  }, [profiles, supportsProfiles, activeProfile?.identityKey, mac, t])
+  // The profile shortcuts themselves: from anywhere in the wallet, but not over another sheet or
+  // dialog (the profiles sheet is fine: its rows show the keys).
+  useEffect(() => {
+    if (!supportsProfiles) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return
+      const index = matchProfileShortcut(event, mac)
+      if (index === null) return
+      if (hasOpenOverlay() && !actions.current.profileOpen) return
+      const profile = profileForShortcut(actions.current.profiles, index, actions.current.activeIdentityKey)
+      if (!profile) return
+      event.preventDefault()
+      actions.current.switchTo(profile as WalletProfile)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [supportsProfiles, mac])
   useEffect(() => {
     const onLock = (event: Event) => actions.current.lockWallet((event as CustomEvent<LockWalletDetail>).detail || {})
     window.addEventListener(LOCK_WALLET_EVENT, onLock)
@@ -256,6 +300,8 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     return () => observer.disconnect()
   }, [location.pathname, expanded, menuOpen, compact, navEl])
 
+  const shortcuts = profileShortcuts(profiles, mac)
+
   return <>
     <ClickAwayListener onClickAway={event => { if (floating && !(event.target as Element)?.closest?.('[aria-controls="app-sidebar"]')) onPeekClose() }} mouseEvent={floating ? 'onMouseDown' : false} touchEvent={floating ? 'onTouchStart' : false}>
     <Drawer open={compact ? menuOpen : true} onClose={() => setMenuOpen(false)} variant={compact ? 'temporary' : 'permanent'} ModalProps={{ disableEnforceFocus: tour.active, disableAutoFocus: tour.active }}
@@ -313,8 +359,10 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
             <Button type="submit" variant="contained" disabled={!name.trim() || busy} sx={{ flexShrink: 0 }}>{t('profiles_add_button')}</Button>
           </Box>
         : <Button size="large" variant="outlined" fullWidth startIcon={<AddIcon />} onClick={() => setAdding(true)} disabled={busy}>{t('profiles_add')}</Button>) : undefined}>
-        <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>{profiles.map(profile => {
+        <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>{profiles.map((profile, index) => {
           const key = profile.id.join(',')
+          // The other profiles show their switch shortcut (⌃1–⌃9 by position; the open one has nothing to switch to).
+          const shortcut = supportsProfiles && !profile.active ? shortcuts[index] : undefined
           if (renaming?.key === key) return <ListItem key={key} disablePadding sx={{ py: 0.5 }}>
             <Box component="form" onSubmit={event => { event.preventDefault(); void renameProfile() }} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', width: '100%' }}>
               {/* Escape cancels the rename instead of closing the sheet. */}
@@ -330,10 +378,11 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
               {profile.active && <Tooltip title={t('wallet_settings_title')}><IconButton aria-label={t('wallet_settings_title')} disabled={busy} onClick={() => { setProfileOpen(false); setMenuOpen(false); history.push('/dashboard/wallet-settings') }} sx={{ color: 'text.secondary' }}><SettingsOutlineIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>}
               {profile.active && <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 26, color: 'text.primary', ml: 0.5 } /* ink disc, its check cut out: white with a dark check in dark mode, black with a light check in light */} />}
             </Stack>} sx={{ '& .MuiListItemSecondaryAction-root': { right: 12 } }}>
-            <ListItemButton aria-current={profile.active ? 'true' : undefined} disabled={busy} onClick={() => profile.active ? setProfileOpen(false) : void switchProfile(profile)}
+            <ListItemButton aria-current={profile.active ? 'true' : undefined} aria-keyshortcuts={shortcut ? ariaKeyShortcuts(shortcut, mac) : undefined} disabled={busy} onClick={() => profile.active ? setProfileOpen(false) : void switchProfile(profile)}
               sx={{ borderRadius: 2, gap: 1.5, py: 1, pr: 2 + tools * 5 + (profile.active ? 3.5 : 0), ...(profile.active ? { bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } } : {}) }}>
               <WalletAvatar name={profile.name} identityKey={profile.identityKey} size={40} />
               <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${profile.identityKey?.slice(0, 8)}…${profile.identityKey?.slice(-6)}`} secondaryTypographyProps={{ title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
+              {shortcut && <ShortcutKeys shortcut={shortcut} />}
             </ListItemButton>
           </ListItem>
         })}</List>

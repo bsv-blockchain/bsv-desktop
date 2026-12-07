@@ -701,6 +701,28 @@ ipcMain.handle(
   }
 );
 
+// Re-authentication before secrets: verify only, never unlocks, locks or rewrites the vault.
+ipcMain.handle('vault:verify-passphrase', async (_event, passphrase: string) => {
+  const vault = await getVault();
+  return vault.verifyPassphrase(typeof passphrase === 'string' ? passphrase : '');
+});
+
+ipcMain.handle('vault:verify-biometrics', async () => {
+  const vault = await getVault();
+  return vault.verifyBiometrics();
+});
+
+// Touch ID after setup (Settings): on needs this computer's password once; off drops the biometric wrap.
+ipcMain.handle('vault:enable-biometrics', async (_event, passphrase: string) => {
+  const vault = await getVault();
+  return vault.enableBiometrics(typeof passphrase === 'string' ? passphrase : '');
+});
+
+ipcMain.handle('vault:disable-biometrics', async () => {
+  const vault = await getVault();
+  return vault.disableBiometrics();
+});
+
 ipcMain.handle('vault:lock', async () => {
   const vault = await getVault();
   vault.lock();

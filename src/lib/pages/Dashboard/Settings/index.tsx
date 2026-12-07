@@ -32,6 +32,8 @@ import { appsReviewPath, BACKUP_CHECK_PATH, BACKUP_PATH, filterSettings, formatB
 import { getWalletBackupTime, WALLET_BACKED_UP_EVENT } from '../../../services/walletCheck/backupMarker'
 import { vaultStatus } from '../../../services/secrets'
 import { biometricPlatform } from '../../../utils/lockScreen'
+import ReauthSheet from '../../../components/ReauthSheet'
+import { biometricsOnErrorKey, reauthMemory } from '../../../services/reauth'
 import { connectedCards } from '../Apps/appsModel'
 import type { RecentApp } from '../Apps/getApps'
 import { useAppAccess } from '../Apps/useAppAccess'
@@ -91,6 +93,32 @@ export default function Settings() {
     void vaultStatus().then(status => { if (alive) setBiometrics({ available: !!status?.hasVault && !!status?.biometricsAvailable, on: !!status?.methods?.includes('se') }) }).catch(() => { /* not in the desktop app */ })
     return () => { alive = false }
   }, [])
+  // Touch ID can be turned on any time, not only when this computer's password is set: on asks
+  // for that password once (then the Touch ID prompt), off just drops it (electron/vault.ts).
+  const bioName = t(`sec_item_bio_${biometricPlatform()}`)
+  const [bioSheetOpen, setBioSheetOpen] = useState(false)
+  const [bioBusy, setBioBusy] = useState(false)
+  const changeBiometrics = async (on: boolean) => {
+    if (on) { setBioSheetOpen(true); return }
+    setBioBusy(true)
+    try {
+      const result = await window.electronAPI.vault.disableBiometrics()
+      if (!result.ok) throw new Error((result as { error?: string }).error)
+      setBiometrics(current => current && { ...current, on: false })
+      toast.success(t('reauth_bio_off_toast', { name: bioName }))
+    } catch {
+      toast.error(t('reauth_bio_off_failed', { name: bioName }))
+    } finally { setBioBusy(false) }
+  }
+  const biometricsOn = () => {
+    setBioSheetOpen(false)
+    // The password was just typed: secrets don't ask again for five minutes.
+    reauthMemory.confirm()
+    setBiometrics(current => current && { ...current, on: true })
+    toast.success(t('reauth_bio_on_toast', { name: bioName }))
+  }
+  const biometricsSwitch = ({ titleId, hintId }: { titleId: string; hintId: string }) =>
+    <Switch checked={!!biometrics?.on} disabled={bioBusy || bioSheetOpen} onChange={event => void changeBiometrics(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} />
   const connected = useMemo(() => connectedCards((recentApps || []) as RecentApp[]), [recentApps])
   const { access, loaded: accessLoaded } = useAppAccess(connected, connected.length > 0)
   // Apps are judged once each one's access is known; with none connected there is nothing to review.
@@ -189,6 +217,7 @@ export default function Settings() {
         </Select> },
       { kind: 'control', id: 'lock-on-sleep', title: t(LOCK_ON_SLEEP_TITLE_KEY), description: t(LOCK_ON_SLEEP_HINT_KEY), text: ['lock sleep screen lock lid suspend security'], render: ({ titleId, hintId }) =>
         <LockOnSleepSwitch titleId={titleId} hintId={hintId} /> },
+      ...(biometrics?.available ? [{ kind: 'control' as const, id: 'biometrics', title: bioName, description: biometrics.on ? t('sec_item_bio_on') : t('reauth_bio_row_off'), text: ['touch id windows hello fingerprint face biometrics unlock security'], render: biometricsSwitch }] : []),
       { kind: 'control', id: 'lock-now', title: t('cmd_lock'), description: t('settings_v2_lock_now_hint'), text: ['lock now sign out log out close security'], render: ({ titleId, hintId }) =>
         <ShortcutTooltip shortcut="mod+L"><Button onClick={lockNow} aria-describedby={`${titleId} ${hintId}`} startIcon={<LockClosedOutlineIcon />} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('settings_v2_lock_now_button')}</Button></ShortcutTooltip> },
     ] },
@@ -229,7 +258,7 @@ export default function Settings() {
     <Box role="status" sx={visuallyHidden}>{filtering ? t('settings_v2_results', { count: matchCount }) : ''}</Box>
 
     {/* How safe the wallet is: only while something is left to do, and hidden while filtering so results come first. */}
-    {!filtering && overview.next !== null && <SecurityCheckup overview={overview} autoLock={autoLock} onTurnOnAutoLock={turnOnAutoLock} onShowAutoLock={focusAutoLock} />}
+    {!filtering && overview.next !== null && <SecurityCheckup overview={overview} autoLock={autoLock} onTurnOnAutoLock={turnOnAutoLock} onShowAutoLock={focusAutoLock} biometricsSwitch={biometricsSwitch} />}
 
     <Box id="settings-results" ref={results}>
       {shown.map(section => <SettingsSection key={section.id} section={section} />)}
@@ -237,11 +266,16 @@ export default function Settings() {
         <EmptyState compact headingComponent="h2" title={t('settings_v2_no_results_title', { query: query.trim() })} body={t('settings_v2_no_results_body')} action={{ label: t('settings_v2_clear_search'), onClick: () => { setQuery(''); searchField.inputRef.current?.focus() } }} />
       </Paper>}
     </Box>
+
+    <ReauthSheet open={bioSheetOpen} onClose={() => setBioSheetOpen(false)} onConfirmed={biometricsOn}
+      title={t('reauth_bio_on_title', { name: bioName })} description={t('reauth_bio_on_body', { name: bioName })}
+      submit={password => window.electronAPI.vault.enableBiometrics(password)} submitLabel={t('sec_value_turn_on')}
+      describeError={error => { const { key, seconds } = biometricsOnErrorKey(error); return t(key, { seconds, name: bioName }) }} />
   </Box>
 }
 
 /** One row of the check-up: its words, and where its fix is (a page, or a change made here). */
-function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Record<string, unknown>) => string; age: string; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void }): RowSpec {
+function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Record<string, unknown>) => string; age: string; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void; biometricsSwitch: BiometricsSwitch }): RowSpec {
   const { t, age } = ctx
   const warn = (ok: boolean) => ok ? 'default' as const : 'warning' as const
   const countText = (prefix: string, count: number) => count === 0 ? t(`${prefix}_none`) : count === 1 ? t(`${prefix}_one`) : t(`${prefix}_many`, { count })
@@ -262,8 +296,8 @@ function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Reco
     case 'biometrics': {
       const platform = biometricPlatform()
       return { kind: 'control', id: 'checkup-biometrics', text: [], title: t(`sec_item_bio_${platform}`),
-        description: check.ok ? t('sec_item_bio_on') : t('sec_item_bio_off'),
-        render: ({ hintId }) => <Typography variant="body2" aria-describedby={hintId} color="text.secondary" sx={{ px: 1 }}>{check.ok ? t('sec_value_on') : t('sec_value_off')}</Typography> }
+        description: check.ok ? t('sec_item_bio_on') : t('reauth_bio_row_off'),
+        render: ctx.biometricsSwitch }
     }
   }
 }
@@ -273,7 +307,9 @@ function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Reco
  * next in a sentence, then each item as a row with its status on the right and its fix one press
  * away.
  */
-function SecurityCheckup({ overview, autoLock, onTurnOnAutoLock, onShowAutoLock }: { overview: SecurityOverview; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void }) {
+type BiometricsSwitch = (ids: { titleId: string; hintId: string }) => JSX.Element
+
+function SecurityCheckup({ overview, autoLock, onTurnOnAutoLock, onShowAutoLock, biometricsSwitch }: { overview: SecurityOverview; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void; biometricsSwitch: BiometricsSwitch }) {
   const { t, i18n } = useTranslation()
   const age = overview.backedUpAt ? formatBackupAge(overview.backedUpAt, new Date(), i18n.language) : ''
   const left = overview.total - overview.done
@@ -283,7 +319,7 @@ function SecurityCheckup({ overview, autoLock, onTurnOnAutoLock, onShowAutoLock 
     : overview.next === 'auto-lock' ? t('settings_v2_status_auto_lock_body')
     : overview.next === 'stale-spending' ? t('sec_status_stale_body')
     : t('sec_status_done_body')
-  const rows = overview.checks.map(check => checkupRow(check, { t, age, autoLock, onTurnOnAutoLock, onShowAutoLock }))
+  const rows = overview.checks.map(check => checkupRow(check, { t, age, autoLock, onTurnOnAutoLock, onShowAutoLock, biometricsSwitch }))
   const allDone = overview.next === null
   const StatusIcon = allDone ? ShieldCheckmarkOutlineIcon : WarningOutlineIcon
   return <Box component="section" aria-labelledby="security-checkup-heading">

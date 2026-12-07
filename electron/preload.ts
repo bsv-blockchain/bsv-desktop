@@ -218,6 +218,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       initialSecrets?: Record<string, string>
     }): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke('vault:enroll', options),
+    // Re-authentication before secrets: checks only, the vault stays as it is.
+    verifyPassphrase: (passphrase: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:verify-passphrase', passphrase),
+    verifyBiometrics: (): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:verify-biometrics'),
+    // Touch ID after setup (Settings).
+    enableBiometrics: (passphrase: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:enable-biometrics', passphrase),
+    disableBiometrics: (): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:disable-biometrics'),
     lock: (): Promise<void> => ipcRenderer.invoke('vault:lock'),
     endSession: (): Promise<void> => ipcRenderer.invoke('vault:end-session'),
     destroy: (): Promise<void> => ipcRenderer.invoke('vault:destroy'),
@@ -336,6 +346,10 @@ export interface ElectronAPI {
       enableBiometrics: boolean;
       initialSecrets?: Record<string, string>;
     }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyPassphrase: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
+    enableBiometrics: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    disableBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;

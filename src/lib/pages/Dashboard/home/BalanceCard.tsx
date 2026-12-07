@@ -13,6 +13,8 @@ import SigilFace from '../../../components/sigil/SigilFace'
 import CopyButton from '../../../components/CopyButton'
 import TryOutChip from '../../../components/tryout/TryOutChip'
 import { HIDE_BALANCE_CHANGED_EVENT, readHideBalance, writeHideBalance } from './homeState'
+import BalanceHistoryChart from './BalanceHistoryChart'
+import type { WalletAction } from '@bsv/sdk'
 
 const chainNames: Record<string, string> = { test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 
@@ -33,7 +35,7 @@ export function useHideBalance(): [boolean, (hidden: boolean) => void] {
  */
 export interface QuickPerson { recipient: string; kind: 'identity' | 'address'; name: string; photo?: string }
 
-export default function BalanceCard({ balance, loading, chain, profileName, remote, identityKey, pendingIn = 0, pendingOut = 0, requests = 0, people = [] }: {
+export default function BalanceCard({ balance, loading, chain, profileName, remote, identityKey, pendingIn = 0, pendingOut = 0, requests = 0, people = [], actions, totalActions = 0 }: {
   balance: number | null; loading: boolean; chain: string; profileName: string; remote: boolean; identityKey?: string
   /** sats on their way in and out, still waiting to confirm */
   pendingIn?: number; pendingOut?: number
@@ -41,6 +43,8 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
   requests?: number
   /** favourites and people paid lately, for one-click Pay */
   people?: QuickPerson[]
+  /** the newest actions already loaded (useWalletOverview), for the 30-day chart; none: no chart */
+  actions?: WalletAction[]; totalActions?: number
 }) {
   const { t } = useTranslation()
   const [hidden, setHidden] = useHideBalance()
@@ -52,9 +56,9 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
     {t('home_requests_waiting', { count: requests })}
   </Button>
 
-  return <Paper data-tour="balance" component="section" aria-labelledby="home-balance-label" sx={{ position: 'relative', overflow: 'hidden', borderRadius: 4, bgcolor: 'background.paper', p: { xs: 3, md: 4 }, display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { md: 'flex-end' }, justifyContent: 'space-between', gap: 3 }}>
+  return <Paper data-tour="balance" component="section" aria-labelledby="home-balance-label" sx={{ position: 'relative', overflow: 'hidden', borderRadius: 4, bgcolor: 'background.paper', p: { xs: 3, md: 4 }, display: 'flex', flexDirection: { xs: 'column', md: 'row' }, flexWrap: { md: 'wrap' }, alignItems: { md: 'flex-end' }, justifyContent: 'space-between', gap: 3 }}>
     <Box aria-hidden sx={{ position: 'absolute', width: 320, height: 320, right: -110, top: -70, opacity: 0.06, pointerEvents: 'none', color: 'text.primary' }}><AppLogo color="currentColor" /></Box>
-    <Box sx={{ position: 'relative', minWidth: 0 }}>
+    <Box sx={{ position: 'relative', minWidth: 0, flex: { md: '1 1 0' } }}>
       <Stack direction="row" alignItems="center" gap={0.5} sx={{ minHeight: 32 }}>
         <Typography id="home-balance-label" variant="body2" color="text.secondary" component="h2">{t('home_available_balance')}</Typography>
         <Tooltip title={hidden ? t('home_show_balance') : t('home_hide_balance')}>
@@ -117,5 +121,7 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
       </Stack>}
       <Stack data-tour="pay-get-paid" direction="row" alignItems="center" gap={1.25} flexWrap="wrap">{empty ? [getPaid, pay] : [pay, getPaid]}{requestsChip}</Stack>
     </Stack>
+    {/* The last 30 days, across the whole card (home/BalanceHistoryChart.tsx); not while the balance is hidden. */}
+    {!hidden && actions && balance !== null && <BalanceHistoryChart balance={balance} actions={actions} totalActions={totalActions} sx={{ flexBasis: { md: '100%' }, minWidth: 0 }} />}
   </Paper>
 }

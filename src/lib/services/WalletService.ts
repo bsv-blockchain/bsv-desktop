@@ -90,6 +90,9 @@ function isPaymentStateKey(key: string): boolean {
 // them and only this device has their derivation (Ruling 36); the lists are keyed by identity
 // and network, so the same wallet opened here again adds them, and no other wallet sees them.
 // Also kept: the device's auto-lock choice (a preference of this computer, not of a wallet).
+// Not kept, on purpose: address contacts (`contacts-addresses-v1:`) and private transaction notes
+// (`activity-notes-v1:`, activity/actionNotes.ts) are the wallet's own data on this computer and
+// go with the rest of it.
 const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX, 'autoLockMinutes', 'lockOnSystemSleep', SKIP_BACKUP_CHECK_KEY]
 
 /**

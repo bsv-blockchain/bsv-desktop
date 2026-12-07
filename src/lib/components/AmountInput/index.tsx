@@ -1,7 +1,10 @@
-import { FC, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { InputAdornment, TextField, TextFieldProps } from '@mui/material'
+import { FC, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Box, ButtonBase, InputAdornment, TextField, TextFieldProps, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
+import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { ExchangeRateContext } from '../AmountDisplay/ExchangeRateContextProvider'
+import { SwapHorizontalOutlineIcon } from '../icons'
 
 /**
  * The unit an amount input accepts, derived from the user's preferred currency
@@ -23,7 +26,28 @@ const UNIT_SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', GBP: '£' }
  * the app should go through this so a user who prefers sats never has to count
  * zeros in a BSV field (and vice versa).
  */
-export const useAmountUnit = () => {
+/** The unit for a Settings currency value: sats, BSV, or a money currency. */
+export function unitForCurrency(rawCurrency: string): AmountUnit {
+  const currency = String(rawCurrency || '').toUpperCase()
+  if (/SAT/i.test(currency)) return { kind: 'sats' }
+  if (currency === 'BSV' || /BITCOIN/i.test(currency)) return { kind: 'bsv' }
+  if (currency === 'USD' || currency === 'EUR' || currency === 'GBP') return { kind: 'fiat', code: currency }
+  // anything else -> sats (matches AmountDisplay behavior)
+  return { kind: 'sats' }
+}
+
+/**
+ * The other unit an amount can be typed in: money is swapped for sats, and sats or BSV for money
+ * (US dollars, as AmountDisplay shows the money value when Settings names no currency).
+ */
+export function counterpartUnit(unit: AmountUnit): AmountUnit {
+  return unit.kind === 'fiat' ? { kind: 'sats' } : { kind: 'fiat', code: 'USD' }
+}
+
+/**
+ * @param override a unit to use instead of the Settings one (the amount field's swap).
+ */
+export const useAmountUnit = (override?: AmountUnit | null) => {
   const { settings } = useContext(WalletContext)
   const rates = useContext<any>(ExchangeRateContext)
   const { satoshisPerUSD, eurPerUSD, gbpPerUSD } = rates || {}
@@ -35,15 +59,8 @@ export const useAmountUnit = () => {
     ''
   ).toUpperCase()
 
-  const unit: AmountUnit = useMemo(() => {
-    if (/SAT/i.test(rawCurrency)) return { kind: 'sats' }
-    if (rawCurrency === 'BSV' || /BITCOIN/i.test(rawCurrency)) return { kind: 'bsv' }
-    if (rawCurrency === 'USD' || rawCurrency === 'EUR' || rawCurrency === 'GBP') {
-      return { kind: 'fiat', code: rawCurrency }
-    }
-    // anything else -> sats (matches AmountDisplay behavior)
-    return { kind: 'sats' }
-  }, [rawCurrency])
+  const overrideKey = override ? `${override.kind}:${(override as any).code ?? ''}` : ''
+  const unit: AmountUnit = useMemo(() => override ?? unitForCurrency(rawCurrency), [rawCurrency, overrideKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const unitLabel = unit.kind === 'sats' ? 'sats' : unit.kind === 'bsv' ? 'BSV' : unit.code
   const adornmentLabel =
@@ -135,27 +152,54 @@ type AmountInputProps = Omit<TextFieldProps, 'value' | 'onChange' | 'type'> & {
   onChangeSats: (satoshis: number | null) => void
   /** Show the unit as a start adornment instead of relying on the label. */
   showAdornment?: boolean
+  /**
+   * Offer a swap between the Settings unit and its counterpart (money ↔ sats) on the unit, and
+   * show the amount in the other unit under the field. Needs the adornment. On by default.
+   */
+  swappable?: boolean
+}
+
+/** "≈ $1.23" / "≈ 2,500 sats": small money amounts keep three significant digits, as AmountDisplay does. */
+const approxText = (sats: number, unit: AmountUnit, value: number, unitLabel: string, decimals: number): string => {
+  if (!Number.isFinite(value) || !Number.isFinite(sats)) return ''
+  if (unit.kind === 'fiat') {
+    const small = value > 0 && value < 1
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: unit.code, ...(small ? { minimumSignificantDigits: 3, maximumSignificantDigits: 3 } : {}) }).format(value)
+  }
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: decimals }).format(value)} ${unitLabel}`
 }
 
 /**
- * A currency-aware amount field. The caller always deals in satoshis; the user
- * always types in whichever unit they picked in Settings.
+ * A currency-aware amount field. The caller always deals in satoshis; the user types in the unit
+ * picked in Settings, or (with the swap on the unit) its counterpart: money ↔ sats.
  */
 export const AmountInput: FC<AmountInputProps> = ({
   valueSats,
   onChangeSats,
   showAdornment = true,
+  swappable = true,
   placeholder,
   inputProps,
   InputProps,
+  helperText,
   sx,
   disabled,
   ...rest
 }) => {
+  const { t } = useTranslation()
+  const preferred = useAmountUnit()
+  const otherUnit = useMemo(() => counterpartUnit(preferred.unit), [preferred.unit])
+  const other = useAmountUnit(otherUnit)
+  // Swapping to money needs a rate; swapping to sats always works (even while money waits for one).
+  const canSwap = swappable && showAdornment && (other.unit.kind !== 'fiat' || other.ratesReady)
+  const [swapped, setSwapped] = useState(false)
+  const typingOther = swapped && canSwap
+  const active = typingOther ? other : preferred
+  const shadow = canSwap ? (typingOther ? preferred : other) : null
   const {
     unit, adornmentLabel, step, placeholder: unitPlaceholder,
     ratesReady, formatForInput, inputToSats
-  } = useAmountUnit()
+  } = active
 
   // A fiat field is unusable until the exchange rate lands.
   const awaitingRates = unit.kind === 'fiat' && !ratesReady
@@ -164,6 +208,8 @@ export const AmountInput: FC<AmountInputProps> = ({
   // input ('0.', '') survives round-tripping through satoshis.
   const [text, setText] = useState(() => (valueSats === null ? '' : formatForInput(valueSats)))
   const lastEmitted = useRef<number | null>(valueSats)
+  /** Said once the unit changes, for screen readers ("Now typing in sats"). */
+  const [unitNews, setUnitNews] = useState('')
 
   // Re-seed the field when the amount changes from outside, or when the user
   // switches their preferred currency mid-edit.
@@ -176,7 +222,7 @@ export const AmountInput: FC<AmountInputProps> = ({
   useEffect(() => {
     if (valueSats === null) return
     setText(formatForInput(valueSats))
-    // Only on unit change — valueSats is handled by the effect above.
+    // Only on unit change (Settings or the swap) — valueSats is handled by the effect above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unit.kind, (unit as any).code])
 
@@ -195,6 +241,30 @@ export const AmountInput: FC<AmountInputProps> = ({
     onChangeSats(next)
   }
 
+  const swap = () => {
+    if (!canSwap) return
+    const next = typingOther ? preferred : other
+    setSwapped(!typingOther)
+    setUnitNews(t('payy_amount_now_in', { unit: next.unitLabel }))
+  }
+
+  const approx = shadow && valueSats !== null ? approxText(valueSats, shadow.unit, shadow.satsToInput(valueSats), shadow.unitLabel, shadow.decimals) : ''
+  // The other value sits under the field, announced politely as it changes.
+  const shownHelper: ReactNode = shadow
+    ? <><Box component="span" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums' }}>{approx ? t('payy_amount_about', { amount: approx }) : ''}</Box>{approx && helperText ? ' · ' : ''}{helperText}</>
+    : helperText
+
+  const adornment = !showAdornment ? null : canSwap
+    ? <InputAdornment position="start">
+      <ButtonBase onClick={swap} disabled={disabled} aria-label={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })} title={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })}
+        sx={theme => ({ gap: 0.5, px: 1, py: 0.5, borderRadius: 1.5, bgcolor: (theme as any).tokens?.fillTertiary, color: 'text.primary', '&:hover': { bgcolor: (theme as any).tokens?.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: (theme as any).tokens?.focusRing, outlineOffset: 2 }, '&.Mui-disabled': { opacity: 0.6 } })}>
+        <Typography component="span" sx={{ fontWeight: 500 }}>{adornmentLabel}</Typography>
+        <SwapHorizontalOutlineIcon aria-hidden="true" sx={{ fontSize: 14, color: 'text.secondary' }} />
+      </ButtonBase>
+      <Box component="span" role="status" sx={visuallyHidden}>{unitNews}</Box>
+    </InputAdornment>
+    : <InputAdornment position="start">{adornmentLabel}</InputAdornment>
+
   return (
     <TextField
       {...rest}
@@ -203,11 +273,10 @@ export const AmountInput: FC<AmountInputProps> = ({
       type="number"
       disabled={disabled || awaitingRates}
       placeholder={placeholder ?? unitPlaceholder}
+      helperText={shownHelper}
       inputProps={{ min: 0, step, ...inputProps }}
       InputProps={{
-        ...(showAdornment
-          ? { startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment> }
-          : {}),
+        ...(adornment ? { startAdornment: adornment } : {}),
         ...InputProps
       }}
       sx={{

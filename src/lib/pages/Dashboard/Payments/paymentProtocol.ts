@@ -27,7 +27,20 @@ export const networkLabel = (chain: string) => NETWORK_LABELS.get(chain) ?? chai
 /** A face-to-face code another wallet shows (a WebRTPay offer or BSV Wallet's bsvpay1: request); parsePaymentTarget reads it as its payee. */
 export const isFaceToFaceCode = (text: string) => { const code = text.trim(); return code.startsWith(CODE_PREFIX) || code.startsWith('bsvpay1:') }
 
-export type PaymentTarget = { kind: 'identity'; recipient: string; amount?: number; host?: string } | { kind: 'address'; recipient: string; amount?: number }
+/** `note`: what the payee says it is for (a link's `note`, or a bitcoin: link's BIP21 `message`/`label`), shown to the payer only. */
+export type PaymentTarget = { kind: 'identity'; recipient: string; amount?: number; host?: string; note?: string } | { kind: 'address'; recipient: string; amount?: number; note?: string }
+
+/** The longest note a payment link carries (characters). */
+export const NOTE_MAX = 120
+/**
+ * A link's note as the payer is shown it: one line, no control or bidi-override characters
+ * (they could make it read differently from what it holds), trimmed and capped. '' when empty.
+ */
+export function cleanNote(value: string | null | undefined): string {
+  if (!value) return ''
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return [...text].slice(0, NOTE_MAX).join('').trim()
+}
 
 function satsFromBsv(text: string): number {
   if (!/^\d+(?:\.\d{1,8})?$/.test(text)) throw new Error('The payment amount must have at most 8 decimal places.')
@@ -85,11 +98,14 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
     if (params.getAll('sats').length > 1 || params.getAll('url').length > 1) throw new Error('This payment link contains duplicate fields.')
     const amount = amountText === null ? undefined : /^\d+$/.test(amountText) ? Number(amountText) : NaN
     if (amount !== undefined && !validAmount(amount)) throw new Error('This payment link has an invalid amount.')
-    return { kind: 'identity', recipient: identityKey(key), ...(amount === undefined ? {} : { amount }), ...(params.has('url') ? { host: validateHost(params.get('url')!) } : {}) }
+    // A note is optional and only shown; older links have none.
+    const note = cleanNote(params.get('note'))
+    return { kind: 'identity', recipient: identityKey(key), ...(amount === undefined ? {} : { amount }), ...(params.has('url') ? { host: validateHost(params.get('url')!) } : {}), ...(note ? { note } : {}) }
   }
   if (/^(02|03)[0-9a-f]{64}$/i.test(text)) return { kind: 'identity', recipient: identityKey(text) }
   let address = text
   let amount: number | undefined
+  let note = ''
   if (/^(bitcoin|bsv):/i.test(text)) {
     const [path, query = ''] = text.slice(text.indexOf(':') + 1).replace(/^\/\//, '').split('?')
     address = path
@@ -97,6 +113,7 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
     if ([...params.keys()].some(key => key.startsWith('req-'))) throw new Error('This payment link requires an unsupported feature.')
     if (params.getAll('amount').length > 1) throw new Error('This payment link contains duplicate amounts.')
     if (params.has('amount')) amount = satsFromBsv(params.get('amount')!)
+    note = cleanNote(params.get('message') ?? params.get('label'))
   }
   try {
     const decoded = Utils.fromBase58Check(address)
@@ -107,18 +124,21 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
     if ((error as Error).message === 'network') throw new Error(`This address is for ${chain === 'main' ? 'a test network' : 'mainnet'}. Switch networks in Settings first.`)
     throw new Error('Enter a valid wallet identity key, peerpay link, or BSV address.')
   }
-  return { kind: 'address', recipient: address, ...(amount === undefined ? {} : { amount }) }
+  return { kind: 'address', recipient: address, ...(amount === undefined ? {} : { amount }), ...(note ? { note } : {}) }
 }
 
 /**
  * The payment link a Receive QR shows, as BSV Wallet makes it: the identity key, the optional
  * amount, and the message box host when there is one. Without a host the sender pays live, or
- * through their own default message box.
+ * through their own default message box. An optional `note` (what it is for) goes last, so
+ * links without one are exactly as before; readers that don't know it ignore it.
  */
-export function peerPayLink(key: string, host?: string, amount?: number): string {
+export function peerPayLink(key: string, host?: string, amount?: number, note?: string): string {
   const params = new URLSearchParams()
   if (amount !== undefined) { if (!validAmount(amount)) throw new Error('Enter a positive amount.'); params.set('sats', String(amount)) }
   if (host) params.set('url', validateHost(host))
+  const cleaned = cleanNote(note)
+  if (cleaned) params.set('note', cleaned)
   const query = params.toString()
   return `peerpay:${identityKey(key)}${query ? `?${query}` : ''}`
 }

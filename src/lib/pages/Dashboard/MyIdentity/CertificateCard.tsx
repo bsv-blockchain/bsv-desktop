@@ -28,17 +28,21 @@ import { DEFAULT_APP_ICON } from '../../../constants/popularApps'
 import { useHistory } from 'react-router-dom'
 import { WalletContext } from '../../../WalletContext'
 import { CertificateDefinitionData, CertificateFieldDescriptor, IdentityCertificate, RegistryClient } from '@bsv/sdk'
-import { DocumentTextOutlineIcon, IdCardOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { DocumentTextOutlineIcon, IdCardOutlineIcon, TimeOutlineIcon, TrashOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
 import SigilFace from '../../../components/sigil/SigilFace'
 import CopyButton from '../../../components/CopyButton'
+import { expiryState, formatExpiryDate } from './certificateStatus'
 
 // Props for the CertificateCard component.
 interface CertificateCardProps {
   certificate: IdentityCertificate
   onClick?: (event: React.MouseEvent<HTMLDivElement>) => void
   clickable?: boolean
+  /** Offers "Remove from this wallet" (relinquishCertificate: the certifier's record isn't changed). */
   canRevoke?: boolean
   onRevoke?: (certificate: IdentityCertificate) => void
+  /** The certifier has spent the certificate's revocation outpoint (MyIdentity/certificateStatus.ts). */
+  revoked?: boolean
 }
 
 // Props for the CertificateDetailsModal component.
@@ -61,10 +65,11 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
   onClick,
   clickable = true,
   canRevoke = false,
-  onRevoke
+  onRevoke,
+  revoked = false
 }) => {
   const history = useHistory()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [certName, setCertName] = useState<string>(t('a11y_identity_custom_certificate'))
   const [confirmRevokeOpen, setConfirmRevokeOpen] = useState<boolean>(false)
   const [iconURL, setIconURL] = useState<string>(DEFAULT_APP_ICON)
@@ -76,7 +81,8 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
   const issuer = settings?.trustSettings?.trustedCertifiers?.find((entry: any) => entry.identityKey === certificate.certifier) as { name?: string; iconUrl?: string } | undefined
   const fieldNames = Object.keys(certificate.fields || {}).map(key => fields[key]?.friendlyName || key)
   const [modalOpen, setModalOpen] = useState<boolean>(false)
-  const [isRevoked, setIsRevoked] = useState<boolean>(false)
+  /** Removed from this wallet: the card goes at once. */
+  const [isRemoved, setIsRemoved] = useState<boolean>(false)
   const [documentationURL, setDocumentationURL] = useState<string>('')
 
   const registrant = new RegistryClient(managers.walletManager, undefined, adminOriginator)
@@ -92,7 +98,7 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
     setModalOpen(false)
   }
 
-  // Handle certificate revocation
+  // "Remove from this wallet": relinquishes the certificate here only; the certifier can issue it again.
   const handleRelinquishCertificate = async () => {
     try {
       await managers.permissionsManager.relinquishCertificate({
@@ -101,15 +107,14 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
         certifier: certificate.certifier
       }, adminOriginator)
 
-      // Set the certificate as revoked locally
-      setIsRevoked(true)
+      setIsRemoved(true)
 
-      // Notify parent component about the revocation
+      // Tell the page, which drops it from the list and its cache
       if (onRevoke) {
         onRevoke(certificate)
       }
     } catch (error) {
-      console.error('Error revoking certificate:', error)
+      console.error('Error removing certificate:', error)
     }
   }
 
@@ -177,10 +182,13 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
     }
   }
 
-  // If the certificate has been revoked, don't render anything
-  if (isRevoked) {
+  // Removed from this wallet: nothing left to show
+  if (isRemoved) {
     return null
   }
+
+  // An expiry date, when one of the usual fields carries one (certificateStatus.ts).
+  const expiry = expiryState(certificate.decryptedFields as Record<string, unknown> | undefined)
 
   return (
     <Box
@@ -296,10 +304,10 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
             </IconButton>
           </Tooltip>
           {canRevoke && (
-            <Tooltip title={t('certificate_chip_revoke')}>
+            <Tooltip title={t('idprof_cert_remove')}>
               <IconButton
                 size="small"
-                aria-label={t('a11y_identity_revoke_certificate', { name: certName })}
+                aria-label={t('idprof_cert_remove_named', { name: certName })}
                 onClick={(e) => {
                   e.stopPropagation()
                   setConfirmRevokeOpen(true)
@@ -330,6 +338,13 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
         </Typography>
       </Stack>
 
+      {/* Revoked by its certifier (warning tone), and its expiry when a field gives one. */}
+      {(revoked || expiry) && <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1.25 }}>
+        {revoked && <CertStatus warning icon={<WarningOutlineIcon aria-hidden="true" sx={{ fontSize: 16, color: theme => theme.tokens.warning }} />}>{t('idprof_cert_revoked')}</CertStatus>}
+        {expiry?.kind === 'expired' && <CertStatus warning icon={<WarningOutlineIcon aria-hidden="true" sx={{ fontSize: 16, color: theme => theme.tokens.warning }} />}>{t('idprof_cert_expired')}</CertStatus>}
+        {expiry?.kind === 'expires' && <CertStatus icon={<TimeOutlineIcon aria-hidden="true" sx={{ fontSize: 16, color: 'text.secondary' }} />}>{t('idprof_cert_expires', { date: formatExpiryDate(expiry.date, i18n.language) })}</CertStatus>}
+      </Stack>}
+
       {/* What it says about you, by field name (the values open in the details). */}
       {fieldNames.length > 0 && <Stack direction="row" flexWrap="wrap" gap={0.75}>
         {fieldNames.map(name => <Box key={name} component="span" sx={{ typography: 'caption', px: 1, py: 0.25, borderRadius: 999, color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary }}>{name}</Box>)}
@@ -356,11 +371,11 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
         PaperProps={{ role: 'alertdialog' }}
       >
         <DialogTitle id={`revoke-cert-title-${certificate.serialNumber}`}>
-          {t('a11y_identity_revoke_confirm_title', { name: certName })}
+          {t('idprof_cert_remove_confirm_title', { name: certName })}
         </DialogTitle>
         <DialogContent>
           <Typography id={`revoke-cert-body-${certificate.serialNumber}`} variant="body2" color="text.secondary">
-            {t('a11y_identity_revoke_confirm_body')}
+            {t('idprof_cert_remove_confirm_body')}
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -375,13 +390,22 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
               handleRelinquishCertificate()
             }}
           >
-            {t('certificate_chip_revoke')}
+            {t('idprof_cert_remove')}
           </Button>
         </DialogActions>
       </Dialog>
     </Box>
   )
 }
+
+/** A status note on the card: a warning tint with primary ink (WCAG 1.4.3), or a quiet fill. */
+const CertStatus: React.FC<{ warning?: boolean; icon: React.ReactNode; children: React.ReactNode }> = ({ warning = false, icon, children }) => (
+  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.25, borderRadius: 999, typography: 'caption', fontWeight: warning ? 600 : 400,
+    color: warning ? 'text.primary' : 'text.secondary',
+    bgcolor: theme => warning ? `color-mix(in srgb, ${theme.tokens.warning} 14%, transparent)` : theme.tokens.fillTertiary }}>
+    {icon}{children}
+  </Box>
+)
 
 const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
   open,

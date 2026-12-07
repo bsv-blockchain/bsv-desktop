@@ -146,7 +146,8 @@ export interface SecurityInputs {
  * backup matters most (without one, losing this computer loses the wallet), then checking an old
  * backup still works, then locking, then apps that can still spend but aren't used. Two items are
  * for information only, shown but never counted or offered as the next step: apps that can see
- * who you are (often on purpose), and biometrics (chosen when this computer's password is set).
+ * who you are (often on purpose), and biometrics (a convenience, not a fix: its row is a switch
+ * that turns Touch ID on or off at any time, as is the one under Settings → Security).
  */
 export function securityOverview({ backedUpAt, autoLockMinutes, now = new Date(), biometrics, apps, canCheckBackup = true }: SecurityInputs): SecurityOverview {
   const backupDate = parseBackupTime(backedUpAt)

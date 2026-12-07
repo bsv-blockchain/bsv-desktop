@@ -2,11 +2,15 @@
  * One action's details, after Revolut's transaction sheet: the amount and what it was first,
  * then where it stands in plain words (is it confirmed? is it final?), then the transaction ID
  * to copy or look up. Rarely needed technical fields wait behind "Technical details".
+ *
+ * For a payment this wallet sent, the network fee it paid (read when the sheet opens: one
+ * listActions call for this action, activity/actionFee.ts). Any transaction can carry a private
+ * note, kept on this computer only (activity/actionNotes.ts); it shows on the row and search finds it.
  */
-import { useId, useState } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { visuallyHidden } from '@mui/utils'
 import type { WalletAction } from '@bsv/sdk'
-import { Box, Button, ButtonBase, Collapse, Stack, Typography } from '@mui/material'
+import { Box, Button, ButtonBase, Collapse, Stack, TextField, Typography } from '@mui/material'
 import { toast } from '../../../utils/toast'
 import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
@@ -17,19 +21,26 @@ import { wocExplorerBase, type Chain } from '../../../utils/woc'
 import { ActivityAmount, TxFace, canSaveContact, saveContactFrom, useActionWho, whoName } from './ActivityParts'
 import { useHistory } from 'react-router-dom'
 import { activityDirection, activityState, fallbackTitleKey, knownDescriptionKey, shortTxid, statusKeys } from './activityModel'
+import AmountDisplay from '../../../components/AmountDisplay'
+import { WalletContext } from '../../../WalletContext'
+import { readActionFee } from './actionFee'
+import { cleanNote, NOTE_MAX } from './actionNotes'
+import { useActionNotes } from './useActionNotes'
 
-export function ActivityDetails({ action, onClose, masked, chain }: { action: WalletAction | null; onClose: () => void; masked: boolean; chain: Chain }) {
+/** `time`: when the action was made (ms), when the list knows; it lets the fee be read in one call. */
+export function ActivityDetails({ action, onClose, masked, chain, time }: { action: WalletAction | null; onClose: () => void; masked: boolean; chain: Chain; time?: number }) {
   const { t } = useTranslation()
   const explorer = chain !== 'ttn' && chain !== 'tstn'
   return (
     <BottomSheet open={!!action} onClose={onClose} title={t('activity_menu_details')} actions={action && <DetailsActions action={action} explorer={explorer} chain={chain} onClose={onClose} />}>
-      {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} />}
+      {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} time={time} />}
     </BottomSheet>
   )
 }
 
-function DetailsBody({ action, masked, explorer, chain }: { action: WalletAction; masked: boolean; explorer: boolean; chain: Chain }) {
+function DetailsBody({ action, masked, explorer, chain, time }: { action: WalletAction; masked: boolean; explorer: boolean; chain: Chain; time?: number }) {
   const { t } = useTranslation()
+  const fee = useActionFee(action, time)
   const [technical, setTechnical] = useState(false)
   const technicalId = useId()
   const who = useActionWho()(action)
@@ -48,7 +59,7 @@ function DetailsBody({ action, masked, explorer, chain }: { action: WalletAction
     [t('activity_v2_tech_locktime'), String(action.lockTime)],
     ...(action.inputs ? [[t('activity_v2_tech_inputs'), String(action.inputs.length)] as [string, string]] : []),
     ...(action.outputs ? [[t('activity_v2_tech_outputs'), String(action.outputs.length)] as [string, string]] : []),
-    ...(action.labels?.length ? [[t('activity_v2_tech_labels'), action.labels.join(', ')] as [string, string]] : []),
+    ...(action.labels?.length ? [[t('activity_v2_tech_labels'), action.labels.filter(label => !/^action time /.test(label)).join(', ')] as [string, string]] : []),
   ]
 
   return (
@@ -73,6 +84,14 @@ function DetailsBody({ action, masked, explorer, chain }: { action: WalletAction
           {keys && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t(keys.explain)}</Typography>}
         </Box>
       </Stack>
+
+      {/* What sending it cost: only for payments this wallet paid for. */}
+      {fee !== null && <Stack direction="row" justifyContent="space-between" alignItems="baseline" gap={2} sx={{ px: 2, py: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+        <Typography variant="body2" color="text.secondary">{t('actcon_fee_label')}</Typography>
+        <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{masked ? <Box component="span" role="img" aria-label={t('home_balance_hidden')}>•••</Box> : <AmountDisplay>{fee}</AmountDisplay>}</Typography>
+      </Stack>}
+
+      {action.txid && <NoteField txid={action.txid} />}
 
       {/* The whole row copies the ID (with a toast); the middle is trimmed, the full ID is in the tooltip. */}
       {action.txid && <ButtonBase onClick={() => void copyTxid(action.txid, t)} title={action.txid}
@@ -103,6 +122,58 @@ function DetailsBody({ action, masked, explorer, chain }: { action: WalletAction
       </Box>
     </Stack>
   )
+}
+
+/** The fee of a payment this wallet sent, read once when the sheet opens; null until known or when there is none. */
+function useActionFee(action: WalletAction, time?: number): number | null {
+  const { managers, adminOriginator } = useContext(WalletContext)
+  const wallet = managers.permissionsManager
+  const [fee, setFee] = useState<number | null>(null)
+  useEffect(() => {
+    if (!wallet || !action.txid || !action.isOutgoing || activityDirection(action) === 'in') return
+    let alive = true
+    readActionFee(wallet, adminOriginator, action, time).then(value => { if (alive) setFee(value) }).catch(() => { /* no fee shown */ })
+    return () => { alive = false }
+  }, [wallet, adminOriginator, action.txid]) // eslint-disable-line react-hooks/exhaustive-deps
+  return fee
+}
+
+/**
+ * A private note on this transaction: saved on Enter or when the field loses focus (and when the
+ * sheet closes with a change typed), on this computer only. Saving is announced.
+ */
+function NoteField({ txid }: { txid: string }) {
+  const { t } = useTranslation()
+  const { noteOf, setNote, ready } = useActionNotes()
+  const saved = noteOf(txid)
+  const [draft, setDraft] = useState(saved)
+  const [said, setSaid] = useState('')
+  const hintId = useId()
+  // The latest typing and saving, for saving on the way out (the sheet can close without a blur).
+  const latest = useRef({ draft, saved, setNote })
+  latest.current = { draft, saved, setNote }
+  useEffect(() => { setDraft(saved) }, [saved])
+  useEffect(() => () => {
+    const { draft: left, saved: before, setNote: keep } = latest.current
+    if (cleanNote(left) !== before) { try { keep(txid, left) } catch { /* storage blocked: nothing to keep it in */ } }
+  }, [txid])
+  const commit = () => {
+    const next = cleanNote(draft)
+    setDraft(next)
+    if (next === saved) return
+    try { setNote(txid, next); setSaid(next ? t('actcon_note_saved') : t('actcon_note_removed')) }
+    catch { toast.error(t('actcon_note_failed')) }
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); commit() }
+  }
+  return <Box>
+    <TextField fullWidth size="small" label={t('actcon_note_label')} placeholder={t('actcon_note_placeholder')} value={draft} disabled={!ready}
+      onChange={event => { setDraft(event.target.value); setSaid('') }} onBlur={(_event: FocusEvent) => commit()} onKeyDown={onKeyDown}
+      inputProps={{ maxLength: NOTE_MAX, 'aria-describedby': hintId, enterKeyHint: 'done' }} />
+    <Typography id={hintId} variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75, px: 0.25 }}>{t('actcon_note_hint')}</Typography>
+    <Box role="status" sx={visuallyHidden}>{said}</Box>
+  </Box>
 }
 
 /**

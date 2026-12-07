@@ -56,7 +56,7 @@ const RecoveryKeySettings: React.FC<RecoveryKeySettingsProps> = ({ history, onVi
       await managers.walletManager.changeRecoveryKey()
       setRecoveryKey('')
       secrets.setSnapshot(saveEnhancedSnapshot())
-      toast.success('Recovery key changed.')
+      toast.success(t('i18nfix_recovery_key_changed'))
     } catch (e) {
       toast.error(e.message)
     } finally {

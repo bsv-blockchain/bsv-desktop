@@ -220,7 +220,7 @@ describe('runtime network changes', () => {
     expect(targetManager.destroy).toHaveBeenCalledOnce()
     expect(targetSession.close).toHaveBeenCalledOnce()
     expect(clearWalletForHttpRoute).toHaveBeenCalledTimes(2)
-    expect(service.startupError).toContain('keys are preserved')
+    expect(service.startupError).toContain('keys are safe')
     expect(isHttpBridgePaused()).toBe(false)
   })
 

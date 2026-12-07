@@ -1,6 +1,6 @@
 /* eslint-disable indent */
 /* eslint-disable react/prop-types */
-import { useState, useContext, useEffect } from 'react'
+import { useState, useContext, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Typography, Box, Paper, Button } from '@mui/material'
 import Grid2 from '@mui/material/Grid2'
@@ -19,6 +19,8 @@ import { copyFromCommand } from '../copyCommand'
 import CopyButton from '../../../components/CopyButton'
 import { SkeletonBlock, SkeletonCard, SkeletonRegion } from '../../../components/Skeleton'
 import LoadFailed from '../LoadFailed'
+import { createServices } from '../../../services/createServices'
+import { checkRevocationOnce, isNotRevocable, type RevocationServices, type RevocationStatus } from './certificateStatus'
 
 const useStyles = makeStyles((style as any), {
   name: 'MyIdentity'
@@ -26,7 +28,7 @@ const useStyles = makeStyles((style as any), {
 
 const MyIdentity = () => {
   const { t } = useTranslation()
-  const { managers, network, adminOriginator, activeProfile, loginType } = useContext(WalletContext)
+  const { managers, network, chain, networkSettings, adminOriginator, activeProfile, loginType } = useContext(WalletContext)
   const isDirectKey = loginType === 'direct-key'
 
   const [search, setSearch] = useState('')
@@ -40,6 +42,25 @@ const MyIdentity = () => {
   /** bumped by Try again, to read the certificates once more */
   const [attempt, setAttempt] = useState(0)
   const classes = useStyles()
+
+  // Whether each certificate's certifier has revoked it: looked up once per session (certificateStatus.ts),
+  // in the background and capped at 3 s each. Only "revoked" is shown; a failed look says nothing.
+  const [revocation, setRevocation] = useState<Record<string, RevocationStatus>>({})
+  const revocationServices = useMemo(() => {
+    try { return createServices(chain, undefined, networkSettings?.[chain]) as unknown as RevocationServices } catch { return null }
+  }, [chain, networkSettings])
+  useEffect(() => {
+    if (!revocationServices) return
+    let alive = true
+    for (const cert of certificates) {
+      const outpoint = cert?.revocationOutpoint
+      if (!outpoint || isNotRevocable(outpoint)) continue
+      void checkRevocationOnce(revocationServices, chain, outpoint).then(status => {
+        if (alive) setRevocation(current => current[outpoint] === status ? current : { ...current, [outpoint]: status })
+      })
+    }
+    return () => { alive = false }
+  }, [certificates, revocationServices, chain])
 
   useEffect(() => {
     if (typeof adminOriginator === 'string') {
@@ -131,15 +152,16 @@ const MyIdentity = () => {
     setPrivilegedIdentityKey(publicKey)
   }
 
-  // Handle certificate revocation by removing it from the state
-  const handleCertificateRevoke = (serialNumber) => {
+  // A certificate removed from this wallet (relinquished) leaves the list and this profile's cache.
+  const handleCertificateRevoke = (removed: { serialNumber?: string } | string) => {
+    const serialNumber = typeof removed === 'string' ? removed : removed?.serialNumber
     setCertificates(prevCertificates => {
       const updatedCertificates = prevCertificates.filter(cert =>
         cert.serialNumber !== serialNumber
       )
 
-      // Update the local storage cache with the updated certificates
-      window.localStorage.setItem('provenCertificates', JSON.stringify(updatedCertificates))
+      // Update this profile's cached certificates (the key the page reads on open)
+      window.localStorage.setItem(`provenCertificates_${activeProfile?.id ?? 'direct-key'}`, JSON.stringify(updatedCertificates))
 
       return updatedCertificates
     })
@@ -240,7 +262,7 @@ const MyIdentity = () => {
             <Grid2 container spacing={2} columns={{ xs: 1, sm: 1, md: 1, lg: 2 }}>
               {shownCertificates.map((cert) => (
                 <Grid2 key={cert.serialNumber} size={1}>
-                  <CertificateCard certificate={cert} canRevoke={true} onRevoke={handleCertificateRevoke} />
+                  <CertificateCard certificate={cert} canRevoke={true} onRevoke={handleCertificateRevoke} revoked={revocation[cert.revocationOutpoint] === 'revoked'} />
                 </Grid2>
               ))}
             </Grid2>

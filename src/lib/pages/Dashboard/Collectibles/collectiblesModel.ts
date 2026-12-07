@@ -122,7 +122,8 @@ export function toCollectible(output: ListedOutput, basket: string): Collectible
   if (!/^[0-9a-f]{64}$/i.test(txid ?? '') || !Number.isSafeInteger(vout)) return null
   const map = parsed.map
   const number = itemNumber(map, map.name ?? '')
-  const { key, name: collectionName } = collectionOf(map, basket)
+  const { key, name: rawCollectionName } = collectionOf(map, basket)
+  const collectionName = sentenceCase(rawCollectionName)
   const name = (map.name ?? '').trim() || (number !== undefined ? `${collectionName} #${number}` : `${collectionName} ${txid.slice(0, 8)}`)
   return {
     outpoint: `${txid.toLowerCase()}.${vout}`,
@@ -141,6 +142,24 @@ export function toCollectible(output: ListedOutput, basket: string): Collectible
     tags: output.tags ?? [],
     unlock: parseUnlockParams(output.customInstructions),
   }
+}
+
+/** A name as the page shows it: its first letter a capital ("seasons greetings calendar" → "Seasons greetings calendar"). */
+export function sentenceCase(text: string): string {
+  const value = text.trim()
+  const [first = ''] = value
+  return first.toLocaleUpperCase() + value.slice(first.length)
+}
+
+/**
+ * An item's name without the number the page shows on its own: on-chain names often end with it
+ * ("Door 2 · 1bbe9ee1 #15", number 15 → "Door 2 · 1bbe9ee1"). The name stays as it is when that
+ * would leave nothing, or when the number at its end is a different one.
+ */
+export function displayName(item: Pick<Collectible, 'name' | 'number'>): string {
+  if (item.number === undefined) return item.name
+  const stripped = item.name.replace(new RegExp(`[\\s·,:\\-–—]*#\\s*0*${item.number}\\s*$`), '').trim()
+  return stripped || item.name
 }
 
 const collator = (locale?: string) => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' })
@@ -242,10 +261,15 @@ export function estimateMoveFee(outputBytes: number, rate: number): number {
   return Math.max(1, Math.ceil((size / 1000) * Math.max(0, rate)))
 }
 
-/** What a typed burn confirmation must match: the item's name, or the word "burn" (any case). */
-export function burnConfirmed(typed: string, name: string): boolean {
-  const value = typed.trim().toLowerCase()
-  return !!value && (value === 'burn' || value === name.trim().toLowerCase())
+/**
+ * What a typed burn confirmation must match (any case): one of the item's names (as on chain or as
+ * shown), the word "burn", or that word in the page's language (`words`).
+ */
+export function burnConfirmed(typed: string, names: string | string[], words: string[] = []): boolean {
+  const norm = (text: string) => text.trim().normalize('NFC').toLocaleLowerCase()
+  const value = norm(typed)
+  if (!value) return false
+  return ['burn', ...words, ...(Array.isArray(names) ? names : [names])].some(candidate => !!norm(candidate) && norm(candidate) === value)
 }
 
 /** The JSON a collectible sent to a wallet identity travels in (message box "collectibles_inbox"). */

@@ -4,9 +4,12 @@
  * Send is a bottom sheet in two steps: who (a contact, an identity key or a BSV address), then a
  * review (what, to whom, how it gets there, the network fee) with Send on its own button. Burn is
  * a centred dialog, as every destructive decision here is: what it means, then type the name or
- * "burn" to unlock the button.
+ * "burn" (or that word in the page's language) to unlock the button.
+ *
+ * Both open over the item sheet, so the field is focused once the opening animation has finished
+ * (autoFocus fires while the sheet underneath still holds focus, and loses).
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, Stack, TextField, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import type { WalletInterface } from '@bsv/sdk'
@@ -21,7 +24,7 @@ import { contactLabel, shortRecipient, type Contact } from '../Contacts/contacts
 import { parsePaymentTarget } from '../Payments/paymentProtocol'
 import { loadFeeRate } from '../Payments/payMax'
 import CollectibleImage from './CollectibleImage'
-import { burnConfirmed, estimateMoveFee, type Collectible } from './collectiblesModel'
+import { burnConfirmed, displayName, estimateMoveFee, type Collectible } from './collectiblesModel'
 import { burnCollectible, deliverCollectible, sendToAddress, sendToIdentity, type Inbox, type PendingDelivery } from './collectiblesWallet'
 import { burnScript } from './ordinals'
 
@@ -40,11 +43,13 @@ function useFeeEstimate(chain: Chain, remote: boolean, outputBytes: number, acti
 }
 
 function Thing({ item, chain }: { item: Collectible; chain: Chain }) {
+  const { i18n } = useTranslation()
+  const align = i18n.dir?.(i18n.language) === 'rtl' ? 'right' : 'left'
   return <Stack direction="row" alignItems="center" gap={1.5} sx={{ p: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
     <Box sx={{ width: 56, flexShrink: 0 }}><CollectibleImage item={item} chain={chain} eager radius={10} /></Box>
     <Box sx={{ minWidth: 0 }}>
-      <Typography variant="subtitle2" sx={{ overflowWrap: 'anywhere' }}>{item.name}</Typography>
-      <Typography variant="caption" color="text.secondary" noWrap component="p">{item.collectionName}</Typography>
+      <Typography variant="subtitle2" dir="auto" sx={{ overflowWrap: 'anywhere', textAlign: align }}>{displayName(item)}</Typography>
+      <Typography variant="caption" color="text.secondary" noWrap component="p"><bdi>{item.collectionName}</bdi>{item.number !== undefined && <> · #{item.number.toLocaleString(i18n.language)}</>}</Typography>
     </Box>
   </Stack>
 }
@@ -68,6 +73,7 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
   const [problem, setProblem] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const whoRef = useRef<HTMLInputElement>(null)
   const open = !!item
   useEffect(() => { if (open) { setStep('who'); setInput(''); setTarget(null); setProblem(''); setError(''); setBusy(false) } }, [open, item?.outpoint])
   const fee = useFeeEstimate(chain, remoteStorage, item ? item.lockingScript.length / 2 : 0, open && step === 'review')
@@ -76,7 +82,8 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
   const choose = (text: string, contact?: Contact) => {
     setError('')
     let parsed
-    try { parsed = parsePaymentTarget(text, chain) } catch (e) { setProblem((e as Error).message || t('collect_send_who_invalid')); return }
+    // The parser's own messages are about payments (and not in every language): say it our way.
+    try { parsed = parsePaymentTarget(text, chain) } catch { setProblem(t('collect_send_who_enter')); return }
     if (parsed.kind === 'identity' && parsed.recipient.toLowerCase() === ownKey.toLowerCase()) { setProblem(t('collect_send_self')); return }
     if (parsed.kind === 'identity' && !inbox) { setProblem(t('collect_send_needs_messagebox')); return }
     const saved = contact ?? options.find(row => row.recipient.toLowerCase() === parsed.recipient.toLowerCase())
@@ -122,7 +129,7 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
         <Typography variant="caption" color="text.secondary" noWrap component="p">{option.kind === 'identity' ? t('collect_kind_identity') : t('collect_kind_address')} · {shortRecipient(option.recipient)}</Typography>
       </Box></Box>}
       onChange={(_, value) => { if (value && typeof value !== 'string') choose(value.recipient, value) }}
-      renderInput={params => <TextField {...params} autoFocus label={t('collect_send_who_label')} helperText={problem || t('collect_send_who_help')} error={!!problem}
+      renderInput={params => <TextField {...params} inputRef={whoRef} label={t('collect_send_who_label')} helperText={problem || t('collect_send_who_help')} error={!!problem}
         inputProps={{ ...params.inputProps, spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off' }}
         onKeyDown={event => { if (event.key === 'Enter' && !event.defaultPrevented && input.trim()) { event.preventDefault(); choose(input.trim()) } }} />} />
   </Stack>
@@ -146,9 +153,10 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
   return <BottomSheet open={open} onClose={onClose} busy={busy} width="sm"
     title={step === 'who' ? t('collect_send_title') : t('collect_review_title')}
     onBack={step === 'review' && !busy ? () => { setStep('who'); setError('') } : undefined}
+    DialogProps={{ TransitionProps: { onEntered: () => whoRef.current?.focus() } }}
     actions={step === 'who'
       ? <><Button onClick={onClose} sx={{ color: 'text.primary' }}>{t('msgbox_cancel')}</Button><Button variant="contained" disabled={!input.trim()} onClick={() => choose(input.trim())} sx={{ borderRadius: 999, px: 2.5 }}>{t('collect_continue')}</Button></>
-      : <><Button onClick={() => setStep('who')} disabled={busy} sx={{ color: 'text.primary' }}>{t('collect_back')}</Button><Button variant="contained" onClick={() => void send()} disabled={busy || !wallet} aria-busy={busy} sx={{ borderRadius: 999, px: 2.5, fontWeight: 600 }}>{busy ? t('collect_sending') : t('collect_send_to', { who: target?.name ?? '' })}</Button></>}>
+      : <><Button variant="contained" onClick={() => void send()} disabled={busy || !wallet} aria-busy={busy} sx={{ borderRadius: 999, px: 2.5, fontWeight: 600 }}>{busy ? t('collect_sending') : t('collect_send_to', { who: target?.name ?? '' })}</Button></>}>
     {step === 'who' ? who : review}
   </BottomSheet>
 }
@@ -166,10 +174,12 @@ export function BurnCollectibleDialog({ item, chain, wallet, originator, remoteS
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const typeRef = useRef<HTMLInputElement>(null)
   const open = !!item
+  const word = t('collect_burn_word')
   useEffect(() => { if (open) { setTyped(''); setError(''); setBusy(false) } }, [open, item?.outpoint])
   const fee = useFeeEstimate(chain, remoteStorage, burnScript().length / 2, open)
-  const can = !!item && burnConfirmed(typed, item.name) && !busy && !!wallet
+  const can = !!item && burnConfirmed(typed, [item.name, displayName(item)], [word]) && !busy && !!wallet
 
   const burn = async () => {
     if (!can || !item || !wallet) return
@@ -185,10 +195,11 @@ export function BurnCollectibleDialog({ item, chain, wallet, originator, remoteS
     } finally { release?.(); setBusy(false) }
   }
 
-  return <Dialog open={open} onClose={() => !busy && onClose()} fullWidth maxWidth="xs" aria-labelledby="burn-collectible-title" aria-describedby="burn-collectible-description" PaperProps={{ sx: { borderRadius: 6, p: 1 } }}>
+  return <Dialog open={open} onClose={() => !busy && onClose()} fullWidth maxWidth="xs" aria-labelledby="burn-collectible-title" aria-describedby="burn-collectible-description"
+    TransitionProps={{ onEntered: () => typeRef.current?.focus() }} PaperProps={{ sx: { borderRadius: 6, p: 1 } }}>
     {item && <DialogContent sx={{ pt: 3 }}>
       <Box sx={{ display: 'grid', placeItems: 'center', mb: 1.5 }} aria-hidden="true"><FlameOutlineIcon sx={{ fontSize: 32, color: theme => theme.tokens.error }} /></Box>
-      <Typography id="burn-collectible-title" variant="h4" component="h2" sx={{ textAlign: 'center', mb: 2, textWrap: 'balance' }}>{t('collect_burn_title', { name: item.name })}</Typography>
+      <Typography id="burn-collectible-title" variant="h4" component="h2" sx={{ textAlign: 'center', mb: 2, textWrap: 'balance' }}>{t('collect_burn_title', { name: `\u2068${displayName(item)}\u2069` })}</Typography>
       <Stack id="burn-collectible-description" component="ul" gap={1.25} sx={{ listStyle: 'none', m: 0, p: 0, mb: 2.5 }}>
         {[t('collect_burn_gone'), t('collect_burn_no_undo'), fee === null ? t('collect_burn_fee_unknown') : t('collect_burn_fee', { count: fee })].map((text, index) =>
           <Stack component="li" key={index} direction="row" gap={1.5} alignItems="flex-start">
@@ -196,8 +207,8 @@ export function BurnCollectibleDialog({ item, chain, wallet, originator, remoteS
             <Typography variant="body2">{text}</Typography>
           </Stack>)}
       </Stack>
-      <TextField fullWidth size="small" label={t('collect_burn_type', { name: item.name })} value={typed} onChange={event => setTyped(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter') void burn() }} disabled={busy} autoComplete="off" autoFocus inputProps={{ spellCheck: false }} />
+      <TextField fullWidth size="small" label={t('collect_burn_type_word', { word })} value={typed} onChange={event => setTyped(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') void burn() }} disabled={busy} autoComplete="off" inputRef={typeRef} inputProps={{ spellCheck: false }} />
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
     </DialogContent>}
     <DialogActions sx={{ px: 3, pb: 2.5, gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>

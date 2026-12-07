@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LockingScript, P2PKH, PrivateKey, ProtoWallet, PublicKey, Spend, Transaction, UnlockingScript, Utils, type WalletInterface } from '@bsv/sdk'
 import {
-  basketsToScan, browse, burnConfirmed, collectionOf, collectionSlug, estimateMoveFee, groupCollections, itemNumber, matchesCollection, matchesItem,
+  basketsToScan, browse, burnConfirmed, collectionOf, displayName, sentenceCase, collectionSlug, estimateMoveFee, groupCollections, itemNumber, matchesCollection, matchesItem,
   parseDelivery, pictureOf, sortCollections, sortItems, toCollectible, type Collectible,
 } from '../src/lib/pages/Dashboard/Collectibles/collectiblesModel'
 import { MAP_PREFIX, parseOrdinal, parseUnlockParams } from '../src/lib/pages/Dashboard/Collectibles/ordinals'
@@ -24,7 +24,7 @@ describe('collectibles from wallet outputs', () => {
     const item = toCollectible({ outpoint: `${txid(1)}.0`, satoshis: 1, lockingScript: card(7, 3), customInstructions: instructions, tags: ['door 7'] }, 'advent calendar cards')!
     expect(item.name).toBe('Door 7 · 1a2b3c4d #3')
     expect(item.number).toBe(3)
-    expect(item.collectionName).toBe('seasons greetings calendar')
+    expect(item.collectionName).toBe('Seasons greetings calendar')
     expect(item.picture).toEqual({ kind: 'b', txid: 'ab'.repeat(32) })
     expect(item.traits).toEqual([['door', '7'], ['edition', '3'], ['artwork', '1a2b3c4d']])
     expect(item.unlock?.keyID).toBe('k 1')
@@ -45,8 +45,8 @@ describe('collectibles from wallet outputs', () => {
 
   it('names a collectible without metadata after its basket', () => {
     const item = toCollectible({ outpoint: `${txid(9)}.2`, satoshis: 1, lockingScript: ordScript(someKey(), [1, 2], null, 'image/png') }, 'my things')!
-    expect(item.collectionName).toBe('my things')
-    expect(item.name).toBe(`my things ${txid(9).slice(0, 8)}`)
+    expect(item.collectionName).toBe('My things')
+    expect(item.name).toBe(`My things ${txid(9).slice(0, 8)}`)
     expect(item.picture).toEqual({ kind: 'inline', contentType: 'image/png', bytes: [1, 2] })
   })
 
@@ -84,15 +84,15 @@ describe('collections', () => {
   it('groups once per outpoint, sorts items by number and picks a cover with a picture', () => {
     const groups = groupCollections(items)
     expect(groups).toHaveLength(2)
-    const advent = groups.find(group => group.name === 'seasons greetings calendar')!
+    const advent = groups.find(group => group.name === 'Seasons greetings calendar')!
     expect(advent.items.map(item => item.number)).toEqual([2, 10])
     expect(advent.cover?.number).toBe(2)
     expect(groups.find(group => group.name === 'Another')!.cover?.name).toBe('Zed')
   })
   it('sorts collections by name or size, and items by number or name', () => {
     const groups = groupCollections(items)
-    expect(sortCollections(groups, 'name').map(group => group.name)).toEqual(['Another', 'seasons greetings calendar'])
-    expect(sortCollections(groups, 'count').map(group => group.name)).toEqual(['seasons greetings calendar', 'Another'])
+    expect(sortCollections(groups, 'name').map(group => group.name)).toEqual(['Another', 'Seasons greetings calendar'])
+    expect(sortCollections(groups, 'count').map(group => group.name)).toEqual(['Seasons greetings calendar', 'Another'])
     expect(sortItems(items.slice(0, 2), 'name').map(item => item.number)).toEqual([2, 10])
   })
   it('searches names, numbers and trait values', () => {
@@ -120,6 +120,27 @@ describe('small rules', () => {
     expect(burnConfirmed('door 1', 'Door 1')).toBe(true)
     expect(burnConfirmed('door', 'Door 1')).toBe(false)
     expect(burnConfirmed('', 'Door 1')).toBe(false)
+  })
+  it('confirms a burn by the word in the page\'s language, or either form of the name', () => {
+    expect(burnConfirmed('Quemar', 'Door 1', ['quemar'])).toBe(true)
+    expect(burnConfirmed('حرق', 'Door 1', ['حرق'])).toBe(true)
+    expect(burnConfirmed('burn', 'Door 1', ['quemar'])).toBe(true)
+    expect(burnConfirmed('door 2 · 1bbe9ee1', ['Door 2 · 1bbe9ee1 #15', 'Door 2 · 1bbe9ee1'])).toBe(true)
+    expect(burnConfirmed('  ', 'Door 1', ['  '])).toBe(false)
+  })
+  it('shows an item\'s name without the number shown beside it', () => {
+    expect(displayName({ name: 'Door 2 · 1bbe9ee1 #15', number: 15 })).toBe('Door 2 · 1bbe9ee1')
+    expect(displayName({ name: 'Pet #007', number: 7 })).toBe('Pet')
+    expect(displayName({ name: 'Door 2 #150', number: 15 })).toBe('Door 2 #150')
+    expect(displayName({ name: 'Door 2 #115', number: 15 })).toBe('Door 2 #115')
+    expect(displayName({ name: '#15', number: 15 })).toBe('#15')
+    expect(displayName({ name: 'No number #3', number: undefined })).toBe('No number #3')
+  })
+  it('capitalises the first letter of a collection name', () => {
+    expect(sentenceCase('seasons greetings calendar')).toBe('Seasons greetings calendar')
+    expect(sentenceCase(' Pets')).toBe('Pets')
+    expect(sentenceCase('ñandú')).toBe('Ñandú')
+    expect(sentenceCase('')).toBe('')
   })
   it('estimates a move fee from the output size and rate', () => {
     expect(estimateMoveFee(2, 100)).toBeGreaterThan(30)

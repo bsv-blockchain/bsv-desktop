@@ -30,7 +30,7 @@ import { readActionTimes } from '../activity/readActionTimes'
 import CollectibleImage from './CollectibleImage'
 import CollectibleSheet from './CollectibleSheet'
 import { BurnCollectibleDialog, SendCollectibleSheet } from './CollectibleActions'
-import { COLLECTION_SORTS, ITEM_SORTS, groupCollections, matchesCollection, matchesItem, sortCollections, sortItems, type Collectible, type Collection, type CollectionSort, type ItemSort } from './collectiblesModel'
+import { COLLECTION_SORTS, ITEM_SORTS, displayName, groupCollections, matchesCollection, matchesItem, sortCollections, sortItems, type Collectible, type Collection, type CollectionSort, type ItemSort } from './collectiblesModel'
 import { useCollectibles } from './useCollectibles'
 
 const tint = (amount: number) => (theme: Theme) => alpha(theme.palette.text.primary, amount)
@@ -57,6 +57,9 @@ export default function Collectibles() {
   const chain = data.chain as Chain
   const locale = i18n.language
   const numbers = useMemo(() => new Intl.NumberFormat(locale), [locale])
+  const rtl = i18n.dir?.(locale) === 'rtl'
+  /** Names (often Latin) laid out by their own direction, so a cut in a right-to-left page loses their end, not their start. */
+  const nameSx = { textAlign: rtl ? 'right' : 'left' } as const
 
   const collections = useMemo(() => groupCollections(data.items, locale), [data.items, locale])
   const collection = collectionId ? collections.find(row => row.id === collectionId) : undefined
@@ -153,7 +156,7 @@ export default function Collectibles() {
     aria-label={t('collect_collection_card', { name: row.name, count: row.items.length })} sx={CARD_SX}>
     <CollectibleImage item={row.cover} chain={chain} radius={12} />
     <Box sx={{ px: 0.75, pt: 1.25, pb: 0.5 }}>
-      <Typography variant="subtitle1" component="h2" noWrap title={row.name} sx={{ fontWeight: 600, '&::first-letter': { textTransform: 'uppercase' } }}>{row.name}</Typography>
+      <Typography variant="subtitle1" component="h2" noWrap title={row.name} dir="auto" sx={{ ...nameSx, fontWeight: 600 }}>{row.name}</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{t('collect_items_count', { count: row.items.length, n: numbers.format(row.items.length) })}</Typography>
     </Box>
   </ButtonBase>
@@ -162,7 +165,7 @@ export default function Collectibles() {
     onClick={() => { lastOpened.current = item.outpoint; setItemParam(item.outpoint) }} aria-haspopup="dialog" sx={{ ...CARD_SX, p: 1 }}>
     <CollectibleImage item={item} chain={chain} radius={10} />
     <Box sx={{ px: 0.5, pt: 1, pb: 0.25, minWidth: 0 }}>
-      <Typography variant="body2" component="span" noWrap title={item.name} sx={{ display: 'block', fontWeight: 600 }}>{item.name}</Typography>
+      <Typography variant="body2" component="span" noWrap title={item.name} dir="auto" sx={{ ...nameSx, display: 'block', fontWeight: 600 }}>{displayName(item)}</Typography>
       {item.number !== undefined && <Typography variant="caption" component="span" color="text.secondary" sx={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>#{numbers.format(item.number)}</Typography>}
     </Box>
   </ButtonBase>
@@ -190,8 +193,8 @@ export default function Collectibles() {
   return <Box>
     {collectionId
       ? <>
-          <Button component={RouterLink} to="/dashboard/collectibles" startIcon={<ArrowBackIcon />} size="small" sx={{ color: 'text.secondary', ml: -1, mb: 1 }}>{t('collect_all_collections')}</Button>
-          <Typography variant="h1" sx={{ overflowWrap: 'anywhere', '&::first-letter': { textTransform: 'uppercase' } }}>{collection?.name ?? t('collect_title')}</Typography>
+          <Button component={RouterLink} to="/dashboard/collectibles" startIcon={<ArrowBackIcon sx={rtl ? { transform: 'scaleX(-1)' } : undefined} />} size="small" sx={{ color: 'text.secondary', marginInlineStart: -1, mb: 1, gap: 0.75, '& .MuiButton-startIcon': { m: 0 } }}>{t('collect_all_collections')}</Button>
+          <Typography variant="h1" dir="auto" sx={{ ...nameSx, overflowWrap: 'anywhere' }}>{collection?.name ?? t('collect_title')}</Typography>
           <Typography color="text.secondary" sx={{ mt: 1, mb: 4, fontVariantNumeric: 'tabular-nums' }}>{collection ? t('collect_items_count', { count: collection.items.length, n: numbers.format(collection.items.length) }) : ' '}</Typography>
         </>
       : <>

@@ -33,4 +33,4 @@ export const pillTabs = (theme: Theme) => ({
 })
 
 /** A count beside a tab's name. */
-export const tabCount = { ml: 0.75, px: 0.75, minWidth: 20, borderRadius: 999, typography: 'caption', fontWeight: 600, lineHeight: '20px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', bgcolor: 'action.selected' } as const
+export const tabCount = { marginInlineStart: 0.75, px: 0.75, minWidth: 20, borderRadius: 999, typography: 'caption', fontWeight: 600, lineHeight: '20px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', bgcolor: 'action.selected' } as const

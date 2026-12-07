@@ -4,8 +4,8 @@
  *
  * The figures are worked out backwards from today's balance (home/balanceHistory.ts) from the
  * actions Home already loaded plus their times (activity/useActionTimes.ts: one listActions with
- * the time label). No times (a storage that doesn't know the label), or not enough data for two
- * days: nothing is shown. Mount it only while the balance is shown: hidden, it reads nothing.
+ * the time label). No times (a storage that doesn't know the label), not enough data for two
+ * days, or a balance that changed on fewer than two days: nothing is shown. Mount it only while the balance is shown: hidden, it reads nothing.
  *
  * Keyboard: the chart takes focus; ← → (Home, End) move a marker day by day and the day's
  * balance is read out. A hidden summary says where the line starts, ends and its low and high.
@@ -18,7 +18,7 @@ import { keyframes } from '@emotion/react'
 import type { WalletAction } from '@bsv/sdk'
 import AmountDisplay from '../../../components/AmountDisplay'
 import { useActionTimes } from '../activity/useActionTimes'
-import { buildBalanceHistory, chartCoords, smoothPath } from './balanceHistory'
+import { buildBalanceHistory, chartCoords, smoothPath, worthDrawing } from './balanceHistory'
 
 const WIDTH = 300
 const HEIGHT = 64
@@ -37,7 +37,8 @@ export default function BalanceHistoryChart({ balance, actions, totalActions, sx
   const { t, i18n } = useTranslation()
   const theme = useTheme()
   const times = useActionTimes(actions)
-  const history = useMemo(() => buildBalanceHistory({ balance, actions, times, totalActions }), [balance, actions, times, totalActions])
+  // Only a line that moves on two days or more: one step (a first payment) is a flat line and a cliff.
+  const history = useMemo(() => { const built = buildBalanceHistory({ balance, actions, times, totalActions }); return worthDrawing(built) ? built : null }, [balance, actions, times, totalActions])
   const [active, setActive] = useState<number | null>(null)
   const ids = useId()
   const gradientId = `balance-area-${ids.replace(/:/g, '')}`

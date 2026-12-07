@@ -13,7 +13,8 @@ const stop = (event: SyntheticEvent) => event.stopPropagation()
  * events stop here, and so do the sheet's (React bubbles them through the portal), so a field or
  * row around it doesn't react.
  */
-export default function IdentifierTerm({ children }: { children?: ReactNode }) {
+/** `about="theirs"` where the text is about someone else's identifier (who to pay, a contact). */
+export default function IdentifierTerm({ children, about = 'yours' }: { children?: ReactNode; about?: 'yours' | 'theirs' }) {
   const [open, setOpen] = useState(false)
   return <>
     <Box component="button" type="button" aria-haspopup="dialog"
@@ -28,7 +29,7 @@ export default function IdentifierTerm({ children }: { children?: ReactNode }) {
       {children}
     </Box>
     <Box component="span" sx={{ display: 'contents' }} onClick={stop} onMouseDown={stop} onPointerDown={stop} onKeyDown={stop} onKeyUp={stop} onFocus={stop} onBlur={stop}>
-      <IdentifierSheet open={open} onClose={() => setOpen(false)} />
+      <IdentifierSheet open={open} onClose={() => setOpen(false)} about={about} />
     </Box>
   </>
 }

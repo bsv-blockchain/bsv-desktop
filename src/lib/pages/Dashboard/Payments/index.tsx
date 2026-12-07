@@ -87,6 +87,15 @@ const LIVE_DOT = { on: 'success.main', off: 'text.disabled', starting: 'text.sec
 /** `name`: who is being paid, as the page shows them (their name, or their short key). */
 type Review = { target: PaymentTarget; amount: number; request?: IncomingPaymentRequest; name: string }
 const IDENTITY_KEY = /^(02|03)[0-9a-f]{64}$/i
+/** How long a message box check may take before it counts as unreachable. */
+const REQUESTS_TIMEOUT_MS = 15_000
+/** Rejects with `message` if `promise` hasn't settled within `ms`. */
+const withTimeout = <T,>(promise: Promise<T>, ms: number, message: string) => new Promise<T>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error(message)), ms)
+  promise.then(value => { clearTimeout(timer); resolve(value) }, error => { clearTimeout(timer); reject(error) })
+})
+/** Payment requests already announced in a toast this session, so opening Payments again doesn't repeat them. */
+const announcedRequests = new Set<string>()
 
 export default function Payments() {
   const { t, i18n } = useTranslation()
@@ -357,32 +366,49 @@ export default function Payments() {
   /** A scanned or pasted code. A face-to-face code (kilobytes long) stays the recipient, for its amount, but the field shows its payee. */
   const adoptCode = useCallback((value: string) => { setError(''); setNotice(''); setRecipient(value); setRecipientLabel(''); try { const parsed = parsePaymentTarget(value, chain); if (parsed.amount !== undefined) setAmount(parsed.amount); if (isFaceToFaceCode(value)) { setRecipientLabel(short(parsed.recipient)); void identityName(wallet, adminOriginator, parsed.recipient).then(name => { if (name) setRecipientLabel(label => label === short(parsed.recipient) ? name : label) }) } } catch (error) { if (isFaceToFaceCode(value)) setRecipient(''); setError((error as Error).message) } }, [chain, wallet, adminOriginator])
 
-  /** Payment requests from the message box. Resolves to how many there are, or null if it couldn't check. */
-  const refresh = useCallback(async (): Promise<number | null> => {
+  /** The latest `t`, so a language change doesn't make a new `refresh` (which would re-run the on-entry check). */
+  const tRef = useRef(t)
+  tRef.current = t
+  /** Why the last check failed ('' when it worked), for the toast of a check the person asked for. */
+  const lastInboxError = useRef('')
+  /** Payment requests from the message box. Resolves to the requests, or null if it couldn't check. */
+  const refresh = useCallback(async (): Promise<IncomingPaymentRequest[] | null> => {
     if (!peerPayClient || !messageBoxAvailable || switchingNetwork || refreshLock.current) return null
     refreshLock.current = true; setRefreshing(true)
     try {
-      // Payment requests only: payments are taken app-wide (MessageBoxAutoReceiver).
-      const [result] = await Promise.allSettled([peerPayClient.listIncomingPaymentRequests(messageBoxUrl)])
+      // Payment requests only: payments are taken app-wide (MessageBoxAutoReceiver). A message box
+      // that never answers counts as unreachable after REQUESTS_TIMEOUT_MS, so nothing spins forever.
+      const [result] = await Promise.allSettled([withTimeout(peerPayClient.listIncomingPaymentRequests(messageBoxUrl), REQUESTS_TIMEOUT_MS, tRef.current('payy_inbox_unreachable'))])
       if (scopeRef.current !== scope) return null
       if (result.status === 'fulfilled') setRequests(result.value)
       setRequestsLoaded(true)
-      setInboxError(result.status === 'rejected' ? result.reason?.message || t('payy_inbox_unreachable') : '')
-      return result.status === 'fulfilled' ? result.value.length : null
+      lastInboxError.current = result.status === 'rejected' ? result.reason?.message || tRef.current('payy_inbox_unreachable') : ''
+      setInboxError(lastInboxError.current)
+      return result.status === 'fulfilled' ? result.value : null
     } finally { refreshLock.current = false; setRefreshing(false) }
-  }, [peerPayClient, messageBoxAvailable, messageBoxUrl, switchingNetwork, scope, t])
-  // Opening Payments checks the message box once, as a toast that comes and goes (not a line that
-  // stays): "Checking for payments…", then what it found. A failed check is shown in the Requests tab.
+  }, [peerPayClient, messageBoxAvailable, messageBoxUrl, switchingNetwork, scope])
+  const requestsFound = (count: number) => t(count === 1 ? 'payments_v2_checked_one' : 'payments_v2_checked_many', { count })
+  // Opening Payments checks the message box quietly: a toast only when requests arrived that this
+  // session hasn't told you about yet. A failed check is shown in the Requests tab.
   const checkOnEntry = async () => {
-    if (!peerPayClient || !messageBoxAvailable || switchingNetwork) return refresh()
+    const found = await refresh()
+    const fresh = (found ?? []).filter(request => !announcedRequests.has(request.messageId))
+    found?.forEach(request => announcedRequests.add(request.messageId))
+    if (fresh.length > 0) toast.info(requestsFound(fresh.length), { autoClose: 4000 })
+  }
+  /** A check the person asked for (Refresh, the command palette): "Checking for payments…", then what it found or why it couldn't. */
+  const checkNow = async () => {
+    if (!peerPayClient || !messageBoxAvailable || switchingNetwork) return
     const id = toast.loading(t('payments_v2_checking'))
-    const count = await refresh()
-    if (count === null) { toast.dismiss(id); return null }
-    toast.update(id, { type: 'success', autoClose: 3000, render: count === 0 ? t('payments_v2_checked_none') : t(count === 1 ? 'payments_v2_checked_one' : 'payments_v2_checked_many', { count }) })
-    return count
+    const found = await refresh()
+    found?.forEach(request => announcedRequests.add(request.messageId))
+    if (found) toast.update(id, { type: 'success', autoClose: 3000, render: found.length === 0 ? t('payments_v2_checked_none') : requestsFound(found.length) })
+    else if (lastInboxError.current) toast.update(id, { type: 'error', render: lastInboxError.current })
+    else toast.dismiss(id)
   }
   // The refresh shortcut: payment requests from the message box, and saved payments from this device.
   useWalletRefresh(() => { readSaved(); return refresh() })
+  // Runs again only when the wallet, message box or network changes (not when the language does).
   useEffect(() => { setRequests([]); setRequestsLoaded(false); setInboxError(''); void checkOnEntry(); const timer = setInterval(() => { if (!document.hidden) void refresh() }, 20_000); return () => clearInterval(timer) }, [refresh])
 
   const deliver = async (payment: OutgoingPayment) => {
@@ -658,7 +684,7 @@ export default function Payments() {
     { id: 'payments.receive', title: t('cmd_payments_receive'), section: 'page', icon: ArrowDownLeftIcon, keywords: ['get paid', 'request'], perform: () => { setTab('receive'); setError('') } },
     ...(receiveLink ? [{ id: 'payments.copy-link', title: t('cmd_payments_copy_link'), section: 'page', icon: CopyOutlineIcon, perform: () => void copyFromCommand(receiveLink, t) } satisfies Command] : []),
     { id: 'payments.scan', title: t('cmd_payments_scan'), section: 'page', icon: QrCodeOutlineIcon, keywords: ['camera', 'code'], perform: () => { setTab('send'); setScan(true) } },
-    ...(messageBoxAvailable ? [{ id: 'payments.check-requests', title: t('payments_v2_cmd_check_requests'), section: 'page', icon: RefreshIcon, keywords: ['inbox', 'pending'], perform: () => { setInboxTab('requests'); requestAnimationFrame(() => showCard(requestsCard.current)); void refresh() } } satisfies Command] : []),
+    ...(messageBoxAvailable ? [{ id: 'payments.check-requests', title: t('payments_v2_cmd_check_requests'), section: 'page', icon: RefreshIcon, keywords: ['inbox', 'pending'], perform: () => { setInboxTab('requests'); requestAnimationFrame(() => showCard(requestsCard.current)); void checkNow() } } satisfies Command] : []),
     // Pay again only fills in the form: paying still needs Review payment, then Pay.
     ...recents.slice(0, 3).map(row => ({ id: `payments.pay-again.${row.recipient}`, title: t('payments_v2_cmd_pay_again', { name: row.name || short(row.recipient) }), section: 'page', icon: ArrowUpRightIcon, keywords: ['recent', 'again'], perform: () => pickRecent(row) } satisfies Command)),
   ], [t, receiveLink, location.pathname, recents, messageBoxAvailable, refresh])
@@ -697,7 +723,7 @@ export default function Payments() {
   const incoming = useMemo(() => overview.actions.filter(action => action.satoshis > 0).slice(0, 8), [overview.actions])
   const incomingPending = incoming.filter(action => activityState(action.status) === 'pending').length
   /** A tab's count, as on Activity's tabs: a plain grey number (orange badges are for what needs attention). */
-  const plainCount = { ml: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 } as const
+  const plainCount = { marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 } as const
   const attention = [
     ...(pending.length ? [{ key: 'saved', tone: 'warning.main', label: t('payments_v2_status_saved', { count: pending.length }), show: () => showCard(savedCard.current) }] : []),
     ...(messageBoxAvailable && requests.length ? [{ key: 'requests', tone: 'info.main', label: t('payments_v2_status_requests', { count: requests.length }), show: () => { setInboxTab('requests'); requestAnimationFrame(() => showCard(requestsCard.current)) } }] : []),
@@ -732,7 +758,7 @@ export default function Payments() {
         </Tabs>
         {tab === 'send' && <Box ref={sendPanel} role="tabpanel" id="payments-panel-send" aria-labelledby="payments-tab-send" onKeyDown={onPanelKeyDown}>
           {step === 'who' && <PayWho headingRef={headings.who} step={1} total={PAY_STEPS.length} now={now} lists={lists} onPick={pickRow} onForget={row => forgetRecent({ ...row, lastAmount: row.lastAmount ?? 0, lastPaidAt: row.lastPaidAt ?? 0 })} pasteProblem={pasteProblem}
-            search={<Autocomplete freeSolo options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || short(option.identityKey)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') pickRow({ recipient: value.identityKey, kind: IDENTITY_KEY.test(value.identityKey) ? 'identity' : 'address', name: value.name }); else if (typeof value === 'string') continueWho() }} noOptionsText={t('payy_no_options')} renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ mr: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{option.name || short(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, option.name ? short(option.identityKey) : ''].filter(Boolean).join(' · ') || t('contacts_kind_identity_key')}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label={t('payy_recipient')} placeholder={t('payy_recipient_placeholder')} error={!!recipient && !target && looksLikeCode} helperText={target ? undefined /* the card below says who it is */ : recipient ? looksLikeCode ? targetError : <Trans i18nKey="payy_recipient_choose" components={{ id: <IdentifierTerm /> }} /> : <Trans i18nKey="payy_recipient_help" components={{ id: <IdentifierTerm /> }} />} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}{/* Empty: scan a code from here (the clear button takes its place once something is typed). */}{!recipient && <Button size="small" onClick={() => setScan(true)} startIcon={<QrCodeOutlineIcon sx={{ fontSize: '18px !important' }} />} sx={{ ...tonal, mr: 0.5, flexShrink: 0, borderRadius: 99, px: 1.5, color: 'text.primary', whiteSpace: 'nowrap' }}>{t('paystep_scan')}</Button>}</> }} />} />}
+            search={<Autocomplete freeSolo options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || short(option.identityKey)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') pickRow({ recipient: value.identityKey, kind: IDENTITY_KEY.test(value.identityKey) ? 'identity' : 'address', name: value.name }); else if (typeof value === 'string') continueWho() }} noOptionsText={t('payy_no_options')} renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ marginInlineEnd: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{option.name || short(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, option.name ? short(option.identityKey) : ''].filter(Boolean).join(' · ') || t('contacts_kind_identity_key')}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label={t('payy_recipient')} placeholder={t('payy_recipient_placeholder')} error={!!recipient && !target && looksLikeCode} helperText={target ? undefined /* the card below says who it is */ : recipient ? looksLikeCode ? targetError : <Trans i18nKey="payy_recipient_choose" components={{ id: <IdentifierTerm about="theirs" /> }} /> : <Trans i18nKey="payy_recipient_help" components={{ id: <IdentifierTerm about="theirs" /> }} />} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}{/* Empty: scan a code from here (the clear button takes its place once something is typed). */}{!recipient && <Button size="small" onClick={() => setScan(true)} startIcon={<QrCodeOutlineIcon sx={{ fontSize: '18px !important' }} />} sx={{ ...tonal, marginInlineEnd: 0.5, flexShrink: 0, borderRadius: 99, px: 1.5, color: 'text.primary', whiteSpace: 'nowrap' }}>{t('paystep_scan')}</Button>}</> }} />} />}
             offer={clipOffer && !recipient && <Chip sx={tonal} icon={<CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 16 }} />} label={t('pay_clipboard_offer', { value: short(clipOffer) })} title={clipOffer} onClick={() => { const value = clipOffer; setClipOffer(null); changeRecipient(undefined as never, value, 'input'); recipientInput.current?.focus() }} />}
             chosen={target ? <Stack spacing={1.5}>
               <Box sx={{ ...row, py: 1.5, display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -792,7 +818,7 @@ export default function Payments() {
               <Tab value="requests" id="payments-tab-requests" aria-controls="payments-inbox-panel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('payments_v2_tab_requests')}{(requestsLoaded || !messageBoxAvailable) && <Box component="span" sx={plainCount}>{requests.length}</Box>}</Box>} />
               <Tab value="arrived" id="payments-tab-arrived" aria-controls="payments-inbox-panel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('payments_v2_tab_arrived')}{!(overview.loading && !overview.actions.length) && <Box component="span" sx={plainCount}>{incoming.length + failedRecords.length}</Box>}{failedArrivals > 0 && <Box component="span" sx={{ ...tabCount, color: theme => theme.tokens.textOnAccent, bgcolor: theme => theme.tokens.warning }}>{failedArrivals}</Box>}</Box>} />
             </Tabs>
-            {inboxTab === 'requests' && <Button size="small" aria-busy={refreshing} startIcon={refreshing ? <CircularProgress size={15} aria-hidden="true" /> : <RefreshIcon />} onClick={() => void refresh()} disabled={!messageBoxAvailable || refreshing || switchingNetwork}>{t('header_refresh')}</Button>}
+            {inboxTab === 'requests' && <Button size="small" aria-busy={refreshing} startIcon={refreshing ? <CircularProgress size={15} aria-hidden="true" /> : <RefreshIcon />} onClick={() => void checkNow()} disabled={!messageBoxAvailable || refreshing || switchingNetwork}>{t('header_refresh')}</Button>}
           </Stack>
           {inboxTab === 'arrived' && <Typography variant="body2" color="text.secondary" sx={{ px: 1, mb: 1.25, textWrap: 'balance' }}>{t('payments_v2_arrived_body')}</Typography>}
           <Box id="payments-inbox-panel" role="tabpanel" aria-labelledby={inboxTab === 'requests' ? 'payments-tab-requests' : 'payments-tab-arrived'}>

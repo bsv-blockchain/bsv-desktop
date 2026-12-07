@@ -44,7 +44,8 @@ export default function CopyButton({ value, label, size = 'small', onCopied, sx,
 
   return (
     <>
-      <Tooltip title={state === 'copied' ? t('copy_copied') : label}>
+      {/* The toast says it was copied (and the check shows it); the tooltip keeps naming the button. */}
+      <Tooltip title={label}>
         <IconButton size={size} onClick={copy} aria-label={label} sx={sx}>
           {state === 'copied'
             ? <CheckmarkIcon fontSize="inherit" sx={{ color: 'success.main', fontSize: size === 'small' ? 18 : 22 }} />

@@ -54,9 +54,12 @@ const ROW_SX = {
   '&.MuiButtonBase-root:hover::before, &.MuiButtonBase-root:focus-visible::before': { opacity: 0 },
   '&.MuiButtonBase-root:hover + [data-settings-row]::before, &.MuiButtonBase-root:focus-visible + [data-settings-row]::before': { opacity: 0 },
 } as const
-/** …except above the first row of a surface. */
+/**
+ * …except above the first row of a surface. `:not(* + *)` is "no element before it", as
+ * :first-child, which Emotion warns about (it breaks when styles are rendered on the server).
+ */
 const FIRST_ROW_SX = {
-  '& > [data-settings-row]:first-child::before, & > [data-settings-run]:first-child > [data-settings-row]:first-child::before': { display: 'none' },
+  '& > [data-settings-row]:not(* + *)::before, & > [data-settings-run]:not(* + *) > [data-settings-row]:not(* + *)::before': { display: 'none' },
 } as const
 
 const toneColor = (tone?: Tone) => tone === 'danger' ? 'error.main' : tone === 'warning' ? 'warning.main' : undefined

@@ -166,9 +166,9 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
             {(pendingIn > 0 || pendingOut > 0) && <Box component={RouterLink} to="/dashboard/activity?filter=pending"
               sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: theme => theme.tokens.warning, textDecoration: 'none', borderRadius: 1, '&:hover': { textDecoration: 'underline' } }}>
               <SyncOutlineIcon aria-hidden="true" sx={{ fontSize: 14 }} />
-              {pendingIn > 0 && <span>+<AmountDisplay>{pendingIn}</AmountDisplay> {t('home_pending_in_word')}</span>}
+              {pendingIn > 0 && <span>{/* Sign and amount read together left to right, in every language. */}<bdi dir="ltr">+<AmountDisplay>{pendingIn}</AmountDisplay></bdi> {t('home_pending_in_word')}</span>}
               {pendingIn > 0 && pendingOut > 0 && <span aria-hidden="true">·</span>}
-              {pendingOut > 0 && <span>−<AmountDisplay>{pendingOut}</AmountDisplay> {t('home_pending_out_word')}</span>}
+              {pendingOut > 0 && <span><bdi dir="ltr">−<AmountDisplay>{pendingOut}</AmountDisplay></bdi> {t('home_pending_out_word')}</span>}
             </Box>}
           </Stack>}
         </Box>

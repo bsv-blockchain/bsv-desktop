@@ -18,6 +18,7 @@ import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import { setToastAnnouncer } from '../utils/toast'
 import { AlertCircleOutlineIcon, CheckmarkCircleIcon, CloseIcon, InformationCircleOutlineIcon, WarningOutlineIcon } from './icons'
+import { SIDEBAR_DURATION_MS, SIDEBAR_EASE } from '../navigation/sidebarState'
 
 export default function Toasts() {
   const theme = useTheme()
@@ -93,6 +94,9 @@ export default function Toasts() {
           '&:hover': { background: tokens.fillTertiary },
           '&:focus-visible': { outline: `3px solid ${tokens.focusRing}`, outlineOffset: 2 },
         },
+        // Centred on the page, not the window: --content-offset is the sidebar's share of the width
+        // (set by the dashboard; 0 elsewhere). Sonner's narrow-screen layout (≤ 600px) keeps its own.
+        '@media (min-width: 601px)': { '[data-sonner-toaster][data-sonner-toaster][data-x-position="center"]': { left: 'calc(50% + var(--content-offset, 0px) / 2)', transition: `left ${SIDEBAR_DURATION_MS}ms ${SIDEBAR_EASE}` } },
         '@media (prefers-reduced-motion: reduce)': { '[data-sonner-toaster] [data-sonner-toast]': { transition: 'opacity 0.01ms !important' } },
       }} />
       <Toaster
@@ -101,7 +105,7 @@ export default function Toasts() {
         // a rule that would otherwise win): the app's surface, border, ink and the 400px width.
         style={{
           // The pile's width (the widest a toast gets); each toast is only as wide as its message.
-          '--width': 'min(560px, calc(100vw - 32px))',
+          '--width': 'min(560px, calc(100vw - 32px - var(--content-offset, 0px)))',
           '--border-radius': '14px',
           '--normal-bg': palette.background.paper,
           // No outline; in dark mode a faint rim keeps the toast off the near-black canvas.

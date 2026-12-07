@@ -65,7 +65,8 @@ export default function OfflineBanner() {
       {state !== 'online' && (
         <Box sx={{
           display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5, px: 2.5, py: 0.75, minHeight: 40,
-          bgcolor: theme => theme.tokens.surfaceSunken,
+          // Opaque: the sunken tint laid over the page colour, so text scrolling under it can't show through.
+          background: theme => `linear-gradient(${theme.tokens.surfaceSunken}, ${theme.tokens.surfaceSunken}), ${theme.tokens.canvasBase}`,
           color: 'text.primary',
           borderTop: theme => `1px solid ${theme.tokens.hairline}`,
           animation: 'offlineBannerIn 200ms ease-out',

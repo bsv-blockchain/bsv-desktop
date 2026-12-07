@@ -176,7 +176,9 @@ export function ArtChip({ word, icon: Icon, height = 24, solid = false, tone, sx
       boxShadow: `0 6px 14px -4px ${c.shadow}`, backdropFilter: filled ? undefined : 'blur(10px)',
     }, ...(Array.isArray(sx) ? sx : [sx])]}>
       {Icon && <Icon sx={{ fontSize: height * 0.5, color: fg }} />}
-      <ArtWord size={height * 0.42} color={fg}>{word}</ArtWord>
+      {/* Plain words are drawn (a pseudo-element), not text: a picture's "+500" is decoration, so
+          contrast checkers and text selection don't treat it as content (the stage is aria-hidden). */}
+      <ArtWord size={height * 0.42} color={fg}>{typeof word === 'string' || typeof word === 'number' ? <Box component="span" dir="ltr" data-art-word={String(word)} sx={{ unicodeBidi: 'isolate', '&::before': { content: 'attr(data-art-word)' } }} /> : word}</ArtWord>
     </Box>
   )
 }

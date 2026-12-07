@@ -107,7 +107,7 @@ function FirstRun({ onClose, created = false }: { onClose: () => void; created?:
           {celebrate ? t('first_run_created_title') : t(`first_run_${key}_title`)}
         </Typography>
         <Typography id={active ? 'first-run-body' : undefined} variant="body1" color="text.secondary" sx={{ mt: 1.5, mx: 'auto', maxWidth: '44ch', textWrap: 'balance' }}>
-          <Trans i18nKey={`first_run_${key}_body`} components={{ id: <IdentifierTerm /> }} />
+          <Trans i18nKey={`first_run_${key}_body`} components={{ id: <IdentifierTerm about={key === 'pay' ? 'theirs' : 'yours'} /> }} />
         </Typography>
 
         {key === 'backup' && (

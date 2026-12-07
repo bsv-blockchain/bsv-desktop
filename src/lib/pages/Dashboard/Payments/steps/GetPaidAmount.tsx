@@ -24,7 +24,7 @@ export default function GetPaidAmount({ headingRef, amount, onAmount, note, onNo
   const enter = (event: React.KeyboardEvent) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && ready) { event.preventDefault(); onNext() } }
   return <Stack spacing={2.5}>
     <StepHeader ref={headingRef} id="getpaid-amount-title" title={t('paystep_getpaid_amount_title')} step={1} total={2} />
-    <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mx: 'auto', maxWidth: 380, textWrap: 'balance' }}>{t('paystep_getpaid_amount_lead')}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', alignSelf: 'center', maxWidth: 380, textWrap: 'balance' }}>{t('paystep_getpaid_amount_lead')}</Typography>
     <AmountInput fullWidth label={t('payy_request_amount')} valueSats={amount} onChangeSats={onAmount} helperText={t('payy_request_amount_help')} onKeyDown={enter} />
     <TextField fullWidth label={t('payy_note_optional')} value={note} inputProps={{ maxLength: NOTE_MAX }} onChange={event => onNote(event.target.value)} helperText={t('payy_link_note_help')} onKeyDown={enter} />
     <Box sx={{ display: 'flex', gap: 1.5 }}>

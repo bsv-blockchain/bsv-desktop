@@ -140,6 +140,11 @@ export default function CommandPalette() {
     setOpen(true)
   }, [])
   const close = useCallback(() => setOpen(false), [])
+  // A page change from anywhere (the sidebar, a shortcut, Back, a link) closes it: what it found belongs to the page it was opened on.
+  const { search } = useLocation()
+  const routeOpenedAt = useRef('')
+  useEffect(() => { if (open) routeOpenedAt.current = pathname + search }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (openRef.current && routeOpenedAt.current && routeOpenedAt.current !== pathname + search) setOpen(false) }, [pathname, search])
 
   useEffect(() => {
     const onToggle = (event: Event) => {

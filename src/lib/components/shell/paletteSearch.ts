@@ -8,7 +8,7 @@
  *   3. every query word starts a word           "sw net" → "Switch network"
  *   4. the query appears anywhere               "work"   → "Switch network"
  *   5. the query's letters appear in order      "bkup"   → "Backup and recovery"
- * Case and accents are ignored.
+ * Case and accents are ignored. Keywords and subtitles count only from 3 up (see scoreCommand).
  */
 import type { Command } from './commands'
 
@@ -41,11 +41,22 @@ export function fieldScore(field: string, query: string): number {
   return 1 + 0.5 / (1 + gaps)
 }
 
-/** The command's score for a query: its best field, title first. 0 = not a match. */
-export function scoreCommand(command: Searchable, query: string): number {
-  const title = fieldScore(command.title, query)
-  const keyword = Math.max(0, ...(command.keywords || []).map(k => fieldScore(k, query)))
-  const subtitle = command.subtitle ? fieldScore(command.subtitle, query) : 0
+/** Word starts and up (tiers 3 to 5): what keywords and subtitles must reach to count. */
+const WORD_TIER = 3
+const atWordStart = (score: number) => (score >= WORD_TIER ? score : 0)
+
+/**
+ * The command's score for a query: its best field, title first. 0 = not a match.
+ * Only the title matches loosely (inside a word, or letters in order): keywords and subtitles are
+ * long lists of words and sentences, where "collect" finds its letters in almost anything, so they
+ * count only where a word starts with what was typed. Search-only commands (each setting, listed
+ * once something is typed) are held to that on their title too.
+ */
+export function scoreCommand(command: Searchable & { searchOnly?: boolean }, query: string): number {
+  const looseTitle = fieldScore(command.title, query)
+  const title = command.searchOnly ? atWordStart(looseTitle) : looseTitle
+  const keyword = Math.max(0, ...(command.keywords || []).map(k => atWordStart(fieldScore(k, query))))
+  const subtitle = command.subtitle ? atWordStart(fieldScore(command.subtitle, query)) : 0
   // A field's tier decides; at the same tier the title beats keywords, which beat the subtitle.
   return Math.max(title ? title * 10 + 2 : 0, keyword ? keyword * 10 + 1 : 0, subtitle ? subtitle * 10 : 0)
 }

@@ -45,6 +45,16 @@ describe('palette search', () => {
     expect(ids(searchCommands([bySubtitle, byKeyword, byTitle], 'send'))).toEqual(['a', 'b', 'c'])
   })
 
+  it('matches keywords and subtitles only where a word starts (QA: "collect" listed unrelated settings)', () => {
+    const setting = { ...cmd('settings-index.fees', 'Settings: Transaction fees', { subtitle: 'Settings › Advanced', keywords: ['fee', 'rate', 'Choose how much each transaction pays the network to be collected into a block quickly'] }), searchOnly: true }
+    const hinted = { ...cmd('settings-index.apps', 'Settings: Connected apps', { keywords: ['Apps that can see your wallet, listed with what they are allowed to do'] }), searchOnly: true }
+    expect(scoreCommand(setting, 'collect')).toBeGreaterThan(0) // "collected" starts a word
+    expect(scoreCommand(hinted, 'collect')).toBe(0) // only the letters in order: no match
+    expect(scoreCommand(cmd('x', 'Other', { keywords: ['recollection'] }), 'collect')).toBe(0) // inside a keyword word
+    expect(scoreCommand(cmd('y', 'Recollect'), 'collect')).toBeGreaterThan(0) // the title still matches loosely
+    expect(scoreCommand({ ...cmd('z', 'Settings: Recollect'), searchOnly: true }, 'collect')).toBe(0) // not a search-only one
+  })
+
   it('puts prefix and word-start matches before substring and fuzzy ones', () => {
     const list = [cmd('fuzzy', 'Settings'), cmd('sub', 'Bootstrap'), cmd('word', 'Go to Stats'), cmd('prefix', 'Status')]
     expect(ids(searchCommands(list, 'st'))).toEqual(['prefix', 'word', 'sub', 'fuzzy'])

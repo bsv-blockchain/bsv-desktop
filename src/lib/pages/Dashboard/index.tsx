@@ -7,7 +7,8 @@ import { UserContext } from '../../UserContext'
 import Menu from '../../navigation/Menu'
 import SidebarIcon from '../../navigation/SidebarIcon'
 import HeaderProfileButton from './HeaderProfileButton'
-import { SIDEBAR_DURATION_MS, SIDEBAR_EASE, TOGGLE_SIDEBAR_EVENT, contentOffset, readSidebarCollapsed, writeSidebarCollapsed, type SidebarLayout } from '../../navigation/sidebarState'
+import HeaderLockButton from './HeaderLockButton'
+import { CONTENT_OFFSET_VAR, SIDEBAR_DURATION_MS, SIDEBAR_EASE, TOGGLE_SIDEBAR_EVENT, contentOffset, readSidebarCollapsed, writeSidebarCollapsed, type SidebarLayout } from '../../navigation/sidebarState'
 import { registerCommands } from '../../components/shell/commands'
 import PageLoading from '../../components/PageLoading'
 import ErrorBoundary from '../../components/ErrorBoundary'
@@ -124,10 +125,16 @@ export default function Dashboard() {
     : /^\/dashboard\/settings\/trust/.test(location.pathname) ? t('cmd_go_trust')
     : /^\/dashboard\/wallet-settings\/advanced/.test(location.pathname) ? t('wallet_settings_advanced_short') : ''
   const underWalletSettings = area === 'wallet-settings' || /^\/dashboard\/settings\/(backup|identity|trust)(\/|$)/.test(location.pathname)
-  const label = underWalletSettings ? t('wallet_settings_title') : ({ payments: 'Payments', contacts: 'Contacts', activity: 'Activity', apps: 'Apps', 'app-catalog': 'Apps', app: 'Apps', 'manage-app': 'Apps', permissions: 'Apps', settings: 'Settings', basket: 'Settings', protocol: 'Settings', counterparty: 'Settings', certificate: 'Settings' } as Record<string, string>)[area] || 'Wallet'
+  const label = underWalletSettings ? t('wallet_settings_title') : t(({ payments: 'a11y_page_payments', contacts: 'contacts_title', activity: 'a11y_page_activity', apps: 'a11y_page_apps', 'app-catalog': 'a11y_page_apps', app: 'a11y_page_apps', 'manage-app': 'a11y_page_apps', permissions: 'a11y_page_apps', settings: 'a11y_page_settings', basket: 'a11y_page_settings', protocol: 'a11y_page_settings', counterparty: 'a11y_page_settings', certificate: 'a11y_page_settings' } as Record<string, string>)[area] || 'home_title')
   const sidebarOpen = layout === 'drawer' ? menuOpen : expanded
   const sidebarLabel = layout === 'drawer' ? (menuOpen ? t('sidebar_close') : t('sidebar_open')) : (expanded ? t('sidebar_collapse') : t('sidebar_expand'))
   useEffect(() => { preloadPages() }, [])
+  // Where the page starts, for what centres on it rather than on the window (toasts: components/Toasts.tsx).
+  const pageOffset = contentOffset(layout, collapsed)
+  useEffect(() => {
+    document.documentElement.style.setProperty(CONTENT_OFFSET_VAR, `${pageOffset}px`)
+    return () => { document.documentElement.style.removeProperty(CONTENT_OFFSET_VAR) }
+  }, [pageOffset])
   useEffect(() => registerCommands('sidebar', [
     { id: 'shell.toggle-sidebar', section: 'help', title: t('shortcuts_toggle_sidebar'), icon: SidebarIcon as any, shortcut: 'mod+B', keywords: ['sidebar', 'navigation', 'collapse', 'expand', 'panel'], perform: () => toggleRef.current() },
   ]), [t])
@@ -162,6 +169,7 @@ export default function Dashboard() {
         <Box sx={{ justifySelf: compact ? 'end' : 'center' /* narrow: beside the tools on the right */ }}><CommandPaletteButton compact={compact} /></Box>
         <Stack direction="row" gap={1} alignItems="center" sx={{ justifySelf: 'end', minWidth: 0 }}>
           {/* Always here (the sidebar no longer has it): which wallet is open, and the way to switch or add one. */}{activeProfile && <HeaderProfileButton name={activeProfile.name || t('home_my_wallet')} identityKey={activeProfile.identityKey} compact={compact} />}
+          {/* Lock, one click from every page (⌘L does the same). */}<HeaderLockButton />
           <ShortcutTooltip label={t('header_refresh')} shortcut="mod+R"><IconButton aria-label={t('header_refresh')} onClick={refresh} sx={{ color: 'text.secondary' }}><RefreshIcon sx={{ fontSize: 19 }} /></IconButton></ShortcutTooltip>
           {/* The network as its icon; the tooltip names it and how to change it. A test network gets an orange dot. */}
           <ShortcutTooltip label={t('header_network_tooltip', { network: chainNames[chain] || chain })} shortcut="mod+shift+,"><IconButton onClick={() => window.dispatchEvent(new CustomEvent('open-network-settings'))} aria-label={t('header_network_label', { network: chainNames[chain] || chain })} sx={{ color: 'text.secondary', position: 'relative' }}>

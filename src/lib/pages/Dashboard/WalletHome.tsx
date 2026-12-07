@@ -91,8 +91,8 @@ export default function WalletHome() {
       <Box component="section" aria-label={t('home_recent_title')}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 1.5 }}>
           <Tabs value={homeTab} onChange={(_, next: HomeTab) => chooseHomeTab(next)} aria-label={t('home_recent_title')} sx={pillTabs}>
-            <Tab value="activity" id="home-tab-activity" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('home_tab_activity')}{totalActions > 0 && <Box component="span" sx={{ ml: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{totalActions}</Box>}</Box>} />
-            <Tab value="apps" id="home-tab-apps" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('home_tab_apps')}<Box component="span" sx={{ ml: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{recentApps.length}</Box></Box>} />
+            <Tab value="activity" id="home-tab-activity" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('home_tab_activity')}{totalActions > 0 && <Box component="span" sx={{ marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{totalActions}</Box>}</Box>} />
+            <Tab value="apps" id="home-tab-apps" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('home_tab_apps')}<Box component="span" sx={{ marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{recentApps.length}</Box></Box>} />
           </Tabs>
           {homeTab === 'activity'
             ? <Button component={RouterLink} to="/dashboard/activity" size="small" sx={{ color: 'text.secondary' }} endIcon={<ArrowForwardIcon fontSize="small" />}>{t('home_view_all')}</Button>

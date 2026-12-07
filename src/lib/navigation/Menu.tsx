@@ -32,14 +32,14 @@ import { readProfileColor, rememberLastOpenProfileColor, WALLET_COLOR_CHANGED_EV
 import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
 import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, ArrowUpIcon, ArrowDownIcon, EyeOutlineIcon, EyeOffOutlineIcon, TrashOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
 
-/** Each page's shortcut is shown in its tooltip (shell/shortcuts.ts). */
+/** Each page's shortcut is shown in its tooltip (shell/shortcuts.ts). `id` names the tour anchor; `labelKey` is the translated label. */
 const items = [
-  { label: 'Wallet', path: '/dashboard', icon: WalletOutlineIcon, exact: true, shortcut: 'mod+1' },
-  { label: 'Payments', path: '/dashboard/payments', icon: SwapHorizontalOutlineIcon, shortcut: 'mod+2' },
-  { label: 'Contacts', path: '/dashboard/contacts', icon: PeopleOutlineIcon, shortcut: 'mod+3' },
-  { label: 'Activity', path: '/dashboard/activity', icon: TimeOutlineIcon, shortcut: 'mod+4' },
-  { label: 'Apps', path: '/dashboard/apps', icon: AppsOutlineIcon, shortcut: 'mod+5' },
-  { label: 'Settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+6' },
+  { id: 'wallet', labelKey: 'home_title', path: '/dashboard', icon: WalletOutlineIcon, exact: true, shortcut: 'mod+1' },
+  { id: 'payments', labelKey: 'a11y_page_payments', path: '/dashboard/payments', icon: SwapHorizontalOutlineIcon, shortcut: 'mod+2' },
+  { id: 'contacts', labelKey: 'contacts_title', path: '/dashboard/contacts', icon: PeopleOutlineIcon, shortcut: 'mod+3' },
+  { id: 'activity', labelKey: 'a11y_page_activity', path: '/dashboard/activity', icon: TimeOutlineIcon, shortcut: 'mod+4' },
+  { id: 'apps', labelKey: 'a11y_page_apps', path: '/dashboard/apps', icon: AppsOutlineIcon, shortcut: 'mod+5' },
+  { id: 'settings', labelKey: 'a11y_page_settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+6' },
 ]
 
 /** The motion every part of the sidebar shares, so labels, width and page move as one. */
@@ -378,12 +378,12 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   useEffect(() => { if (activeProfile && takeProfilesAfterUnlock()) setProfileOpen(true) }, [activeProfile?.identityKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** One page in the sidebar (the same row up top and for Settings at the bottom). */
-  const navItem = ({ label, path, icon: Icon, exact, shortcut }: (typeof items)[number]) => <ListItem key={path} disablePadding><ShortcutTooltip shortcut={shortcut} placement="right"><ListItemButton data-tour={`nav-${label.toLowerCase()}`} component={NavLink} exact={exact} to={path} activeClassName="wallet-nav-active" onClick={() => { setMenuOpen(false); if (floating) onPeekClose() }} sx={{ borderRadius: 2.5, my: 0.25, py: 1, px: 1.5, minHeight: 40, color: 'text.secondary', overflow: 'hidden', transition: 'background-color 120ms ease, color 120ms ease', '& .MuiListItemIcon-root': { color: 'inherit', transition: 'inherit' }, '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.04), color: 'text.primary' }, '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, '&.Mui-focusVisible': { bgcolor: theme => alpha(theme.palette.text.primary, 0.06), outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }, /* Current page: a soft fill and heavier label (NavLink also sets aria-current), no edge accent. */ '&.wallet-nav-active': { bgcolor: 'transparent', color: 'text.primary', '& .MuiListItemText-primary': { fontWeight: 600 } }, '&.wallet-nav-active:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.02) } }}>
+  const navItem = ({ id, labelKey, path, icon: Icon, exact, shortcut }: (typeof items)[number]) => <ListItem key={path} disablePadding><ShortcutTooltip shortcut={shortcut} placement="right"><ListItemButton data-tour={`nav-${id}`} component={NavLink} exact={exact} to={path} activeClassName="wallet-nav-active" onClick={() => { setMenuOpen(false); if (floating) onPeekClose() }} sx={{ borderRadius: 2.5, my: 0.25, py: 1, px: 1.5, minHeight: 40, color: 'text.secondary', overflow: 'hidden', transition: 'background-color 120ms ease, color 120ms ease', '& .MuiListItemIcon-root': { color: 'inherit', transition: 'inherit' }, '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.04), color: 'text.primary' }, '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, '&.Mui-focusVisible': { bgcolor: theme => alpha(theme.palette.text.primary, 0.06), outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }, /* Current page: a soft fill and heavier label (NavLink also sets aria-current), no edge accent. */ '&.wallet-nav-active': { bgcolor: 'transparent', color: 'text.primary', '& .MuiListItemText-primary': { fontWeight: 600 } }, '&.wallet-nav-active:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.02) } }}>
           <ListItemIcon sx={{ minWidth: 38, color: 'inherit', position: 'relative' }}><Icon sx={{ fontSize: 21 }} />
             {/* On the rail the count has no room: a dot on the icon stands in for it. */}
             {path === '/dashboard/payments' && waiting > 0 && <Box component="span" aria-hidden="true" sx={{ position: 'absolute', top: -2, left: 15, width: 9, height: 9, borderRadius: '50%', bgcolor: theme => theme.tokens.warning, boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`, opacity: expanded ? 0 : 1, ...motion('opacity') }} />}
           </ListItemIcon>
-          <ListItemText primary={label} sx={fade} />
+          <ListItemText primary={t(labelKey)} sx={fade} />
           {/* Named "Payments, 2 waiting": the count is read from the hidden text, not the pill. */}
           {path === '/dashboard/payments' && waiting > 0 && <>
             <Box component="span" sx={visuallyHidden}>, {t('nav_badge_waiting', { count: waiting })}</Box>
@@ -501,9 +501,9 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
           if (renaming?.key === key) return <ListItem key={key} disablePadding sx={{ py: 0.5 }}>
             <Box component="form" onSubmit={event => { event.preventDefault(); void renameProfile() }} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', width: '100%' }}>
               {/* Escape cancels the rename instead of closing the sheet. */}
-              <TextField size="small" label="Profile name" value={renaming.name} onChange={event => setRenaming({ ...renaming, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
-              <IconButton type="submit" aria-label="Save profile name" disabled={!renaming.name.trim() || busy}><CheckmarkIcon /></IconButton>
-              <IconButton aria-label="Cancel renaming" onClick={() => setRenaming(null)} disabled={busy}><CloseIcon /></IconButton>
+              <TextField size="small" label={t('profiles_new_name')} value={renaming.name} onChange={event => setRenaming({ ...renaming, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
+              <IconButton type="submit" aria-label={t('wallet_rename_save')} disabled={!renaming.name.trim() || busy}><CheckmarkIcon /></IconButton>
+              <IconButton aria-label={t('wallet_rename_cancel')} onClick={() => setRenaming(null)} disabled={busy}><CloseIcon /></IconButton>
             </Box>
           </ListItem>
           // At the row's end: rename (recovery-phrase profiles), this wallet's settings (the open one), and its check.

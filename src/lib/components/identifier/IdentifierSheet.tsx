@@ -16,12 +16,19 @@ export interface IdentifierSheetProps {
    */
   onTurnOn?: () => void
   busy?: boolean
+  /**
+   * Whose identifier the text around it is about: the wallet's own ('yours', the default: My
+   * identity, the announcement bar) or someone else's ('theirs': who to pay, a contact), which
+   * explains what one is and how to get someone's.
+   */
+  about?: 'yours' | 'theirs'
 }
 
-/** What an identifier is; with `onTurnOn`, also what allowing payments to it does (and costs). */
-export default function IdentifierSheet({ open, onClose, onTurnOn, busy = false }: IdentifierSheetProps) {
+/** What an identifier is (yours, or someone's); with `onTurnOn`, also what allowing payments to it does (and costs). */
+export default function IdentifierSheet({ open, onClose, onTurnOn, busy = false, about = 'yours' }: IdentifierSheetProps) {
+  const theirs = about === 'theirs' && !onTurnOn
   const { t } = useTranslation()
-  return <BottomSheet open={open} onClose={onClose} width="xs" title={t('identifier_sheet_title')}
+  return <BottomSheet open={open} onClose={onClose} width="xs" title={t(theirs ? 'identifier_sheet_theirs_title' : 'identifier_sheet_title')}
     actions={<Stack direction="row" gap={1} sx={{ width: '100%' }}>
       <Button size="large" variant="outlined" startIcon={<OpenOutlineIcon />} onClick={() => void openUrl(IDENTITY_DOCS_URL)} sx={{ flex: '1 1 0' }}>{t('identifier_sheet_read_more')}</Button>
       {onTurnOn
@@ -29,8 +36,14 @@ export default function IdentifierSheet({ open, onClose, onTurnOn, busy = false 
         : <Button size="large" variant="contained" onClick={onClose} sx={{ flex: '1 1 0' }}>{t('whats_new_got_it')}</Button>}
     </Stack>}>
     <Stack gap={2} sx={{ pb: 1 }}>
-      <Typography>{t('identifier_sheet_what')}</Typography>
-      <Typography color="text.secondary">{t('identifier_sheet_why')}</Typography>
+      {theirs ? <>
+        <Typography>{t('identifier_sheet_theirs_what')}</Typography>
+        <Typography color="text.secondary">{t('identifier_sheet_theirs_get')}</Typography>
+        <Typography color="text.secondary">{t('identifier_sheet_theirs_why')}</Typography>
+      </> : <>
+        <Typography>{t('identifier_sheet_what')}</Typography>
+        <Typography color="text.secondary">{t('identifier_sheet_why')}</Typography>
+      </>}
       {onTurnOn && <Typography color="text.secondary">{t('identifier_sheet_allow')}</Typography>}
     </Stack>
   </BottomSheet>

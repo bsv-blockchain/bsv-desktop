@@ -28,6 +28,9 @@ export function contentOffset(layout: SidebarLayout, collapsed: boolean): number
   return collapsed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_WIDTH
 }
 
+/** CSS variable on <html>: the page's left offset (contentOffset) while the dashboard shows, so toasts centre on the page. */
+export const CONTENT_OFFSET_VAR = '--content-offset'
+
 /** Asks the dashboard to toggle the sidebar (Cmd/Ctrl+B, the menu, the palette). */
 export const TOGGLE_SIDEBAR_EVENT = 'toggle-sidebar'
 /** Opens the wallet profiles sheet at the foot of the sidebar (Wallet settings → Switch profile). */

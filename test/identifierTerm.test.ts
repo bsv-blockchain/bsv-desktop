@@ -28,6 +28,7 @@ const KEEP_IDENTITY_KEY: Record<string, string> = {
   setsearch_kw_network_mandala_key: 'overlay operator key',
   // the one bridge: "Your identifier (identity key) is …"
   identifier_sheet_what: 'bridges the two terms',
+  identifier_sheet_theirs_what: 'bridges the two terms (someone else\'s identifier)',
 }
 
 function sections(): Map<string, string> {

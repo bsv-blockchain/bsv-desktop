@@ -209,10 +209,12 @@ export function createAppTheme(mode: PaletteMode) {
           text: { padding: '12px 14px', '&:hover': { backgroundColor: t.fillTertiary } },
           textSizeSmall: { padding: '6px 10px' },
           textSizeLarge: { padding: '14px 18px' },
-          // MUI pulls icons 4px into the padding; keep them inside it so both sides match.
-          startIcon: { marginLeft: 0, marginRight: 8 },
-          endIcon: { marginRight: 0, marginLeft: 8 },
-          iconSizeSmall: { '&.MuiButton-startIcon': { marginLeft: 0, marginRight: 6 }, '&.MuiButton-endIcon': { marginRight: 0, marginLeft: 6 } },
+          // MUI pulls icons 4px into the padding; keep them inside it so both sides match. The gap
+          // is logical (inline start/end), so it sits between icon and label in right-to-left
+          // languages too: MUI's own margins are physical and the theme isn't flipped for RTL.
+          startIcon: { marginLeft: 0, marginRight: 0, marginInlineEnd: 8 },
+          endIcon: { marginLeft: 0, marginRight: 0, marginInlineStart: 8 },
+          iconSizeSmall: { '&.MuiButton-startIcon': { marginLeft: 0, marginRight: 0, marginInlineEnd: 6 }, '&.MuiButton-endIcon': { marginLeft: 0, marginRight: 0, marginInlineStart: 6 } },
           // Secondary buttons are filled, not outlined (as BSV Browser and Raycast): a soft tonal
           // fill that deepens on hover and press. The label carries the meaning, so no edge is needed.
           outlined: {
@@ -260,7 +262,7 @@ export function createAppTheme(mode: PaletteMode) {
       MuiOutlinedInput: { styleOverrides: {
         root: {
           borderRadius: 10, backgroundColor: t.fillTertiary, transition: 'background-color 150ms',
-          '& .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent', transition: 'border-color 150ms' },
+          '& .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent', transition: 'border-color 150ms', '&:dir(rtl)': { textAlign: 'right' } },
           '&:hover:not(.Mui-disabled):not(.Mui-error):not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent' },
           '&:hover:not(.Mui-disabled):not(.Mui-focused)': { backgroundColor: t.fillSecondary },
           '&.Mui-focused': { backgroundColor: 'transparent' },
@@ -279,7 +281,19 @@ export function createAppTheme(mode: PaletteMode) {
         },
         input: { padding: '14px 14px', '&::placeholder': { color: t.textSecondary, opacity: 1, letterSpacing: '0.01em' } },
       } },
-      MuiInputLabel: { styleOverrides: { root: { ...ty.body, lineHeight: 1.4375, '&.Mui-focused:not(.Mui-error)': { color: t.info } } } },
+      // The theme isn't flipped for right-to-left languages, and MUI places a field's label from
+      // the left: there it would sit on the field's end (over its buttons). Mirror it, and the
+      // outline's notch with it, so the label starts where the text does.
+      MuiInputLabel: { styleOverrides: { root: { ...ty.body, lineHeight: 1.4375, '&.Mui-focused:not(.Mui-error)': { color: t.info },
+        '&:dir(rtl)': { left: 'auto', right: 0, transformOrigin: 'top right' },
+        '&:dir(rtl).MuiInputLabel-outlined': { transform: 'translate(-14px, 16px) scale(1)' },
+        '&:dir(rtl).MuiInputLabel-outlined.MuiInputLabel-sizeSmall': { transform: 'translate(-14px, 9px) scale(1)' },
+        '&:dir(rtl).MuiInputLabel-outlined.MuiInputLabel-shrink': { transform: 'translate(-14px, -9px) scale(0.75)' },
+        '&:dir(rtl).MuiInputLabel-filled': { transform: 'translate(-12px, 16px) scale(1)' },
+        '&:dir(rtl).MuiInputLabel-filled.MuiInputLabel-sizeSmall': { transform: 'translate(-12px, 13px) scale(1)' },
+        '&:dir(rtl).MuiInputLabel-filled.MuiInputLabel-shrink': { transform: 'translate(-12px, 7px) scale(0.75)' },
+        '&:dir(rtl).MuiInputLabel-filled.MuiInputLabel-shrink.MuiInputLabel-sizeSmall': { transform: 'translate(-12px, 4px) scale(0.75)' },
+      } } },
       // Switches as in BSV Browser and Raycast: the one blue when on, a soft grey track when off.
       MuiSwitch: { styleOverrides: {
         root: { width: 50, height: 30, padding: 0, margin: 6, overflow: 'visible' },

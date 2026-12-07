@@ -1,10 +1,11 @@
-import { FC, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { FC, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Box, ButtonBase, InputAdornment, TextField, TextFieldProps, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { ExchangeRateContext } from '../AmountDisplay/ExchangeRateContextProvider'
 import { SwapHorizontalOutlineIcon } from '../icons'
+import { lessThanCent, tinyFiat } from '../AmountDisplay/amountFormatHelpers'
 
 /**
  * The unit an amount input accepts, derived from the user's preferred currency
@@ -159,10 +160,11 @@ type AmountInputProps = Omit<TextFieldProps, 'value' | 'onChange' | 'type'> & {
   swappable?: boolean
 }
 
-/** "≈ $1.23" / "≈ 2,500 sats": small money amounts keep three significant digits, as AmountDisplay does. */
+/** "≈ $1.23" / "≈ 2,500 sats": small money amounts keep three significant digits and under a cent reads "< $0.01", as AmountDisplay does. */
 const approxText = (sats: number, unit: AmountUnit, value: number, unitLabel: string, decimals: number): string => {
   if (!Number.isFinite(value) || !Number.isFinite(sats)) return ''
   if (unit.kind === 'fiat') {
+    if (tinyFiat(value)) return lessThanCent(value, undefined, unit.code)
     const small = value > 0 && value < 1
     return new Intl.NumberFormat(undefined, { style: 'currency', currency: unit.code, ...(small ? { minimumSignificantDigits: 3, maximumSignificantDigits: 3 } : {}) }).format(value)
   }
@@ -271,15 +273,18 @@ export const AmountInput: FC<AmountInputProps> = ({
     observer.observe(box)
     return () => observer.disconnect()
   }, [])
+  const swapHintId = useId()
   const unitSx = (theme: any) => ({ flexShrink: 0, height: boxHeight ?? (small ? 40 : 52), width: small ? 84 : 96, justifyContent: 'center', px: 1, gap: 0.75, whiteSpace: 'nowrap', overflow: 'hidden', borderRadius: '10px', typography: 'body1', fontWeight: 500, color: 'text.primary',
     bgcolor: theme.tokens?.fillTertiary })
   const unitControl = !showAdornment ? null : canSwap
     ? <>
-      <ButtonBase onClick={swap} disabled={disabled} aria-label={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })} title={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })}
+      {/* Named by what it shows (the unit), so a spoken "click sats" finds it (WCAG 2.5.3); what it does is its description. */}
+      <ButtonBase onClick={swap} disabled={disabled} aria-describedby={swapHintId} title={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })}
         sx={theme => ({ ...unitSx(theme), '&:hover': { bgcolor: (theme as any).tokens?.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: (theme as any).tokens?.focusRing, outlineOffset: 2 }, '&.Mui-disabled': { opacity: 0.6 } })}>
         <span>{adornmentLabel}</span>
         <SwapHorizontalOutlineIcon aria-hidden="true" sx={{ fontSize: 16, color: 'text.secondary' }} />
       </ButtonBase>
+      <Box component="span" id={swapHintId} sx={visuallyHidden}>{t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })}</Box>
       <Box component="span" role="status" sx={visuallyHidden}>{unitNews}</Box>
     </>
     : <Box sx={theme => ({ ...unitSx(theme), display: 'inline-flex', alignItems: 'center', color: 'text.secondary' }) as any}>{adornmentLabel}</Box>

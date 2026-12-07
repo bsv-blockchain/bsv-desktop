@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { addLocalDays, buildBalanceHistory, chartCoords, countsTowardBalance, daySlot, smoothPath, startOfLocalDay } from '../src/lib/pages/Dashboard/home/balanceHistory'
+import { addLocalDays, buildBalanceHistory, chartCoords, countsTowardBalance, daySlot, smoothPath, startOfLocalDay, worthDrawing } from '../src/lib/pages/Dashboard/home/balanceHistory'
 
 // Day boundaries are local; pin a zone with a DST change inside the tests' windows.
 const savedTz = process.env.TZ
@@ -70,6 +70,35 @@ describe('balanceHistory', () => {
     const history = buildBalanceHistory({ balance: 1300, actions: [act('new', 300), act('a', 1000)], times, now })!
     expect(history.points[history.points.length - 2].balance).toBe(1000)
     expect(history.points[history.points.length - 1].balance).toBe(1300)
+  })
+
+  it('gives an untimed older action the time of the nearest newer timed one, not "now"', () => {
+    // QA: untimed older actions all landed on today, so the line sat at zero and shot up at the end.
+    const now = local(2026, 12, 7, 15)
+    const times = new Map([['b', local(2026, 12, 2)], ['d', local(2026, 11, 20)]])
+    const history = buildBalanceHistory({ balance: 1000, actions: [act('a', 100), act('b', 200), act('c', 300), act('d', 400)], times, now })!
+    const byDay = new Map(history.points.map(p => [p.day, p.balance]))
+    expect(byDay.get(local(2026, 11, 19, 0))).toBe(0)
+    expect(byDay.get(local(2026, 11, 20, 0))).toBe(400)
+    expect(byDay.get(local(2026, 12, 2, 0))).toBe(900) // c (untimed, older than b) counts on b's day
+    expect(byDay.get(local(2026, 12, 6, 0))).toBe(900)
+    expect(history.points[history.points.length - 1].balance).toBe(1000) // a (untimed, newest): just now
+    expect(history.steps).toBe(3)
+  })
+
+  it('draws only a line that moves on two days or more (not one step: a flat line and a cliff)', () => {
+    const now = local(2026, 12, 7, 15)
+    // One payment today, nothing before: flat at zero, then a jump.
+    const oneStep = buildBalanceHistory({ balance: 1_459_917, actions: [act('a', -156), act('b', 1_460_073), act('old', 0)], times: new Map([['a', local(2026, 12, 7, 10)], ['b', local(2026, 12, 7, 9)], ['old', local(2026, 11, 30)]]), totalActions: 20, now })
+    expect(oneStep?.steps).toBe(1)
+    expect(worthDrawing(oneStep)).toBe(false)
+    expect(worthDrawing(null)).toBe(false)
+    const flat = buildBalanceHistory({ balance: 500, actions: [act('a', 500)], times: new Map([['a', local(2026, 9, 1)]]), now })
+    expect(flat?.steps).toBe(0)
+    expect(worthDrawing(flat)).toBe(false)
+    const twoSteps = buildBalanceHistory({ balance: 1500, actions: [act('b', 500), act('a', 1000)], times: new Map([['a', local(2026, 12, 1)], ['b', local(2026, 12, 4)]]), now })
+    expect(twoSteps?.steps).toBe(2)
+    expect(worthDrawing(twoSteps)).toBe(true)
   })
 
   it('never shows a balance below zero', () => {

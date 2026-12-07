@@ -217,7 +217,7 @@ describe('network names on the Payments page', () => {
     expect(page).toMatch(/<Chip size="small" label=\{networkLabel\(chain\)\} sx=\{/)
     expect(review).toMatch(/t\('pay_review_test_network', \{ network: networkLabel\(chain\) \}\)/)
     expect(review).not.toMatch(/chain\.toUpperCase\(\)|chain === 'main' \?/)
-    expect(protocol).toMatch(/This request is for \$\{networkLabel\(theirs\)\}, but your wallet is on \$\{networkLabel\(chain\)\}\./)
+    expect(protocol).toMatch(/say\('payproto_wrong_network', 'This request is for \{\{theirs\}\}, but your wallet is on \{\{yours\}\}\.[^']*', \{ theirs: networkLabel\(theirs\), yours: networkLabel\(chain\) \}\)/)
     expect(page).not.toMatch(/chain\.toUpperCase\(\)/)
     expect(page).not.toMatch(/chain === 'main' \?/)
   })

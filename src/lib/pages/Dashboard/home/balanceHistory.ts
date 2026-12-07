@@ -12,8 +12,12 @@
  * - Only the newest actions are loaded. When there are more than that (`totalActions`), nothing
  *   is known before the oldest loaded action's day, so the line starts there instead of drawing
  *   a made-up flat line before it.
- * - An action whose time isn't known yet (a new payment, before the times are read again) is
- *   taken as made just now.
+ * - An action whose time isn't known takes the time of the nearest newer action that has one
+ *   (the list is newest first), or just now when none is newer (a new payment, before the times
+ *   are read again). Taking every untimed action as "now" would pile all of them onto today and
+ *   draw a flat line at zero that shoots up at the end.
+ * - A line with fewer than two changes (flat, or one step) says nothing a sentence doesn't:
+ *   `worthDrawing` is false and the chart isn't shown.
  * - A figure below zero (pending money already off the balance, say) is shown as zero.
  * Kept free of React so it can be tested.
  */
@@ -35,6 +39,13 @@ export interface BalanceHistory {
   change: number
   /** true when the line covers the whole window (not cut short by missing data) */
   full: boolean
+  /** how many days the balance changed on (from the day before) */
+  steps: number
+}
+
+/** Enough to draw: a line that moves on at least two days. One step is a flat line and a cliff. */
+export function worthDrawing(history: BalanceHistory | null): history is BalanceHistory {
+  return !!history && history.points.length >= 2 && history.steps >= 2
 }
 
 /** Only actions that moved money: completed or unproven (sent and mined or waiting for proof). */
@@ -73,8 +84,12 @@ export function buildBalanceHistory({ balance, actions, times, totalActions, now
   // Money-moving actions with their time (unknown: just now).
   const moves: { time: number; sats: number }[] = []
   let oldestTime = Infinity
+  // Newest first: an untimed action is no newer than the timed one before it in the list.
+  let newerTime = now
   for (const action of actions) {
-    const time = (action.txid && times.get(action.txid)) || now
+    const known = action.txid ? times.get(action.txid) : undefined
+    const time = known || Math.min(newerTime, now)
+    if (known) newerTime = known
     if (time < oldestTime) oldestTime = time
     if (!countsTowardBalance(action.status) || !action.satoshis) continue
     moves.push({ time, sats: action.satoshis })
@@ -100,7 +115,8 @@ export function buildBalanceHistory({ balance, actions, times, totalActions, now
     points.push({ day, balance: Math.max(0, balance - after) })
   }
   if (points.length < 2) return null
-  return { points, change: points[points.length - 1].balance - points[0].balance, full: firstDay === windowStart }
+  const steps = points.reduce((count, point, i) => count + (i > 0 && point.balance !== points[i - 1].balance ? 1 : 0), 0)
+  return { points, change: points[points.length - 1].balance - points[0].balance, full: firstDay === windowStart, steps }
 }
 
 /** Where each point sits in the window: 0 for its first day, `days - 1` for today. */

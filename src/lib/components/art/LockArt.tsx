@@ -25,12 +25,12 @@ const turnBack = keyframes`
 
 type Ring = { radius: number; duration: number; reverse?: boolean; apps: { icon: typeof BagOutlineIcon; angle: number }[] }
 const RINGS: Ring[] = [
-  { radius: 72, duration: 48000, apps: [
+  { radius: 86, duration: 48000, apps: [
     { icon: ChatbubbleOutlineIcon, angle: 20 },
     { icon: MusicalNotesOutlineIcon, angle: 140 },
     { icon: ImageOutlineIcon, angle: 260 },
   ] },
-  { radius: 104, duration: 72000, reverse: true, apps: [
+  { radius: 122, duration: 72000, reverse: true, apps: [
     { icon: GameControllerOutlineIcon, angle: 0 },
     { icon: BagOutlineIcon, angle: 72 },
     { icon: PeopleOutlineIcon, angle: 144 },
@@ -39,7 +39,9 @@ const RINGS: Ring[] = [
   ] },
 ]
 
-const W = 300, H = 236, CX = W / 2, CY = H / 2
+// The inner ring passes clear of the lock badge (it reaches ~65px from the centre, ~70 at the top
+// of the tile's float), and the two rings' bubbles pass clear of each other.
+const W = 300, H = 276, CX = W / 2, CY = H / 2
 
 export function LockArt({ scale }: ArtProps = {}) {
   const c = useArtInk()
@@ -76,7 +78,7 @@ export function LockArt({ scale }: ArtProps = {}) {
                 <WalletOutlineIcon sx={{ fontSize: 40, color: c.ink }} />
               </Box>
             </GlassCard>
-            <Box sx={{ position: 'absolute', right: -10, top: -10, width: 32, height: 32, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: c.ink, boxShadow: `0 6px 14px -4px ${c.shadow}` }}>
+            <Box sx={{ position: 'absolute', right: -8, top: -8, width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: c.ink, boxShadow: `0 6px 14px -4px ${c.shadow}` }}>
               <LockClosedOutlineIcon sx={{ fontSize: 16, color: c.onInk }} />
             </Box>
           </Box>

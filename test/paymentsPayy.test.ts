@@ -152,7 +152,9 @@ describe('typing an amount in money or sats', () => {
 
   it('has a labelled swap that announces the unit, shows the other value politely, and still reports sats', () => {
     const input = read('components/AmountInput/index.tsx')
-    expect(input).toMatch(/aria-label=\{t\('payy_amount_swap'/)
+    // Named by its visible unit (WCAG 2.5.3); what it does is its description.
+    expect(input).toMatch(/aria-describedby=\{swapHintId\}/)
+    expect(input).toMatch(/id=\{swapHintId\} sx=\{visuallyHidden\}>\{t\('payy_amount_swap'/)
     expect(input).toMatch(/setUnitNews\(t\('payy_amount_now_in'/)
     expect(input).toMatch(/<Box component="span" role="status" sx=\{visuallyHidden\}>\{unitNews\}<\/Box>/)
     expect(input).toMatch(/aria-live="polite"[^\n]*t\('payy_amount_about'/)

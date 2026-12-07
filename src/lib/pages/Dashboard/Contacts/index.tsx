@@ -149,7 +149,7 @@ export default function Contacts() {
     ...(loaded ? [{ id: 'contacts.import-csv', title: t('actcon_cmd_import'), section: 'page', icon: CloudUploadOutlineIcon, keywords: ['csv', 'import', 'upload', 'file', 'spreadsheet', 'restore'], perform: chooseFile } satisfies Command] : []),
   ], [t, favourites.map(contact => contact.recipient + contact.name).join(), contacts, loaded, exporting, identity, chain])
 
-  const count = (n: number) => <Box component="span" sx={{ ml: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{n}</Box>
+  const count = (n: number) => <Box component="span" sx={{ marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{n}</Box>
   const announcement = search.trim() && loaded ? t('contacts_results', { count: shown.length }) : ''
 
   return <Box sx={{ maxWidth: 880 }}>

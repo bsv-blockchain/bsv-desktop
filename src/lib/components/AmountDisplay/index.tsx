@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import { ReactNode, useState, useEffect, useContext } from 'react'
 import { Tooltip, Typography, useTheme } from '@mui/material'
-import { formatSatoshis, formatSatoshisAsFiat, satoshisOptions } from './amountFormatHelpers'
+import { formatSatoshis, formatSatoshisAsFiat, lessThanCent, satoshisOptions, tinyFiat } from './amountFormatHelpers'
 import { ExchangeRateContext } from './ExchangeRateContextProvider'
 import { WalletContext } from '../../WalletContext'
 
@@ -31,6 +31,12 @@ type Props = {
  * Note: The component depends on the ExchangeRateContext for several pieces of data related to
  * currency preference, exchange rates, and formatting options.
  */
+/**
+ * Amounts read left to right in every language, isolated from the text around them, so the sign,
+ * number and unit stay together in that order ("-156 sats", not "sats 156-" in Arabic).
+ */
+const amountStyle = { fontVariantNumeric: 'tabular-nums', unicodeBidi: 'isolate' } as const
+
 const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, children, showFiatAsInteger, counterpart }) => {
   // State variables for the amount in satoshis and the corresponding formatted strings
   const [satoshis, setSatoshis] = useState(NaN)
@@ -128,8 +134,11 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
 
       const fiatNumeric = computeFiatNumeric(satoshis, code)
 
-      if (fiatNumeric !== null && Math.abs(fiatNumeric) > 0 && Math.abs(fiatNumeric) < 1) {
-        // For tiny values, show 3 significant digits after the leading zeros
+      if (fiatNumeric !== null && tinyFiat(fiatNumeric) && !showFiatAsInteger) {
+        // Under a cent: "< US$0.01", not a string of zeros (the exact sats are in the tooltip).
+        setFormattedFiatAmount(lessThanCent(fiatNumeric, undefined, code))
+      } else if (fiatNumeric !== null && Math.abs(fiatNumeric) > 0 && Math.abs(fiatNumeric) < 1) {
+        // Under a unit: at most 3 significant digits (US$0.0523)
         setFormattedFiatAmount(formatSmallFiat(fiatNumeric, code))
       } else {
         setFormattedFiatAmount(newFormattedFiat)
@@ -142,13 +151,13 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
   // Plain text: this used to be a button that did nothing, and it sat inside
   // other buttons (accordion summaries), which assistive tech can't operate (WCAG 4.1.2).
   const renderAccessibleAmount = (content: string) => (
-    <span style={{ color, fontVariantNumeric: 'tabular-nums' }}>{content}</span>
+    <span dir="ltr" style={{ color, ...amountStyle }}>{content}</span>
   );
 
   if (counterpart) {
     const fiatShown = settingsCurrency ? ['USD', 'EUR', 'GBP'].includes(settingsCurrency) : isFiatPreferred
     const other = fiatShown ? formattedSatoshis : formattedFiatAmount
-    return other && other !== '...' ? <span style={{ fontVariantNumeric: 'tabular-nums' }}>{other}</span> : null
+    return other && other !== '...' ? <span dir="ltr" style={amountStyle}>{other}</span> : null
   }
 
   // Updated component return with direct event handling
@@ -156,12 +165,12 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
     return ['USD', 'EUR', 'GBP'].indexOf(settingsCurrency) > -1
       ? (
         <Tooltip disableInteractive title={<Typography variant='inherit' color='inherit' sx={{ fontVariantNumeric: 'tabular-nums' }}>{formattedSatoshis}</Typography>} arrow>
-          <span style={{ color, fontVariantNumeric: 'tabular-nums' }}>{formattedFiatAmount}</span>
+          <span dir="ltr" style={{ color, ...amountStyle }}>{formattedFiatAmount}</span>
         </Tooltip>
       )
       : (
         <Tooltip disableInteractive title={<Typography variant='inherit' color='inherit' sx={{ fontVariantNumeric: 'tabular-nums' }}>{formattedFiatAmount}</Typography>} arrow>
-          <span style={{ color, fontVariantNumeric: 'tabular-nums' }}>{formattedSatoshis}</span>
+          <span dir="ltr" style={{ color, ...amountStyle }}>{formattedSatoshis}</span>
         </Tooltip>
       )
   } else {

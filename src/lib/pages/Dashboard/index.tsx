@@ -38,6 +38,7 @@ import { PageSkeleton } from '../../components/Skeleton'
 const pageLoaders = {
   Payments: () => import('./Payments'),
   AppsHub: () => import('./AppsHub'),
+  Collectibles: () => import('./Collectibles'),
   App: () => import('./App/Index'),
   Settings: () => import('./Settings'),
   AdvancedSettings: () => import('./Settings/AdvancedSettings'),
@@ -54,6 +55,7 @@ const pageLoaders = {
 }
 const Payments = lazy(pageLoaders.Payments)
 const AppsHub = lazy(pageLoaders.AppsHub)
+const Collectibles = lazy(pageLoaders.Collectibles)
 const App = lazy(pageLoaders.App)
 const Settings = lazy(pageLoaders.Settings)
 const AdvancedSettings = lazy(pageLoaders.AdvancedSettings)
@@ -126,7 +128,7 @@ export default function Dashboard() {
     : /^\/dashboard\/settings\/trust/.test(location.pathname) ? t('cmd_go_trust')
     : /^\/dashboard\/wallet-settings\/advanced/.test(location.pathname) ? t('wallet_settings_advanced_short') : ''
   const underWalletSettings = area === 'wallet-settings' || /^\/dashboard\/settings\/(backup|identity|trust)(\/|$)/.test(location.pathname)
-  const label = underWalletSettings ? t('wallet_settings_title') : t(({ payments: 'a11y_page_payments', contacts: 'contacts_title', activity: 'a11y_page_activity', apps: 'a11y_page_apps', 'app-catalog': 'a11y_page_apps', app: 'a11y_page_apps', 'manage-app': 'a11y_page_apps', permissions: 'a11y_page_apps', settings: 'a11y_page_settings', basket: 'a11y_page_settings', protocol: 'a11y_page_settings', counterparty: 'a11y_page_settings', certificate: 'a11y_page_settings' } as Record<string, string>)[area] || 'home_title')
+  const label = underWalletSettings ? t('wallet_settings_title') : t(({ payments: 'a11y_page_payments', contacts: 'contacts_title', activity: 'a11y_page_activity', apps: 'a11y_page_apps', 'app-catalog': 'a11y_page_apps', app: 'a11y_page_apps', 'manage-app': 'a11y_page_apps', permissions: 'a11y_page_apps', collectibles: 'collect_title', settings: 'a11y_page_settings', basket: 'a11y_page_settings', protocol: 'a11y_page_settings', counterparty: 'a11y_page_settings', certificate: 'a11y_page_settings' } as Record<string, string>)[area] || 'home_title')
   const sidebarOpen = layout === 'drawer' ? menuOpen : expanded
   const sidebarLabel = layout === 'drawer' ? (menuOpen ? t('sidebar_close') : t('sidebar_open')) : (expanded ? t('sidebar_collapse') : t('sidebar_expand'))
   useEffect(() => { preloadPages() }, [])
@@ -195,6 +197,7 @@ export default function Dashboard() {
           <Route path="/dashboard/wallet-settings" component={WalletSettings} />
           <Redirect from="/dashboard/app-catalog" to="/dashboard/apps" />
           <Route path="/dashboard/apps" component={AppsHub} />
+          <Route path="/dashboard/collectibles/:collectionId?" component={Collectibles} />
           <Route path="/dashboard/app" component={App} />
           <Route path="/dashboard/permissions" component={Permissions} />
           <Route path="/dashboard/manage-app/:originator" component={AppAccess} />

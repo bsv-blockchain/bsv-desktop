@@ -1,0 +1,231 @@
+/**
+ * Collectibles: the 1Sat Ordinals this wallet holds, in every basket, grouped into collections.
+ *
+ *   /dashboard/collectibles                 the collections, as cards (cover, name, how many)
+ *   /dashboard/collectibles/<collection>    its items, as cards (picture, name, number)
+ *   …?item=<txid.vout>                      one item, in a sheet (so it can be linked to)
+ *
+ * Both lists search and sort; the item sheet browses the list as filtered and sorted. Names come
+ * from the chain only. Send and Burn are real transactions, each reviewed first
+ * (CollectibleActions.tsx).
+ */
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Link as RouterLink, useHistory, useLocation, useParams } from 'react-router-dom'
+import { Alert, Box, Button, ButtonBase, InputAdornment, Menu, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
+import { alpha, type Theme } from '@mui/material/styles'
+import { visuallyHidden } from '@mui/utils'
+import { useTranslation } from 'react-i18next'
+import { WalletContext } from '../../../WalletContext'
+import { EmptyState } from '../../../components/art/EmptyState'
+import { CollectiblesArt } from '../../../components/art/CollectiblesArt'
+import { NoMatchArt } from '../../../components/art/NoMatchArt'
+import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
+import { ArrowBackIcon, ChevronDownIcon, SearchIcon } from '../../../components/icons'
+import type { Chain } from '../../../utils/woc'
+import LoadFailed from '../LoadFailed'
+import { useRovingList, ROVING_ATTR } from '../useRovingList'
+import { expandingSearchSx, useSearchField } from '../useSearchField'
+import { readChoice, writeChoice } from '../viewState'
+import { readActionTimes } from '../activity/readActionTimes'
+import CollectibleImage from './CollectibleImage'
+import CollectibleSheet from './CollectibleSheet'
+import { BurnCollectibleDialog, SendCollectibleSheet } from './CollectibleActions'
+import { COLLECTION_SORTS, ITEM_SORTS, groupCollections, matchesCollection, matchesItem, sortCollections, sortItems, type Collectible, type Collection, type CollectionSort, type ItemSort } from './collectiblesModel'
+import { useCollectibles } from './useCollectibles'
+
+const tint = (amount: number) => (theme: Theme) => alpha(theme.palette.text.primary, amount)
+const wash = (amount: number) => (theme: Theme) => `linear-gradient(${alpha(theme.palette.text.primary, amount)}, ${alpha(theme.palette.text.primary, amount)})`
+const focusRing = { outline: '2px solid', outlineColor: (theme: Theme) => theme.tokens.focusRing, outlineOffset: 2 }
+const CARD_SX = {
+  display: 'block', width: '100%', textAlign: 'left', borderRadius: 4, overflow: 'hidden', bgcolor: 'background.paper', p: 1.25,
+  transition: 'transform 160ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+  '&:hover': { backgroundImage: wash(0.04) }, '&:active': { backgroundImage: wash(0.08) }, '&.Mui-focusVisible': focusRing,
+} as const
+const COLLECTIONS_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 2 } as const
+const ITEMS_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))', gap: 1.5 } as const
+const GRID_QUIET_SX = { [`&:has([${ROVING_ATTR}]:focus-visible) [${ROVING_ATTR}]:hover:not(:focus-visible)`]: { backgroundImage: 'none' } } as const
+const filterChipSx = { flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 0.75, height: 32, px: 1.5, borderRadius: 999, typography: 'body2', fontWeight: 500, color: 'text.secondary', bgcolor: tint(0.04), '&:hover': { bgcolor: tint(0.07), color: 'text.primary' }, '&.Mui-focusVisible': focusRing } as const
+const SORT_KEYS = { collections: 'view.collectibles.sort', items: 'view.collectibles.itemSort' }
+
+export default function Collectibles() {
+  const { t, i18n } = useTranslation()
+  const { collectionId } = useParams<{ collectionId?: string }>()
+  const history = useHistory()
+  const location = useLocation()
+  const { useRemoteStorage } = useContext(WalletContext)
+  const data = useCollectibles()
+  const chain = data.chain as Chain
+  const locale = i18n.language
+  const numbers = useMemo(() => new Intl.NumberFormat(locale), [locale])
+
+  const collections = useMemo(() => groupCollections(data.items, locale), [data.items, locale])
+  const collection = collectionId ? collections.find(row => row.id === collectionId) : undefined
+
+  const [search, setSearch] = useState('')
+  // A new place starts with an empty search.
+  useEffect(() => { setSearch('') }, [collectionId])
+  const [collectionSort, setCollectionSort] = useState<CollectionSort>(() => readChoice(SORT_KEYS.collections, COLLECTION_SORTS, 'name'))
+  const [itemSort, setItemSort] = useState<ItemSort>(() => readChoice(SORT_KEYS.items, ITEM_SORTS, 'number'))
+  const [sortMenu, setSortMenu] = useState<HTMLElement | null>(null)
+
+  const shownCollections = useMemo(() => sortCollections(collections.filter(row => matchesCollection(row, search)), collectionSort, locale), [collections, search, collectionSort, locale])
+  const shownItems = useMemo(() => collection ? sortItems(collection.items.filter(item => matchesItem(item, search)), itemSort, locale) : [], [collection, search, itemSort, locale])
+
+  // ?item=<outpoint>: the open sheet. It browses what the page shows (or the whole collection when a search hides it).
+  const params = new URLSearchParams(location.search)
+  const itemParam = params.get('item')
+  const browseList = useMemo(() => {
+    if (!itemParam) return shownItems
+    if (shownItems.some(item => item.outpoint === itemParam)) return shownItems
+    const owner = collections.find(row => row.items.some(item => item.outpoint === itemParam))
+    return owner ? sortItems(owner.items, itemSort, locale) : []
+  }, [itemParam, shownItems, collections, itemSort, locale])
+  const setItemParam = useCallback((outpoint: string | null, replace = false) => {
+    const next = new URLSearchParams(history.location.search)
+    if (outpoint) next.set('item', outpoint); else next.delete('item')
+    const target = { pathname: history.location.pathname, search: next.toString() ? `?${next}` : '' }
+    if (replace) history.replace(target); else history.push(target)
+  }, [history])
+
+  // When this wallet got each item: the newest actions' times (one read per visit).
+  const [times, setTimes] = useState<ReadonlyMap<string, number>>(new Map())
+  useEffect(() => {
+    if (!data.wallet || !data.loaded) return
+    let alive = true
+    readActionTimes(data.wallet, data.originator, 2000).then(map => { if (alive) setTimes(map) }, () => {})
+    return () => { alive = false }
+  }, [data.wallet, data.originator, data.loaded, data.items])
+
+  const [sending, setSending] = useState<Collectible | null>(null)
+  const [burning, setBurning] = useState<Collectible | null>(null)
+  /** After a send or burn: the item has gone, so the sheet moves on to its neighbour (or closes). */
+  const afterMove = (item: Collectible) => {
+    const index = browseList.findIndex(row => row.outpoint === item.outpoint)
+    const neighbour = browseList[index + 1] ?? browseList[index - 1]
+    setSending(null); setBurning(null)
+    setItemParam(neighbour && neighbour.outpoint !== item.outpoint ? neighbour.outpoint : null, true)
+    void data.reload()
+  }
+
+  // Keyboard: one Tab stop per grid, arrows move, Enter opens.
+  const count = collection ? shownItems.length : shownCollections.length
+  const roving = useRovingList(count, { grid: true })
+  const searchField = useSearchField({ value: search, onChange: setSearch, onDown: roving.focusActive })
+  // Back from the sheet: focus returns to the card it was opened from.
+  const lastOpened = useRef<string | null>(null)
+  useEffect(() => {
+    if (itemParam || !lastOpened.current) return
+    const card = document.querySelector<HTMLElement>(`[data-outpoint="${CSS.escape(lastOpened.current)}"]`)
+    lastOpened.current = null
+    card?.focus()
+  }, [itemParam])
+
+  const firstLoad = !data.loaded && (data.loading || !data.error)
+  const sorts = collection ? ITEM_SORTS : COLLECTION_SORTS
+  const sort = collection ? itemSort : collectionSort
+  const setSort = (value: string) => {
+    if (collection) { setItemSort(value as ItemSort); writeChoice(SORT_KEYS.items, value) } else { setCollectionSort(value as CollectionSort); writeChoice(SORT_KEYS.collections, value) }
+    setSortMenu(null)
+  }
+  const searchLabel = collection ? t('collect_search_items') : t('collect_search_collections')
+
+  const toolbar = <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 3, minHeight: 48 }}>
+    {/* At a glance, as a marketplace's header strip: how many collections, how many items. */}
+    {!collection && data.loaded && data.items.length > 0 && <Stack direction="row" gap={3} sx={{ mr: 'auto' }} component="dl">
+      {[[t('collect_stat_collections'), collections.length], [t('collect_stat_items'), data.items.length]].map(([label, value]) => <Box key={label as string} sx={{ m: 0 }}>
+        <Typography component="dt" variant="caption" color="text.secondary">{label}</Typography>
+        <Typography component="dd" variant="h5" sx={{ m: 0, fontVariantNumeric: 'tabular-nums' }}>{numbers.format(value as number)}</Typography>
+      </Box>)}
+    </Stack>}
+    <TextField size="small" type="search" placeholder={searchLabel} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef}
+      inputProps={{ ...searchField.inputProps, 'aria-label': searchLabel }}
+      InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 20 }} aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }}
+      sx={expandingSearchSx(280)} />
+    <ButtonBase aria-haspopup="menu" aria-expanded={!!sortMenu} aria-label={t('collect_sort_label', { sort: t(`collect_sort_${sort}`) })} onClick={event => setSortMenu(event.currentTarget)} sx={filterChipSx}>
+      {t(`collect_sort_${sort}`)}<ChevronDownIcon aria-hidden="true" sx={{ fontSize: 15 }} />
+    </ButtonBase>
+    <Menu anchorEl={sortMenu} open={!!sortMenu} onClose={() => setSortMenu(null)}>
+      {sorts.map(value => <MenuItem key={value} selected={value === sort} onClick={() => setSort(value)}>{t(`collect_sort_${value}`)}</MenuItem>)}
+    </Menu>
+  </Stack>
+
+  const collectionCard = (row: Collection, index: number) => <ButtonBase key={row.id} component={RouterLink} to={`/dashboard/collectibles/${row.id}`} {...roving.itemProps(index)}
+    aria-label={t('collect_collection_card', { name: row.name, count: row.items.length })} sx={CARD_SX}>
+    <CollectibleImage item={row.cover} chain={chain} radius={12} />
+    <Box sx={{ px: 0.75, pt: 1.25, pb: 0.5 }}>
+      <Typography variant="subtitle1" component="h2" noWrap title={row.name} sx={{ fontWeight: 600, '&::first-letter': { textTransform: 'uppercase' } }}>{row.name}</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{t('collect_items_count', { count: row.items.length, n: numbers.format(row.items.length) })}</Typography>
+    </Box>
+  </ButtonBase>
+
+  const itemCard = (item: Collectible, index: number) => <ButtonBase key={item.outpoint} data-outpoint={item.outpoint} {...roving.itemProps(index)}
+    onClick={() => { lastOpened.current = item.outpoint; setItemParam(item.outpoint) }} aria-haspopup="dialog" sx={{ ...CARD_SX, p: 1 }}>
+    <CollectibleImage item={item} chain={chain} radius={10} />
+    <Box sx={{ px: 0.5, pt: 1, pb: 0.25, minWidth: 0 }}>
+      <Typography variant="body2" component="span" noWrap title={item.name} sx={{ display: 'block', fontWeight: 600 }}>{item.name}</Typography>
+      {item.number !== undefined && <Typography variant="caption" component="span" color="text.secondary" sx={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>#{numbers.format(item.number)}</Typography>}
+    </Box>
+  </ButtonBase>
+
+  const notices = <>
+    {data.received > 0 && <Alert severity="success" sx={{ mb: 3 }} onClose={data.clearReceived}>{t('collect_received', { count: data.received })}</Alert>}
+    {data.pending.length > 0 && <Alert severity="warning" sx={{ mb: 3 }} action={data.inbox ? <Button size="small" color="inherit" onClick={() => void data.retryPending()}>{t('try_again')}</Button> : undefined}>{t('collect_pending', { count: data.pending.length })}</Alert>}
+    {data.loaded && data.failed.length > 0 && <Alert severity="info" sx={{ mb: 3 }} action={<Button size="small" color="inherit" onClick={() => void data.reload()} disabled={data.loading}>{t('try_again')}</Button>}>{t('collect_partial', { count: data.failed.length })}</Alert>}
+    {data.loaded && data.error && <Alert severity="info" sx={{ mb: 3 }} action={<Button size="small" color="inherit" onClick={() => void data.reload()} disabled={data.loading}>{t('try_again')}</Button>}>{t('collect_refresh_failed')}</Alert>}
+  </>
+
+  let body
+  if (firstLoad) body = <SkeletonRegion label={t('collect_loading')}><GridSkeleton items={!!collectionId} /></SkeletonRegion>
+  else if (!data.loaded && data.error) body = <Paper sx={{ borderRadius: 4 }}><LoadFailed headingComponent="h2" title={t('collect_load_failed')} body={t('collect_load_failed_body')} onRetry={() => void data.reload()} /></Paper>
+  else if (!data.items.length) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<CollectiblesArt />} headingComponent="h2" title={t('collect_empty_title')} body={t('collect_empty_body')} /></Paper>
+  else if (collectionId && !collection) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_collection_gone')} body={t('collect_collection_gone_body')} action={{ label: t('collect_all_collections'), to: '/dashboard/collectibles' }} /></Paper>
+  else if (!count) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_no_match')} body={t('collect_no_match_body')} action={{ label: t('collect_clear_search'), onClick: () => setSearch('') }} /></Paper>
+  else body = <Box component="ul" {...roving.containerProps} aria-label={collection ? t('collect_items_list', { name: collection.name }) : t('collect_collections_list')}
+    sx={{ ...(collection ? ITEMS_GRID : COLLECTIONS_GRID), ...GRID_QUIET_SX, listStyle: 'none', p: 0, m: 0 }}>
+    {collection ? shownItems.map((item, index) => <Box component="li" key={item.outpoint} sx={{ minWidth: 0 }}>{itemCard(item, index)}</Box>)
+      : shownCollections.map((row, index) => <Box component="li" key={row.id} sx={{ minWidth: 0 }}>{collectionCard(row, index)}</Box>)}
+  </Box>
+
+  const sheetItem = browseList.find(item => item.outpoint === itemParam)
+  return <Box>
+    {collectionId
+      ? <>
+          <Button component={RouterLink} to="/dashboard/collectibles" startIcon={<ArrowBackIcon />} size="small" sx={{ color: 'text.secondary', ml: -1, mb: 1 }}>{t('collect_all_collections')}</Button>
+          <Typography variant="h1" sx={{ overflowWrap: 'anywhere', '&::first-letter': { textTransform: 'uppercase' } }}>{collection?.name ?? t('collect_title')}</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1, mb: 4, fontVariantNumeric: 'tabular-nums' }}>{collection ? t('collect_items_count', { count: collection.items.length, n: numbers.format(collection.items.length) }) : ' '}</Typography>
+        </>
+      : <>
+          <Typography variant="h1">{t('collect_title')}</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1, mb: 4, maxWidth: '60ch' }}>{t('collect_subtitle')}</Typography>
+        </>}
+    {notices}
+    {(data.items.length > 0 && (!collectionId || collection)) && toolbar}
+    <Box role="status" sx={visuallyHidden}>{search && data.loaded ? t('collect_results', { count }) : ''}</Box>
+    {body}
+
+    <CollectibleSheet list={browseList} outpoint={itemParam} total={browseList.length} chain={chain} receivedAt={sheetItem ? times.get(sheetItem.txid) : undefined}
+      busy={false} paused={!!sending || !!burning}
+      onBrowse={outpoint => { lastOpened.current = outpoint; setItemParam(outpoint, true) }}
+      onClose={() => setItemParam(null)}
+      onSend={setSending} onBurn={setBurning}
+      collectionHref={item => `/dashboard/collectibles/${item.collectionId}`} />
+    <SendCollectibleSheet item={sending} chain={chain} wallet={data.wallet} originator={data.originator} inbox={data.inbox} remoteStorage={!!useRemoteStorage}
+      onClose={() => setSending(null)} onSent={afterMove} addPending={data.addPending} />
+    <BurnCollectibleDialog item={burning} chain={chain} wallet={data.wallet} originator={data.originator} remoteStorage={!!useRemoteStorage}
+      onClose={() => setBurning(null)} onBurned={afterMove} />
+  </Box>
+}
+
+/** Cards as they'll look while the wallet is read: a square picture, a name line, a count or number line. */
+function GridSkeleton({ items }: { items: boolean }) {
+  const widths = ['72%', '58%', '80%', '64%', '50%', '76%', '60%', '68%']
+  return <Box aria-hidden="true" sx={items ? ITEMS_GRID : COLLECTIONS_GRID}>
+    {Array.from({ length: items ? 12 : 8 }, (_, index) => <Box key={index} sx={{ ...CARD_SX, p: items ? 1 : 1.25, '&:hover': {}, '&:active': {} }}>
+      <SkeletonBlock width="100%" height={0} radius={items ? 10 : 12} sx={{ height: 'auto', aspectRatio: '1 / 1' }} />
+      <Stack gap={1} sx={{ px: 0.75, pt: 1.5, pb: 0.5 }}>
+        <SkeletonBlock width={widths[index % widths.length]} height={items ? 12 : 14} />
+        <SkeletonBlock width={items ? 36 : 64} height={10} />
+      </Stack>
+    </Box>)}
+  </Box>
+}

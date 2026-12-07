@@ -1,0 +1,208 @@
+/**
+ * Send and Burn, each confirmed before anything is spent.
+ *
+ * Send is a bottom sheet in two steps: who (a contact, an identity key or a BSV address), then a
+ * review (what, to whom, how it gets there, the network fee) with Send on its own button. Burn is
+ * a centred dialog, as every destructive decision here is: what it means, then type the name or
+ * "burn" to unlock the button.
+ */
+import { useEffect, useMemo, useState } from 'react'
+import { Alert, Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, Stack, TextField, Typography } from '@mui/material'
+import { useTranslation } from 'react-i18next'
+import type { WalletInterface } from '@bsv/sdk'
+import BottomSheet from '../../../components/BottomSheet'
+import { CloseCircleIcon, FlameOutlineIcon, InformationCircleOutlineIcon } from '../../../components/icons'
+import { plainWalletError } from '../../../utils/walletErrors'
+import { toast } from '../../../utils/toast'
+import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
+import type { Chain } from '../../../utils/woc'
+import { useContacts } from '../Contacts/useContacts'
+import { contactLabel, shortRecipient, type Contact } from '../Contacts/contactsModel'
+import { parsePaymentTarget } from '../Payments/paymentProtocol'
+import { loadFeeRate } from '../Payments/payMax'
+import CollectibleImage from './CollectibleImage'
+import { burnConfirmed, estimateMoveFee, type Collectible } from './collectiblesModel'
+import { burnCollectible, deliverCollectible, sendToAddress, sendToIdentity, type Inbox, type PendingDelivery } from './collectiblesWallet'
+import { burnScript } from './ordinals'
+
+type Target = { kind: 'identity' | 'address'; recipient: string; name: string }
+
+/** The fee as the page shows it before sending: "about N sats". */
+function useFeeEstimate(chain: Chain, remote: boolean, outputBytes: number, active: boolean): number | null {
+  const [rate, setRate] = useState<number | null>(null)
+  useEffect(() => {
+    if (!active) return
+    let alive = true
+    void loadFeeRate(chain, remote, (window as any).electronAPI?.fees).then(value => { if (alive) setRate(value.rate) })
+    return () => { alive = false }
+  }, [chain, remote, active])
+  return rate === null ? null : estimateMoveFee(outputBytes, rate)
+}
+
+function Thing({ item, chain }: { item: Collectible; chain: Chain }) {
+  return <Stack direction="row" alignItems="center" gap={1.5} sx={{ p: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+    <Box sx={{ width: 56, flexShrink: 0 }}><CollectibleImage item={item} chain={chain} eager radius={10} /></Box>
+    <Box sx={{ minWidth: 0 }}>
+      <Typography variant="subtitle2" sx={{ overflowWrap: 'anywhere' }}>{item.name}</Typography>
+      <Typography variant="caption" color="text.secondary" noWrap component="p">{item.collectionName}</Typography>
+    </Box>
+  </Stack>
+}
+
+export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, remoteStorage, onClose, onSent, addPending }: {
+  item: Collectible | null
+  chain: Chain
+  wallet: WalletInterface | undefined
+  originator: string
+  inbox: Inbox | null
+  remoteStorage: boolean
+  onClose: () => void
+  onSent: (item: Collectible) => void
+  addPending: (row: PendingDelivery) => void
+}) {
+  const { t } = useTranslation()
+  const { contacts, identity: ownKey } = useContacts()
+  const [step, setStep] = useState<'who' | 'review'>('who')
+  const [input, setInput] = useState('')
+  const [target, setTarget] = useState<Target | null>(null)
+  const [problem, setProblem] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const open = !!item
+  useEffect(() => { if (open) { setStep('who'); setInput(''); setTarget(null); setProblem(''); setError(''); setBusy(false) } }, [open, item?.outpoint])
+  const fee = useFeeEstimate(chain, remoteStorage, item ? item.lockingScript.length / 2 : 0, open && step === 'review')
+  const options = useMemo(() => contacts.filter(contact => contact.recipient.toLowerCase() !== ownKey.toLowerCase()), [contacts, ownKey])
+
+  const choose = (text: string, contact?: Contact) => {
+    setError('')
+    let parsed
+    try { parsed = parsePaymentTarget(text, chain) } catch (e) { setProblem((e as Error).message || t('collect_send_who_invalid')); return }
+    if (parsed.kind === 'identity' && parsed.recipient.toLowerCase() === ownKey.toLowerCase()) { setProblem(t('collect_send_self')); return }
+    if (parsed.kind === 'identity' && !inbox) { setProblem(t('collect_send_needs_messagebox')); return }
+    const saved = contact ?? options.find(row => row.recipient.toLowerCase() === parsed.recipient.toLowerCase())
+    setProblem('')
+    setTarget({ kind: parsed.kind, recipient: parsed.recipient, name: saved ? contactLabel(saved) : shortRecipient(parsed.recipient) })
+    setStep('review')
+  }
+
+  const send = async () => {
+    if (!item || !target || !wallet) return
+    setBusy(true); setError('')
+    let release: (() => void) | undefined
+    try {
+      release = beginUserWalletOperation()
+      if (target.kind === 'address') {
+        await sendToAddress({ wallet, originator, item, address: target.recipient })
+        toast.success(t('collect_sent_toast', { name: item.name, who: target.name }))
+      } else {
+        const result = await sendToIdentity({ wallet, originator, item, recipient: target.recipient })
+        // On chain now: keep the delivery until their message box has it.
+        const row: PendingDelivery = { recipient: target.recipient, delivery: result.delivery, txid: result.txid, createdAt: Date.now() }
+        try {
+          await deliverCollectible(inbox!, target.recipient, result.delivery)
+          toast.success(t('collect_sent_toast', { name: item.name, who: target.name }))
+        } catch {
+          addPending(row)
+          toast.warning(t('collect_sent_undelivered', { who: target.name }))
+        }
+      }
+      onSent(item)
+    } catch (e) {
+      setError(plainWalletError((e as Error)?.message || '') || t('collect_send_failed'))
+    } finally { release?.(); setBusy(false) }
+  }
+
+  const who = <Stack gap={2}>
+    {item && <Thing item={item} chain={chain} />}
+    <Autocomplete freeSolo options={options} inputValue={input} onInputChange={(_, value) => { setInput(value); setProblem('') }}
+      getOptionLabel={option => typeof option === 'string' ? option : option.recipient}
+      filterOptions={(list, state) => { const q = state.inputValue.trim().toLowerCase(); return q ? list.filter(c => c.name.toLowerCase().includes(q) || c.recipient.toLowerCase().includes(q)) : list }}
+      renderOption={(props, option) => <Box component="li" {...props} key={option.recipient}><Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{contactLabel(option)}</Typography>
+        <Typography variant="caption" color="text.secondary" noWrap component="p">{option.kind === 'identity' ? t('collect_kind_identity') : t('collect_kind_address')} · {shortRecipient(option.recipient)}</Typography>
+      </Box></Box>}
+      onChange={(_, value) => { if (value && typeof value !== 'string') choose(value.recipient, value) }}
+      renderInput={params => <TextField {...params} autoFocus label={t('collect_send_who_label')} helperText={problem || t('collect_send_who_help')} error={!!problem}
+        inputProps={{ ...params.inputProps, spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off' }}
+        onKeyDown={event => { if (event.key === 'Enter' && !event.defaultPrevented && input.trim()) { event.preventDefault(); choose(input.trim()) } }} />} />
+  </Stack>
+
+  const review = item && target && <Stack gap={2}>
+    <Thing item={item} chain={chain} />
+    <Box component="dl" sx={{ m: 0, px: 0.5 }}>
+      {[[t('collect_review_to'), <><Box component="span" sx={{ fontWeight: 600 }}>{target.name}</Box><Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', overflowWrap: 'anywhere' }}>{target.recipient}</Typography></>],
+        [t('collect_review_how'), target.kind === 'identity' ? t('collect_review_how_identity') : t('collect_review_how_address')],
+        [t('collect_review_fee'), fee === null ? '…' : t('collect_review_fee_value', { count: fee })]].map(([term, value], index) =>
+        <Box key={index} sx={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 2, py: 1, '& + &': { borderTop: theme => `1px solid ${theme.tokens.hairline}` } }}>
+          <Typography component="dt" variant="body2" color="text.secondary">{term}</Typography>
+          <Typography component="dd" variant="body2" sx={{ m: 0, minWidth: 0 }}>{value}</Typography>
+        </Box>)}
+    </Box>
+    {target.kind === 'address' && <Alert severity="warning" icon={<InformationCircleOutlineIcon />}>{t('collect_review_address_warning')}</Alert>}
+    <Typography variant="body2" color="text.secondary">{t('collect_review_final')}</Typography>
+    {error && <Alert severity="error">{error}</Alert>}
+  </Stack>
+
+  return <BottomSheet open={open} onClose={onClose} busy={busy} width="sm"
+    title={step === 'who' ? t('collect_send_title') : t('collect_review_title')}
+    onBack={step === 'review' && !busy ? () => { setStep('who'); setError('') } : undefined}
+    actions={step === 'who'
+      ? <><Button onClick={onClose} sx={{ color: 'text.primary' }}>{t('msgbox_cancel')}</Button><Button variant="contained" disabled={!input.trim()} onClick={() => choose(input.trim())} sx={{ borderRadius: 999, px: 2.5 }}>{t('collect_continue')}</Button></>
+      : <><Button onClick={() => setStep('who')} disabled={busy} sx={{ color: 'text.primary' }}>{t('collect_back')}</Button><Button variant="contained" onClick={() => void send()} disabled={busy || !wallet} aria-busy={busy} sx={{ borderRadius: 999, px: 2.5, fontWeight: 600 }}>{busy ? t('collect_sending') : t('collect_send_to', { who: target?.name ?? '' })}</Button></>}>
+    {step === 'who' ? who : review}
+  </BottomSheet>
+}
+
+export function BurnCollectibleDialog({ item, chain, wallet, originator, remoteStorage, onClose, onBurned }: {
+  item: Collectible | null
+  chain: Chain
+  wallet: WalletInterface | undefined
+  originator: string
+  remoteStorage: boolean
+  onClose: () => void
+  onBurned: (item: Collectible) => void
+}) {
+  const { t } = useTranslation()
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const open = !!item
+  useEffect(() => { if (open) { setTyped(''); setError(''); setBusy(false) } }, [open, item?.outpoint])
+  const fee = useFeeEstimate(chain, remoteStorage, burnScript().length / 2, open)
+  const can = !!item && burnConfirmed(typed, item.name) && !busy && !!wallet
+
+  const burn = async () => {
+    if (!can || !item || !wallet) return
+    setBusy(true); setError('')
+    let release: (() => void) | undefined
+    try {
+      release = beginUserWalletOperation()
+      await burnCollectible({ wallet, originator, item })
+      toast.success(t('collect_burned_toast', { name: item.name }))
+      onBurned(item)
+    } catch (e) {
+      setError(plainWalletError((e as Error)?.message || '') || t('collect_burn_failed'))
+    } finally { release?.(); setBusy(false) }
+  }
+
+  return <Dialog open={open} onClose={() => !busy && onClose()} fullWidth maxWidth="xs" aria-labelledby="burn-collectible-title" aria-describedby="burn-collectible-description" PaperProps={{ sx: { borderRadius: 6, p: 1 } }}>
+    {item && <DialogContent sx={{ pt: 3 }}>
+      <Box sx={{ display: 'grid', placeItems: 'center', mb: 1.5 }} aria-hidden="true"><FlameOutlineIcon sx={{ fontSize: 32, color: theme => theme.tokens.error }} /></Box>
+      <Typography id="burn-collectible-title" variant="h4" component="h2" sx={{ textAlign: 'center', mb: 2, textWrap: 'balance' }}>{t('collect_burn_title', { name: item.name })}</Typography>
+      <Stack id="burn-collectible-description" component="ul" gap={1.25} sx={{ listStyle: 'none', m: 0, p: 0, mb: 2.5 }}>
+        {[t('collect_burn_gone'), t('collect_burn_no_undo'), fee === null ? t('collect_burn_fee_unknown') : t('collect_burn_fee', { count: fee })].map((text, index) =>
+          <Stack component="li" key={index} direction="row" gap={1.5} alignItems="flex-start">
+            <Box aria-hidden="true" sx={{ mt: '1px', display: 'flex', flexShrink: 0 }}>{index < 2 ? <CloseCircleIcon sx={{ fontSize: 18, color: theme => theme.tokens.error }} /> : <InformationCircleOutlineIcon sx={{ fontSize: 18, color: 'text.secondary' }} />}</Box>
+            <Typography variant="body2">{text}</Typography>
+          </Stack>)}
+      </Stack>
+      <TextField fullWidth size="small" label={t('collect_burn_type', { name: item.name })} value={typed} onChange={event => setTyped(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') void burn() }} disabled={busy} autoComplete="off" autoFocus inputProps={{ spellCheck: false }} />
+      {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
+    </DialogContent>}
+    <DialogActions sx={{ px: 3, pb: 2.5, gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>
+      <Button size="large" onClick={onClose} disabled={busy} sx={{ flex: 1, color: 'text.primary', bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } }}>{t('msgbox_cancel')}</Button>
+      <Button size="large" color="error" variant="contained" onClick={() => void burn()} disabled={!can} aria-busy={busy} sx={{ flex: 1 }}>{busy ? t('collect_burning') : t('collect_burn_confirm')}</Button>
+    </DialogActions>
+  </Dialog>
+}

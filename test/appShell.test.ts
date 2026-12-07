@@ -30,9 +30,10 @@ describe('keyboard shortcuts', () => {
     expect(isMacPlatform('Win32')).toBe(false)
   })
 
-  it('maps 1 to 5, comma, R and slash', () => {
+  it('maps 1 to 7, comma, R and slash', () => {
     const mod = { metaKey: true }
-    expect([1, 2, 3, 4, 5, 6].map(n => matchShortcut(press(String(n), { code: `Digit${n}`, ...mod }), true))).toEqual(['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-settings'])
+    expect([1, 2, 3, 4, 5, 6, 7].map(n => matchShortcut(press(String(n), { code: `Digit${n}`, ...mod }), true))).toEqual(['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings'])
+    expect(COMMAND_PATHS['go-collectibles']).toBe('/dashboard/collectibles')
     expect(matchShortcut(press(',', mod), true)).toBe('open-settings')
     expect(matchShortcut(press('r', mod), true)).toBe('refresh')
     expect(matchShortcut(press('/', mod), true)).toBe('shortcuts')
@@ -43,7 +44,7 @@ describe('keyboard shortcuts', () => {
   })
 
   it('leaves editing keys, unmodified keys and Shift variants alone', () => {
-    for (const key of ['c', 'v', 'x', 'z', 'a', 'f', 's', '7', '0']) expect(matchShortcut(press(key, { metaKey: true }), true)).toBeNull()
+    for (const key of ['c', 'v', 'x', 'z', 'a', 'f', 's', '8', '0']) expect(matchShortcut(press(key, { metaKey: true }), true)).toBeNull()
     expect(matchShortcut(press('r'), true)).toBeNull()
     expect(matchShortcut(press('R', { metaKey: true, shiftKey: true }), true)).toBeNull()
     expect(matchShortcut(press(',', { metaKey: true, shiftKey: true }), true)).toBeNull()
@@ -51,7 +52,7 @@ describe('keyboard shortcuts', () => {
   })
 
   it('lists every command, each with a destination or an action', () => {
-    expect(SHORTCUTS.map(s => s.command)).toEqual(['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-settings', 'open-settings', 'new-payment', 'request-payment', 'refresh', 'toggle-sidebar', 'lock', 'shortcuts'])
+    expect(SHORTCUTS.map(s => s.command)).toEqual(['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings', 'open-settings', 'new-payment', 'request-payment', 'refresh', 'toggle-sidebar', 'lock', 'shortcuts'])
     expect(matchShortcut(press('b', { code: 'KeyB', metaKey: true }), true)).toBe('toggle-sidebar')
     expect(matchShortcut(press('b', { code: 'KeyB', ctrlKey: true }), false)).toBe('toggle-sidebar')
     expect(COMMAND_PATHS['new-payment']).toBe('/dashboard/payments?tab=send')

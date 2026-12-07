@@ -159,7 +159,8 @@ export function buildApplicationMenu({ getMainWindow }: ApplicationMenuOptions):
         command('Contacts', 'go-contacts', 'CmdOrCtrl+3'),
         command('Activity', 'go-activity', 'CmdOrCtrl+4'),
         command('Apps', 'go-apps', 'CmdOrCtrl+5'),
-        command('Settings', 'go-settings', 'CmdOrCtrl+6')
+        command('Collectibles', 'go-collectibles', 'CmdOrCtrl+6'),
+        command('Settings', 'go-settings', 'CmdOrCtrl+7')
       ]
     },
     {

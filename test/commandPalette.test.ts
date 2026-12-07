@@ -136,10 +136,11 @@ describe('Esc goes back one level', () => {
     expect(parentRoute('/dashboard/protocol/abc/2')).toBe('/dashboard/settings')
     expect(parentRoute('/dashboard/counterparty/02ab')).toBe('/dashboard/settings')
     expect(parentRoute('/dashboard/certificate/xyz')).toBe('/dashboard/settings/identity')
+    expect(parentRoute('/dashboard/collectibles/seasons-abc')).toBe('/dashboard/collectibles')
   })
 
   it('does nothing on top-level pages and outside the dashboard', () => {
-    for (const path of ['/dashboard', '/dashboard/', '/dashboard/payments', '/dashboard/activity', '/dashboard/apps', '/dashboard/settings', '/dashboard/wallet-settings', '/', '/recovery/wallet-data']) {
+    for (const path of ['/dashboard', '/dashboard/', '/dashboard/payments', '/dashboard/activity', '/dashboard/apps', '/dashboard/collectibles', '/dashboard/settings', '/dashboard/wallet-settings', '/', '/recovery/wallet-data']) {
       expect(parentRoute(path)).toBeNull()
     }
   })

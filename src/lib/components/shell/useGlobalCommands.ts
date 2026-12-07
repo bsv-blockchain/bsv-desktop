@@ -18,7 +18,7 @@ import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
 import { registerCommands, type Command } from './commands'
 import { SHOW_SHORTCUTS_EVENT } from './shortcuts'
-import { AppsOutlineIcon, CloudUploadOutlineIcon, DesktopOutlineIcon, DownloadOutlineIcon, GlobeOutlineIcon, HelpCircleOutlineIcon, IdCardOutlineIcon, InformationCircleOutlineIcon, MoonOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, PeopleOutlineIcon, TimeOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, GridOutlineIcon, HardwareChipOutlineIcon, WalletOutlineIcon, PersonAddOutlineIcon } from '../icons'
+import { AppsOutlineIcon, CloudUploadOutlineIcon, DiamondOutlineIcon, DesktopOutlineIcon, DownloadOutlineIcon, GlobeOutlineIcon, HelpCircleOutlineIcon, IdCardOutlineIcon, InformationCircleOutlineIcon, MoonOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, PeopleOutlineIcon, TimeOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, GridOutlineIcon, HardwareChipOutlineIcon, WalletOutlineIcon, PersonAddOutlineIcon } from '../icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../icons/moneyArrows'
 
 const CHAIN_NAMES: Record<string, string> = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
@@ -49,6 +49,7 @@ export function useGlobalCommands({ onTroubleshoot }: { onTroubleshoot: () => vo
       { id: 'go.contacts', section: 'navigate', title: t('shortcuts_go_contacts'), icon: PeopleOutlineIcon, shortcut: 'mod+3', keywords: ['address book', 'people', 'recipients', 'favourites'], perform: go('/dashboard/contacts') },
       { id: 'go.activity', section: 'navigate', title: t('shortcuts_go_activity'), icon: TimeOutlineIcon, shortcut: 'mod+4', keywords: ['history', 'transactions'], perform: go('/dashboard/activity') },
       { id: 'go.apps', section: 'navigate', title: t('shortcuts_go_apps'), icon: AppsOutlineIcon, shortcut: 'mod+5', keywords: ['discover', 'connected'], perform: go('/dashboard/apps') },
+      { id: 'go.collectibles', section: 'navigate', title: t('collect_go'), icon: DiamondOutlineIcon, shortcut: 'mod+6', keywords: ['ordinals', 'nft', 'cards', 'collections', 'tokens', 'art'], perform: go('/dashboard/collectibles') },
       { id: 'go.permissions', section: 'navigate', title: t('perms_cmd_go'), subtitle: t('a11y_page_apps'), icon: ShieldCheckmarkOutlineIcon, keywords: ['permissions', 'access', 'revoke', 'approvals', 'allowances', 'spending limits', 'privacy'], perform: go('/dashboard/permissions') },
       { id: 'go.settings', section: 'navigate', title: t('shortcuts_go_settings'), icon: SettingsOutlineIcon, shortcut: 'mod+,', keywords: ['preferences', 'options'], perform: go('/dashboard/settings') },
       { id: 'go.settings.advanced', section: 'navigate', title: t('settings_payments_title'), subtitle: settingsName, icon: OptionsOutlineIcon, keywords: ['fees', 'direct payments', 'privacy', 'advanced'], perform: go('/dashboard/settings/advanced') },

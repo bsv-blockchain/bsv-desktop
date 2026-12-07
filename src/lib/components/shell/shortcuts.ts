@@ -7,7 +7,7 @@
  * each one is also reachable without the keyboard.
  */
 
-export type AppCommand = 'go-wallet' | 'go-payments' | 'go-contacts' | 'go-activity' | 'go-apps' | 'go-settings' | 'open-settings' | 'refresh' | 'shortcuts' | 'palette' | 'lock' | 'new-payment' | 'request-payment' | 'toggle-sidebar'
+export type AppCommand = 'go-wallet' | 'go-payments' | 'go-contacts' | 'go-activity' | 'go-apps' | 'go-collectibles' | 'go-settings' | 'open-settings' | 'refresh' | 'shortcuts' | 'palette' | 'lock' | 'new-payment' | 'request-payment' | 'toggle-sidebar'
 
 /** Pages listen for this to reload their data (Cmd/Ctrl+R, or View → Refresh). */
 export const WALLET_REFRESH_EVENT = 'wallet-refresh'
@@ -18,6 +18,7 @@ export const COMMAND_PATHS: Partial<Record<AppCommand, string>> = {
   'go-contacts': '/dashboard/contacts',
   'go-activity': '/dashboard/activity',
   'go-apps': '/dashboard/apps',
+  'go-collectibles': '/dashboard/collectibles',
   'go-settings': '/dashboard/settings',
   'open-settings': '/dashboard/settings',
   // Both only open the form: every payment is still reviewed before it is sent.
@@ -27,13 +28,13 @@ export const COMMAND_PATHS: Partial<Record<AppCommand, string>> = {
 
 /**
  * Commands that run while typing in a field: deliberate, modified presses that no field uses for
- * editing (⌘1–⌘6 to go to a page, ⌘N / ⇧⌘N for Pay and Get paid, ⌘K, ⌘L), so a search box with
+ * editing (⌘1–⌘7 to go to a page, ⌘N / ⇧⌘N for Pay and Get paid, ⌘K, ⌘L), so a search box with
  * the cursor in it doesn't swallow them. Refresh (⌘R) and the shortcuts sheet stay out. The
  * palette also opens over a sheet (it decides itself); nothing else does.
  */
 export const RUNS_WHILE_TYPING: ReadonlySet<AppCommand> = new Set<AppCommand>([
   'palette', 'lock', 'new-payment', 'request-payment',
-  'go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-settings',
+  'go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings',
 ])
 
 /** Opens the keyboard shortcuts sheet (the palette's "Keyboard shortcuts" command). */
@@ -52,7 +53,8 @@ export const SHORTCUTS: { command: AppCommand; labelKey: string; key: string }[]
   { command: 'go-contacts', labelKey: 'shortcuts_go_contacts', key: '3' },
   { command: 'go-activity', labelKey: 'shortcuts_go_activity', key: '4' },
   { command: 'go-apps', labelKey: 'shortcuts_go_apps', key: '5' },
-  { command: 'go-settings', labelKey: 'shortcuts_go_settings', key: '6' },
+  { command: 'go-collectibles', labelKey: 'collect_go', key: '6' },
+  { command: 'go-settings', labelKey: 'shortcuts_go_settings', key: '7' },
   { command: 'open-settings', labelKey: 'shortcuts_open_settings', key: ',' },
   { command: 'new-payment', labelKey: 'shortcuts_new_payment', key: 'N' },
   { command: 'request-payment', labelKey: 'shortcuts_request_payment', key: 'shift+N' },
@@ -88,8 +90,8 @@ export function isMacPlatform(platform: string = typeof navigator === 'undefined
 export function matchShortcut(event: KeyLike, mac: boolean): AppCommand | null {
   const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if (!modifier || event.altKey) return null
-  const digit = /^(?:Digit|Numpad)([1-6])$/.exec(event.code || '')?.[1] ?? (/^[1-6]$/.test(event.key) && !event.shiftKey ? event.key : null)
-  if (digit) return (['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-settings'] as const)[Number(digit) - 1]
+  const digit = /^(?:Digit|Numpad)([1-7])$/.exec(event.code || '')?.[1] ?? (/^[1-7]$/.test(event.key) && !event.shiftKey ? event.key : null)
+  if (digit) return (['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings'] as const)[Number(digit) - 1]
   // Shift is allowed for "/" (it needs Shift on many layouts); the others take no Shift,
   // so Shift+Cmd+R (force reload) and Shift+Cmd+, keep their own meanings.
   if (event.key === '/' || (event.key === '?' && event.code === 'Slash')) return 'shortcuts'
@@ -109,7 +111,7 @@ export function matchShortcut(event: KeyLike, mac: boolean): AppCommand | null {
 
 /**
  * Switching wallet profiles, after 1Password and Raycast accounts: the first nine profiles, in list
- * order. ⌘1–⌘6 (Ctrl+1–6 off macOS) already go to pages, so profiles take another modifier:
+ * order. ⌘1–⌘7 (Ctrl+1–7 off macOS) already go to pages, so profiles take another modifier:
  *   - macOS: Control+digit (⌃1–⌃9);
  *   - Windows and Linux: Alt+digit, because Ctrl+digit is the pages' shortcut there and Ctrl+Alt is
  *     AltGr on many European layouts, where it types characters (@, {, [).

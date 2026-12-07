@@ -168,9 +168,9 @@ export default function Dashboard() {
         {/* Search sits in the middle of the header (three columns: path, search, tools). */}
         <Box sx={{ justifySelf: compact ? 'end' : 'center' /* narrow: beside the tools on the right */ }}><CommandPaletteButton compact={compact} /></Box>
         <Stack direction="row" gap={1} alignItems="center" sx={{ justifySelf: 'end', minWidth: 0 }}>
-          {/* Always here (the sidebar no longer has it): which wallet is open, and the way to switch or add one. */}{activeProfile && <HeaderProfileButton name={activeProfile.name || t('home_my_wallet')} identityKey={activeProfile.identityKey} compact={compact} />}
           {/* Lock, one click from every page (⌘L does the same). */}<HeaderLockButton />
           <ShortcutTooltip label={t('header_refresh')} shortcut="mod+R"><IconButton aria-label={t('header_refresh')} onClick={refresh} sx={{ color: 'text.secondary' }}><RefreshIcon sx={{ fontSize: 19 }} /></IconButton></ShortcutTooltip>
+          {/* Always here (the sidebar no longer has it): which wallet is open, and the way to switch or add one. */}{activeProfile && <HeaderProfileButton name={activeProfile.name || t('home_my_wallet')} identityKey={activeProfile.identityKey} compact={compact} />}
           {/* The network as its icon; the tooltip names it and how to change it. A test network gets an orange dot. */}
           <ShortcutTooltip label={t('header_network_tooltip', { network: chainNames[chain] || chain })} shortcut="mod+shift+,"><IconButton onClick={() => window.dispatchEvent(new CustomEvent('open-network-settings'))} aria-label={t('header_network_label', { network: chainNames[chain] || chain })} sx={{ color: 'text.secondary', position: 'relative' }}>
             <NetworkIcon network={chain} sx={{ fontSize: 19 }} />

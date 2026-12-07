@@ -4,8 +4,8 @@
 
 ### Breaking Changes
 
-- **1Color tokens (BRC-207) replace the `p mandala` permission module.** The desktop now hosts the upstream `@bsv/color-permission-module` 0.2.0, registered under the scheme id `color`, with the attested issuer profile and the Mandala issuer profile from `@bsv/mandala` 0.5.0. The old `p mandala` module, its prompts and its tests are deleted. Holdings in the `p mandala` basket and keys under `[2, 'p mandala token']` are not migrated.
-- Dependencies move to `@bsv/sdk` 4.0.0, `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.15.0, and `@bsv/templates` 2.2.0. `listOutputs` `totalOutputs` (number or decimal string in sdk 4.0) is read as an exact count.
+- **1Color tokens (BRC-207) replace the `p mandala` permission module.** The desktop now hosts the upstream `@bsv/color-permission-module` 0.2.2, registered under the scheme id `color`, with the attested issuer profile and the Mandala issuer profile from `@bsv/mandala` 0.5.0. The old `p mandala` module, its prompts and its tests are deleted. Holdings in the `p mandala` basket and keys under `[2, 'p mandala token']` are not migrated.
+- Dependencies move to `@bsv/sdk` 4.2.2, `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.18.2, `@bsv/templates` 2.3.0 and `@bsv/mandala` 0.5.x. All are npm releases; nothing is vendored. The `@bsv/auth-express-middleware` and `@bsv/payment-express-middleware` pins are dropped (toolbox 2.18 resolves 2.4.0 and 2.2.0). `listOutputs` `totalOutputs` (number or decimal string in sdk 4.0) is read as an exact count.
 
 ### Features
 
@@ -25,18 +25,6 @@
 - Profile-free assets (SHIP default provider) are released only when their SHIP host returns an attested admission (`admissionSignature` / `admissionIdentityKey`). Module 0.2.0 otherwise reports `retry` (`ERR_NO_ATTESTATION`) and never marks the transaction settled, so it and its parked children stay held, with nothing shown in the UI (CG-DESK-SETTLED, owned by the module).
 - The guard holds any output shaped `<push> <push> OP_2DROP …`, even one that does not decode as 1Color (for example a 2-field PushDrop with `lockPosition: 'after'`). Such a transaction and its children are never broadcast by this wallet, and held txids are not shown in the UI yet.
 - A withhold that lands while a backup sync is running can still reach the backup at `sending`.
-
-### Publish prerequisites
-
-The six `@bsv` packages above are vendored as tarballs (`file:vendor/*.tgz`), with a `"$name"` override for each. Before release, publish them in this order:
-
-1. `@bsv/sdk` 4.0.0
-2. `@bsv/templates` 2.2.0
-3. `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.15.0
-4. `@bsv/color-permission-module` 0.2.0
-5. `@bsv/mandala` 0.5.0
-
-Then swap the `file:vendor/*` specs in `package.json` for registry ranges, remove the matching `$name` overrides, delete `vendor/*.tgz`, and regenerate `package-lock.json`. Toolbox 2.15.0 also asks for `@bsv/auth-express-middleware` ^2.2.10 and `@bsv/payment-express-middleware` ^2.1.10. These are not published yet, so they are pinned to 2.2.9 / 2.1.9 through overrides. Drop those pins once the two versions ship.
 
 ### Bug Fixes
 

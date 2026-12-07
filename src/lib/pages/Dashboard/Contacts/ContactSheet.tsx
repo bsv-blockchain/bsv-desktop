@@ -12,7 +12,8 @@ import { useTranslation } from 'react-i18next'
 import type { WalletAction } from '@bsv/sdk'
 
 import BottomSheet from '../../../components/BottomSheet'
-import { ArrowDownIcon, ArrowUpIcon, CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon } from '../../../components/icons'
+import { CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon } from '../../../components/icons'
+import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { toast } from '../../../utils/toast'
 import { WalletContext } from '../../../WalletContext'
 import { ActivityList } from '../Activity'
@@ -99,8 +100,8 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
     </Stack>
 
     <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 2.5 }}>
-      <Button variant="contained" startIcon={<ArrowUpIcon />} onClick={() => { onClose(); onPay(view) }} sx={{ minWidth: 120 }}>{t('contacts_pay')}</Button>
-      {view.kind === 'identity' && <Button variant="outlined" startIcon={<ArrowDownIcon />} onClick={() => { onClose(); onRequest(view) }} sx={{ minWidth: 120 }}>{t('contacts_request')}</Button>}
+      <Button variant="contained" startIcon={<ArrowUpRightIcon />} onClick={() => { onClose(); onPay(view) }} sx={{ minWidth: 120 }}>{t('contacts_pay')}</Button>
+      {view.kind === 'identity' && <Button variant="outlined" startIcon={<ArrowDownLeftIcon />} onClick={() => { onClose(); onRequest(view) }} sx={{ minWidth: 120 }}>{t('contacts_request')}</Button>}
       <Tooltip title={view.favourite ? t('contacts_unfavourite') : t('contacts_favourite')}>
         <IconButton aria-label={t('contacts_favourite')} aria-pressed={view.favourite} onClick={() => void star()} disabled={busy} sx={{ bgcolor: theme => theme.tokens.fillTertiary, color: view.favourite ? 'text.primary' : 'text.secondary', '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
           {view.favourite ? <StarIcon /> : <StarOutlineIcon />}

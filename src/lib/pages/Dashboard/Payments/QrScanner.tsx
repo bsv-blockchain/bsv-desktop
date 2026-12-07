@@ -71,7 +71,7 @@ export default function QrScanner({ open, onClose, onRead, continuous = false, p
       reader.current(code.data); if (!continuous) onClose()
     } catch (error) { setError((error as Error).message || 'Couldn\'t read this image. Try another image.') } finally { URL.revokeObjectURL(url) }
   }
-  return <BottomSheet open={open} onClose={onClose} title={title} description={description || (continuous ? 'Point your camera at the code. Keep scanning until all parts are collected.' : 'Scan a payment link, identity key, or BSV address.')} actions={<Button onClick={onClose}>Close</Button>}>
+  return <BottomSheet open={open} onClose={onClose} title={title} description={description || (continuous ? 'Point your camera at the code. Keep scanning until all parts are collected.' : 'Scan a payment link, identifier, or BSV address.')} actions={<Button onClick={onClose}>Close</Button>}>
     <Stack spacing={2}>
       {error && <Alert severity="warning">{error}</Alert>}
       {camera && <Box sx={{ bgcolor: 'common.black', borderRadius: 2, overflow: 'hidden', minHeight: 180, position: 'relative' }}><video ref={video} muted playsInline aria-label={t('a11y_pay_camera_preview')} style={{ width: '100%', display: 'block' }} />{starting && <CircularProgress size={28} aria-label={t('a11y_pay_camera_starting')} sx={{ position: 'absolute', top: '45%', left: '45%', color: 'common.white' }} />}</Box>}

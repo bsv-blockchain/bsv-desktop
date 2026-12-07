@@ -15,7 +15,8 @@ import { isDefaultProfile, readTourDone, TOUR_DONE_EVENT } from '../../component
 import { ShortcutKeys } from '../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform, SHOW_SHORTCUTS_EVENT } from '../../components/shell/shortcuts'
 import { markFirstRunSeen, openFirstRun, shouldShowFirstRun } from '../../components/firstRun/firstRunStore'
-import { CompassOutlineIcon, MedkitOutlineIcon, ArrowDownIcon, ArrowForwardIcon, ArrowUpIcon, EyeOffOutlineIcon, RefreshIcon, ShieldCheckmarkOutlineIcon } from '../../components/icons'
+import { CompassOutlineIcon, MedkitOutlineIcon, ArrowForwardIcon, EyeOffOutlineIcon, RefreshIcon, ShieldCheckmarkOutlineIcon } from '../../components/icons'
+import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../components/icons/moneyArrows'
 import BalanceCard, { useHideBalance } from './home/BalanceCard'
 import TryOutCard from '../../components/tryout/TryOutCard'
 import { activityState } from './activity/activityModel'
@@ -54,8 +55,8 @@ export default function WalletHome() {
   // The page's actions in the ⌘K palette. Pay only opens the Send form: every payment is still reviewed.
   usePageCommands('wallet', [
     { id: 'wallet.refresh', title: t('cmd_wallet_refresh'), section: 'page', icon: RefreshIcon, shortcut: 'mod+R', perform: () => void refresh() },
-    { id: 'wallet.pay', title: t('cmd_pay'), section: 'page', icon: ArrowUpIcon, shortcut: 'mod+N', keywords: ['send'], perform: () => history.push('/dashboard/payments?tab=send') },
-    { id: 'wallet.get-paid', title: t('cmd_get_paid'), section: 'page', icon: ArrowDownIcon, shortcut: 'mod+shift+N', keywords: ['receive', 'request'], perform: () => history.push('/dashboard/payments?tab=receive') },
+    { id: 'wallet.pay', title: t('cmd_pay'), section: 'page', icon: ArrowUpRightIcon, shortcut: 'mod+N', keywords: ['send'], perform: () => history.push('/dashboard/payments?tab=send') },
+    { id: 'wallet.get-paid', title: t('cmd_get_paid'), section: 'page', icon: ArrowDownLeftIcon, shortcut: 'mod+shift+N', keywords: ['receive', 'request'], perform: () => history.push('/dashboard/payments?tab=receive') },
     { id: 'wallet.hide-balance', title: balanceHidden ? t('home_show_balance') : t('home_hide_balance'), section: 'page', icon: EyeOffOutlineIcon, keywords: ['privacy', 'conceal', 'balance'], perform: () => setBalanceHidden(!balanceHidden) },
     { id: 'wallet.back-up', title: t('cmd_wallet_back_up'), section: 'page', icon: ShieldCheckmarkOutlineIcon, keywords: ['recovery', 'backup'], perform: () => history.push('/dashboard/settings/backup') },
   ], [t, refresh, history, balanceHidden, setBalanceHidden])

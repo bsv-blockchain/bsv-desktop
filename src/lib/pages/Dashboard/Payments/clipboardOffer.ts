@@ -32,3 +32,17 @@ export async function readClipboardOffer(parse: (value: string) => unknown): Pro
   if (value) offered.add(value)
   return value
 }
+
+/** Longest text the Paste button takes (a face-to-face code is a few kilobytes). */
+const PASTE_MAX = 20_000
+
+/**
+ * The clipboard's text for Pay's Paste button: read only because the person pressed it. Null when
+ * the clipboard is empty, too long, or can't be read.
+ */
+export async function readClipboardText(): Promise<string | null> {
+  try {
+    const text = (await navigator.clipboard.readText()).trim()
+    return text && text.length <= PASTE_MAX ? text : null
+  } catch { return null }
+}

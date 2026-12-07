@@ -29,22 +29,49 @@ import { useTranslation } from 'react-i18next'
 import { RefreshIcon, SettingsOutlineIcon } from '../../components/icons'
 import NetworkIcon from '../../components/NetworkIcon'
 import { PageSkeleton } from '../../components/Skeleton'
-const Payments = lazy(() => import('./Payments'))
-const AppsHub = lazy(() => import('./AppsHub'))
-
-const App = lazy(() => import('./App/Index'))
-const Settings = lazy(() => import('./Settings'))
-const AdvancedSettings = lazy(() => import('./Settings/AdvancedSettings'))
-const WalletSettings = lazy(() => import('./WalletSettings'))
-const Security = lazy(() => import('./Security'))
-const MyIdentity = lazy(() => import('./MyIdentity'))
-const Trust = lazy(() => import('./Trust'))
-const AppAccess = lazy(() => import('./AppAccess'))
-const BasketAccess = lazy(() => import('./BasketAccess'))
-const ProtocolAccess = lazy(() => import('./ProtocolAccess'))
-const CounterpartyAccess = lazy(() => import('./CounterpartyAccess'))
-const CertificateAccess = lazy(() => import('./CertificateAccess'))
-const Permissions = lazy(() => import('./Permissions'))
+/**
+ * Each page's code loads on first visit; all of it is fetched in the background once the dashboard
+ * is open (see preloadPages), so moving between pages shows the page itself, with only its values
+ * still loading, instead of a whole-page placeholder.
+ */
+const pageLoaders = {
+  Payments: () => import('./Payments'),
+  AppsHub: () => import('./AppsHub'),
+  App: () => import('./App/Index'),
+  Settings: () => import('./Settings'),
+  AdvancedSettings: () => import('./Settings/AdvancedSettings'),
+  WalletSettings: () => import('./WalletSettings'),
+  Security: () => import('./Security'),
+  MyIdentity: () => import('./MyIdentity'),
+  Trust: () => import('./Trust'),
+  AppAccess: () => import('./AppAccess'),
+  BasketAccess: () => import('./BasketAccess'),
+  ProtocolAccess: () => import('./ProtocolAccess'),
+  CounterpartyAccess: () => import('./CounterpartyAccess'),
+  CertificateAccess: () => import('./CertificateAccess'),
+  Permissions: () => import('./Permissions'),
+}
+const Payments = lazy(pageLoaders.Payments)
+const AppsHub = lazy(pageLoaders.AppsHub)
+const App = lazy(pageLoaders.App)
+const Settings = lazy(pageLoaders.Settings)
+const AdvancedSettings = lazy(pageLoaders.AdvancedSettings)
+const WalletSettings = lazy(pageLoaders.WalletSettings)
+const Security = lazy(pageLoaders.Security)
+const MyIdentity = lazy(pageLoaders.MyIdentity)
+const Trust = lazy(pageLoaders.Trust)
+const AppAccess = lazy(pageLoaders.AppAccess)
+const BasketAccess = lazy(pageLoaders.BasketAccess)
+const ProtocolAccess = lazy(pageLoaders.ProtocolAccess)
+const CounterpartyAccess = lazy(pageLoaders.CounterpartyAccess)
+const CertificateAccess = lazy(pageLoaders.CertificateAccess)
+const Permissions = lazy(pageLoaders.Permissions)
+/** Fetch every page's code when the browser is idle (each import is cached, so lazy() then finds it ready). */
+function preloadPages() {
+  const run = () => { for (const load of Object.values(pageLoaders)) void load().catch(() => { /* loaded on visit instead */ }) }
+  const idle = (window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback
+  if (idle) idle(run, { timeout: 3000 }); else window.setTimeout(run, 1500)
+}
 
 const chainNames = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 
@@ -102,6 +129,7 @@ export default function Dashboard() {
   const label = underWalletSettings ? t('wallet_settings_title') : ({ payments: 'Payments', contacts: 'Contacts', activity: 'Activity', apps: 'Apps', 'app-catalog': 'Apps', app: 'Apps', 'manage-app': 'Apps', permissions: 'Apps', settings: 'Settings', basket: 'Settings', protocol: 'Settings', counterparty: 'Settings', certificate: 'Settings' } as Record<string, string>)[area] || 'Wallet'
   const sidebarOpen = layout === 'drawer' ? menuOpen : expanded
   const sidebarLabel = layout === 'drawer' ? (menuOpen ? t('sidebar_close') : t('sidebar_open')) : (expanded ? t('sidebar_collapse') : t('sidebar_expand'))
+  useEffect(() => { preloadPages() }, [])
   useEffect(() => registerCommands('sidebar', [
     { id: 'shell.toggle-sidebar', section: 'help', title: t('shortcuts_toggle_sidebar'), icon: SidebarIcon as any, shortcut: 'mod+B', keywords: ['sidebar', 'navigation', 'collapse', 'expand', 'panel'], perform: () => toggleRef.current() },
   ]), [t])

@@ -49,6 +49,9 @@ describe('whether a wallet payment can be delivered', () => {
 
 describe('Payments page wiring', () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments/index.tsx'), 'utf8')
+  // Pay's steps (step 1, Who, and step 3, the review) live beside the page.
+  const step = (name: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments/steps', name), 'utf8')
+  const reviewStep = step('PayReview.tsx')
 
   it('splits availability into the message box and live sending, which needs a signaler', () => {
     expect(page).toMatch(/const messageBoxAvailable = !!peerPayClient && useMessageBox && !!messageBoxUrl/)
@@ -66,7 +69,8 @@ describe('Payments page wiring', () => {
   })
 
   it('pays live first through payIdentity, and pays requests and the fallback through the message box only', () => {
-    expect(page).toMatch(/import \{ fallbackPrompt, payIdentity, type FallbackReason \} from '\.\/payFlow'/)
+    expect(page).toMatch(/import \{ payIdentity, type FallbackReason \} from '\.\/payFlow'/)
+    expect(reviewStep).toMatch(/import \{ fallbackPrompt, type FallbackReason \} from '\.\.\/payFlow'/)
     // Live payments are answered only while the Receive tab is showing.
     expect(page).toMatch(/useEffect\(\(\) => \(tab === 'receive' \? openLiveReceiving\(\) : undefined\), \[tab, openLiveReceiving\]\)/)
     expect(page).toMatch(/const direct = !viaMessageBox && !review\.request && directSendable \? async \(\) => \{/)
@@ -83,7 +87,7 @@ describe('Payments page wiring', () => {
     expect(call).toMatch(/recipient: target\.recipient, amount: review\.amount, host: target\.host,/)
     // Both write from the rows stored at that moment (see directCodes.test.ts wiring).
     // Once the payment exists, Cancel no longer applies (desktop review minor 2).
-    expect(call).toMatch(/persist: row => \{ addOutgoing\(row\); prepared = true; dialAbort\.current = null; setReaching\(false\) \}/)
+    expect(call).toMatch(/persist: row => \{ addOutgoing\(row\); sentTxid = row\.txid; prepared = true; dialAbort\.current = null; setReaching\(false\) \}/)
     expect(call).toMatch(/markDelivered: markOutgoingDelivered, signal: dial\.signal \}\)/)
     // Cancel while reaching aborts the dial and says nothing more.
     expect(page).toMatch(/if \(dial\.signal\.aborted && !prepared && outcome\.kind !== 'paid_live'\) \{ setReview\(null\); return \}/)
@@ -99,23 +103,28 @@ describe('Payments page wiring', () => {
   })
 
   it('shows the fallback prompt inside the review, with Send to message box and Cancel, and Pay / Reaching otherwise', () => {
-    const dialog = page.slice(page.indexOf("title={t('payy_review_title')}"))
+    const dialog = reviewStep
+    expect(page).toMatch(/<PayReview [^\n]*fallback=\{fallback\}[^\n]*send=\{send\} closeReview=\{closeReview\}[^\n]*cancelReaching=\{cancelReaching\}/)
     expect(dialog).toMatch(/\{fallback && review && <Alert severity="warning">\{fallbackPrompt\(fallback, review\.name\)\}<\/Alert>\}/)
     expect(dialog).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button><Button size="large" sx=\{\{ flex: 1 \}\} variant="contained" disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(true\)\}>\{busy \? t\('payy_sending'\) : t\('payy_send_to_box'\)\}/)
-    expect(dialog).toMatch(/\{busy \? reaching \? t\('payy_reaching', \{ name: review\?\.name \}\) : t\('payy_sending'\) : t\('home_pay'\)\}/)
-    expect(dialog).toMatch(/if \(reaching\) cancelReaching\(\); else closeReview\(\)/)
+    // Pay names the amount ("Pay 1,500 sats"); while reaching them, Cancel stops the dial (Back is the step's own).
+    expect(dialog).toMatch(/\{busy \? reaching \? t\('payy_reaching', \{ name: review\?\.name \}\) : t\('payy_sending'\) : payLabel\}/)
+    expect(page).toMatch(/payLabel=\{t\('paystep_pay_amount', \{ amount: formatAmount\(review\.amount\) \}\)\}/)
+    expect(dialog).toMatch(/\{reaching && <Button[^\n]*onClick=\{cancelReaching\}>\{cancelling \? t\('payy_cancelling'\) : t\('msgbox_cancel'\)\}/)
   })
 
-  it('finds people by name, handle, email or a pasted identity key, with a scanner in the field and no nearby payments', () => {
+  it('finds people by name, handle, email or a pasted identity key, with a scanner on step 1 and no nearby payments', () => {
     expect(page).toMatch(/placeholder=\{t\('payy_recipient_placeholder'\)\}/)
     expect(page).toMatch(/options=\{recipientOptions\}/)
     expect(page).toMatch(/option\.badgeLabel/)
     expect(page).not.toMatch(/nearby|Nearby/)
-    expect(page).toMatch(/\{params\.InputProps\.endAdornment\}<IconButton aria-label=\{t\('payy_scan'\)\}/)
+    // Step 1 offers Scan a code inside the empty field (the scanner reads through readCode).
+    expect(page).toMatch(/\{!recipient && <Button size="small" onClick=\{\(\) => setScan\(true\)\}/)
+    expect(page).toMatch(/<QrScanner open=\{scan\} onClose=\{closeScan\} onRead=\{readCode\} \/>/)
     // A scanned or pasted face-to-face code stays the recipient (for its amount); the field shows its payee.
     expect(page).toMatch(/if \(isFaceToFaceCode\(value\)\) \{ identitySearch\.handleInputChange\(null, '', 'clear'\); adoptCode\(value\); return \}/)
     expect(page).toMatch(/if \(isFaceToFaceCode\(value\)\) \{ setRecipientLabel\(short\(parsed\.recipient\)\); void identityName\(wallet, adminOriginator, parsed\.recipient\)/)
-    expect(page).toMatch(/helperText=\{recipientLabel && target \? short\(target\.recipient\) :/)
+    // Once someone is chosen the card below names them; the field's help line steps aside (no id shown twice).\n    expect(page).toMatch(/helperText=\{target \? undefined/)
     expect(page).toMatch(/disabled=\{!target \|\| ownIdentity \|\|/)
     // The tabs are named as on the Wallet screen (Send, Get paid), each with its shortcut.
     expect(page).toMatch(/aria-label=\{t\('payy_options'\)\}[\s\S]*?<Tab value="send"[\s\S]*?t\('home_pay'\)[\s\S]*?<Tab value="receive"[\s\S]*?t\('home_get_paid'\)[\s\S]*?<\/Tabs>/)
@@ -204,9 +213,10 @@ describe('network names on the Payments page', () => {
 
   it('uses those names in the chip and in every confirmation, never the raw chain id', () => {
     const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments', file), 'utf8')
-    const page = read('index.tsx'), protocol = read('paymentProtocol.ts')
+    const page = read('index.tsx'), protocol = read('paymentProtocol.ts'), review = read('steps/PayReview.tsx')
     expect(page).toMatch(/<Chip size="small" label=\{networkLabel\(chain\)\} sx=\{/)
-    expect(page).toMatch(/t\('pay_review_test_network', \{ network: networkLabel\(chain\) \}\)/)
+    expect(review).toMatch(/t\('pay_review_test_network', \{ network: networkLabel\(chain\) \}\)/)
+    expect(review).not.toMatch(/chain\.toUpperCase\(\)|chain === 'main' \?/)
     expect(protocol).toMatch(/This request is for \$\{networkLabel\(theirs\)\}, but your wallet is on \$\{networkLabel\(chain\)\}\./)
     expect(page).not.toMatch(/chain\.toUpperCase\(\)/)
     expect(page).not.toMatch(/chain === 'main' \?/)
@@ -216,19 +226,20 @@ describe('network names on the Payments page', () => {
 describe('a payment error is shown once', () => {
   const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments', file), 'utf8')
 
-  it('Send: in the review dialog while it is open, on the page otherwise', () => {
-    const page = read('index.tsx')
+  it('Send: in the review step while it is open, on the page otherwise', () => {
+    const page = read('index.tsx'), review = read('steps/PayReview.tsx')
     expect(page).toMatch(/\{error && !review && <Alert severity="error" onClose=\{\(\) => setError\(''\)\} sx=\{\{ mb: 2 \}\}>\{error\}<\/Alert>\}/)
-    const dialog = page.slice(page.indexOf("title={t('payy_review_title')}"))
-    expect(dialog).toMatch(/^[^\n]*\{error && <Alert severity="error">\{error\}<\/Alert>\}[^\n]*<\/BottomSheet>/)
-    expect(page.match(/\{error && /g)).toHaveLength(2)
+    expect(page).toMatch(/\{step === 'review' && review && <PayReview [^\n]*error=\{error\}/)
+    expect(review).toMatch(/\{error && <Alert severity="error">\{error\}<\/Alert>\}/)
+    expect(page.match(/\{error && /g)).toHaveLength(1)
+    expect(review.match(/\{error && /g)).toHaveLength(1)
   })
 
   // Final review D7/M17: an earlier attempt's error ("Nothing was spent", "do not send a new
   // payment") must not appear inside a new review as if it were this payment's.
   it('Send: Review payment and Review & pay start without the last attempt\'s error', () => {
     const page = read('index.tsx')
-    expect(page).toMatch(/onClick=\{openReview\}>\{t\('payy_confirm'\)\}<\/Button>/)
+    expect(page).toMatch(/onClick=\{openReview\}>\{t\('paystep_next'\)\}<\/Button>/)
     expect(page).toMatch(/setNotice\(''\); setError\(''\); setReview\(\{ target, amount: sendAmount!, name: recipientLabel \|\| short\(target\.recipient\) \}\)/)
     expect(page).toMatch(/onClick=\{\(\) => \{ setError\(''\); setReview\(\{ target: \{ kind: 'identity', recipient: request\.sender \}, amount: request\.amount, request, name: short\(request\.sender\) \}\) \}\}>\{t\('payy_review_pay'\)\}<\/Button>/)
   })
@@ -237,6 +248,7 @@ describe('a payment error is shown once', () => {
   it('Send: the review warns of a saved payment to the same wallet that was never delivered', () => {
     const page = read('index.tsx')
     expect(page).toMatch(/const savedForReview = review\?\.target\.kind === 'identity' \? pending\.find\(row => row\.recipient === review\.target\.recipient\) : undefined/)
-    expect(page).toMatch(/\{savedForReview && <Alert severity="warning">\{t\('payy_saved_exists', \{ sats: savedForReview\.amount\.toLocaleString\(i18n\.language\) \}\)\}<\/Alert>\}/)
+    expect(page).toMatch(/savedSats=\{savedForReview \? savedForReview\.amount\.toLocaleString\(i18n\.language\) : undefined\}/)
+    expect(read('steps/PayReview.tsx')).toMatch(/\{savedSats && <Alert severity="warning">\{t\('payy_saved_exists', \{ sats: savedSats \}\)\}<\/Alert>\}/)
   })
 })

@@ -126,6 +126,8 @@ export async function deliverDirect(o: {
   peer?: AuthenticatedPeer
   /** Cancels the dial; once connected, a cancelled payment is stopped before it is made. */
   signal?: AbortSignal
+  /** The payer's note; it goes with the payment and becomes its description in the payee's Activity. */
+  note?: string
 }): Promise<{ payment: OutgoingPayment; ack: PaymentAck }> {
   let recipient: string
   try {
@@ -161,7 +163,7 @@ export async function deliverDirect(o: {
     }
     let ack: PaymentAck
     try {
-      ack = await o.client.sendPayment(peer, payment.token)
+      ack = await (o.note ? o.client.sendPayment(peer, payment.token, { note: o.note }) : o.client.sendPayment(peer, payment.token))
     } catch {
       throw new Error("The recipient's wallet did not confirm the payment before the connection ended. Retry delivery directly or through the message box; it reuses the same transaction.")
     }

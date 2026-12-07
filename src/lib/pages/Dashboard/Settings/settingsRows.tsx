@@ -42,7 +42,17 @@ export const TONAL_BUTTON_SX = {
 export const ROW_PX = 2.5
 const ROW_SX = {
   position: 'relative',
-  '&::before': { content: '""', position: 'absolute', top: 0, right: 0, left: (theme: Theme) => theme.spacing(ROW_PX), height: '1px', bgcolor: 'divider', pointerEvents: 'none' },
+  // A quiet line between rows: the faint hairline colour, inset on both sides (it floats inside the
+  // card), half a pixel on sharp screens.
+  '&::before': {
+    content: '""', position: 'absolute', top: 0, left: (theme: Theme) => theme.spacing(ROW_PX), right: (theme: Theme) => theme.spacing(ROW_PX),
+    height: '1px', bgcolor: (theme: Theme) => theme.tokens.hairline, pointerEvents: 'none', transition: 'opacity 80ms ease',
+    '@media (min-resolution: 2dppx)': { height: '0.5px' },
+  },
+  // A link row under the pointer or keyboard has its own fill: the lines above and below it step aside.
+  // (Control rows have no fill, so their lines stay.)
+  '&.MuiButtonBase-root:hover::before, &.MuiButtonBase-root:focus-visible::before': { opacity: 0 },
+  '&.MuiButtonBase-root:hover + [data-settings-row]::before, &.MuiButtonBase-root:focus-visible + [data-settings-row]::before': { opacity: 0 },
 } as const
 /** …except above the first row of a surface. */
 const FIRST_ROW_SX = {

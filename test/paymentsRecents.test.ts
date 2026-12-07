@@ -65,6 +65,6 @@ describe('Pay again (recent recipients)', () => {
     const pick = page.slice(page.indexOf('const pickRecent = '), page.indexOf('const showCard = '))
     expect(pick).not.toMatch(/send\(|setReview\(|openReview/)
     // remembered only after the payment went out
-    expect(page).toMatch(/rememberPaid\(review\)\n[\s\S]{0,800}?\n\s+setReview\(null\); setRecipient\(''\)/)
+    expect(page).toMatch(/rememberPaid\(review\)\n[\s\S]{0,1400}?\n\s+setReview\(null\); setRecipient\(''\)/)
   })
 })

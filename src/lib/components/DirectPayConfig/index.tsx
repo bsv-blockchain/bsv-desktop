@@ -1,5 +1,6 @@
 import { useState, useContext, useRef, useEffect } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useTranslation, Trans } from 'react-i18next'
+import IdentifierTerm from '../identifier/IdentifierTerm'
 import {
   Typography,
   Box,
@@ -136,7 +137,7 @@ export default function DirectPayConfig({ showTitle = true, embedded = false }: 
             label={t('directpay_receive_label')}
           />
           <Alert severity="warning" sx={{ mt: 1 }}>
-            {t('directpay_receive_warning')}
+            <Trans i18nKey="directpay_receive_warning" components={{ id: <IdentifierTerm /> }} />
           </Alert>
         </Box>
 

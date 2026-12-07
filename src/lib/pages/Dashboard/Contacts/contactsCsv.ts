@@ -61,7 +61,7 @@ export interface ImportPlan {
   invalid: number
 }
 
-const ENGLISH = { name: ['name', 'contact', 'label'], recipient: ['recipient', 'identity key', 'key', 'address', 'identity key or address', 'pubkey', 'public key'], favourite: ['favourite', 'favorite', 'starred', 'star'], added: ['added', 'date', 'added at', 'created'] }
+const ENGLISH = { name: ['name', 'contact', 'label'], recipient: ['recipient', 'identity key', 'key', 'address', 'identity key or address', 'identifier', 'identifier or address', 'pubkey', 'public key'], favourite: ['favourite', 'favorite', 'starred', 'star'], added: ['added', 'date', 'added at', 'created'] }
 // Yes in English and in each of the app's languages, so a file from this app in any of them keeps its stars.
 const TRUE_WORDS = ['yes', 'true', '1', 'y', 'x', '★', '✓', '✔', 'sí', 'si', 'oui', 'sim', '是', 'हाँ', 'হ্যাঁ', 'نعم', 'да', 'ya', 'はい', 'tak']
 

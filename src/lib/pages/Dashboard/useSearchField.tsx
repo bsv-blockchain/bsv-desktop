@@ -80,3 +80,39 @@ export const pageSearchSx = {
   '& .MuiInputAdornment-positionStart': { color: 'text.secondary' },
   '& input::placeholder': { color: 'text.secondary', opacity: 1 },
 } as const
+
+/** How fast the search opens and closes (Apple's sheet curve); none with reduced motion. */
+const EXPAND_TRANSITION = 'width 240ms cubic-bezier(0.32, 0.72, 0, 1)'
+/** While nothing is typed and focus is elsewhere, the search is only its icon. */
+const COLLAPSED = '&:not(:focus-within):has(input:placeholder-shown)'
+
+/**
+ * A page's search as an icon that opens into the field (as Linear's and Raycast's do): at rest a
+ * round icon button as tall as the field (no fill until hovered) with the magnifier; focus (click, Tab or "/") widens it to `width`, toward the
+ * left, since it sits at the end of its row; it stays open while it holds text and closes again on
+ * leaving it empty. CSS only (`:focus-within`, `:placeholder-shown`), so the field is always the
+ * same input: its label, "/" shortcut and Esc keep working. Pass the same words as placeholder and
+ * aria-label.
+ */
+export function expandingSearchSx(width = 280) {
+  return {
+    ...pageSearchSx,
+    flex: '0 0 auto', ml: 'auto', width: 48, maxWidth: '100%',
+    transition: EXPAND_TRANSITION,
+    '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+    '&:focus-within, &:has(input:not(:placeholder-shown))': { width },
+    // Left open with words in it: a faint fill, so it still reads as a field.
+    '&:not(:focus-within):has(input:not(:placeholder-shown)) .MuiOutlinedInput-root': { bgcolor: (theme: Theme) => alpha(theme.palette.text.primary, 0.05) },
+    // The icon lets clicks through to the field (MUI focuses the input on a click on the field itself).
+    '& .MuiInputAdornment-positionStart': { ...pageSearchSx['& .MuiInputAdornment-positionStart'], pointerEvents: 'none', transition: 'margin 240ms' },
+    [COLLAPSED]: {
+      '& .MuiOutlinedInput-root': { pl: '14px', pr: 0, borderRadius: 999, cursor: 'pointer', bgcolor: 'transparent' },
+      '& .MuiOutlinedInput-root:hover': { bgcolor: (theme: Theme) => alpha(theme.palette.text.primary, 0.06) },
+      '& .MuiOutlinedInput-root:hover .MuiInputAdornment-positionStart': { color: 'text.primary' },
+      '& .MuiInputAdornment-positionStart': { mr: 0, color: 'text.secondary' },
+      '& .MuiInputAdornment-positionEnd': { display: 'none' },
+      '& input': { px: 0, cursor: 'pointer' },
+      '& input::placeholder': { color: 'transparent' },
+    },
+  } as const
+}

@@ -37,7 +37,8 @@ import { UserContext } from '../../UserContext'
 import { readRecentActions } from '../../utils/walletOverview'
 import { useWalletOverview } from '../../hooks/useWalletOverview'
 import { wocExplorerBase } from '../../utils/woc'
-import { AppsOutlineIcon, ArrowDownIcon, ArrowUpIcon, CheckmarkCircleOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, PersonAddOutlineIcon, SettingsOutlineIcon, EllipsisHorizontalIcon, EyeOffOutlineIcon, EyeOutlineIcon, FileTrayOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, CloseIcon, ReceiptOutlineIcon, RefreshIcon, SearchIcon, SyncOutlineIcon } from '../../components/icons'
+import { AppsOutlineIcon, ArrowDownIcon, CopyOutlineIcon, DownloadOutlineIcon, PersonAddOutlineIcon, SettingsOutlineIcon, EllipsisHorizontalIcon, EyeOffOutlineIcon, EyeOutlineIcon, FileTrayOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, CloseIcon, ReceiptOutlineIcon, RefreshIcon, SearchIcon, SyncOutlineIcon } from '../../components/icons'
+import { ArrowUpRightIcon } from '../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../components/shell/commands'
 import { Kbd, ShortcutKeys } from '../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
@@ -45,7 +46,7 @@ import LoadFailed from './LoadFailed'
 import { RowMenu, useRowMenu } from './RowMenu'
 import { useWalletRefresh, WALLET_REFRESH_EVENT } from './useWalletRefresh'
 import { ROVING_ATTR, ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from './useRovingList'
-import { pageSearchSx, useSearchField } from './useSearchField'
+import { expandingSearchSx, useSearchField } from './useSearchField'
 import { readLocal, readSession, scopedViewKey, VIEW_KEYS, writeChoice, writeSession } from './viewState'
 import { copyFromCommand } from './copyCommand'
 import { ActivityAmount, TxFace, quickActionsFor, saveContactFrom, useActionWho, whoName, type ActionWho, type QuickAction } from './activity/ActivityParts'
@@ -60,7 +61,7 @@ import { useActionNotes } from './activity/useActionNotes'
 
 /** The quick actions' icons (each button is named by its tooltip text). */
 const QUICK_ICONS: Record<QuickAction, JSX.Element> = {
-  'pay-again': <ArrowUpIcon sx={{ fontSize: 17 }} />,
+  'pay-again': <ArrowUpRightIcon sx={{ fontSize: 17 }} />,
   'save-contact': <PersonAddOutlineIcon sx={{ fontSize: 17 }} />,
   'open-app': <AppsOutlineIcon sx={{ fontSize: 17 }} />,
   'manage-app': <SettingsOutlineIcon sx={{ fontSize: 17 }} />,
@@ -419,7 +420,7 @@ export default function Activity() {
     <Stack direction="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={1.5} sx={{ mb: 2 }}>
       {/* Filters first, search to their right (same order for the eye and the Tab key). */}
       <ActivityFilters value={filter} onChange={setFilter} counts={counts} showCounts={actions.length > 0} />
-      <TextField size="small" type="search" placeholder={t('activity_v2_search_label')} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('activity_v2_search_label') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={{ ...pageSearchSx, ml: 'auto', flex: '0 1 280px', minWidth: 200 }} />
+      <TextField size="small" type="search" placeholder={t('activity_v2_search_label')} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('activity_v2_search_label') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={expandingSearchSx(280)} />
       <Button onClick={() => setFiltersOpen(true)} aria-haspopup="dialog" aria-label={filtersOn ? t('activity_filters_button_on', { count: filtersOn }) : undefined} startIcon={<OptionsOutlineIcon />}
         sx={{ color: filtersOn ? 'text.primary' : 'text.secondary', fontWeight: filtersOn ? 600 : 500, borderRadius: 999, px: 1.75, bgcolor: theme => filtersOn ? theme.tokens.fillSecondary : 'transparent', '&:hover': { bgcolor: theme => theme.tokens.fillTertiary } }}>
         {t('activity_filters_button')}{filtersOn > 0 && <Box component="span" aria-hidden="true" sx={{ ml: 1, minWidth: 20, height: 20, px: 0.75, borderRadius: 999, display: 'inline-grid', placeItems: 'center', typography: 'caption', fontWeight: 700, bgcolor: 'text.primary', color: 'background.paper' }}>{filtersOn}</Box>}

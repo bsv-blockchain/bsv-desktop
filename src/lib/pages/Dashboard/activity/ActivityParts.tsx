@@ -15,7 +15,8 @@ import { useContacts } from '../Contacts/useContacts'
 import { contactLabel, findContact, sameRecipient, shortRecipient, type Contact } from '../Contacts/contactsModel'
 import { readRecents, recentsStorageKey, subscribeRecents, type RecentRecipient } from '../Payments/recentRecipients'
 import AmountDisplay from '../../../components/AmountDisplay'
-import { AlertCircleOutlineIcon, ArrowDownIcon, ArrowUpIcon, SwapHorizontalOutlineIcon, SyncOutlineIcon } from '../../../components/icons'
+import { AlertCircleOutlineIcon, SwapHorizontalOutlineIcon, SyncOutlineIcon } from '../../../components/icons'
+import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { activityDirection, activityState } from './activityModel'
 
 export function ActivityAvatar({ action, size = 40 }: { action: Pick<WalletAction, 'satoshis' | 'status'>; size?: number }) {
@@ -30,7 +31,7 @@ export function ActivityAvatar({ action, size = 40 }: { action: Pick<WalletActio
         bgcolor: 'background.default',
         color: theme => direction === 'in' && state !== 'failed' ? theme.tokens.successAmount : theme.palette.text.secondary,
       }}>
-        {direction === 'neutral' ? <SwapHorizontalOutlineIcon sx={icon} /> : direction === 'in' ? <ArrowDownIcon sx={icon} /> : <ArrowUpIcon sx={icon} />}
+        {direction === 'neutral' ? <SwapHorizontalOutlineIcon sx={icon} /> : direction === 'in' ? <ArrowDownLeftIcon sx={icon} /> : <ArrowUpRightIcon sx={icon} />}
       </Box>
       {state !== 'confirmed' && (
         <Box sx={{
@@ -150,7 +151,7 @@ export function TxFace({ action, who, size = 40 }: { action: Pick<WalletAction, 
         {state === 'failed' ? <AlertCircleOutlineIcon sx={{ fontSize: badge - 4 }} />
           : state === 'pending' ? <SyncOutlineIcon sx={{ fontSize: badge - 6 }} />
           : direction === 'neutral' ? <SwapHorizontalOutlineIcon sx={{ fontSize: badge - 6 }} />
-          : direction === 'in' ? <ArrowDownIcon sx={{ fontSize: badge - 6 }} /> : <ArrowUpIcon sx={{ fontSize: badge - 6 }} />}
+          : direction === 'in' ? <ArrowDownLeftIcon sx={{ fontSize: badge - 6 }} /> : <ArrowUpRightIcon sx={{ fontSize: badge - 6 }} />}
       </Box>
     </Box>
   )

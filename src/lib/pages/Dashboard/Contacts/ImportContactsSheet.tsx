@@ -7,7 +7,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
-import { useTranslation } from 'react-i18next'
+import { useTranslation, Trans } from 'react-i18next'
+import IdentifierTerm from '../../../components/identifier/IdentifierTerm'
 
 import BottomSheet from '../../../components/BottomSheet'
 import { toast } from '../../../utils/toast'
@@ -76,7 +77,7 @@ export default function ImportContactsSheet({ plan, onClose, onChooseAnother }: 
         {view.invalid > 0 && count(t('actcon_import_invalid', { count: view.invalid }))}
       </Box>
       {!view.add.length && <Typography variant="body2" color="text.secondary">{view.already ? t('actcon_import_nothing_new') : t('actcon_import_empty')}</Typography>}
-      {view.invalid > 0 && <Typography variant="caption" color="text.secondary">{t('actcon_import_invalid_hint')}</Typography>}
+      {view.invalid > 0 && <Typography variant="caption" color="text.secondary"><Trans i18nKey="actcon_import_invalid_hint" components={{ id: <IdentifierTerm /> }} /></Typography>}
       {people > 0 && <Alert severity="info">{t('actcon_import_people_cost', { count: people })}</Alert>}
       {addresses > 0 && <Typography variant="body2" color="text.secondary">{t('actcon_import_addresses_local', { count: addresses })}</Typography>}
       {progress && <Box>

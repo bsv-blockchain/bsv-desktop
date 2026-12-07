@@ -26,7 +26,8 @@ import { Box, ButtonBase, Dialog, InputBase, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import WalletCheckDialog from '../WalletCheckDialog'
 import AppTile from '../AppTile'
-import { ArrowDownIcon, ArrowForwardIcon, ArrowUpIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
+import { ArrowForwardIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
+import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../icons/moneyArrows'
 import { toast } from '../../utils/toast'
 import { openUrl } from '../../utils/openUrl'
 import ContactAvatar from '../../pages/Dashboard/Contacts/ContactAvatar'
@@ -352,7 +353,7 @@ export default function CommandPalette() {
 /** The tile's icon for a found item without a picture of its own. */
 function faceIcon(face: ContentFace): Command['icon'] | undefined {
   if (face.kind === 'more') return ArrowForwardIcon
-  if (face.kind === 'activity') return face.direction === 'in' ? ArrowDownIcon : face.direction === 'out' ? ArrowUpIcon : SwapHorizontalOutlineIcon
+  if (face.kind === 'activity') return face.direction === 'in' ? ArrowDownLeftIcon : face.direction === 'out' ? ArrowUpRightIcon : SwapHorizontalOutlineIcon
   return undefined
 }
 

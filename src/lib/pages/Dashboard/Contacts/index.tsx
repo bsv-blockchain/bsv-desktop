@@ -26,11 +26,12 @@ import { EmptyState } from '../../../components/art/EmptyState'
 import { ContactsArt } from '../../../components/art/ContactsArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
-import { ArrowDownIcon, ArrowUpIcon, CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { toast } from '../../../utils/toast'
 import { ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from '../useRovingList'
-import { pageSearchSx, useSearchField } from '../useSearchField'
+import { expandingSearchSx, useSearchField } from '../useSearchField'
 import { RowMenu, useRowMenu } from '../RowMenu'
 import { readChoice, writeChoice } from '../viewState'
 import { readRecents, recentsStorageKey, subscribeRecents, type RecentRecipient } from '../Payments/recentRecipients'
@@ -143,7 +144,7 @@ export default function Contacts() {
   usePageCommands('contacts', [
     { id: 'contacts.add', title: t('contacts_add_title'), section: 'page', icon: PersonAddOutlineIcon, keywords: ['new', 'save', 'person', 'address book'], perform: () => setAdding(null) },
     { id: 'contacts.search', title: t('contacts_search'), section: 'page', icon: SearchIcon, shortcut: '/', keywords: ['find'], perform: () => { searchField.inputRef.current?.focus() } },
-    ...favourites.slice(0, 5).map(contact => ({ id: `contacts.pay.${contact.recipient}`, title: t('contacts_pay_name', { name: contactLabel(contact) }), section: 'page', icon: ArrowUpIcon, keywords: ['send', 'pay', contact.name], perform: () => pay(contact) } satisfies Command)),
+    ...favourites.slice(0, 5).map(contact => ({ id: `contacts.pay.${contact.recipient}`, title: t('contacts_pay_name', { name: contactLabel(contact) }), section: 'page', icon: ArrowUpRightIcon, keywords: ['send', 'pay', contact.name], perform: () => pay(contact) } satisfies Command)),
     ...(contacts.length ? [{ id: 'contacts.export-csv', title: t('actcon_cmd_export'), section: 'page', icon: DownloadOutlineIcon, keywords: ['csv', 'export', 'download', 'save', 'spreadsheet', 'backup'], perform: () => void exportCsv() } satisfies Command] : []),
     ...(loaded ? [{ id: 'contacts.import-csv', title: t('actcon_cmd_import'), section: 'page', icon: CloudUploadOutlineIcon, keywords: ['csv', 'import', 'upload', 'file', 'spreadsheet', 'restore'], perform: chooseFile } satisfies Command] : []),
   ], [t, favourites.map(contact => contact.recipient + contact.name).join(), contacts, loaded, exporting, identity, chain])
@@ -157,14 +158,15 @@ export default function Contacts() {
         <Typography variant="h1">{t('contacts_title')}</Typography>
         <Typography color="text.secondary" sx={{ mt: 1 }}>{t('contacts_subtitle')}</Typography>
       </Box>
-      <Stack direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0, mt: 1 }}>
+      {/* Add, then the ellipsis menu, the same height side by side. */}
+      <Stack direction="row" alignItems="stretch" gap={1} sx={{ flexShrink: 0, mt: 1 }}>
+        <Button variant="contained" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)}>{t('contacts_add')}</Button>
         <Tooltip title={t('actcon_more_actions')}>
           <IconButton aria-label={t('actcon_more_actions')} aria-haspopup="menu" aria-expanded={moreAnchor ? true : undefined} aria-controls={moreAnchor ? 'contacts-more-menu' : undefined} onClick={event => setMoreAnchor(event.currentTarget)}
-            sx={{ color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
+            sx={{ height: 'auto', aspectRatio: '1', color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
             <EllipsisHorizontalIcon />
           </IconButton>
         </Tooltip>
-        <Button variant="contained" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)}>{t('contacts_add')}</Button>
       </Stack>
     </Stack>
     <Menu id="contacts-more-menu" anchorEl={moreAnchor} open={!!moreAnchor} onClose={() => setMoreAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
@@ -187,7 +189,7 @@ export default function Contacts() {
         <Tab value="all" id="contacts-tab-all" aria-controls="contacts-panel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('contacts_tab_all')}{count(contacts.length)}</Box>} />
         <Tab value="favourites" id="contacts-tab-favourites" aria-controls="contacts-panel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('contacts_tab_favourites')}{count(favourites.length)}</Box>} />
       </Tabs>
-      <TextField size="small" type="search" placeholder={t('contacts_search')} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('contacts_search') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={{ ...pageSearchSx, ml: 'auto', flex: '0 1 280px', minWidth: 200 }} />
+      <TextField size="small" type="search" placeholder={t('contacts_search')} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('contacts_search') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={expandingSearchSx(280)} />
     </Stack>}
     <Box role="status" sx={visuallyHidden}>{announcement}</Box>
 
@@ -217,7 +219,7 @@ export default function Contacts() {
                   {contact.favourite ? <StarIcon fontSize="small" /> : <StarOutlineIcon fontSize="small" />}
                 </IconButton>
               </Tooltip>
-              <Button size="small" startIcon={<ArrowUpIcon />} aria-label={t('contacts_pay_name', { name: label })} onClick={() => pay(contact)}
+              <Button size="small" startIcon={<ArrowUpRightIcon />} aria-label={t('contacts_pay_name', { name: label })} onClick={() => pay(contact)}
                 sx={{ borderRadius: 999, px: 1.5, color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>{t('contacts_pay')}</Button>
             </Stack>
           </Box>
@@ -248,8 +250,8 @@ export default function Contacts() {
     <ContactSheet contact={current} onClose={() => setOpen(null)} onPay={pay} onRequest={request} />
     <ImportContactsSheet plan={importPlan} onClose={() => setImportPlan(null)} onChooseAnother={() => { setImportPlan(null); chooseFile() }} />
     <RowMenu menu={menu} label={menu.opened ? contactLabel(menu.opened.item) : ''} items={contact => [
-      { label: t('contacts_pay'), icon: <ArrowUpIcon fontSize="small" />, onClick: () => pay(contact) },
-      ...(contact.kind === 'identity' ? [{ label: t('contacts_request'), icon: <ArrowDownIcon fontSize="small" />, onClick: () => request(contact) }] : []),
+      { label: t('contacts_pay'), icon: <ArrowUpRightIcon fontSize="small" />, onClick: () => pay(contact) },
+      ...(contact.kind === 'identity' ? [{ label: t('contacts_request'), icon: <ArrowDownLeftIcon fontSize="small" />, onClick: () => request(contact) }] : []),
       { label: contact.favourite ? t('contacts_unfavourite') : t('contacts_favourite'), icon: contact.favourite ? <StarIcon fontSize="small" /> : <StarOutlineIcon fontSize="small" />, onClick: () => star(contact) },
       { label: t(contact.kind === 'identity' ? 'contacts_copy_key' : 'contacts_copy_address'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => contact.recipient },
       { label: t('contacts_remove'), icon: <TrashOutlineIcon fontSize="small" />, onClick: () => drop(contact) },

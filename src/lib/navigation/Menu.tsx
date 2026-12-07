@@ -496,7 +496,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
             </ListItem>
           })}</List>
           {/* Plain words on what hiding (and deleting) means for this kind of wallet. */}
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5, textAlign: 'center', textWrap: 'balance' }}>
             {phraseProfiles ? t('profiles_manage_phrase_note') : canDeleteProfiles ? t('profiles_manage_delete_note') : t('profiles_manage_hide_note')}
           </Typography>
         </> : <>
@@ -537,7 +537,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
           <Trans i18nKey="profiles_single_key_note" components={{ backup: <Box component={RouterLink} to="/dashboard/settings/backup" onClick={() => { setProfileOpen(false); setMenuOpen(false) }}
             sx={{ color: 'text.primary', fontWeight: 600, textDecoration: 'underline', textDecorationColor: theme => theme.tokens.separator, textUnderlineOffset: 3, borderRadius: 0.5, '&:hover': { textDecorationColor: 'currentColor' }, '&:focus-visible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }} /> }} />
         </Typography>}
-        {supportsProfiles && loginType === 'mnemonic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5 }}>{t('profiles_phrase_note')}</Typography>}
+        {supportsProfiles && loginType === 'mnemonic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5, textAlign: 'center', textWrap: 'balance' }}>{t('profiles_phrase_note')}</Typography>}
         </>}
     </BottomSheet>
     <RemoveWalletDialog open={removeOpen} onClose={() => setRemoveOpen(false)} />

@@ -20,12 +20,11 @@ import { isTryOutWallet } from '../../services/walletCheck/tryOutMarker'
 import { loadAccountBalance } from '../../utils/loadAccountBalance'
 import { AUTO_LOCK_DISMISSED_KEY, DISCOVERY_DISMISSED_KEY, homeAttention, readFlag, writeFlag, type AttentionId, type AttentionItem } from '../../pages/Dashboard/home/homeState'
 import { toast } from '../../utils/toast'
-import { CashOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, LockClosedOutlineIcon, OpenOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon } from '../icons'
+import { CashOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, LockClosedOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon } from '../icons'
 import { beginUserWalletOperation } from '../../services/httpBridgeSession'
-import BottomSheet from '../BottomSheet'
+import IdentifierSheet from '../identifier/IdentifierSheet'
 import LeaveTryOutDialog from '../LeaveTryOutDialog'
 import TryOutBackupSheet from '../tryout/TryOutBackupSheet'
-import { openUrl } from '../../utils/openUrl'
 import OfflineBanner from './OfflineBanner'
 
 const ICONS: Record<AttentionId, typeof CashOutlineIcon> = { payments: CashOutlineIcon, backup: ShieldCheckmarkOutlineIcon, discovery: SearchIcon, 'auto-lock': LockClosedOutlineIcon }
@@ -173,24 +172,7 @@ export default function AnnouncementBar() {
   </Box>
 }
 
-/** The docs page on identity keys, for "Read more". */
-export const IDENTITY_DOCS_URL = 'https://bsvblockchain.com/docs/concepts/keys-identity/'
-
-/** "Learn more" from the bar: what an identifier is, and what allowing payments to it does (and costs). */
-function IdentifierSheet({ open, onClose, onTurnOn, busy }: { open: boolean; onClose: () => void; onTurnOn: () => void; busy: boolean }) {
-  const { t } = useTranslation()
-  return <BottomSheet open={open} onClose={onClose} width="xs" title={t('identifier_sheet_title')}
-    actions={<Stack direction="row" gap={1} sx={{ width: '100%' }}>
-      <Button size="large" variant="outlined" startIcon={<OpenOutlineIcon />} onClick={() => void openUrl(IDENTITY_DOCS_URL)} sx={{ flex: '1 1 0' }}>{t('identifier_sheet_read_more')}</Button>
-      <Button size="large" variant="contained" onClick={onTurnOn} disabled={busy} sx={{ flex: '1 1 0' }}>{t('home_attention_discovery_action')}</Button>
-    </Stack>}>
-    <Stack gap={2} sx={{ pb: 1 }}>
-      <Typography>{t('identifier_sheet_what')}</Typography>
-      <Typography color="text.secondary">{t('identifier_sheet_why')}</Typography>
-      <Typography color="text.secondary">{t('identifier_sheet_allow')}</Typography>
-    </Stack>
-  </BottomSheet>
-}
+export { IDENTITY_DOCS_URL } from '../identifier/IdentifierSheet'
 
 /** "Learn more" beside the action: a quiet underlined link in the bar's ink. */
 const learnMore = {

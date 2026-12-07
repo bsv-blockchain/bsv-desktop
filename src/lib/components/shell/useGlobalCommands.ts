@@ -18,11 +18,8 @@ import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
 import { registerCommands, type Command } from './commands'
 import { SHOW_SHORTCUTS_EVENT } from './shortcuts'
-import {
-  AppsOutlineIcon, ArrowDownIcon, ArrowUpIcon, CloudUploadOutlineIcon, DesktopOutlineIcon, DownloadOutlineIcon, GlobeOutlineIcon,
-  HelpCircleOutlineIcon, IdCardOutlineIcon, InformationCircleOutlineIcon, MoonOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon,
-  PeopleOutlineIcon, ReceiptOutlineIcon, TimeOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon,
-  GridOutlineIcon, HardwareChipOutlineIcon, WalletOutlineIcon, PersonAddOutlineIcon } from '../icons'
+import { AppsOutlineIcon, CloudUploadOutlineIcon, DesktopOutlineIcon, DownloadOutlineIcon, GlobeOutlineIcon, HelpCircleOutlineIcon, IdCardOutlineIcon, InformationCircleOutlineIcon, MoonOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, PeopleOutlineIcon, TimeOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, GridOutlineIcon, HardwareChipOutlineIcon, WalletOutlineIcon, PersonAddOutlineIcon } from '../icons'
+import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../icons/moneyArrows'
 
 const CHAIN_NAMES: Record<string, string> = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 /** Connected apps listed in the palette, most recent first. */
@@ -63,9 +60,9 @@ export function useGlobalCommands({ onTroubleshoot }: { onTroubleshoot: () => vo
       { id: 'go.settings.trust', section: 'navigate', title: t('cmd_go_trust'), subtitle: walletSettingsName, icon: PeopleOutlineIcon, keywords: ['certifiers'], perform: go('/dashboard/settings/trust') },
       { id: 'go.wallet-settings.advanced', section: 'navigate', title: t('wallet_settings_advanced_title'), subtitle: walletSettingsName, icon: OptionsOutlineIcon, keywords: ['message box', 'storage', 'backup server', 'permissions', 'diagnosis', 'troubleshoot', 'developer'], perform: go('/dashboard/wallet-settings/advanced') },
 
-      { id: 'wallet.pay', section: 'wallet', title: t('cmd_pay'), subtitle: t('a11y_page_payments'), icon: ArrowUpIcon, keywords: ['send', 'transfer'], perform: go('/dashboard/payments') },
+      { id: 'wallet.pay', section: 'wallet', title: t('cmd_pay'), subtitle: t('a11y_page_payments'), icon: ArrowUpRightIcon, keywords: ['send', 'transfer'], perform: go('/dashboard/payments') },
       { id: 'wallet.add-contact', section: 'wallet', title: t('contacts_add_title'), subtitle: t('contacts_title'), icon: PersonAddOutlineIcon, keywords: ['new contact', 'save', 'person', 'address book'], perform: go('/dashboard/contacts?add=') },
-      { id: 'wallet.get-paid', section: 'wallet', title: t('cmd_get_paid'), subtitle: t('a11y_page_payments'), icon: ArrowDownIcon, keywords: ['receive', 'address', 'request'], perform: go('/dashboard/payments?tab=receive') },
+      { id: 'wallet.get-paid', section: 'wallet', title: t('cmd_get_paid'), subtitle: t('a11y_page_payments'), icon: ArrowDownLeftIcon, keywords: ['receive', 'address', 'request'], perform: go('/dashboard/payments?tab=receive') },
       { id: 'wallet.network', section: 'wallet', title: t('cmd_switch_network'), subtitle: CHAIN_NAMES[chain] || chain, icon: GlobeOutlineIcon, shortcut: 'mod+shift+,', keywords: ['mainnet', 'testnet', 'proxy', 'chain'], perform: () => window.dispatchEvent(new CustomEvent('open-network-settings')) },
       ...([
         { mode: 'light', title: t('cmd_appearance_light'), icon: SunnyOutlineIcon },

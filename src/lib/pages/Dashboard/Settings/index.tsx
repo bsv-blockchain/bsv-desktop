@@ -25,7 +25,7 @@ import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_LABEL_KEYS, AUTO_LOCK_OPTIONS, LOCK_
 import { CashOutlineIcon, ChevronForwardIcon, DesktopOutlineIcon, GlobeOutlineIcon, LockClosedOutlineIcon, MoonOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { ShortcutTooltip } from '../../../components/shell/Kbd'
-import { pageSearchSx, useSearchField } from '../useSearchField'
+import { expandingSearchSx, useSearchField } from '../useSearchField'
 import WalletAvatar from '../../../components/WalletAvatar'
 import { CurrencyIcon, currencyName } from '../../../components/CurrencyIcon'
 import { appsReviewPath, BACKUP_CHECK_PATH, BACKUP_PATH, filterSettings, formatBackupAge, RECOMMENDED_AUTO_LOCK_MINUTES, reviewApps, securityOverview, type SecurityCheck, type SecurityOverview } from './settingsHub'
@@ -246,7 +246,7 @@ export default function Settings() {
   // The open wallet's own settings live on their own page (also reached from the sidebar's wallet
   // selector and the balance card): here, one row near the bottom, which wallet words also find.
   const walletPointer: SectionSpec = { id: 'wallet', title: t('home_title'), rows: [
-    { kind: 'link', id: 'wallet-settings', to: WALLET_SETTINGS_PATH, title: t('wallet_settings_title'), description: t('wallet_settings_hint'), value: profileName, text: ['wallet profile backup back up recovery phrase seed shares private key password restore identity key certificates trust certifiers message box inbox storage server sync permissions apps diagnosis troubleshoot check stuck remove delete reset data files export import'] },
+    { kind: 'link', id: 'wallet-settings', to: WALLET_SETTINGS_PATH, title: t('wallet_settings_title'), description: t('wallet_settings_hint'), value: profileName, text: ['wallet profile backup back up recovery phrase seed shares private key password restore identifier identity key certificates trust certifiers message box inbox storage server sync permissions apps diagnosis troubleshoot check stuck remove delete reset data files export import'] },
   ] }
   const ordered = [...sections.slice(0, -1), walletPointer, sections[sections.length - 1]]
   const shown = ordered
@@ -263,7 +263,7 @@ export default function Settings() {
         size="small" type="search" placeholder={t('settings_v2_search_placeholder')} value={query} onChange={event => setQuery(event.target.value)}
         inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('settings_v2_search_label'), 'aria-controls': 'settings-results' }}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }}
-        sx={{ ...pageSearchSx, width: { xs: '100%', sm: 300 } }}
+        sx={{ ...expandingSearchSx(300), alignSelf: { xs: 'flex-end', sm: 'center' } }}
       />
     </Stack>
     <Box role="status" sx={visuallyHidden}>{filtering ? t('settings_v2_results', { count: matchCount }) : ''}</Box>

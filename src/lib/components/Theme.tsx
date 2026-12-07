@@ -255,16 +255,27 @@ export function createAppTheme(mode: PaletteMode) {
       MuiDrawer: { styleOverrides: { paperAnchorDockedLeft: { borderRight: 0 }, paperAnchorLeft: { borderRight: 0 } } },
       MuiBackdrop: { styleOverrides: { root: { '&:not(.MuiBackdrop-invisible)': { backgroundColor: t.scrim } } } },
       MuiLink: { defaultProps: { color: 'info.main', underline: 'always' }, styleOverrides: { root: { textUnderlineOffset: '0.18em' } } },
-      // Fields: a soft fill with a faint edge that firms up on hover and becomes the blue focus
-      // ring when active, so they stay findable without heavy outlines.
+      // Fields: a soft fill and no edge (the fill shows where they are); a deeper fill on hover, and the
+      // blue focus ring when active. Errors keep their red edge.
       MuiOutlinedInput: { styleOverrides: {
         root: {
           borderRadius: 10, backgroundColor: t.fillTertiary, transition: 'background-color 150ms',
-          '& .MuiOutlinedInput-notchedOutline': { borderColor: alpha(t.textPrimary, mode === 'dark' ? 0.07 : 0.09), transition: 'border-color 150ms' },
-          '&:hover:not(.Mui-disabled):not(.Mui-error):not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: alpha(t.textPrimary, 0.28) },
+          '& .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent', transition: 'border-color 150ms' },
+          '&:hover:not(.Mui-disabled):not(.Mui-error):not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent' },
+          '&:hover:not(.Mui-disabled):not(.Mui-focused)': { backgroundColor: t.fillSecondary },
           '&.Mui-focused': { backgroundColor: 'transparent' },
           '&.Mui-focused:not(.Mui-error) .MuiOutlinedInput-notchedOutline': { borderColor: t.focusRing, borderWidth: 2 },
-          '&.Mui-disabled': { backgroundColor: 'transparent' },
+          '&.Mui-disabled': { backgroundColor: alpha(t.textPrimary, 0.03) },
+          // Selects are filled buttons, not fields: no outline at rest, on hover or after a click (a deeper
+          // fill on hover instead); the focus ring only for keyboard focus.
+          '&:has(> .MuiSelect-select)': {
+            '& .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent' },
+            '&:hover:not(.Mui-disabled):not(.Mui-error):not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent' },
+            '&:hover:not(.Mui-disabled)': { backgroundColor: t.fillSecondary },
+            '&.Mui-focused': { backgroundColor: t.fillTertiary },
+            '&.Mui-focused:not(.Mui-error) .MuiOutlinedInput-notchedOutline': { borderColor: 'transparent' },
+            '&:has(> .MuiSelect-select:focus-visible):not(.Mui-error) .MuiOutlinedInput-notchedOutline': { borderColor: t.focusRing, borderWidth: 2 },
+          },
         },
         input: { padding: '14px 14px', '&::placeholder': { color: t.textSecondary, opacity: 1, letterSpacing: '0.01em' } },
       } },
@@ -315,7 +326,8 @@ export function createAppTheme(mode: PaletteMode) {
           standardError: { backgroundColor: alpha(t.error, mode === 'dark' ? 0.16 : 0.08), '& .MuiAlert-icon': { color: t.error } },
         } },
       MuiAlertTitle: { styleOverrides: { root: { ...ty.subhead, fontWeight: 600, marginTop: 0, marginBottom: 2 } } },
-      MuiSelect: { defaultProps: { IconComponent: ChevronDownIcon } },
+      // The chevron sits as far from the right edge as the text does from the left (14px), with room before it.
+      MuiSelect: { defaultProps: { IconComponent: ChevronDownIcon }, styleOverrides: { select: { paddingRight: '42px !important' }, icon: { right: 14, fontSize: 18, top: 'calc(50% - 9px)' } } },
       MuiNativeSelect: { defaultProps: { IconComponent: ChevronDownIcon } },
       MuiChip: { defaultProps: { deleteIcon: <CloseCircleIcon /> }, styleOverrides: { root: { borderRadius: 8, ...ty.footnote, fontWeight: 600 }, label: { paddingLeft: 10, paddingRight: 10 }, outlined: { border: 0, backgroundColor: t.fillSecondary }, clickable: { '&:hover': { backgroundColor: t.fill } } } },
       MuiAutocomplete: { defaultProps: { popupIcon: <ChevronDownIcon />, clearIcon: <CloseIcon fontSize="small" /> } },

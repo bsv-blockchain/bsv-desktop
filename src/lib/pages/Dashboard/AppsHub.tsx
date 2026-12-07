@@ -24,12 +24,12 @@ import { ConnectedAppsArt } from '../../components/art/ConnectedAppsArt'
 import { NoMatchArt } from '../../components/art/NoMatchArt'
 import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
-import { SkeletonCard, SkeletonRegion } from '../../components/Skeleton'
+import { SkeletonBlock, SkeletonRegion } from '../../components/Skeleton'
 import { AppsOutlineIcon, ChevronDownIcon, CopyOutlineIcon, EllipsisHorizontalIcon, GridOutlineIcon, OpenOutlineIcon, PinOutlineIcon, SearchIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../components/icons'
 import { usePageCommands, type Command } from '../../components/shell/commands'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
 import { ROVING_ATTR, ROVING_LIST_SX, useRovingList } from './useRovingList'
-import { pageSearchSx, useSearchField } from './useSearchField'
+import { expandingSearchSx, useSearchField } from './useSearchField'
 import { readChoice, VIEW_KEYS, writeChoice } from './viewState'
 import LoadFailed from './LoadFailed'
 import { RowMenu, useRowMenu } from './RowMenu'
@@ -416,7 +416,7 @@ export default function AppsHub() {
         </Stack>} />
         <Tab value="discover" id="apps-tab-discover" aria-controls="apps-tabpanel" label={t('apps_v2_tab_discover')} />
       </Tabs>
-      <TextField size="small" type="search" placeholder={searchPlaceholder} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('cmd_apps_search') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 20 }} aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={{ ...pageSearchSx, width: { xs: '100%', sm: 300 }, ml: { sm: 'auto' } }} />
+      <TextField size="small" type="search" placeholder={searchPlaceholder} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('cmd_apps_search') }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 20 }} aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }} sx={{ ...expandingSearchSx(300), alignSelf: { xs: 'flex-end', sm: 'center' } }} />
       {/* How the directory is shown: right of the search, as they shape the whole list. */}
       {tab === 'discover' && <Stack direction="row" alignItems="center" gap={0.75} sx={{ flexShrink: 0 }}>
         {linked.size > 0 && <ButtonBase aria-pressed={hideUsed} onClick={() => setHideUsed(!hideUsed)} sx={filterChipSx(hideUsed)}>{t('apps_hide_used')}</ButtonBase>}
@@ -452,8 +452,8 @@ export default function AppsHub() {
       {unused.apps.length > 0 && <Button ref={disconnectButton} size="small" aria-haspopup="dialog" onClick={() => setDisconnecting(true)} sx={{ ...TONAL_SX, ml: { sm: 'auto' }, height: 32 }}>{t('appsx_disconnect_unused')}</Button>}
     </Stack>}
     <Box ref={panel} tabIndex={-1} role="tabpanel" id="apps-tabpanel" aria-labelledby={`apps-tab-${tab}`} sx={{ outline: 'none' }}>
-      {tab === 'discover' && loading && !catalog.length ? <SkeletonRegion label={t('a11y_home_loading_apps')} sx={GRID}>{[1, 2, 3, 4, 5, 6].map(item => <SkeletonCard key={item} sx={{ minHeight: 210 }} />)}</SkeletonRegion>
-        : waitingForAccess && !apps.length ? <SkeletonRegion label={t('appsx_checking_access')} sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>{[1, 2, 3].map(item => <SkeletonCard key={item} sx={{ minHeight: 64 }} />)}</SkeletonRegion>
+      {tab === 'discover' && loading && !catalog.length ? <SkeletonRegion label={t('a11y_home_loading_apps')}><DiscoverSkeleton /></SkeletonRegion>
+        : waitingForAccess && !apps.length ? <SkeletonRegion label={t('appsx_checking_access')}><ConnectedSkeleton /></SkeletonRegion>
         : tab === 'discover' && loadError && !catalog.length ? <Paper sx={{ borderRadius: 4 }}><LoadFailed headingComponent="h2" title={t('apps_load_failed')} body={t('apps_load_failed_body')} onRetry={retry} /></Paper>
         : !apps.length ? <Paper sx={{ borderRadius: 4 }}>{empty}</Paper>
         : tab === 'discover' ? <>{!filtering && newShelf}<Box {...roving.containerProps} sx={{ ...GRID, ...GRID_QUIET_SX }}>{apps.map(discoverCard)}</Box></>
@@ -475,4 +475,55 @@ export default function AppsHub() {
       { label: t('apps_menu_copy_address'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => appAddress(app) },
     ]} />
   </Box>
+}
+
+/** Category chips while the directory loads: the row the filter will fill, the first chip as if picked. */
+const CHIP_WIDTHS = [64, 92, 78, 104, 86, 72, 96]
+/** Card text lines, varied a little so the grid doesn't read as a pattern. */
+const CARD_WIDTHS = [['58%', '88%', '64%'], ['44%', '92%', '52%'], ['66%', '80%', '70%'], ['50%', '86%', '48%'], ['62%', '90%', '58%'], ['40%', '84%', '66%']]
+
+/**
+ * Discover, loading: the category chips, then the directory's cards as they'll look (a 56px app
+ * tile, the name and two lines beside it, Get and ⋯ on the right, a category pill below).
+ */
+function DiscoverSkeleton() {
+  return <Box aria-hidden="true">
+    <Stack direction="row" gap={1} sx={{ mb: 3, py: 0.5, overflow: 'hidden', maskImage: 'linear-gradient(to right, #000 calc(100% - 32px), transparent)' }}>
+      {CHIP_WIDTHS.map((width, index) => <SkeletonBlock key={index} width={width} height={32} radius={16} sx={index === 0 ? { bgcolor: tint(0.12) } : undefined} />)}
+    </Stack>
+    <Box sx={GRID}>
+      {CARD_WIDTHS.map(([name, line1, line2], index) => <Paper key={index} sx={{ ...CARD_SX, gap: 1.25, '&:hover': {}, '&:active': {} }}>
+        <Stack direction="row" gap={1.75} alignItems="flex-start">
+          <SkeletonBlock width={56} height={56} radius={13} />
+          <Stack sx={{ flex: 1, minWidth: 0, pt: 0.5 }} gap={1}>
+            <SkeletonBlock width={name} height={16} />
+            <SkeletonBlock width={line1} height={11} />
+            <SkeletonBlock width={line2} height={11} />
+          </Stack>
+          <Stack direction="row" alignItems="center" gap={0.75} sx={{ flexShrink: 0 }}>
+            <SkeletonBlock width={56} height={32} radius={16} />
+            <SkeletonBlock width={24} height={24} radius={12} />
+          </Stack>
+        </Stack>
+        <Stack direction="row" gap={1} sx={{ pl: 9 }}>
+          <SkeletonBlock width={index % 2 ? 64 : 80} height={20} radius={10} />
+        </Stack>
+      </Paper>)}
+    </Box>
+  </Box>
+}
+
+/** Connected, while access loads: rows as they'll look (a 40px tile, name and details, Manage and Open). */
+function ConnectedSkeleton() {
+  return <Paper aria-hidden="true" sx={{ borderRadius: 4, p: 1 }}>
+    {[['42%', '64%'], ['34%', '58%'], ['48%', '70%']].map(([name, meta], index) => <Box key={index} sx={{ ...ROW_SX, '&:hover': {}, '&:active': {} }}>
+      <SkeletonBlock width={40} height={40} radius={9} />
+      <Stack sx={{ flex: 1, minWidth: 0 }} gap={0.75}>
+        <SkeletonBlock width={name} height={14} />
+        <SkeletonBlock width={meta} height={10} />
+      </Stack>
+      <SkeletonBlock width={88} height={32} radius={16} />
+      <SkeletonBlock width={64} height={32} radius={16} />
+    </Box>)}
+  </Paper>
 }

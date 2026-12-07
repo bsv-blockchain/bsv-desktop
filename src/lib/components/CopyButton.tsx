@@ -14,7 +14,7 @@ import { toastCopied } from '../utils/toast'
 export default function CopyButton({ value, label, size = 'small', onCopied, sx, copiedMessage }: {
   /** the text to copy, or a function that returns it */
   value: string | (() => string | Promise<string>)
-  /** what is copied, for the button's name: "Copy identity key" */
+  /** what is copied, for the button's name: "Copy identifier" */
   label: string
   size?: IconButtonProps['size']
   onCopied?: () => void

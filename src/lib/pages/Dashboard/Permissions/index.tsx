@@ -36,7 +36,7 @@ import { describeProtocolPrompt } from '../../../components/permissions/protocol
 import { toast } from '../../../utils/toast'
 import { plainWalletError } from '../../../utils/walletErrors'
 import { ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from '../useRovingList'
-import { pageSearchSx, useSearchField } from '../useSearchField'
+import { expandingSearchSx, useSearchField } from '../useSearchField'
 import { RowMenu, useRowMenu } from '../RowMenu'
 import { useWalletRefresh } from '../useWalletRefresh'
 import LoadFailed from '../LoadFailed'
@@ -255,7 +255,7 @@ export default function Permissions() {
       <TextField size="small" type="search" placeholder={t('perms_search')} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef}
         inputProps={{ ...searchField.inputProps, 'aria-label': t('perms_search') }}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }}
-        sx={{ ...pageSearchSx, ml: 'auto', flex: '0 1 280px', minWidth: 200 }} />
+        sx={expandingSearchSx(280)} />
     </Stack>}
     <Box role="status" sx={visuallyHidden}>{announcement}</Box>
 

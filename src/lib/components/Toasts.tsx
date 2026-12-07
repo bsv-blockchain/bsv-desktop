@@ -3,8 +3,8 @@
  * Drawn as the app's own surface (paper, hairline border, soft shadow, 14px corners) with
  * the browser's toast text (subhead, 15/20) and Ionicons tinted by status.
  *
- * 400px wide: every toast message in the app was measured to fit one line at this width
- * (see themeTypography TOAST_LINE_PX). Errors stay until dismissed, so each toast has a close
+ * Each toast is only as wide as its message (up to 560px), centred in the pile, its contents centred
+ * (see themeTypography TOAST_LINE_PX for the line-length budget). Errors stay until dismissed, so each toast has a close
  * button; it is named for screen readers.
  *
  * Screen readers: two live regions here read each toast once, politely (role="status") or at
@@ -62,12 +62,16 @@ export default function Toasts() {
         '[data-sonner-toaster] [data-sonner-toast][data-styled][data-styled]': {
           ...theme.typography.body2,
           lineHeight: 20 / 15,
-          // Room on the right for the close button in the top-right corner.
-          padding: '12px 40px 12px 16px',
+          // Only as wide as what it says, centred in the pile (left/right 0 + auto margins on an
+          // absolutely placed toast), its icon and words centred within it.
+          width: 'fit-content', left: 0, right: 0, marginLeft: 'auto', marginRight: 'auto',
+          justifyContent: 'center', textAlign: 'center',
+          // Less on the left: the close button on the right already reads as space, so equal padding looked left-heavy.
+          padding: '12px 40px 12px 20px',
           gap: 10,
           boxShadow: theme.palette.mode === 'dark' ? '0 12px 32px -8px rgba(0,0,0,0.7)' : '0 12px 32px -10px rgba(21,24,30,0.22), 0 2px 6px -2px rgba(21,24,30,0.08)',
           // Keep long messages readable at narrow widths / 200% zoom (WCAG 1.4.10).
-          maxWidth: 'calc(100vw - 32px)',
+          maxWidth: 'min(560px, calc(100vw - 32px))',
           overflowWrap: 'anywhere',
         },
         '[data-sonner-toaster] [data-sonner-toast][data-styled][data-styled] [data-icon]': { width: 20, height: 20, margin: 0 },
@@ -85,7 +89,7 @@ export default function Toasts() {
         // Undo / Retry: a quiet text button in the one blue, as in BSV Browser.
         '[data-sonner-toaster] [data-sonner-toast][data-styled][data-styled] [data-button]': {
           background: 'transparent', color: palette.info.main, fontWeight: 600, fontSize: 15,
-          height: 32, padding: '0 10px', marginLeft: 'auto', borderRadius: 8,
+          height: 32, padding: '0 10px', marginLeft: 4, borderRadius: 8,
           '&:hover': { background: tokens.fillTertiary },
           '&:focus-visible': { outline: `3px solid ${tokens.focusRing}`, outlineOffset: 2 },
         },
@@ -96,7 +100,8 @@ export default function Toasts() {
         // Inline, after Sonner's own defaults (which set --width inline and the theme colours by
         // a rule that would otherwise win): the app's surface, border, ink and the 400px width.
         style={{
-          '--width': '400px',
+          // The pile's width (the widest a toast gets); each toast is only as wide as its message.
+          '--width': 'min(560px, calc(100vw - 32px))',
           '--border-radius': '14px',
           '--normal-bg': palette.background.paper,
           // No outline; in dark mode a faint rim keeps the toast off the near-black canvas.

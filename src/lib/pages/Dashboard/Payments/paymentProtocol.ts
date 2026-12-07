@@ -6,8 +6,8 @@ export const validAmount = (value: unknown): value is number => typeof value ===
 
 export function identityKey(value: string): string {
   const key = value.trim().toLowerCase()
-  if (!/^(02|03)[0-9a-f]{64}$/.test(key)) throw new Error('Enter a valid wallet identity key or BSV address.')
-  try { if (PublicKey.fromString(key).toString() !== key) throw new Error() } catch { throw new Error('This identity key is invalid.') }
+  if (!/^(02|03)[0-9a-f]{64}$/.test(key)) throw new Error('Enter a valid wallet identifier or BSV address.')
+  try { if (PublicKey.fromString(key).toString() !== key) throw new Error() } catch { throw new Error('This identifier is invalid.') }
   return key
 }
 
@@ -122,7 +122,7 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
     if (decoded.prefix[0] !== expected) throw new Error('network')
   } catch (error) {
     if ((error as Error).message === 'network') throw new Error(`This address is for ${chain === 'main' ? 'a test network' : 'mainnet'}. Switch networks in Settings first.`)
-    throw new Error('Enter a valid wallet identity key, peerpay link, or BSV address.')
+    throw new Error('Enter a valid wallet identifier, peerpay link, or BSV address.')
   }
   return { kind: 'address', recipient: address, ...(amount === undefined ? {} : { amount }), ...(note ? { note } : {}) }
 }

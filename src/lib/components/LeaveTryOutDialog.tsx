@@ -15,7 +15,8 @@
 import { useContext, useEffect, useState } from 'react'
 import { useHistory } from 'react-router-dom'
 import { Alert, Button, Dialog, DialogActions, DialogContent, Stack, TextField, Typography } from '@mui/material'
-import { useTranslation } from 'react-i18next'
+import { useTranslation, Trans } from 'react-i18next'
+import IdentifierTerm from './identifier/IdentifierTerm'
 
 import { getWalletService } from '../hooks/useWalletService'
 import { loadAccountBalance } from '../utils/loadAccountBalance'
@@ -90,7 +91,7 @@ export default function LeaveTryOutDialog({ open, onClose, target, onKeep }: {
 
   const title = target === 'create' ? t('tryout_leave_create_title') : target === 'import' ? t('tryout_leave_import_title') : t('tryout_leave_title')
   const body = !checked ? t('tryout_leave_checking')
-    : funded && target === 'import' ? t('tryout_leave_move_body')
+    : funded && target === 'import' ? <Trans i18nKey="tryout_leave_move_body" components={{ id: <IdentifierTerm /> }} />
     : funded ? t('tryout_leave_keep_body')
     : testCoins ? t('tryout_leave_test_body')
     : target === 'create' ? t('tryout_leave_create_body') : target === 'import' ? t('tryout_leave_import_body') : t('tryout_leave_body')

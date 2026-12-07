@@ -6,7 +6,8 @@
  */
 import { useContext, useState } from 'react'
 import { Box, Button, Paper, Stack, Typography } from '@mui/material'
-import { useTranslation } from 'react-i18next'
+import { useTranslation, Trans } from 'react-i18next'
+import IdentifierTerm from '../../../components/identifier/IdentifierTerm'
 import { QRCodeSVG } from 'qrcode.react'
 
 import BottomSheet from '../../../components/BottomSheet'
@@ -54,14 +55,14 @@ export default function YouCard({ identityKey }: { identityKey: string }) {
       <Button disabled={!ready} startIcon={<QrCodeOutlineIcon />} onClick={() => setQr(true)} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, borderRadius: 999, px: 2, color: 'text.primary', bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } }}>{t('identity_show_qr')}</Button>
     </Stack>
 
-    <Typography variant="body2" color="text.secondary" sx={{ mt: 2, maxWidth: '64ch', textWrap: 'pretty' }}>{t('identity_key_explained')}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ mt: 2, maxWidth: '64ch', textWrap: 'pretty' }}><Trans i18nKey="identity_key_explained" components={{ id: <IdentifierTerm /> }} /></Typography>
 
     {/* Whether people can find this wallet by its key (only with a message box to receive at). */}
     {discoverable && <Stack direction="row" alignItems="center" gap={1.5} sx={{ mt: 2, px: 2, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
       {isHostAnointed ? <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 22, color: theme => theme.tokens.success }} /> : <SearchIcon aria-hidden="true" sx={{ fontSize: 20, color: 'text.secondary' }} />}
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="subtitle2">{isHostAnointed ? t('msgbox_anointed') : t('msgbox_not_anointed')}</Typography>
-        <Typography variant="caption" color="text.secondary">{isHostAnointed ? t('identity_findable_on') : t('identity_findable_off')}</Typography>
+        <Typography variant="caption" color="text.secondary"><Trans i18nKey={isHostAnointed ? 'identity_findable_on' : 'identity_findable_off'} components={{ id: <IdentifierTerm /> }} /></Typography>
       </Box>
       {!isHostAnointed && <Button size="small" variant="contained" disabled={busy || anointmentLoading} onClick={() => void makeFindable()} sx={{ borderRadius: 999, px: 2, flexShrink: 0 }}>{busy || anointmentLoading ? t('msgbox_anointing') : t('msgbox_anoint_button')}</Button>}
     </Stack>}

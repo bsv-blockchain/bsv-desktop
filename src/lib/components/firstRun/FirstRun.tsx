@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { keyframes } from '@emotion/react'
 import { useHistory } from 'react-router-dom'
-import { useTranslation } from 'react-i18next'
+import { useTranslation, Trans } from 'react-i18next'
+import IdentifierTerm from '../identifier/IdentifierTerm'
 import { Box, Button, Dialog, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 import KeyCap from '../shell/KeyCap'
 import { visuallyHidden } from '@mui/utils'
@@ -106,7 +107,7 @@ function FirstRun({ onClose, created = false }: { onClose: () => void; created?:
           {celebrate ? t('first_run_created_title') : t(`first_run_${key}_title`)}
         </Typography>
         <Typography id={active ? 'first-run-body' : undefined} variant="body1" color="text.secondary" sx={{ mt: 1.5, mx: 'auto', maxWidth: '44ch', textWrap: 'balance' }}>
-          {t(`first_run_${key}_body`)}
+          <Trans i18nKey={`first_run_${key}_body`} components={{ id: <IdentifierTerm /> }} />
         </Typography>
 
         {key === 'backup' && (

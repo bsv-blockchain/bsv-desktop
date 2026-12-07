@@ -1,5 +1,6 @@
 import { useState, useContext, useRef, useEffect } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useTranslation, Trans } from 'react-i18next'
+import IdentifierTerm from '../identifier/IdentifierTerm'
 import {
   Typography,
   Box,
@@ -176,7 +177,7 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
             {statusKnown && isHostAnointed && (
               <Alert severity="success" sx={{ mt: 1 }}>
                 <Typography variant="body2">
-                  {t('msgbox_anointed_description')}
+                  <Trans i18nKey="msgbox_anointed_description" components={{ id: <IdentifierTerm /> }} />
                 </Typography>
               </Alert>
             )}

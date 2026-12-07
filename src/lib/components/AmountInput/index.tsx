@@ -254,20 +254,40 @@ export const AmountInput: FC<AmountInputProps> = ({
     ? <><Box component="span" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums' }}>{approx ? t('payy_amount_about', { amount: approx }) : ''}</Box>{approx && helperText ? ' · ' : ''}{helperText}</>
     : helperText
 
-  const adornment = !showAdornment ? null : canSwap
-    ? <InputAdornment position="start">
+  // The unit (sats or money) sits outside the field, to its right, on the field's line: a button
+  // that swaps what you type in when there are rates, otherwise a plain label. Max and any other
+  // controls the caller passes stay inside the field.
+  const small = (rest as { size?: string }).size === 'small'
+  // As tall as the field's box (not its helper line), whatever size the caller gives the field; a fixed
+  // width, so swapping between sats and money doesn't shift the field.
+  const fieldRef = useRef<HTMLDivElement>(null)
+  const [boxHeight, setBoxHeight] = useState<number | null>(null)
+  useEffect(() => {
+    const box = fieldRef.current?.querySelector('.MuiInputBase-root')
+    if (!box || typeof ResizeObserver === 'undefined') return
+    const measure = () => setBoxHeight(Math.round(box.getBoundingClientRect().height) || null)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+  const unitSx = (theme: any) => ({ flexShrink: 0, height: boxHeight ?? (small ? 40 : 52), width: small ? 84 : 96, justifyContent: 'center', px: 1, gap: 0.75, whiteSpace: 'nowrap', overflow: 'hidden', borderRadius: '10px', typography: 'body1', fontWeight: 500, color: 'text.primary',
+    bgcolor: theme.tokens?.fillTertiary })
+  const unitControl = !showAdornment ? null : canSwap
+    ? <>
       <ButtonBase onClick={swap} disabled={disabled} aria-label={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })} title={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })}
-        sx={theme => ({ gap: 0.5, px: 1, py: 0.5, borderRadius: 1.5, bgcolor: (theme as any).tokens?.fillTertiary, color: 'text.primary', '&:hover': { bgcolor: (theme as any).tokens?.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: (theme as any).tokens?.focusRing, outlineOffset: 2 }, '&.Mui-disabled': { opacity: 0.6 } })}>
-        <Typography component="span" sx={{ fontWeight: 500 }}>{adornmentLabel}</Typography>
-        <SwapHorizontalOutlineIcon aria-hidden="true" sx={{ fontSize: 14, color: 'text.secondary' }} />
+        sx={theme => ({ ...unitSx(theme), '&:hover': { bgcolor: (theme as any).tokens?.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: (theme as any).tokens?.focusRing, outlineOffset: 2 }, '&.Mui-disabled': { opacity: 0.6 } })}>
+        <span>{adornmentLabel}</span>
+        <SwapHorizontalOutlineIcon aria-hidden="true" sx={{ fontSize: 16, color: 'text.secondary' }} />
       </ButtonBase>
       <Box component="span" role="status" sx={visuallyHidden}>{unitNews}</Box>
-    </InputAdornment>
-    : <InputAdornment position="start">{adornmentLabel}</InputAdornment>
+    </>
+    : <Box sx={theme => ({ ...unitSx(theme), display: 'inline-flex', alignItems: 'center', color: 'text.secondary' }) as any}>{adornmentLabel}</Box>
 
-  return (
+  const field = (
     <TextField
       {...rest}
+      ref={fieldRef}
       value={text}
       onChange={handleChange}
       type="number"
@@ -275,19 +295,22 @@ export const AmountInput: FC<AmountInputProps> = ({
       placeholder={placeholder ?? unitPlaceholder}
       helperText={shownHelper}
       inputProps={{ min: 0, step, ...inputProps }}
-      InputProps={{
-        ...(adornment ? { startAdornment: adornment } : {}),
-        ...InputProps
-      }}
+      InputProps={InputProps}
       sx={{
         '& input': { fontVariantNumeric: 'tabular-nums' },
+        // The resting label (the watermark before anything is typed) centred on the field's box, which can be
+        // taller than MUI's default when the caller enlarges the number.
+        ...(boxHeight ? { '& .MuiInputLabel-root:not(.MuiInputLabel-shrink)': { transform: `translate(14px, calc(${boxHeight / 2}px - 50%))` } } : {}),
         '& input[type=number]': { MozAppearance: 'textfield' },
         '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
         '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 },
+        ...(unitControl ? { flex: 1, minWidth: 0 } : {}),
         ...sx
       }}
     />
   )
+  if (!unitControl) return field
+  return <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, width: (rest as { fullWidth?: boolean }).fullWidth ? '100%' : undefined }}>{field}{unitControl}</Box>
 }
 
 export default AmountInput

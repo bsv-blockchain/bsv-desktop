@@ -66,7 +66,8 @@ describe('look-alike addresses', () => {
   it('is shown on the form and in the review, from recents, address contacts and labels', () => {
     const page = read('pages/Dashboard/Payments/index.tsx')
     expect(page).toMatch(/\{lookAlike && target && <LookAlikeAlert address=\{target\.recipient\} known=\{lookAlike\} \/>\}/)
-    expect(page).toMatch(/\{review && reviewLookAlike && <LookAlikeAlert address=\{review\.target\.recipient\} known=\{reviewLookAlike\} \/>\}/)
+    expect(page).toMatch(/reviewLookAlike=\{reviewLookAlike\}/)
+    expect(read('pages/Dashboard/Payments/steps/PayReview.tsx')).toMatch(/\{review && reviewLookAlike && <LookAlikeAlert address=\{review\.target\.recipient\} known=\{reviewLookAlike\} \/>\}/)
     expect(page).toMatch(/contacts\.filter\(contact => contact\.kind === 'address'\)/)
     expect(page).toMatch(/findLookAlike\(target\.recipient, seenAddresses, trustedAddresses\)/)
     const alert = read('pages/Dashboard/Payments/LookAlikeAlert.tsx')
@@ -132,7 +133,9 @@ describe('a note on payment links', () => {
     const page = read('pages/Dashboard/Payments/index.tsx')
     expect(page).toMatch(/requestAmount \?\? undefined, linkNote\)/)
     expect(page).toMatch(/\{target\?\.note && <Typography[^\n]*t\('payy_for', \{ note: target\.note \}\)/)
-    expect(page).toMatch(/\{review\?\.target\.note && <Typography[^\n]*t\('payy_for', \{ note: review\.target\.note \}\)/)
+    // ...and on How much (linkNote) and in the review, Pay's steps 2 and 3.
+    expect(read('pages/Dashboard/Payments/steps/PayAmount.tsx')).toMatch(/\{linkNote && <Typography[^\n]*t\('payy_for', \{ note: linkNote \}\)/)
+    expect(read('pages/Dashboard/Payments/steps/PayReview.tsx')).toMatch(/\{review\.target\.note && <Typography[^\n]*t\('payy_for', \{ note: review\.target\.note \}\)/)
   })
 })
 

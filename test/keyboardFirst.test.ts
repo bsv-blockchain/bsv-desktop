@@ -172,9 +172,10 @@ describe('Cmd/Ctrl+Enter on forms', () => {
   it('on Payments only opens the review: Pay stays a click', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
     expect(payments).toMatch(/useSubmitShortcut\(\(\) => \{ if \(sendPanel\.current\?\.contains\(document\.activeElement\)\) openReview\(\) \}, tab === 'send' && canReview && !review && !scan\)/)
-    expect(payments).toMatch(/onClick=\{\(\) => void send\(\)\}>\{busy \? reaching/)
-    const review = payments.slice(payments.indexOf('<BottomSheet open={!!review}'))
-    expect(review).not.toMatch(/aria-keyshortcuts|SubmitHint/)
+    // The review is Pay's step 3 (steps/PayReview.tsx): Pay there is a click on the named button, with no shortcut.
+    const review = read('pages/Dashboard/Payments/steps/PayReview.tsx')
+    expect(review).toMatch(/onClick=\{\(\) => void send\(\)\}>\{busy \? reaching/)
+    expect(review).not.toMatch(/aria-keyshortcuts|SubmitHint|useSubmitShortcut/)
   })
 
   it('is never used by permission or spending prompts', () => {

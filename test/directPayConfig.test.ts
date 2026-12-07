@@ -216,7 +216,7 @@ describe('Direct payments card wiring', () => {
 
   it('shows the IP-disclosure warning with the receive switch, and the status from the snapshot', () => {
     expect(card).toMatch(/t\('directpay_receive_label'\)/)
-    expect(card).toMatch(/t\('directpay_receive_warning'\)/)
+    expect(card).toMatch(/<Trans i18nKey="directpay_receive_warning" components=\{\{ id: <IdentifierTerm \/> \}\} \/>/)
     expect(card).toMatch(/directPayState\(directPay\)/)
     // A failure is an error; a setup gap is information.
     expect(card).toMatch(/\{directPay\.error && \(\s*<Alert severity="error"[^>]*>\s*\{directPay\.error\}/)
@@ -249,7 +249,7 @@ describe('receive warning text (audit F14)', () => {
     expect(line).not.toBeNull()
     const text = line![1]
     expect(text).toMatch(/only while Payments → Receive is open/)
-    expect(text).toMatch(/any wallet that knows your identity key/)
+    expect(text).toMatch(/any wallet that knows your <id>identifier<\/id>/)
     expect(text).toMatch(/public IP address/)
     expect(text).toMatch(/that the screen is open/)
     expect(text).toMatch(/starting a connection/)

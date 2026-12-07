@@ -14,7 +14,7 @@
  */
 import { useState, useContext, useEffect, useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Typography, Button, Slider, TextField, LinearProgress, Snackbar, Box, Paper, Stack } from '@mui/material'
+import { Typography, Button, Slider, TextField, LinearProgress, Snackbar, Box, Paper, Stack, InputAdornment } from '@mui/material'
 import type { Certifier } from '@bsv/wallet-toolbox-client'
 import { makeStyles } from '@mui/styles'
 import style from './style.js'
@@ -37,7 +37,7 @@ import NavigationConfirmModal from './NavigationConfirmModal.js'
 import { AddIcon, RefreshIcon, RibbonOutlineIcon, SearchIcon } from '../../../components/icons'
 import { usePageCommands } from '../../../components/shell/commands'
 import { ROVING_LIST_SX, useRovingList } from '../useRovingList'
-import { useSearchField } from '../useSearchField'
+import { expandingSearchSx, useSearchField } from '../useSearchField'
 
 const useStyles = makeStyles((style as any), {
   name: 'Trust'
@@ -244,23 +244,23 @@ const Trust = ({ history }) => {
         </Typography>
 
         {/* UI Controls - Search and Add Buttons */}
-        <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 2, mb: 2 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1.5, mb: 2 }}>
+          {/* Search as an icon that opens into the field (see expandingSearchSx), then Add. */}
           <TextField
+            size='small'
             value={search}
             onChange={(e => setSearch(e.target.value))}
-            label={t('trust_search_label')}
             placeholder={t('trust_search_placeholder')}
-            fullWidth
             type='search'
             autoComplete='off'
-            sx={{ flex: 1 }}
+            sx={expandingSearchSx(320)}
             inputRef={searchField.inputRef}
             slotProps={{
               input: {
-                startAdornment: <SearchIcon aria-hidden color='action' sx={{ mr: 1 }} />,
+                startAdornment: <InputAdornment position='start'><SearchIcon aria-hidden sx={{ fontSize: 20 }} /></InputAdornment>,
                 endAdornment: searchField.endAdornment
               },
-              htmlInput: searchField.inputProps
+              htmlInput: { ...searchField.inputProps, 'aria-label': t('trust_search_label') }
             }}
           />
           <Button

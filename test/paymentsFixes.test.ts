@@ -51,8 +51,11 @@ describe('a payment the wallet cannot fund', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
     expect(payments).toMatch(/const shown = message === INSUFFICIENT_FUNDS \? t\('pay_insufficient_funds'\) : plainWalletError\(message, t\)/)
     expect(payments).toMatch(/const shortOfFunds = !!review && !busy && overview\.balance !== null && review\.amount > overview\.balance/)
-    expect(payments).toMatch(/disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(\)\}/)
-    expect(payments).toMatch(/\{shortOfFunds && <Alert severity="warning" id="payments-review-funds">\{t\('pay_insufficient_funds'\)\}<\/Alert>\}/)
+    // The review is Pay's step 3 (steps/PayReview.tsx).
+    const review = read('pages/Dashboard/Payments/steps/PayReview.tsx')
+    expect(payments).toMatch(/<PayReview [^\n]*shortOfFunds=\{shortOfFunds\}/)
+    expect(review).toMatch(/disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(\)\}/)
+    expect(review).toMatch(/\{shortOfFunds && <Alert severity="warning" id="payments-review-funds">\{t\('pay_insufficient_funds'\)\}<\/Alert>\}/)
   })
 })
 
@@ -61,9 +64,11 @@ describe('a send error', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
     expect(payments).toMatch(/useEffect\(\(\) => \{ setError\(''\); setNotice\(''\) \}, \[tab\]\)/)
     expect(payments).toMatch(/const closeReview = \(\) => \{ setReview\(null\); setError\(''\); setNotice\(''\) \}/)
-    expect(payments).toMatch(/<BottomSheet open=\{!!review\} onClose=\{closeReview\}/)
-    expect(payments).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button>/)
-    expect(payments).toMatch(/if \(reaching\) cancelReaching\(\); else closeReview\(\)/)
+    // Back (and Escape) from the review step closes it.
+    expect(payments).toMatch(/if \(step === 'review'\) closeReview\(\)/)
+    const review = read('pages/Dashboard/Payments/steps/PayReview.tsx')
+    expect(review).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button>/)
+    expect(review).toMatch(/onClick=\{cancelReaching\}/)
   })
 })
 

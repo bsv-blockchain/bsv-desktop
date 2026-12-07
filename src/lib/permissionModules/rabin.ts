@@ -22,6 +22,9 @@ export const rabinPermissionModule: PermissionModuleDefinition = {
   label: 'Rabin Signature Module',
   enabledByDefault: true,
   needsKeyDeriver: true,
+  dispose: module => {
+    ;(module as { dispose?: () => void } | null)?.dispose?.()
+  },
   createModule: ({ keyDeriver, promptHandler }) => createRabinModule({
     keyDeriver: keyDeriver ?? unavailableKeyDeriver,
     authorizationTTL: RABIN_GRANT_MINUTES * 60 * 1000,

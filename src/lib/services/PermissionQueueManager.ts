@@ -23,9 +23,20 @@ import {
   CounterpartyPermissionRequest,
   GroupedPermissions,
 } from '../types/GroupedPermissions'
-import type { PermissionModuleKeyDeriver, PermissionPromptHandler } from '../permissionModules/types'
-import { listMandalaTokenOutpoints } from '../permissionModules/mandala'
-import { wrapCreateActionForTokenInputs } from '../permissionModules/mandala/permissionModule'
+import type {
+  PermissionModuleContext,
+  PermissionModuleDefinition,
+  PermissionModuleKeyDeriver,
+  PermissionPromptHandler,
+} from '../permissionModules/types'
+import {
+  createColorLinkageGrantPolicy,
+  linkagePromptDescription,
+  type ColorLinkageGrantPolicy,
+  type LinkageRequest,
+} from '../permissionModules/color/linkageGrant'
+import { colorLinkageOverlayKeys } from '../permissionModules/color/overlayKeys'
+import { bindOriginator } from '../permissionModules/color/bindOriginator'
 import {
   markHttpBridgeSessionCancelled,
   normalizeBridgeOrigin,
@@ -76,6 +87,8 @@ export type ProtocolAccessRequest = {
   description?: string
   renewal?: boolean
   type?: PermissionType
+  /** A holder-send linkage request (D20): approve it with `approveColorLinkage`. */
+  colorLinkage?: boolean
 }
 
 export type SpendingRequest = {
@@ -183,18 +196,86 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
   // ---- Permission module support ----
   private _getPermissionModuleById: ((id: string) => any) | null = null
   private _promptHandlers: Map<string, PermissionPromptHandler> = new Map()
-  /** Modules of the current permissions manager; disposed when it is replaced or cleared. */
-  private _permissionModules: unknown[] = []
+  /** Modules built for the current wallet, disposed on rebuild and close. */
+  private _permissionModuleInstances: Array<{ definition: PermissionModuleDefinition; module: unknown }> = []
+
+  // ---- Holder-send linkage grants (D20) ----
+  private _linkagePolicy: ColorLinkageGrantPolicy = createColorLinkageGrantPolicy({ overlayKeys: () => [] })
+  /** Queued `Mandala token sending` requests by requestID. */
+  private _colorLinkageRequests = new Map<string, LinkageRequest>()
+  /** Bumped by disposePermissionModules(); an approval that spans it grants nothing. */
+  private _linkageGeneration = 0
 
   // ------------------------------------------------------------------
   // Public API
   // ------------------------------------------------------------------
 
+  /**
+   * `null` closes the wallet: the modules built for it are disposed (timers,
+   * listeners and grants), so every close path releases them.
+   */
   setPermissionsManager(pm: any) {
-    // Replacing or clearing the manager (wallet closed, locked or rebuilt) ends its
-    // modules' lifetime: let them drop cached key material and pending prompts.
-    if (pm !== this._permissionsManager) this._disposePermissionModules()
     this._permissionsManager = pm
+    if (pm === null) this.disposePermissionModules()
+  }
+
+  /**
+   * Disposes every module built by createPermissionsManager exactly once and
+   * drops the linkage grants and pending linkage requests. Idempotent; a
+   * module whose dispose throws is logged and the rest are still disposed.
+   */
+  disposePermissionModules(): void {
+    const instances = this._permissionModuleInstances
+    this._permissionModuleInstances = []
+    this._linkageGeneration++
+    this._linkagePolicy.clear()
+    this._colorLinkageRequests.clear()
+    for (const { definition, module } of instances) {
+      try {
+        definition.dispose?.(module)
+      } catch (error) {
+        console.error(`[PermissionQueueManager] disposing permission module ${definition.id} failed:`, error)
+      }
+    }
+  }
+
+  /**
+   * The user approved a `Mandala token sending` prompt. Grants it ephemerally,
+   * records the linkage grant for its family, then grants (ephemerally, no
+   * prompt) every queued request of the same originator the grant now covers.
+   * The approved item stays queued: the prompt advances the queue itself.
+   */
+  async approveColorLinkage(requestID: string): Promise<void> {
+    const request = this._colorLinkageRequests.get(requestID)
+    if (!request) throw new Error('Not a Mandala token sending request')
+    // Removed before the first await: a double-click approves once.
+    this._colorLinkageRequests.delete(requestID)
+    const pm = this._permissionsManager
+    if (!pm) throw new Error('Not a Mandala token sending request')
+    const generation = this._linkageGeneration
+    const policy = this._linkagePolicy
+
+    await pm.grantPermission({ requestID, ephemeral: true })
+    // The wallet was rebuilt or closed while granting: its grants are gone.
+    if (generation !== this._linkageGeneration || pm !== this._permissionsManager) return
+    policy.grant(request)
+
+    const covered: string[] = []
+    for (const [id, r] of this._colorLinkageRequests) {
+      if (r.originator === request.originator && policy.live(r)) covered.push(id)
+    }
+    if (covered.length === 0) return
+    for (const id of covered) this._colorLinkageRequests.delete(id)
+    this._removeRequestIdsFromQueues(new Set(covered))
+    this._emitSnapshot()
+    if (this._allQueuesEmpty()) this.emit('focusReleasable', this._wasOriginallyFocused)
+    for (const id of covered) {
+      try {
+        await pm.grantPermission({ requestID: id, ephemeral: true })
+      } catch {
+        // Already answered or cancelled (e.g. the app went away).
+      }
+    }
   }
 
   /**
@@ -628,6 +709,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
     for (const id of ids) {
       this._groupRequestCooldownKeyById.delete(id)
+      this._colorLinkageRequests.delete(id)
     }
 
     // If group queue drained mid-pending, release deferred items.
@@ -746,6 +828,32 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       return Promise.resolve()
     }
 
+    // Holder-send linkage toward a configured Mandala overlay (D20).
+    const linkage: LinkageRequest = { originator, protocolID: protocolID as [number, string], counterparty }
+    if (this._linkagePolicy.matches(linkage)) {
+      const pm = this._permissionsManager
+      if (pm && this._linkagePolicy.live(linkage)) {
+        return Promise.resolve()
+          .then(() => pm.grantPermission({ requestID, ephemeral: true }))
+          .then(
+            () => undefined,
+            (error: unknown) => {
+              // Not this manager's request (a rebuild raced it): let the user answer it.
+              console.warn('[PermissionQueue] linkage grant failed, prompting instead:', error)
+              this._queueProtocolRequest(args, linkage)
+            }
+          )
+      }
+      this._queueProtocolRequest(args, linkage)
+      return Promise.resolve()
+    }
+
+    this._queueProtocolRequest(args)
+    return Promise.resolve()
+  }
+
+  private _queueProtocolRequest(args: PermissionRequest & { requestID: string }, linkage?: LinkageRequest): void {
+    const { requestID, counterparty, originator, reason, renewal, protocolID } = args
     const [protocolSecurityLevel, protocolNameString] = protocolID as any
 
     let permissionType: PermissionType = 'protocol'
@@ -767,19 +875,21 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       renewal,
       type: permissionType,
     }
+    if (linkage) {
+      newItem.colorLinkage = true
+      newItem.description = linkagePromptDescription(linkage)
+      this._colorLinkageRequests.set(requestID, linkage)
+    }
 
     if (this._groupPhase === 'pending') {
       this._deferred.protocol.push(newItem)
-      return Promise.resolve()
+      return
     }
 
-    return new Promise<void>(resolve => {
-      const wasEmpty = this._protocolRequests.length === 0
-      this._protocolRequests = [...this._protocolRequests, newItem]
-      if (wasEmpty) this.emit('focusNeeded')
-      this._emitSnapshot()
-      resolve()
-    })
+    const wasEmpty = this._protocolRequests.length === 0
+    this._protocolRequests = [...this._protocolRequests, newItem]
+    if (wasEmpty) this.emit('focusNeeded')
+    this._emitSnapshot()
   }
 
   /** Spending authorization callback — bound by createPermissionsManager. */
@@ -959,34 +1069,58 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
    * Creates a WalletPermissionsManager with all callbacks bound to this queue.
    * Also monkey-patches grant/deny/dismiss to auto-release the group gate.
    */
-  createPermissionsManager(wallet: WalletInterface, keyDeriver?: PermissionModuleKeyDeriver): WalletPermissionsManager {
-    this._disposePermissionModules()
+  createPermissionsManager(
+    wallet: WalletInterface,
+    context?: PermissionModuleContext,
+    keyDeriver?: PermissionModuleKeyDeriver,
+  ): WalletPermissionsManager {
+    // A rebuild (network/profile switch) never leaves the previous wallet's
+    // modules running: their timers, listeners and grants go first.
+    this.disposePermissionModules()
+    // The overlay keys the color module of this build accepted (validated, and
+    // none while it refuses requests or once it is disposed), not raw settings.
+    const built = (): Array<{ module: unknown }> => this._permissionModuleInstances
+    this._linkagePolicy = createColorLinkageGrantPolicy({
+      overlayKeys: () => built().flatMap(i => colorLinkageOverlayKeys(i.module))
+    })
+
     const permissionModulesMap: Record<string, any> = {}
-    for (const moduleId of this.enabledPermissionModules) {
-      const descriptor = this._getPermissionModuleById?.(moduleId)
-      if (!descriptor) continue
-      permissionModulesMap[moduleId] = descriptor.createModule({
-        wallet,
-        adminOriginator: this.adminOriginator,
-        ...(descriptor.needsKeyDeriver && keyDeriver ? { keyDeriver: scopedKeyDeriver(keyDeriver, moduleId) } : {}),
-        // Prompts may register after wallet construction or remount on a
-        // theme change. Resolve the current handler at the time of the call.
-        promptHandler: (app: string, message: string) => this._promptHandlers.get(moduleId)?.(app, message) ?? Promise.resolve(false),
-      })
+    let pm: WalletPermissionsManager
+    // Modules get the manager of this build lazily (it is built after them),
+    // bound to the admin originator, never one from another build.
+    let managed: WalletInterface | undefined
+    const moduleContext: PermissionModuleContext | undefined = context
+      ? { ...context, managedWallet: () => managed }
+      : undefined
+    try {
+      for (const moduleId of this.enabledPermissionModules) {
+        const descriptor = this._getPermissionModuleById?.(moduleId) as PermissionModuleDefinition | undefined
+        if (!descriptor) continue
+        const module = descriptor.createModule({
+          wallet,
+          adminOriginator: this.adminOriginator,
+          // Prompts may register after wallet construction or remount on a
+          // theme change. Resolve the current handler at the time of the call.
+          promptHandler: (app: string, message: string) => this._promptHandlers.get(moduleId)?.(app, message) ?? Promise.resolve(false),
+          context: moduleContext,
+          ...(descriptor.needsKeyDeriver && keyDeriver ? { keyDeriver: scopedKeyDeriver(keyDeriver, moduleId) } : {}),
+        })
+        this._permissionModuleInstances.push({ definition: descriptor, module })
+        permissionModulesMap[moduleId] = module
+      }
+
+      const configWithModules = {
+        ...this.permissionsConfig,
+        permissionModules: permissionModulesMap,
+      }
+
+      pm = new WalletPermissionsManager(wallet, this.adminOriginator, configWithModules as any)
+      managed = bindOriginator(pm as unknown as WalletInterface, this.adminOriginator)
+    } catch (error) {
+      // Nothing half-built keeps running without a manager.
+      this.disposePermissionModules()
+      throw error
     }
-
-    this._permissionModules = Object.values(permissionModulesMap)
-
-    const configWithModules = {
-      ...this.permissionsConfig,
-      permissionModules: permissionModulesMap,
-    }
-
-    const pm = wrapCreateActionForTokenInputs(
-      new WalletPermissionsManager(wallet, this.adminOriginator, configWithModules as any),
-      () => listMandalaTokenOutpoints(wallet, this.adminOriginator),
-      this.adminOriginator
-    )
 
     pm.bindCallback('onProtocolPermissionRequested', this.protocolPermissionCallback)
     pm.bindCallback('onBasketAccessRequested', this.basketAccessCallback)
@@ -1051,18 +1185,6 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
   // ------------------------------------------------------------------
   // Private helpers
   // ------------------------------------------------------------------
-
-  private _disposePermissionModules() {
-    const modules = this._permissionModules
-    this._permissionModules = []
-    for (const module of modules) {
-      try {
-        ;(module as { dispose?: () => void } | null)?.dispose?.()
-      } catch (error) {
-        console.warn('[PermissionQueueManager] Failed to dispose a permission module:', error)
-      }
-    }
-  }
 
   private _emitSnapshot() {
     this.emit('snapshot', this.getSnapshot())

@@ -69,7 +69,7 @@ function createManager(
   queue.enabledPermissionModules = modules.map(module => module.id)
   const registry = buildPermissionModuleRegistry(modules)
   queue.setPermissionsModuleHelpers(registry.getPermissionModuleById, new Map(approve ? [['rabin', approve]] : []))
-  return { manager: queue.createPermissionsManager(wallet, keyDeriver), queue }
+  return { manager: queue.createPermissionsManager(wallet, undefined, keyDeriver), queue }
 }
 
 beforeEach(() => vi.stubGlobal('window', {}))
@@ -194,8 +194,8 @@ describe('desktop p rabin permissions factory', () => {
 
     queue.setPermissionsManager(null)
     expect(dispose).toHaveBeenCalledTimes(1)
-    queue.createPermissionsManager(wallet, keyDeriver)
-    const rebuilt = queue.createPermissionsManager(wallet, keyDeriver)
+    queue.createPermissionsManager(wallet, undefined, keyDeriver)
+    const rebuilt = queue.createPermissionsManager(wallet, undefined, keyDeriver)
     expect(dispose).toHaveBeenCalledTimes(2)
     // A new module starts with an empty key cache.
     await rebuilt.encrypt(request('key', { protocolID: [0, 'p rabin key 2048 example oracle'] }), APP)

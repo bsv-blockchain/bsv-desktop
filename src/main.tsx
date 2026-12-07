@@ -6,7 +6,7 @@ import { onWalletReady } from './onWalletReady';
 import { electronFunctions } from './electronFunctions';
 import packageJson from '../package.json';
 import { btmsPermissionModule } from './lib/permissionModules/btms';
-import { mandalaPermissionModule } from './lib/permissionModules/mandala';
+import { colorPermissionModule } from './lib/permissionModules/color';
 import { rabinPermissionModule } from './lib/permissionModules/rabin';
 import VaultGate from './lib/components/VaultGate';
 import { installTxStatusBridge } from './txStatusBridge';
@@ -31,7 +31,7 @@ if (rootElement) {
           nativeHandlers={electronFunctions}
           appVersion={packageJson.version}
           appName="BSV Desktop"
-          permissionModules={[btmsPermissionModule, mandalaPermissionModule, rabinPermissionModule]}
+          permissionModules={[btmsPermissionModule, colorPermissionModule, rabinPermissionModule]}
         />
       </VaultGate>
     </React.StrictMode>

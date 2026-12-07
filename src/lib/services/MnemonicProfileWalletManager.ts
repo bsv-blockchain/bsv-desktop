@@ -15,12 +15,14 @@
  *
  * Indices are append-only and never reused: a profile's index is its derivation
  * path. On a new device, adding profiles in the same order brings back the same
- * identities.
+ * identities. So a profile is never deleted, only hidden (`hidden`), and the
+ * order it is listed in (`order`) is display only (services/profileOrder.ts).
  */
 import { SimpleWalletManager, PrivilegedKeyManager } from '@bsv/wallet-toolbox-client'
 import { Utils } from '@bsv/sdk'
 import { deriveMnemonicWallet } from '../utils/mnemonicRecovery'
 import type { WalletProfile } from '../types/WalletProfile'
+import type { ProfileLayout } from './profileOrder'
 
 export type MnemonicProfileRecord = {
   index: number
@@ -32,6 +34,10 @@ export type MnemonicProfileRecord = {
 export type MnemonicProfilesState = {
   active: number
   profiles: MnemonicProfileRecord[]
+  /** Display order, by index; profiles not in it follow by index. Optional (older snapshots have none). */
+  order?: number[]
+  /** Hidden profiles, by index: left out of the switcher, never the open one. Optional. */
+  hidden?: number[]
 }
 
 export type MnemonicProfileMaterial = ReturnType<typeof deriveMnemonicWallet>
@@ -69,7 +75,22 @@ export function parseMnemonicProfiles(raw: unknown): MnemonicProfilesState {
   for (let i = 0; byIndex.has(i); i++) profiles.push(byIndex.get(i)!)
   if (profiles.length === 0) return defaultMnemonicProfiles()
   const active = Number.isInteger(obj.active) && obj.active! >= 0 && obj.active! < profiles.length ? obj.active! : 0
-  return { active, profiles }
+  return withLayout({ active, profiles }, indexList(obj.order, profiles.length), indexList(obj.hidden, profiles.length))
+}
+
+/** Distinct whole numbers below `count`, in the order given; anything else is dropped. */
+function indexList(raw: unknown, count: number): number[] {
+  if (!Array.isArray(raw)) return []
+  const out: number[] = []
+  for (const value of raw) if (Number.isInteger(value) && value >= 0 && value < count && !out.includes(value)) out.push(value)
+  return out
+}
+
+/** The state with `order` and `hidden` set (left out when empty). The open profile is never hidden. */
+function withLayout(state: MnemonicProfilesState, order: number[], hidden: number[]): MnemonicProfilesState {
+  const { order: _o, hidden: _h, ...base } = state
+  const shown = hidden.filter(index => index !== state.active)
+  return { ...base, ...(order.length ? { order } : {}), ...(shown.length ? { hidden: shown } : {}) }
 }
 
 export class MnemonicProfileWalletManager extends SimpleWalletManager {
@@ -86,7 +107,32 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
   }
 
   get profileState(): MnemonicProfilesState {
-    return { active: this._profiles.active, profiles: this._profiles.profiles.map(p => ({ ...p })) }
+    const { order, hidden } = this._profiles
+    return {
+      active: this._profiles.active,
+      profiles: this._profiles.profiles.map(p => ({ ...p })),
+      ...(order?.length ? { order: [...order] } : {}),
+      ...(hidden?.length ? { hidden: [...hidden] } : {}),
+    }
+  }
+
+  /** The display order and hidden profiles, by identity key (services/profileOrder.ts). */
+  getProfileLayout(): ProfileLayout {
+    const keyOf = (index: number) => { const record = this._profiles.profiles[index]; return record ? this.identityKeyOf(record) : null }
+    return {
+      order: (this._profiles.order ?? []).map(keyOf).filter((key): key is string => !!key),
+      hidden: (this._profiles.hidden ?? []).map(keyOf).filter((key): key is string => !!key),
+    }
+  }
+
+  /**
+   * Saves the display order and hidden profiles (the caller saves the snapshot). Unknown keys are
+   * dropped; the open profile stays visible. Indices never change.
+   */
+  setProfileLayout(layout: ProfileLayout): void {
+    const indexOf = new Map(this._profiles.profiles.map(record => [this.identityKeyOf(record), record.index]))
+    const toIndices = (keys: unknown) => Array.isArray(keys) ? keys.map(key => indexOf.get(key)).filter((index): index is number => index !== undefined) : []
+    this._profiles = withLayout(this._profiles, indexList(toIndices(layout?.order), this._profiles.profiles.length), indexList(toIndices(layout?.hidden), this._profiles.profiles.length))
   }
 
   /** The primary key of the wallet that is open, if any. */
@@ -161,11 +207,13 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
     if (target.index === previous && this.authenticated && this.hasWallet) return
     const material = this.deriveProfile(target.index)
     // Active before the build, so the wallet builder already sees the new profile.
-    this._profiles = { ...this._profiles, active: target.index }
+    // (Opening a hidden profile shows it again: the open profile is never hidden.)
+    const before = this._profiles
+    this._profiles = withLayout({ ...before, active: target.index }, before.order ?? [], before.hidden ?? [])
     try {
       await this.openProfile(material)
     } catch (error) {
-      this._profiles = { ...this._profiles, active: previous }
+      this._profiles = before
       try {
         await this.openProfile(this.deriveProfile(previous))
       } catch (restoreError) {

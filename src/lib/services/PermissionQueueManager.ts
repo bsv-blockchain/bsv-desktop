@@ -43,7 +43,10 @@ import {
 } from './httpBridgeSession'
 import { gatePermissionRequest, type GateKind } from '../components/permissions/requestGate'
 import { normalizeOrigin } from '../components/permissions/approvalHistory'
-import { blockHost } from '../components/permissions/blockedApps'
+import { blockHost, currentBlockScope } from '../components/permissions/blockedApps'
+import { sessionGrants, sessionKey, type SessionKind } from '../components/permissions/sessionGrants'
+import { draftFromRequest, grantOutcome, type AnswerMethod, type RequestDraft, type RequestOutcome } from '../components/permissions/requestLog'
+import { recordRequestNow, setRequestLogScope } from '../components/permissions/requestLogStore'
 
 // ---- Internal types (mirrors WalletContext private types) ----
 
@@ -138,6 +141,11 @@ type PermissionQueueEvents = {
 }
 
 const GROUP_GRACE_MS = 20_000
+/** Requests the request log remembers between arriving and being answered; the oldest go past this. */
+const MAX_LOG_PENDING = 500
+
+/** A request waiting for its answer, as the request log will record it. */
+type LogPending = { draft: RequestDraft; sessionKey: string | null; override?: RequestOutcome | 'skip' }
 const GROUP_COOLDOWN_MS = 5 * 60 * 1000
 const PACT_COOLDOWN_MS = 5 * 60 * 1000
 
@@ -216,6 +224,8 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
   private _colorLinkageRequests = new Map<string, LinkageRequest>()
   /** Bumped by disposePermissionModules(); an approval that spans it grants nothing. */
   private _linkageGeneration = 0
+  /** Request log (components/permissions/requestLog.ts): requests waiting for an answer, by requestID. */
+  private _logPending = new Map<string, LogPending>()
 
   // ------------------------------------------------------------------
   // Public API
@@ -349,6 +359,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     )
 
     for (const requestID of ids) {
+      this._logAs(requestID, 'cancelled')
       await this._denyPermissionRequest(requestID)
     }
     this._removeRequestIdsFromQueues(ids)
@@ -638,6 +649,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     const cooldownKey = this._getGroupCooldownKey(current.originator, current.permissions)
     if (!this._isGroupCooldownActive(cooldownKey)) return
 
+    this._logAs(current.requestID, 'skip')
     ;(async () => {
       try {
         await (this._permissionsManager as any)?.dismissGroupedPermission?.(current.requestID)
@@ -674,11 +686,14 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
    */
   private _gate(kind: GateKind, request: any): boolean {
     const decision = gatePermissionRequest(kind, request)
+    const draft = draftFromRequest(kind, request)
     if (decision === 'deny') {
+      recordRequestNow(draft, 'blocked')
       void this._denyPermissionRequest(request.requestID)
       return false
     }
     if (decision === 'grant-session') {
+      recordRequestNow(draft, 'auto')
       const pm = this._permissionsManager as any
       if (!pm) return true
       Promise.resolve()
@@ -686,7 +701,42 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         .catch((error: unknown) => console.warn('[PermissionQueue] session grant failed:', error))
       return false
     }
+    if (draft && request?.requestID) {
+      const session = kind === 'protocol' || kind === 'basket' || kind === 'certificate'
+        ? sessionKey(kind as SessionKind, request, currentBlockScope())
+        : null
+      this._logPending.delete(request.requestID)
+      this._logPending.set(request.requestID, { draft, sessionKey: session })
+      if (this._logPending.size > MAX_LOG_PENDING) this._logPending.delete(this._logPending.keys().next().value as string)
+    }
     return true
+  }
+
+  /**
+   * Request log: how a request still waiting will read once it is answered, whatever the answer
+   * call says (`skip`: not logged, e.g. a repeat dismissed during a cooldown).
+   */
+  private _logAs(requestID: string, outcome: RequestOutcome | 'skip'): void {
+    const pending = this._logPending.get(requestID)
+    if (!pending) return
+    if (outcome === 'skip') this._logPending.delete(requestID)
+    else pending.override = outcome
+  }
+
+  /** Request log: the permissions manager was told the answer to `requestID`. Logged once per request. */
+  private _logAnswer(requestID: string | undefined, method: AnswerMethod, params: any): void {
+    if (!requestID) return
+    const pending = this._logPending.get(requestID)
+    if (!pending) return
+    this._logPending.delete(requestID)
+    if (pending.override === 'skip') return
+    if (pending.override) {
+      recordRequestNow(pending.draft, pending.override)
+      return
+    }
+    const session = method === 'grant' && !!params?.ephemeral && sessionGrants.has(pending.sessionKey)
+    const { outcome, duration } = grantOutcome(method, params, { session })
+    recordRequestNow(pending.draft, outcome, duration)
   }
 
   /**
@@ -705,6 +755,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     ]
     for (const list of lists) for (const r of list) if (match(r.originator)) ids.add(r.requestID)
     if (ids.size === 0) return
+    for (const requestID of ids) this._logAs(requestID, 'blocked')
     for (const requestID of ids) await this._denyPermissionRequest(requestID)
     this._removeRequestIdsFromQueues(ids)
     this._emitSnapshot()
@@ -899,12 +950,15 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (this._linkagePolicy.matches(linkage)) {
       const pm = this._permissionsManager
       if (pm && this._linkagePolicy.live(linkage)) {
+        this._logAs(requestID, 'auto')
         return Promise.resolve()
           .then(() => pm.grantPermission({ requestID, ephemeral: true }))
           .then(
             () => undefined,
             (error: unknown) => {
               // Not this manager's request (a rebuild raced it): let the user answer it.
+              const pending = this._logPending.get(requestID)
+              if (pending) delete pending.override
               console.warn('[PermissionQueue] linkage grant failed, prompting instead:', error)
               this._queueProtocolRequest(args, linkage)
             }
@@ -1030,6 +1084,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
       const cooldownKey = `${this._normalizeOriginator(originator)}|${counterparty}`
       if (this._isPactCooldownActive(cooldownKey)) {
+        this._logAs(requestID, 'skip')
         try {
           await (this._permissionsManager as any)?.dismissGroupedPermission?.(requestID)
         } catch (error) {
@@ -1059,6 +1114,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     this._groupRequestCooldownKeyById.set(requestID, cooldownKey)
 
     if (this._isGroupCooldownActive(cooldownKey)) {
+      this._logAs(requestID, 'skip')
       try {
         await (this._permissionsManager as any)?.dismissGroupedPermission?.(requestID)
       } catch (error) {
@@ -1103,6 +1159,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
     const cooldownKey = `${this._normalizeOriginator(args.originator)}|${args.counterparty}`
     if (this._isPactCooldownActive(cooldownKey)) {
+      this._logAs(args.requestID, 'skip')
       try {
         await (this._permissionsManager as any)?.grantCounterpartyPermission?.({
           requestID: args.requestID,
@@ -1142,6 +1199,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     // A rebuild (network/profile switch) never leaves the previous wallet's
     // modules running: their timers, listeners and grants go first.
     this.disposePermissionModules()
+    if (context) setRequestLogScope({ identityKey: context.identityKey, chain: context.chain })
     // The overlay keys the color module of this build accepted (validated, and
     // none while it refuses requests or once it is disposed), not raw settings.
     const built = (): Array<{ module: unknown }> => this._permissionModuleInstances
@@ -1240,6 +1298,33 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         return res
       }
     }
+
+    // Request log: every answer the prompts (or this queue) give passes through these.
+    const logged = (name: string, method: AnswerMethod, idOf: (arg: any) => string | undefined) => {
+      const original = (pm as any)[name]
+      if (typeof original !== 'function') return
+      const call = original.bind(pm)
+      ;(pm as any)[name] = async (arg: any) => {
+        try {
+          const res = await call(arg)
+          this._logAnswer(idOf(arg), method, arg)
+          return res
+        } catch (error) {
+          // An unknown request was not answered here (another API shape may own it).
+          if (!/request id not found/i.test(String((error as Error)?.message ?? error))) this._logAnswer(idOf(arg), method, arg)
+          throw error
+        }
+      }
+    }
+    const byParams = (arg: any) => arg?.requestID
+    const byId = (arg: any) => (typeof arg === 'string' ? arg : undefined)
+    logged('grantPermission', 'grant', byParams)
+    logged('denyPermission', 'deny', byId)
+    logged('grantGroupedPermission', 'grantGrouped', byParams)
+    logged('denyGroupedPermission', 'denyGrouped', byId)
+    logged('dismissGroupedPermission', 'dismissGrouped', byId)
+    logged('grantCounterpartyPermission', 'grantCounterparty', byParams)
+    logged('denyCounterpartyPermission', 'denyCounterparty', byId)
 
     this._permissionsManager = pm
     ;(window as any).permissionsManager = pm

@@ -14,7 +14,6 @@ import PageLoading from '../../components/PageLoading'
 import ErrorBoundary from '../../components/ErrorBoundary'
 import { TourProvider } from '../../components/tour/TourContext'
 import FirstRunHost from '../../components/firstRun/FirstRun'
-import OfflineBanner from '../../components/shell/OfflineBanner'
 import KeyboardShortcuts from '../../components/shell/KeyboardShortcuts'
 import CommandPalette, { CommandPaletteButton } from '../../components/shell/CommandPalette'
 import { ShortcutTooltip } from '../../components/shell/Kbd'
@@ -127,7 +126,6 @@ export default function Dashboard() {
     <WhatsNew />
     {/* The page moves with a docked sidebar, in step with it; a floating one goes over it. */}
     <Box sx={{ pb: 'var(--announcement-height, 0px)', ml: `${contentOffset(layout, collapsed)}px`, transition: `margin-left ${SIDEBAR_DURATION_MS}ms ${SIDEBAR_EASE}`, '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
-      <OfflineBanner />
       {/* Sticky, as Raycast's and Linear's: the page scrolls under it, through frosted glass; a hairline
           appears once something is underneath. */}
       <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: theme => theme.zIndex.appBar, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)', alignItems: 'center', columnGap: 2, px: { xs: 2.5, md: 5 }, minHeight: 72, ...dragRegion,

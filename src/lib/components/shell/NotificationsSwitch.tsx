@@ -5,11 +5,11 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FormControlLabel, Switch, Typography, Box } from '@mui/material'
-import { readNotificationsEnabled, subscribeNotificationsEnabled, writeNotificationsEnabled } from '../../utils/notificationSettings'
+import { readAppNotificationsEnabled, subscribeNotificationsEnabled, writeNotificationsEnabled } from '../../utils/notificationSettings'
 
-/** The preference, kept in step with changes made anywhere. */
+/** The app-wide preference (a profile may override it: utils/profileSettings.ts), kept in step with changes made anywhere. */
 export function useNotificationsEnabled(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabled] = useState(readNotificationsEnabled)
+  const [enabled, setEnabled] = useState(() => readAppNotificationsEnabled())
   useEffect(() => subscribeNotificationsEnabled(setEnabled), [])
   return [enabled, writeNotificationsEnabled]
 }

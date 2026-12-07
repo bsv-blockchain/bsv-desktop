@@ -5,6 +5,7 @@ import { WalletPortabilityService } from './service.js'
 import { newArchiveId } from './repository.js'
 import { type ArchiveChain, PortabilityError } from './schema.js'
 import { WalletDataBindings } from './bindings.js'
+import { hasRetainedSidecar, readRetainedSidecar, readSidecarNear, RecentExport, retainSidecar, writeSidecar } from './settingsSidecar.js'
 
 const string = (value: unknown, max = 4096): string => {
   if (typeof value !== 'string' || value.length > max) throw new Error('Invalid wallet file request')
@@ -15,6 +16,8 @@ const chain = (value: unknown): ArchiveChain => {
   return value
 }
 export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | null, getService: () => Promise<WalletPortabilityService>, bindings = new WalletDataBindings()): void {
+  // The wallet's own export, so its settings file can be written beside it (settingsSidecar.ts).
+  const recentExport = new RecentExport()
   const trusted = (event: IpcMainInvokeEvent) => {
     const window = getWindow()
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Wallet file operations require the wallet window')
@@ -33,7 +36,18 @@ export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | nu
       return selection.canceled ? undefined : selection.filePath
     }
     switch (action) {
-      case 'list': return await repo.list()
+      case 'list': {
+        const jobs = await repo.list()
+        // Files that came with a settings file beside them say so (`hasSettings`).
+        return Array.isArray(jobs) ? jobs.map(job => hasRetainedSidecar(repo.directory, job?.id) ? { ...job, hasSettings: true } : job) : jobs
+      }
+      case 'settings': return readRetainedSidecar(repo.directory, string(data.id, 32))
+      case 'saveSettings': {
+        // Only beside the wallet file just saved through the dialog, once; never a renderer path.
+        const file = recentExport.take()
+        if (!file) throw new Error('Save the wallet file first')
+        return writeSidecar(file, string(data.text, 16 * 1024 * 1024 * 2))
+      }
       case 'cancel': repo.cancel(); return
       case 'preference': {
         const identity = string(data.identity, 66), network = chain(data.chain)
@@ -46,7 +60,18 @@ export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | nu
         const password = string(data.password)
         const selection = await dialog.showOpenDialog(window, { title: 'Open wallet data file', properties: ['openFile'], filters: [{ name: 'Wallet data', extensions: ['brc39', 'brc38', 'json'] }, { name: 'All files', extensions: ['*'] }] })
         if (selection.canceled || selection.filePaths.length !== 1) return
-        return await repo.import(selection.filePaths[0], password, report)
+        const file = selection.filePaths[0]
+        // Settings and notes saved beside the file come along, kept with it (never failing the import).
+        const settings = readSidecarNear(file)
+        const keep = (id: string | undefined) => { if (!settings || !id) return false; try { retainSidecar(repo.directory, id, settings); return true } catch { return false } }
+        try {
+          const job = await repo.import(file, password, report)
+          return keep(job?.id) ? { ...job, hasSettings: true } : job
+        } catch (error) {
+          // A wrong passphrase leaves the file kept to check again ('retry'): its settings stay with it.
+          if (settings) { try { const kept = (await repo.list()).find(row => row.fileName === path.basename(file)); keep(kept?.id) } catch { /* nothing kept */ } }
+          throw error
+        }
       }
       case 'retry': {
         const job = await repo.get(string(data.id, 32))
@@ -85,7 +110,7 @@ export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | nu
       case 'exportSnapshot': {
         const id = string(data.id, 32), digest = string(data.digest, 64), password = string(data.password)
         const destination = await saveDestination('wallet-data.brc39')
-        if (destination) await service.exportSnapshot(id, digest, password, destination, report)
+        if (destination) { await service.exportSnapshot(id, digest, password, destination, report); recentExport.remember(destination) }
         return Boolean(destination)
       }
       case 'prepareMerge': return await service.prepareMerge(string(data.id, 32), string(data.identity, 66), chain(data.chain), string(data.target, 64), data.before === undefined ? undefined : { id: string(data.before.id, 32), digest: string(data.before.digest, 64) }, report)

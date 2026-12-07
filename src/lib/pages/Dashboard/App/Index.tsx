@@ -29,6 +29,7 @@ import fetchAndCacheAppData from '../../../utils/fetchAndCacheAppData'
 import { OpenOutlineIcon } from '../../../components/icons'
 import CopyButton from '../../../components/CopyButton'
 import { useBackCommand } from '../useBackCommand'
+import RecentRequests from '../../../components/permissions/RecentRequests'
 
 /* ------------------------------------------------------------------
  *  Constants & helpers
@@ -352,6 +353,11 @@ const App: React.FC<AppsProps> = ({ history }) => {
               setRefresh={() => fetchPage(0)}
               history={history}
             />
+          </Grid>
+
+          {/* What this app asked for, and how each request was answered */}
+          <Grid item xs={12}>
+            <RecentRequests origin={appDomain} limit={5} nameOf={() => appName} headingComponent="h2" headingVariant="h4" />
           </Grid>
         </Grid>
       </Grid>

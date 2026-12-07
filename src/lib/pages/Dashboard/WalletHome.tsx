@@ -22,6 +22,7 @@ import { activityState } from './activity/activityModel'
 import { usePaymentRequestCount } from '../../components/shell/usePaymentsWaiting'
 import { useQuickPeople } from './home/useQuickPeople'
 import RecentAppsCard from './home/RecentAppsCard'
+import { MoveSettingsPrompt } from '../../components/localData'
 import { usePageCommands } from '../../components/shell/commands'
 
 type HomeTab = 'activity' | 'apps'
@@ -82,6 +83,8 @@ export default function WalletHome() {
       <BalanceCard balance={balance} loading={loading} chain={chain} profileName={activeProfile?.name || t('home_my_wallet')} remote={useRemoteStorage} identityKey={activeProfile?.identityKey} pendingIn={pending.in} pendingOut={pending.out} requests={requestCount} people={people} actions={actions} totalActions={totalActions} />
       {/* A try-out wallet: what it is, and the ways on (keep it, or a wallet of your own). */}
       <TryOutCard />
+      {/* A wallet restored here with nothing local yet: offer to bring settings and notes along. */}
+      <MoveSettingsPrompt />
       {/* To-dos (payments waiting, backing up, auto-lock) are in the announcement bar at the top. */}
       {/* What just happened, and the apps to go back to: one section with tabs, as elsewhere in the app. */}
       <Box component="section" aria-label={t('home_recent_title')}>

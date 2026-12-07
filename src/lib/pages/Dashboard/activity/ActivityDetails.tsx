@@ -6,8 +6,12 @@
  * For a payment this wallet sent, the network fee it paid (read when the sheet opens: one
  * listActions call for this action, activity/actionFee.ts). Any transaction can carry a private
  * note, kept on this computer only (activity/actionNotes.ts); it shows on the row and search finds it.
+ *
+ * A payment of this wallet's that hasn't gone through can be fixed from here: "Send again" posts
+ * the same signed payment to the network once more, "Cancel payment" (after a confirmation) gives
+ * up on one the network never got. Which payment gets which is activity/stuckPayment.ts.
  */
-import { useContext, useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useCallback, useContext, useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { visuallyHidden } from '@mui/utils'
 import type { WalletAction } from '@bsv/sdk'
 import { Box, Button, ButtonBase, Collapse, Stack, TextField, Typography } from '@mui/material'
@@ -16,6 +20,10 @@ import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import BottomSheet from '../../../components/BottomSheet'
 import { AlertCircleOutlineIcon, CheckmarkCircleOutlineIcon, ChevronDownIcon, CopyOutlineIcon, OpenOutlineIcon, RefreshIcon, SyncOutlineIcon, PersonAddOutlineIcon } from '../../../components/icons'
+import CustomDialog from '../../../components/CustomDialog'
+import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
+import { plainWalletError } from '../../../utils/walletErrors'
+import { cancelOutcome, resendOutcomeKey, stuckPaymentActions, type StuckPaymentActions } from './stuckPayment'
 import { WALLET_REFRESH_EVENT } from '../useWalletRefresh'
 import { wocExplorerBase, type Chain } from '../../../utils/woc'
 import { ActivityAmount, TxFace, canSaveContact, saveContactFrom, useActionWho, whoName } from './ActivityParts'
@@ -32,7 +40,7 @@ export function ActivityDetails({ action, onClose, masked, chain, time }: { acti
   const { t } = useTranslation()
   const explorer = chain !== 'ttn' && chain !== 'tstn'
   return (
-    <BottomSheet open={!!action} onClose={onClose} title={t('activity_menu_details')} actions={action && <DetailsActions action={action} explorer={explorer} chain={chain} onClose={onClose} />}>
+    <BottomSheet open={!!action} onClose={onClose} title={t('activity_menu_details')} actions={action && <DetailsActions key={`${action.txid}-${action.status}`} action={action} explorer={explorer} chain={chain} onClose={onClose} time={time} />}>
       {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} time={time} />}
     </BottomSheet>
   )
@@ -41,6 +49,7 @@ export function ActivityDetails({ action, onClose, masked, chain, time }: { acti
 function DetailsBody({ action, masked, explorer, chain, time }: { action: WalletAction; masked: boolean; explorer: boolean; chain: Chain; time?: number }) {
   const { t } = useTranslation()
   const fee = useActionFee(action, time)
+  const stuck = useStuckOffer(action, time)
   const [technical, setTechnical] = useState(false)
   const technicalId = useId()
   const who = useActionWho()(action)
@@ -82,6 +91,10 @@ function DetailsBody({ action, masked, explorer, chain, time }: { action: Wallet
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle2">{keys ? t(keys.label) : action.status}</Typography>
           {keys && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t(keys.explain)}</Typography>}
+          {/* What the buttons below can do about it, when there is something to do. */}
+          {(stuck.resend || stuck.cancel) && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
+            {t(stuck.resend && stuck.cancel ? 'stuck_explain_both' : stuck.resend ? 'stuck_explain_resend' : 'stuck_explain_cancel')}
+          </Typography>}
         </Box>
       </Stack>
 
@@ -181,12 +194,13 @@ function NoteField({ txid }: { txid: string }) {
  * button), then looking it up on the block explorer and checking a pending one again. The ID row
  * above copies; × and Esc close.
  */
-function DetailsActions({ action, explorer, chain, onClose }: { action: WalletAction; explorer: boolean; chain: Chain; onClose: () => void }) {
+function DetailsActions({ action, explorer, chain, onClose, time }: { action: WalletAction; explorer: boolean; chain: Chain; onClose: () => void; time?: number }) {
   const { t } = useTranslation()
   const pending = activityState(action.status) === 'pending'
   const history = useHistory()
   const who = useActionWho()(action)
   const [finding, setFinding] = useState(false)
+  const stuck = useStuckPayment(action, chain, time, onClose)
   // Equal widths across the row: Add to contacts first (the one solid button, when there is someone
   // to save), then the transaction's own actions. No Close: × and Esc close the sheet.
   const button = { flex: '1 1 0', minWidth: 140 } as const
@@ -195,7 +209,120 @@ function DetailsActions({ action, explorer, chain, onClose }: { action: WalletAc
     {canSaveContact(who) && <Button size="large" variant="contained" startIcon={<PersonAddOutlineIcon />} disabled={finding} onClick={addContact} sx={button}>{t('contacts_save_to')}</Button>}
     {action.txid && explorer && <Button size="large" variant="outlined" startIcon={<OpenOutlineIcon />} href={`${wocExplorerBase(chain)}/tx/${action.txid}`} target="_blank" rel="noopener noreferrer" sx={button}>{t('activity_v2_whatsonchain')}</Button>}
     {pending && <Button size="large" variant="outlined" startIcon={<RefreshIcon />} onClick={() => window.dispatchEvent(new CustomEvent(WALLET_REFRESH_EVENT))} sx={button}>{t('activity_v2_check_again')}</Button>}
+    {stuck.offer.resend && <Button size="large" variant="outlined" startIcon={<SyncOutlineIcon />} disabled={stuck.busy !== null} aria-busy={stuck.busy === 'resend'} onClick={() => void stuck.resend()} sx={button}>
+      {stuck.busy === 'resend' ? t('stuck_resending') : t('stuck_resend')}
+    </Button>}
+    {stuck.offer.cancel && <Button size="large" variant="outlined" color="error" disabled={stuck.busy !== null} onClick={stuck.askCancel} sx={button}>
+      {stuck.busy === 'cancel' ? t('stuck_cancelling') : t('stuck_cancel')}
+    </Button>}
+    {stuck.offer.cancel && <CustomDialog open={stuck.confirming} onClose={() => { if (stuck.busy === null) stuck.keep() }} maxWidth="xs"
+      title={t('stuck_cancel_title')} description={t('stuck_cancel_body')}
+      actions={<>
+        <Button onClick={stuck.keep} disabled={stuck.busy !== null}>{t('stuck_cancel_keep')}</Button>
+        <Button variant="contained" color="error" disabled={stuck.busy !== null} aria-busy={stuck.busy === 'cancel'} onClick={() => void stuck.cancel()}>
+          {stuck.busy === 'cancel' ? t('stuck_cancelling') : t('stuck_cancel')}
+        </Button>
+      </>}>{null}</CustomDialog>}
   </Stack>
+}
+
+/**
+ * Which of Send again and Cancel payment this action gets (activity/stuckPayment.ts). Send again
+ * needs this computer's own wallet storage: the main process posts from it; a wallet kept on a
+ * storage server is sent by that server.
+ */
+function useStuckOffer(action: WalletAction, time?: number): StuckPaymentActions {
+  const { useRemoteStorage } = useContext(WalletContext)
+  const offer = stuckPaymentActions({ status: action.status, isOutgoing: action.isOutgoing, txid: action.txid, time })
+  const local = !useRemoteStorage && typeof window !== 'undefined' && typeof window.electronAPI?.storage?.callMethod === 'function'
+  return { resend: offer.resend && local, cancel: offer.cancel }
+}
+
+/**
+ * Send again and Cancel payment, one at a time (a ref guards against a second click before the
+ * busy state renders). Each holds off a network switch while it runs, says how it went in a toast
+ * and asks the lists to refresh; a cancelled payment's sheet closes.
+ */
+function useStuckPayment(action: WalletAction, chain: Chain, time: number | undefined, onClose: () => void) {
+  const { t } = useTranslation()
+  const { managers, adminOriginator } = useContext(WalletContext)
+  const wallet = managers.permissionsManager
+  const offer = useStuckOffer(action, time)
+  const [busy, setBusy] = useState<null | 'resend' | 'cancel'>(null)
+  const [confirming, setConfirming] = useState(false)
+  const running = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => () => { alive.current = false }, [])
+
+  const run = useCallback(async (kind: 'resend' | 'cancel', work: () => Promise<void>) => {
+    if (running.current) return
+    running.current = true
+    setBusy(kind)
+    let release: (() => void) | undefined
+    try {
+      release = beginUserWalletOperation()
+      await work()
+    } catch (error) {
+      toast.error(plainWalletError(error instanceof Error ? error.message : String(error ?? '')))
+    } finally {
+      release?.()
+      running.current = false
+      if (alive.current) setBusy(null)
+    }
+  }, [])
+
+  const resend = useCallback(() => run('resend', async () => {
+    if (!wallet || !action.txid) throw new Error('Wallet not available')
+    const { publicKey: identityKey } = await wallet.getPublicKey({ identityKey: true }, adminOriginator)
+    const reply = await window.electronAPI.storage.callMethod(identityKey, chain, 'rebroadcastAction', [action.txid])
+    if (!reply?.success) throw new Error(storageFailureText(reply))
+    const outcome = reply.result?.outcome
+    if (outcome === 'sent') toast.success(t(resendOutcomeKey(outcome)))
+    else toast.error(t(resendOutcomeKey(outcome)))
+    window.dispatchEvent(new CustomEvent(WALLET_REFRESH_EVENT))
+  }), [run, wallet, adminOriginator, chain, action.txid, t])
+
+  const cancel = useCallback(() => run('cancel', async () => {
+    if (!wallet || !action.txid) throw new Error('Wallet not available')
+    let result: unknown
+    try { result = await wallet.abortAction({ reference: action.txid }, adminOriginator) }
+    catch (error) {
+      // abortAction refuses a payment that has reached the network since the sheet opened.
+      const message = error instanceof Error ? error.message : String(error ?? '')
+      if (/has not been signed and shared to the network/i.test(message)) {
+        setConfirming(false)
+        toast.error(t('stuck_cancel_too_late'))
+        window.dispatchEvent(new CustomEvent(WALLET_REFRESH_EVENT))
+        return
+      }
+      throw error
+    }
+    const outcome = cancelOutcome(result)
+    setConfirming(false)
+    if (outcome === 'too-late') toast.error(t('stuck_cancel_too_late'))
+    else toast.success(t(outcome === 'pending' ? 'stuck_cancel_pending' : 'stuck_cancelled'))
+    window.dispatchEvent(new CustomEvent(WALLET_REFRESH_EVENT))
+    if (outcome !== 'too-late') onClose()
+  }), [run, wallet, adminOriginator, action.txid, onClose, t])
+
+  return {
+    offer,
+    busy,
+    confirming,
+    resend,
+    cancel,
+    askCancel: () => { if (!running.current) setConfirming(true) },
+    keep: () => setConfirming(false),
+  }
+}
+
+/** A failed storage call's message, with the toolbox error's code (WERR_…) when it sent one, for plainWalletError. */
+function storageFailureText(reply: { error?: string; walletError?: string } | undefined): string {
+  const message = reply?.error || 'Unable to broadcast transaction'
+  try {
+    const name = reply?.walletError ? JSON.parse(reply.walletError)?.name : undefined
+    return typeof name === 'string' && name.startsWith('WERR_') && !message.includes(name) ? `${name}: ${message}` : message
+  } catch { return message }
 }
 
 /** Copies a transaction ID and says so in a toast (the toast is announced to screen readers). */

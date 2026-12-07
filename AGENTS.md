@@ -357,6 +357,7 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
 
 - Per-identity files: `~/.bsv-desktop/wallet-<identityKeyHex>-main.db` (mainnet) or `…-test.db` (testnet). To find your active DB, grep the wallet log for `identityKey: …`, then match the hex prefix.
 - After a wallet data file is activated as the main device copy (Settings → Wallet data files), that identity/network opens `~/.bsv-desktop/wallet-portability-v1/<archiveId>.db` instead; the mapping is in `wallet-portability-v1/bindings.json` (see `docs/wallet-data-files.md`).
+- Settings and notes (address contacts, payment notes, pinned/blocked apps, approval choices, display settings) live in localStorage; `src/lib/services/localData/` lists what's portable. Settings → Backup saves them to a file encrypted with the wallet's own key (`[2,'bsv browser settings']`), and saving a wallet data file can write a matching `<name>.bsvsettings` beside it (`electron/wallet-portability/settingsSidecar.ts`). Import merges, never wipes.
 - WAL mode files: `<wallet-file>-wal`, `<wallet-file>-shm`
 - Arcade SSE resume cursors: `~/.bsv-desktop/arcade-sse/<identityKeyHex>-<chain>.json` (safe to delete; the monitor replays the stream)
 - Delete database: `rm -rf ~/.bsv-desktop/` (forces re-initialization)

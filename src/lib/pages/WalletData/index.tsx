@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Link as MuiLink, Paper, Stack, TextField, Typography, alpha } from '@mui/material'
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, Link as MuiLink, Paper, Stack, TextField, Typography, alpha } from '@mui/material'
 import { ArrowBackIcon, DocumentTextOutlineIcon, DownloadOutlineIcon } from '../../components/icons'
 import SigilFace from '../../components/sigil/SigilFace'
 import { Link } from 'react-router-dom'
@@ -14,6 +14,12 @@ import { useSubmitShortcut } from '../../components/shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../Dashboard/SubmitHint'
 import { openUrl } from '../../utils/openUrl'
 import { useFocusTarget } from '../Dashboard/Settings/useFocusTarget'
+import LocalDataSheet from '../../components/localData/LocalDataSheet'
+import { useLocalDataWallet } from '../../components/localData/useLocalDataWallet'
+import { collectLocalData, sealLocalData } from '../../services/localData'
+
+/** A file in the list; `hasSettings` when a settings file came with it (electron/wallet-portability/settingsSidecar.ts). */
+type FileRow = ArchiveJob & { hasSettings?: boolean }
 
 /** A file's state in plain words. */
 const STATE_LABELS: Record<string, string> = {
@@ -25,9 +31,13 @@ export default function WalletData() {
   const { t } = useTranslation()
   const { chain: selectedNetwork } = useContext(WalletContext)
   const service = getWalletService(), session = service.walletData
-  const [jobs, setJobs] = useState<ArchiveJob[]>([]), [password, setPassword] = useState(''), [confirmation, setConfirmation] = useState(''), [openPass, setOpenPass] = useState('')
+  const [jobs, setJobs] = useState<FileRow[]>([]), [password, setPassword] = useState(''), [confirmation, setConfirmation] = useState(''), [openPass, setOpenPass] = useState('')
   const [status, setStatus] = useState(''), [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<{ title: string; body: string; action: () => Promise<void> }>()
+  // Settings and notes travel beside the wallet file, locked by the wallet itself.
+  const localData = useLocalDataWallet()
+  const [withSettings, setWithSettings] = useState(true)
+  const [settingsSheet, setSettingsSheet] = useState<{ fileText: string | null } | null>(null)
   const active = useRef(false), mounted = useRef(true)
   const refresh = async () => { const rows = await walletDataCall('list'); if (mounted.current) setJobs(rows) }
   useEffect(() => {
@@ -47,8 +57,29 @@ export default function WalletData() {
   const exportReady = password.length >= 12 && password === confirmation
   // Say why export stays unavailable instead of only disabling it (WCAG 3.3.1).
   const mismatch = !!confirmation && password !== confirmation
-  const openFile = () => { const pass = openPass; void run(async () => { const job = await walletDataCall('import', { password: pass }); setStatus(job ? `Verified ${job.summary.totalRecords.toLocaleString()} records. Check the identity and network below.` : 'No file selected.') }) }
-  const exportWallet = () => { const pass = password; void run(async () => { const saved = await session!.export(pass); setStatus(saved ? 'Encrypted wallet export saved.' : 'Export cancelled. Your wallet data is unchanged.') }) }
+  const openFile = () => { const pass = openPass; void run(async () => { const job = await walletDataCall<FileRow | undefined>('import', { password: pass }); setStatus(job ? `Verified ${job.summary.totalRecords.toLocaleString()} records. Check the identity and network below.${job.hasSettings ? ` ${t('localdata_beside_found')}` : ''}` : 'No file selected.') }) }
+  // The wallet file first; then, when asked, this computer's settings and notes beside it.
+  const saveSettingsBeside = async (): Promise<string> => {
+    const { scope, wallet, originator } = localData
+    if (!scope || !wallet) return t('localdata_beside_failed')
+    try {
+      const text = await sealLocalData(collectLocalData(scope.identityKey, scope.chain, { profileId: scope.profileId }), wallet, originator)
+      const name = await walletDataCall<string>('saveSettings', { text })
+      return t('localdata_beside_saved', { name })
+    } catch { return t('localdata_beside_failed') }
+  }
+  const exportWallet = () => { const pass = password, settings = withSettings; void run(async () => {
+    const saved = await session!.export(pass)
+    if (!saved) { setStatus('Export cancelled. Your wallet data is unchanged.'); return }
+    setStatus(settings ? `Encrypted wallet export saved. ${await saveSettingsBeside()}` : 'Encrypted wallet export saved.')
+  }) }
+  const bringSettings = async (job: FileRow) => {
+    if (active.current) return
+    let fileText: string | null = null
+    try { fileText = await walletDataCall<string | null>('settings', { id: job.id }) } catch { /* said below */ }
+    if (fileText) setSettingsSheet({ fileText })
+    else setStatus(t('localdata_beside_missing'))
+  }
   // Cmd/Ctrl+Enter runs the button that goes with the field: the passphrase opens a file, the confirmation exports.
   const passwordField = useRef<HTMLInputElement>(null), confirmationField = useRef<HTMLInputElement>(null)
   useSubmitShortcut(() => {
@@ -83,6 +114,8 @@ export default function WalletData() {
         <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>Locked with a passphrase you choose, at least 12 characters. You’ll need it to open the file again.</Typography>
         <TextField id="wallet-data-save-passphrase" fullWidth type="password" label="Passphrase for the file" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} autoComplete="new-password" helperText={password && password.length < 12 ? `${12 - password.length} more characters` : ' '} />
         <TextField fullWidth type="password" label="Type it again" value={confirmation} onChange={e => setConfirmation(e.target.value)} disabled={busy} inputRef={confirmationField} autoComplete="new-password" error={mismatch} helperText={mismatch ? t('a11y_passphrase_mismatch') : ' '} />
+        <FormControlLabel sx={{ mt: -0.5 }} control={<Checkbox checked={withSettings} onChange={event => setWithSettings(event.target.checked)} disabled={busy || !localData.wallet} />}
+          label={<Typography variant="body2">{t('localdata_beside_option')}</Typography>} />
         <Button variant="contained" disabled={busy || !exportReady} onClick={exportWallet} aria-keyshortcuts={submitKeyShortcuts()} sx={{ alignSelf: 'flex-start', mt: 'auto' }}>Save wallet file…<SubmitHint /></Button>
       </Paper>}
       <Paper component="section" aria-labelledby="wallet-data-open" elevation={0} sx={card}>
@@ -126,6 +159,7 @@ export default function WalletData() {
       </>}
       {job.error && <Alert severity="warning" sx={{ mt: 1.5 }}>{job.error}</Alert>}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1.5 }}>
+      {job.hasSettings && session && match(job) && <Button variant="outlined" disabled={busy || !localData.wallet} onClick={() => void bringSettings(job)}>{t('localdata_bring_title')}</Button>}
       <Button disabled={busy} onClick={() => void run(async () => { const saved = await walletDataCall('saveOriginal', { id: job.id }); setStatus(saved ? 'Original wallet file saved.' : 'Save cancelled. The original file is still stored here.') })}>Save original file</Button>
       {job.summary && <Button disabled={busy || !exportReady} onClick={() => { const pass = password; void run(async () => { const saved = await walletDataCall('exportImport', { id: job.id, password: pass }); setStatus(saved ? 'Encrypted recovery file saved.' : 'Save cancelled. The recovery copy is still stored here.') }) }}>Save encrypted copy</Button>}
       {job.beforeId && <Button disabled={busy || !exportReady} onClick={() => { const pass = password; void run(async () => { const saved = await walletDataCall('exportBefore', { id: job.id, password: pass }); setStatus(saved ? 'Encrypted before-merge recovery point saved.' : 'Save cancelled. The recovery point is still stored here.') }) }}>Export before-merge recovery point</Button>}
@@ -136,6 +170,7 @@ export default function WalletData() {
       </>}
       </Box>
     </Paper>)}
+    <LocalDataSheet open={!!settingsSheet} mode="bring" fileText={settingsSheet?.fileText ?? null} onClose={() => setSettingsSheet(null)} />
     <Dialog open={!!confirm} onClose={() => setConfirm(undefined)}><DialogTitle>{confirm?.title}</DialogTitle><DialogContent><DialogContentText>{confirm?.body}</DialogContentText></DialogContent><DialogActions><Button onClick={() => setConfirm(undefined)}>Cancel</Button><Button onClick={() => { const action = confirm!.action; setConfirm(undefined); void run(action) }}>Continue</Button></DialogActions></Dialog>
   </Box>
 }

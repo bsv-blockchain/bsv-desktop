@@ -26,6 +26,7 @@ import BottomSheet from '../BottomSheet'
 import LeaveTryOutDialog from '../LeaveTryOutDialog'
 import TryOutBackupSheet from '../tryout/TryOutBackupSheet'
 import { openUrl } from '../../utils/openUrl'
+import OfflineBanner from './OfflineBanner'
 
 const ICONS: Record<AttentionId, typeof CashOutlineIcon> = { payments: CashOutlineIcon, backup: ShieldCheckmarkOutlineIcon, discovery: SearchIcon, 'auto-lock': LockClosedOutlineIcon }
 /** The auto-lock the bar turns on in one click, as Settings recommends. */
@@ -132,6 +133,8 @@ export default function AnnouncementBar() {
 
   const Icon = current ? ICONS[current.id] : null
   return <Box ref={bar} component="section" aria-label={t('announcement_region')} sx={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: theme => theme.zIndex.drawer + 1 }}>
+    {/* No connection: just above the bar's own item (or alone at the bottom when there is none). */}
+    <OfflineBanner />
     <Collapse in={!!current} unmountOnExit={false}>
       <Box sx={{ bgcolor: ink, color: paper, px: { xs: 2, sm: 3 }, py: 1, display: 'grid', gridTemplateColumns: { xs: '1fr auto', md: '1fr auto 1fr' }, alignItems: 'center', gap: 1.5, minHeight: 48 }}>
         <Box sx={{ display: { xs: 'none', md: 'block' } }} />

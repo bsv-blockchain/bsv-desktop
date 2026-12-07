@@ -41,6 +41,7 @@ import { RowMenu, useRowMenu } from '../RowMenu'
 import { useWalletRefresh } from '../useWalletRefresh'
 import LoadFailed from '../LoadFailed'
 import RevokeSheet from './RevokeSheet'
+import RecentRequests from '../../../components/permissions/RecentRequests'
 import { usePermissions } from './usePermissions'
 import {
   PERMISSION_FILTERS, appOf, canRenew, countByFilter, expiryState, groupByApp, matchesFilter, matchesSearch, relativeWhen, revokePlan, planRevoke, summarize,
@@ -327,6 +328,11 @@ export default function Permissions() {
         })}</Box>}
     </Paper>
     {loaded && rows.length > 0 && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 1 }}>{t('perms_keys_hint')}</Typography>}
+
+    {/* What apps asked for, and how each request was answered (components/permissions/requestLog.ts). */}
+    <Box sx={{ mt: 5 }}>
+      <RecentRequests nameOf={origin => nameOf(appOf(origin))} iconOf={origin => iconOf(appOf(origin))} headingComponent="h2" headingVariant="h4" />
+    </Box>
 
     <RowMenu menu={menu} label={menu.opened ? titleOf(menu.opened.item) : ''} items={row => [
       { label: selected.has(row.id) ? t('perms_deselect') : t('perms_select'), icon: <CheckmarkCircleOutlineIcon fontSize="small" />, onClick: () => toggle(row.id) },

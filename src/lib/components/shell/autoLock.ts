@@ -6,6 +6,7 @@
  * Pure apart from the defaults (Date.now, setTimeout, localStorage), so it is tested with fake
  * timers and an in-memory storage.
  */
+import { effectiveAutoLockMinutes, readProfileOverrides } from '../../utils/profileSettings'
 
 /**
  * Asks the wallet menu (navigation/Menu.tsx), which owns the lock, to lock the wallet: from
@@ -131,6 +132,17 @@ export function readAutoLockMinutes(storage: ReadStorage | undefined = browserSt
     const value = Number(storage?.getItem(AUTO_LOCK_KEY))
     return (AUTO_LOCK_OPTIONS as readonly number[]).includes(value) ? value : 0
   } catch { return 0 }
+}
+
+/**
+ * The idle time for this profile: its own ("Use for this profile only" in Wallet settings,
+ * utils/profileSettings.ts) when it has one of the offered choices, else the app-wide one.
+ */
+export function readEffectiveAutoLockMinutes(identityKey: string | null | undefined, storage: ReadStorage | undefined = browserStorage()): number {
+  const appWide = readAutoLockMinutes(storage)
+  if (!identityKey) return appWide
+  const own = effectiveAutoLockMinutes(appWide, readProfileOverrides(identityKey, storage))
+  return (AUTO_LOCK_OPTIONS as readonly number[]).includes(own) ? own : appWide
 }
 
 /** Saves the choice (never = no entry) and tells the running timer. */

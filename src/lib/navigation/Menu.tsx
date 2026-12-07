@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, NavLink, useHistory, useLocation } from 'react-router-dom'
 
 import { Box, Button, ClickAwayListener, Drawer, IconButton, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography, alpha } from '@mui/material'
@@ -15,6 +15,9 @@ import type { WalletProfile } from '../types/WalletProfile'
 import * as secrets from '../services/secrets'
 import { getWalletService } from '../hooks/useWalletService'
 import RemoveWalletDialog from '../components/RemoveWalletDialog'
+import DeleteProfileDialog from '../components/DeleteProfileDialog'
+import { arrangeProfiles, hideProfile, hideRefusal, isProfileHidden, moveProfile, pruneProfileLayout, readProfileLayout, saveProfileLayout, showProfile, visibleProfiles, type ProfileLayout } from '../services/profileOrder'
+import { forgetProfileOverrides, setActiveSettingsProfile } from '../utils/profileSettings'
 import TryOutChip from '../components/tryout/TryOutChip'
 import { MnemonicProfileWalletManager } from '../services/MnemonicProfileWalletManager'
 import { beginUserWalletOperation, setHttpBridgePaused, walletChangeBlocker } from '../services/httpBridgeSession'
@@ -27,7 +30,7 @@ import { buildProfileCommands, profileForShortcut, profileShortcuts } from '../c
 import { WALLET_PROFILES_CHANGED_EVENT } from './useProfileCount'
 import { readProfileColor, rememberLastOpenProfileColor, WALLET_COLOR_CHANGED_EVENT } from '../services/walletColors'
 import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
-import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
+import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, ArrowUpIcon, ArrowDownIcon, EyeOutlineIcon, EyeOffOutlineIcon, TrashOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
 
 /** Each page's shortcut is shown in its tooltip (shell/shortcuts.ts). */
 const items = [
@@ -65,6 +68,11 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   /** Add profile shows its name field in the sheet's foot. */
   const [adding, setAdding] = useState(false)
   const [renaming, setRenaming] = useState<{ key: string; id: number[]; name: string } | null>(null)
+  /** Manage profiles: hide, show, reorder (and delete, where the wallet allows it), in the same sheet. */
+  const [managing, setManaging] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  /** What the last manage action did, for screen readers (the row moves or changes in place). */
+  const [announcement, setAnnouncement] = useState('')
   const supportsProfiles = typeof managers.walletManager?.listProfiles === 'function'
   // Phrase wallets keep profile names in the snapshot config, so any of them, Default included, can be renamed.
   const walletManager: unknown = managers.walletManager
@@ -81,13 +89,69 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   // The list is kept while the wallet is open (not only while the sheet is): the palette's
   // "Switch to …" commands and the profile shortcuts use it too.
   useEffect(() => {
-    if (!profileOpen) setRenaming(null)
+    if (!profileOpen) { setRenaming(null); setManaging(false); setAnnouncement('') }
     let cancelled = false
     Promise.resolve(supportsProfiles ? managers.walletManager.listProfiles() : activeProfile ? [activeProfile] : []).then(result => {
       if (!cancelled) setProfiles(result || [])
     }).catch(error => { if (profileOpen) toast.error(error.message) })
     return () => { cancelled = true }
   }, [profileOpen, managers.walletManager, activeProfile, supportsProfiles, profilesVersion])
+
+  // Display order and hidden profiles (services/profileOrder.ts): phrase wallets keep them in the
+  // snapshot config, others on this computer. The switcher, palette, shortcuts and tray show the
+  // visible ones only; Manage profiles shows them all.
+  const [layoutVersion, setLayoutVersion] = useState(0)
+  const profileLayout = useMemo<ProfileLayout>(() => readProfileLayout(managers.walletManager, profiles), [managers.walletManager, profiles, layoutVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+  const activeKey = activeProfile?.identityKey
+  const arranged = useMemo(() => arrangeProfiles(profiles, profileLayout), [profiles, profileLayout])
+  const visible = useMemo(() => visibleProfiles(profiles, profileLayout, activeKey), [profiles, profileLayout, activeKey])
+  const hiddenCount = arranged.length - visible.length
+  // Profiles can be deleted only where the wallet supports it (not recovery-phrase profiles, whose
+  // index is their derivation path), only the open one (so its balance can be read), never the default.
+  const canDeleteProfiles = supportsProfiles && !phraseProfiles && typeof managers.walletManager?.deleteProfile === 'function'
+  const isDefaultProfile = (profile?: { id?: number[] }) => !!profile?.id?.length && profile.id.every(x => x === 0)
+  // The open profile's own settings (auto-lock, notifications) apply while it is open (utils/profileSettings.ts).
+  useEffect(() => { setActiveSettingsProfile(activeKey) }, [activeKey])
+
+  /**
+   * Applies a new layout at once, then saves it where this wallet keeps it (phrase wallets: the
+   * snapshot, one save after another). Not "busy": the arrows keep focus while it saves.
+   */
+  const layoutSave = useRef<Promise<void>>(Promise.resolve())
+  const updateLayout = (next: ProfileLayout, said: string) => {
+    let inSnapshot = false
+    try { inSnapshot = saveProfileLayout(managers.walletManager, profiles, next) }
+    catch (error) { toast.error((error as Error)?.message || t('profiles_manage_failed')); return }
+    setLayoutVersion(version => version + 1)
+    setAnnouncement(said)
+    window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
+    if (!inSnapshot) return
+    layoutSave.current = layoutSave.current.then(() => secrets.persistSnapshot(saveEnhancedSnapshot())).catch(error => {
+      toast.error((error as Error)?.message || t('profiles_manage_failed'))
+    })
+  }
+  const moveTo = (profile: WalletProfile, delta: number) => {
+    const next = moveProfile(profileLayout, profiles, profile.identityKey, delta)
+    if (next === profileLayout) return
+    const position = arrangeProfiles(profiles, next).findIndex(p => p.identityKey === profile.identityKey) + 1
+    updateLayout(next, t('profiles_moved_announce', { name: profile.name, position, count: profiles.length }))
+    // Keep focus on the arrow pressed, or on the other one once the row reaches an end.
+    const rowId = profile.identityKey.slice(0, 16)
+    requestAnimationFrame(() => {
+      const pressed = document.getElementById(`profile-move-${delta < 0 ? 'up' : 'down'}-${rowId}`) as HTMLButtonElement | null
+      const other = document.getElementById(`profile-move-${delta < 0 ? 'down' : 'up'}-${rowId}`) as HTMLButtonElement | null
+      ;(pressed && !pressed.disabled ? pressed : other)?.focus()
+    })
+  }
+  const toggleHidden = (profile: WalletProfile) => {
+    const rowId = profile.identityKey.slice(0, 16)
+    if (isProfileHidden(profile, profileLayout, activeKey)) updateLayout(showProfile(profileLayout, profiles, profile.identityKey), t('profiles_shown_announce', { name: profile.name }))
+    else {
+      try { updateLayout(hideProfile(profileLayout, profiles, profile.identityKey, activeKey), t('profiles_hidden_announce', { name: profile.name })) }
+      catch (error) { toast.error((error as Error).message === 'last' ? t('profiles_hide_last') : t('profiles_hide_open')); return }
+    }
+    requestAnimationFrame(() => document.getElementById(`profile-visibility-${rowId}`)?.focus())
+  }
 
   /** Refuses while other work holds the wallet; the background retry of kept direct payments is asked to stop. */
   const assertIdle = () => {
@@ -171,6 +235,55 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     finally { setBusy(false) }
   }
   /**
+   * Deletes the open profile (WAB / advanced wallets only; DeleteProfileDialog has checked it holds
+   * no money and the name was typed). The toolkit opens the default profile first, so this then does
+   * what a switch does: checks the new wallet, saves the snapshot and reconnects apps.
+   */
+  const deleteOpenProfile = async () => {
+    const manager: any = managers.walletManager
+    const target = activeProfile
+    if (!canDeleteProfiles || !target) throw new Error(t('profiles_delete_failed'))
+    if (isDefaultProfile(target)) throw new Error(t('profiles_delete_default'))
+    setBusy(true)
+    let release: (() => void) | undefined
+    let bridgeReady = false
+    let verified = false
+    try {
+      assertIdle()
+      release = beginUserWalletOperation()
+      setHttpBridgePaused(true)
+      await manager.deleteProfile(target.id)
+      const list: WalletProfile[] = await manager.listProfiles()
+      const opened = list.find(profile => profile.active)
+      const current = getWalletService().getSnapshot()
+      if (!opened || !current.wallet || current.lifecycle !== 'ready' || !current.managers.permissionsManager) throw new Error("This profile couldn't be opened. Reopen your saved wallet and try again.")
+      const { publicKey } = await current.managers.permissionsManager.getPublicKey({ identityKey: true }, current.adminOriginator)
+      if (publicKey !== opened.identityKey) throw new Error("Couldn't verify this profile's identity. App connections stay paused.")
+      verified = true
+      setActiveProfile(opened)
+      await secrets.persistSnapshot(saveEnhancedSnapshot())
+      await refreshAppWallet()
+      bridgeReady = true
+      // What this computer kept for the deleted profile goes with it.
+      forgetProfileOverrides(target.identityKey)
+      saveProfileLayout(manager, list, pruneProfileLayout(profileLayout, list))
+      setProfiles(list)
+      window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
+      window.dispatchEvent(new Event('balance-changed'))
+      setManaging(false)
+      history.push('/dashboard')
+      toast.success(t('profiles_deleted_toast', { name: target.name }))
+    } catch (error) {
+      if (release && (verified || getWalletService().getSnapshot().lifecycle === 'ready')) {
+        try { await refreshAppWallet(); bridgeReady = true }
+        catch { toast.error('Apps paused. Reopen the wallet.') }
+      }
+      throw error
+    }
+    finally { if (release) { if (bridgeReady) setHttpBridgePaused(false); release() }; setBusy(false) }
+  }
+
+  /**
    * `auto` from the idle timer (shell/useAutoLock.ts): if the wallet is busy it stays open without
    * an error toast, and the timer asks again later. A lock that started and then failed still says so.
    */
@@ -199,7 +312,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     openProfiles: () => setProfileOpen(true),
     // "Switch to <profile>" and its shortcut: the sheet's own switch (checks, snapshot, app bridge).
     switchTo: (profile: WalletProfile) => { if (!busy && !profile.active) void switchProfile(profile) },
-    profiles, profileOpen, activeIdentityKey: activeProfile?.identityKey,
+    profiles: visible, profileOpen, activeIdentityKey: activeProfile?.identityKey,
   }
   const actions = useRef(palette)
   actions.current = palette
@@ -210,12 +323,13 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   // "Switch to <profile>" for every other profile, with ⌃1–⌃9 (Alt+1–9 off macOS) by list position.
   useEffect(() => {
     if (!supportsProfiles) return
-    return registerCommands('wallet-profiles', buildProfileCommands(profiles, {
+    // Hidden profiles get no "Switch to" command and no shortcut.
+    return registerCommands('wallet-profiles', buildProfileCommands(visible, {
       mac, activeIdentityKey: activeProfile?.identityKey, icon: PersonCircleOutlineIcon,
       title: profileName => t('idprof_switch_to', { name: profileName }),
       perform: profile => actions.current.switchTo(profile as WalletProfile),
     }))
-  }, [profiles, supportsProfiles, activeProfile?.identityKey, mac, t])
+  }, [visible, supportsProfiles, activeProfile?.identityKey, mac, t])
   // The profile shortcuts themselves: from anywhere in the wallet, but not over another sheet or
   // dialog (the profiles sheet is fine: its rows show the keys).
   useEffect(() => {
@@ -255,13 +369,11 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     window.addEventListener(WALLET_COLOR_CHANGED_EVENT, remember)
     return () => window.removeEventListener(WALLET_COLOR_CHANGED_EVENT, remember)
   }, [activeProfile?.name, activeProfile?.identityKey])
-  // Whether there is more than one profile to open (only that fact, for the lock screen's offer).
+  // Whether there is more than one profile to open, hidden ones aside (only that fact, for the lock screen's offer).
   useEffect(() => {
     if (!supportsProfiles) { rememberLockScreenHasProfiles(false); return }
-    let alive = true
-    Promise.resolve(managers.walletManager.listProfiles()).then((list: unknown[]) => { if (alive) rememberLockScreenHasProfiles(Array.isArray(list) && list.length > 1) }).catch(() => {})
-    return () => { alive = false }
-  }, [supportsProfiles, managers.walletManager, activeProfile?.identityKey])
+    rememberLockScreenHasProfiles(visible.length > 1)
+  }, [supportsProfiles, visible.length])
   // "Open a different profile" on the lock screen: the Profiles sheet, as soon as the wallet is open.
   useEffect(() => { if (activeProfile && takeProfilesAfterUnlock()) setProfileOpen(true) }, [activeProfile?.identityKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -300,7 +412,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     return () => observer.disconnect()
   }, [location.pathname, expanded, menuOpen, compact, navEl])
 
-  const shortcuts = profileShortcuts(profiles, mac)
+  const shortcuts = profileShortcuts(visible, mac)
 
   return <>
     <ClickAwayListener onClickAway={event => { if (floating && !(event.target as Element)?.closest?.('[aria-controls="app-sidebar"]')) onPeekClose() }} mouseEvent={floating ? 'onMouseDown' : false} touchEvent={floating ? 'onTouchStart' : false}>
@@ -352,14 +464,43 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     {/* Profiles, as Phantom's account switcher: pick one to switch (the sheet closes), the open one
         marked; Add profile at the foot. No Done: × and Esc close it. Lock and Remove live in
         Settings and Wallet settings. */}
-    <BottomSheet open={profileOpen} onClose={() => { setProfileOpen(false); setAdding(false) }} busy={busy} width="xs" title={t('profiles_title')} description={supportsProfiles ? t('profiles_hint') : undefined}
-      actions={supportsProfiles ? (adding
+    <BottomSheet open={profileOpen} onClose={() => { setProfileOpen(false); setAdding(false) }} busy={busy} width="xs"
+      title={managing ? t('profiles_manage_title') : t('profiles_title')}
+      description={managing ? t('profiles_manage_hint') : supportsProfiles ? t('profiles_hint') : undefined}
+      onBack={managing ? () => setManaging(false) : undefined}
+      actions={managing ? <Button size="large" variant="contained" fullWidth onClick={() => setManaging(false)}>{t('profiles_manage_done')}</Button> : supportsProfiles ? (adding
         ? <Box component="form" onSubmit={event => { event.preventDefault(); void createProfile().then(() => setAdding(false)) }} sx={{ display: 'flex', gap: 1, width: '100%' }}>
             <TextField size="small" label={t('profiles_new_name')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setAdding(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
             <Button type="submit" variant="contained" disabled={!name.trim() || busy} sx={{ flexShrink: 0 }}>{t('profiles_add_button')}</Button>
           </Box>
         : <Button size="large" variant="outlined" fullWidth startIcon={<AddIcon />} onClick={() => setAdding(true)} disabled={busy}>{t('profiles_add')}</Button>) : undefined}>
-        <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>{profiles.map((profile, index) => {
+        {/* What the last hide, show or move did, for screen readers. */}
+        <Box role="status" aria-live="polite" sx={visuallyHidden}>{announcement}</Box>
+        {managing ? <>
+          <List disablePadding aria-label={t('profiles_manage_title')} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>{arranged.map((profile, index) => {
+            const rowId = profile.identityKey.slice(0, 16)
+            const hidden = isProfileHidden(profile, profileLayout, activeKey)
+            const refusal = hidden ? null : hideRefusal(profiles, profileLayout, profile.identityKey, activeKey)
+            const deletable = canDeleteProfiles && profile.active && !isDefaultProfile(profile)
+            return <ListItem key={profile.id.join(',')} disablePadding sx={{ gap: 1, py: 0.75, px: 1, borderRadius: 2 }}>
+              <Box sx={{ opacity: hidden ? 0.55 : 1, display: 'flex' }}><WalletAvatar name={profile.name} identityKey={profile.identityKey} size={36} /></Box>
+              <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true, title: profile.name, color: hidden ? 'text.secondary' : 'text.primary' }}
+                secondary={profile.active ? t('profiles_manage_open') : hidden ? t('profiles_manage_hidden') : undefined} sx={{ minWidth: 0 }} />
+              <Stack direction="row" alignItems="center" gap={0} sx={{ flexShrink: 0 }}>
+                <Tooltip title={t('profiles_move_up', { name: profile.name })}><span><IconButton id={`profile-move-up-${rowId}`} size="small" aria-label={t('profiles_move_up', { name: profile.name })} disabled={busy || index === 0} onClick={() => moveTo(profile, -1)} sx={{ color: 'text.secondary' }}><ArrowUpIcon fontSize="small" /></IconButton></span></Tooltip>
+                <Tooltip title={t('profiles_move_down', { name: profile.name })}><span><IconButton id={`profile-move-down-${rowId}`} size="small" aria-label={t('profiles_move_down', { name: profile.name })} disabled={busy || index === arranged.length - 1} onClick={() => moveTo(profile, 1)} sx={{ color: 'text.secondary' }}><ArrowDownIcon fontSize="small" /></IconButton></span></Tooltip>
+                {/* The open profile and the last visible one can't be hidden: no button; the note below says why. */}
+                {(hidden || !refusal) && <Tooltip title={hidden ? t('profiles_show', { name: profile.name }) : t('profiles_hide', { name: profile.name })}><IconButton id={`profile-visibility-${rowId}`} size="small" aria-label={hidden ? t('profiles_show', { name: profile.name }) : t('profiles_hide', { name: profile.name })} disabled={busy} onClick={() => toggleHidden(profile)} sx={{ color: 'text.secondary' }}>{hidden ? <EyeOutlineIcon fontSize="small" /> : <EyeOffOutlineIcon fontSize="small" />}</IconButton></Tooltip>}
+                {deletable && <Tooltip title={t('profiles_delete', { name: profile.name })}><IconButton size="small" aria-label={t('profiles_delete', { name: profile.name })} aria-haspopup="dialog" disabled={busy} onClick={() => setDeleteOpen(true)} sx={{ color: 'error.main' }}><TrashOutlineIcon fontSize="small" /></IconButton></Tooltip>}
+              </Stack>
+            </ListItem>
+          })}</List>
+          {/* Plain words on what hiding (and deleting) means for this kind of wallet. */}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5 }}>
+            {phraseProfiles ? t('profiles_manage_phrase_note') : canDeleteProfiles ? t('profiles_manage_delete_note') : t('profiles_manage_hide_note')}
+          </Typography>
+        </> : <>
+        <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>{visible.map((profile, index) => {
           const key = profile.id.join(',')
           // The other profiles show their switch shortcut (⌃1–⌃9 by position; the open one has nothing to switch to).
           const shortcut = supportsProfiles && !profile.active ? shortcuts[index] : undefined
@@ -386,6 +527,10 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
             </ListItemButton>
           </ListItem>
         })}</List>
+        {/* Manage profiles: hide, show again, reorder (and delete, where the wallet allows it). */}
+        {supportsProfiles && profiles.length > 1 && <Button size="small" startIcon={<EyeOffOutlineIcon />} onClick={() => { setAdding(false); setRenaming(null); setManaging(true) }} disabled={busy} sx={{ mt: 1, color: 'text.secondary' }}>
+          {hiddenCount > 0 ? t('profiles_manage_with_hidden', { count: hiddenCount }) : t('profiles_manage')}
+        </Button>}
         {/* A single-key wallet can't derive more identities: say why there is no Add profile rather than hide it silently. */}
         {/* "recovery phrase" leads to Back up, where this wallet's phrase or key is shown and copied. (The tag is <backup>, not <link>: the translation parser treats <link> as an empty HTML element.) */}
         {!supportsProfiles && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, px: 2, fontSize: 12, textAlign: 'center', textWrap: 'balance' }}>
@@ -393,7 +538,9 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
             sx={{ color: 'text.primary', fontWeight: 600, textDecoration: 'underline', textDecorationColor: theme => theme.tokens.separator, textUnderlineOffset: 3, borderRadius: 0.5, '&:hover': { textDecorationColor: 'currentColor' }, '&:focus-visible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }} /> }} />
         </Typography>}
         {supportsProfiles && loginType === 'mnemonic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5 }}>{t('profiles_phrase_note')}</Typography>}
+        </>}
     </BottomSheet>
     <RemoveWalletDialog open={removeOpen} onClose={() => setRemoveOpen(false)} />
+    {canDeleteProfiles && <DeleteProfileDialog open={deleteOpen} name={activeProfile?.name || ''} onClose={() => setDeleteOpen(false)} onDelete={deleteOpenProfile} />}
   </>
 }

@@ -15,6 +15,7 @@ import { readCount } from '../../../utils/listOutputsCount'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { HealthyArt } from '../../../components/art/HealthyArt'
 import { ChevronDownIcon } from '../../../components/icons'
+import { PROBLEM_STATUSES, canCancelStatus } from '../activity/stuckPayment'
 
 interface DiagnosisResults {
   failedCount: number
@@ -181,7 +182,6 @@ const WalletDiagnosis = () => {
     addLog(t('i18nfix_diag_log_loading_transactions'))
     try {
       const wallet = getWallet()
-      const problematicStatuses = ['failed', 'unsigned', 'unprocessed', 'nosend']
 
       const results = await wallet.listActions({
         labels: [],
@@ -190,7 +190,7 @@ const WalletDiagnosis = () => {
       })
 
       const filteredActions = (results.actions || []).filter(
-        a => problematicStatuses.includes(a.status || '')
+        a => PROBLEM_STATUSES.includes(a.status || '')
       )
 
       const items: ActionItem[] = filteredActions.map(a => ({
@@ -213,7 +213,7 @@ const WalletDiagnosis = () => {
     }
   }, [getWallet, addLog, t])
 
-  // --- Abort a stuck (unsigned/unprocessed) transaction ---
+  // --- Abort a stuck transaction (what abortAction takes: unsigned, nosend, unprocessed; activity/stuckPayment.ts) ---
   const abortStuckAction = useCallback((txid: string) => {
     confirm(
       t('i18nfix_diag_abort_title'),
@@ -649,7 +649,7 @@ const WalletDiagnosis = () => {
                   <Typography variant="body2" sx={{ minWidth: 80, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                     {action.satoshis} sat
                   </Typography>
-                  {(action.status === 'unsigned' || action.status === 'unprocessed') && (
+                  {canCancelStatus(action.status) && (
                     <Button
                       size="small"
                       color="error"

@@ -18,6 +18,7 @@ import { isTryOutWallet } from '../../../services/walletCheck/tryOutMarker'
 import CopyButton from '../../../components/CopyButton'
 import WalletAvatar from '../../../components/WalletAvatar'
 import ProfileColorPicker from './ProfileColorPicker'
+import { ProfileAutoLockControl, ProfileNotificationsControl } from './ProfileOverrides'
 import { getWalletBackupTime } from '../../../services/walletCheck/backupMarker'
 import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, IdCardOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, ShieldCheckmarkOutlineIcon, OptionsOutlineIcon } from '../../../components/icons'
 import { usePageCommands } from '../../../components/shell/commands'
@@ -94,6 +95,13 @@ export default function WalletSettings() {
       { kind: 'link', id: 'identity', to: '/dashboard/settings/identity', title: t('settings_v2_identity_title'), description: t('settings_v2_identity_hint'), text: [] },
       { kind: 'link', id: 'trust', to: '/dashboard/settings/trust', title: t('settings_v2_trust_title'), description: t('settings_v2_trust_hint'), text: [] },
     ] },
+    // Auto-lock and notifications just for this profile (default: follow Settings).
+    ...(identityKey ? [{ id: 'wallet-profile-prefs', title: t('profiles_prefs_section'), rows: [
+      { kind: 'control' as const, id: 'profile-auto-lock', title: t('settings_auto_lock_title'), description: t('profiles_prefs_autolock_hint'), text: ['auto-lock lock idle timeout profile'],
+        render: ({ titleId, hintId }: { titleId: string; hintId: string }) => <ProfileAutoLockControl identityKey={identityKey} titleId={titleId} hintId={hintId} /> },
+      { kind: 'control' as const, id: 'profile-notifications', title: t('notify_setting_label'), description: t('profiles_prefs_notifications_hint'), text: ['notifications alerts profile'],
+        render: ({ titleId, hintId }: { titleId: string; hintId: string }) => <ProfileNotificationsControl identityKey={identityKey} titleId={titleId} hintId={hintId} /> },
+    ] }] : []),
     { id: 'wallet-payments', title: t('a11y_page_payments'), rows: [
       { kind: 'link', id: 'message-box', to: advanced('message-box'), title: t('msgbox_title'), description: t('wallet_settings_message_box_hint'), text: [] },
     ] },

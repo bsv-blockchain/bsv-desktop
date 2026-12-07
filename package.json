@@ -7,10 +7,10 @@
   "author": "BSV Association <support@bsvassociation.org>",
   "license": "Apache-2.0",
   "scripts": {
-    "postinstall": "electron-builder install-app-deps",
+    "postinstall": "electron-builder install-app-deps && node scripts/brand-dev-electron.mjs",
     "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
     "dev:vite": "vite",
-    "dev:electron": "tsc -p tsconfig.electron.json && cp electron/storage-loader.cjs electron/updater.cjs dist-electron/ && electron .",
+    "dev:electron": "tsc -p tsconfig.electron.json && cp electron/storage-loader.cjs electron/updater.cjs dist-electron/ && node scripts/brand-dev-electron.mjs && electron .",
     "build": "npm run build:renderer && npm run build:electron",
     "build:renderer": "tsc && vite build",
     "build:electron": "tsc -p tsconfig.electron.json && cp electron/storage-loader.cjs electron/updater.cjs dist-electron/",
@@ -95,7 +95,7 @@
   },
   "build": {
     "appId": "com.bsvblockchain.bsvdesktop",
-    "productName": "BSV-Desktop",
+    "productName": "BSV Browser",
     "directories": {
       "output": "release"
     },
@@ -144,7 +144,7 @@
         "CFBundleDisplayName": "BSV Browser",
         "CFBundleName": "BSV Browser"
       },
-      "artifactName": "${productName}-${version}-${arch}-mac.${ext}"
+      "artifactName": "BSV-Browser-${version}-${arch}-mac.${ext}"
     },
     "dmg": {
       "writeUpdateInfo": true
@@ -160,7 +160,7 @@
       ],
       "icon": "build/icon.ico",
       "verifyUpdateCodeSignature": false,
-      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "artifactName": "BSV-Browser-Setup-${version}.${ext}",
       "signtoolOptions": {
         "sign": "build/win-sign.cjs",
         "signingHashAlgorithms": [
@@ -174,12 +174,15 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "artifactName": "BSV-Browser-Setup-${version}.${ext}",
       "differentialPackage": false,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
       "shortcutName": "BSV Browser",
       "uninstallDisplayName": "BSV Browser"
+    },
+    "appImage": {
+      "artifactName": "BSV-Browser-${version}-${arch}.${ext}"
     },
     "linux": {
       "target": [

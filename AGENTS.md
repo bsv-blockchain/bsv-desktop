@@ -355,6 +355,10 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
 
 "Try out BSV Browser first" opens a new wallet without the backup step and marks it (`services/walletCheck/tryOutMarker.ts`, per profile). Until it's backed up, the announcement bar says so and offers "Make this my wallet" (→ Settings → Backup); once it holds money that reminder goes to the top (`homeAttention({ tryOut, hasFunds })`).
 
+### App name
+
+People see **BSV Browser** (`build.productName`: the `.app`, Dock, Start menu, installers; release files are `BSV-Browser-…`). Internally `app.name` stays `bsv-desktop-electron` (package.json `name`, pinned by `electron/appIdentity.ts`): it decides the data folder and the `bsv-desktop-electron Safe Storage` keychain entry, so changing it would orphan existing wallets. Dev runs get the display name from `scripts/brand-dev-electron.mjs`.
+
 ### Debugging
 
 - **Main process**: Logs in terminal where `npm run dev` runs

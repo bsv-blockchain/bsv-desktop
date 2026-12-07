@@ -22,9 +22,12 @@ cask "bsv-desktop" do
 
   app "BSV-Desktop.app"
 
+  # From the next release the app is "BSV Browser": url ".../BSV-Browser-#{version}-#{arch}-mac.dmg"
+  # and app "BSV Browser.app". Its data folder keeps the internal name (electron/appIdentity.ts).
   zap trash: [
-    "~/Library/Application Support/BSV-Desktop",
-    "~/Library/Logs/BSV-Desktop",
+    "~/Library/Application Support/bsv-desktop-electron",
+    "~/Library/Logs/bsv-desktop-electron",
+    "~/.bsv-desktop",
     "~/Library/Preferences/com.bsvblockchain.bsvdesktop.plist",
     "~/Library/Saved Application State/com.bsvblockchain.bsvdesktop.savedState",
   ]

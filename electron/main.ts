@@ -1,3 +1,5 @@
+// First: fixes app.name (data folder, keychain entry) before anything reads a path.
+import './appIdentity.js';
 import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard, globalShortcut } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -199,8 +201,9 @@ if (process.platform === 'linux') {
 function getIconPath(): string | undefined {
   if (process.platform === 'darwin') {
     // macOS uses .icns in production, .png in dev
+    // The macOS-shaped artwork (rounded square on Apple's icon grid), the same as the bundle's .icns.
     return isDev
-      ? path.join(__dirname, '../images/icon.png')
+      ? path.join(__dirname, '../build/icon-mac.png')
       : path.join(__dirname, '../build/icon.icns');
   } else if (process.platform === 'win32') {
     // Windows uses .ico
@@ -883,6 +886,11 @@ ipcMain.handle('update:get-state', async () => {
 // ===== App Lifecycle =====
 
 app.whenReady().then(async () => {
+  // Unpackaged runs borrow Electron's own app bundle, so the Dock shows Electron's icon unless we
+  // set ours. (Packaged builds take it from build/icon.icns; BrowserWindow's `icon` is ignored on macOS.)
+  if (process.platform === 'darwin' && isDev) {
+    try { app.dock?.setIcon(path.join(__dirname, '../build/icon-mac.png')); } catch (error) { console.warn('[icon] could not set the Dock icon:', error); }
+  }
   // Disable SSL certificate validation for development
   if (isDev) {
     app.commandLine.appendSwitch('--ignore-certificate-errors');

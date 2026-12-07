@@ -60,7 +60,7 @@ BSV Desktop supports both **Wayland** and **X11** display servers on Linux. The 
 - **Manual Override**: Set environment variables to force X11 if needed:
   ```bash
   export GDK_BACKEND=x11
-  ./BSV-Desktop-*.AppImage
+  ./BSV-Browser-*.AppImage
   ```
 
 The application includes GPU sandbox disabling for better compatibility with AppImages and containerized environments.
@@ -315,10 +315,10 @@ npm run package
 2. Click "Draft a new release"
 3. Select tag `v0.7.0`
 4. Upload files from `release/` directory:
-   - `BSV-Desktop-0.7.0.dmg` (macOS)
-   - `BSV-Desktop-0.7.0-mac.zip` (macOS)
-   - `BSV-Desktop-Setup-0.7.0.exe` (Windows)
-   - `BSV-Desktop-0.7.0.AppImage` (Linux)
+   - `BSV-Browser-0.7.0-arm64-mac.dmg` (macOS)
+   - `BSV-Browser-0.7.0-arm64-mac.zip` (macOS)
+   - `BSV-Browser-Setup-0.7.0.exe` (Windows)
+   - `BSV-Browser-0.7.0-x86_64.AppImage` (Linux)
    - `bsv-desktop_0.7.0_amd64.deb` (Linux)
 5. Write release notes highlighting changes
 6. Click "Publish release"

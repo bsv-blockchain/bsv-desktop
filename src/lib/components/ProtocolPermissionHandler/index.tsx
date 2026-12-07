@@ -9,6 +9,7 @@ import { describeProtocolPrompt } from '../permissions/protocolPrompt'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
+import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 /**
  * Protocol access: "Let example.com use your wallet keys?" (a BRC-29 payment key gets its own
@@ -24,6 +25,7 @@ const ProtocolPermissionHandler = () => {
   /** Grants one request exactly as the Allow button does. */
   const grantOne = (request: any) => {
     const { requestID, originator, protocolID, protocolSecurityLevel, counterparty, colorLinkage } = request
+    approve(originator)
     // A Mandala token sending prompt (D20) grants ephemerally and records a
     // 30-minute linkage grant, so later sends of this app do not prompt. If
     // it is no longer known (double-click, wallet rebuilt) the click still
@@ -58,6 +60,12 @@ const ProtocolPermissionHandler = () => {
 
   // What the registry says about the protocol on screen: its name, icon and description.
   const registry = useRegistryInfo('protocol', protocolRequests[0]?.protocolID, protocolRequests[0]?.protocolSecurityLevel)
+
+  // Whether this site has asked or been approved before (counted only while actually shown).
+  const { history, approve } = useSiteHistory(
+    protocolRequests[0]?.originator,
+    protocolAccessModalOpen && !skipping ? protocolRequests[0]?.requestID : undefined
+  )
 
   // Handle denying the top request in the queue
   const handleDeny = () => {
@@ -154,6 +162,7 @@ const ProtocolPermissionHandler = () => {
       {currentPerm.colorLinkage && <PermissionNote strong>Mandala token sending</PermissionNote>}
       <RegistryDescription info={registry} />
       {walletNote && <PermissionNote>{walletNote}</PermissionNote>}
+      <ApprovalNotes history={history} />
       {/* A Mandala token sending prompt carries the wallet's own description of what it allows. */}
       {currentPerm.description && (currentPerm.colorLinkage
         ? <PermissionNote>{currentPerm.description}</PermissionNote>

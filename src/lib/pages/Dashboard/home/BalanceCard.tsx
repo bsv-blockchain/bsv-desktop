@@ -91,7 +91,7 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
         <ButtonBase component={RouterLink} to="/dashboard/wallet-settings" aria-label={`${profileName}. ${t('wallet_settings_title')}`}
           sx={{ ml: -1, px: 1, py: 0.5, gap: 1, borderRadius: 999, color: 'text.secondary', transition: 'background-color 120ms, color 120ms',
             '&:hover': { bgcolor: theme => theme.tokens.fillTertiary, color: 'text.primary' }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing } }}>
-          <Box sx={{ display: 'flex', flexShrink: 0 }}><WalletAvatar name={profileName} size={22} /></Box>
+          <Box sx={{ display: 'flex', flexShrink: 0 }}><WalletAvatar name={profileName} identityKey={identityKey} size={22} /></Box>
           <Typography variant="body2" sx={{ lineHeight: '22px', color: 'inherit' }}>{profileName}{remote ? ` · ${t('home_storage_remote')}` : ''}</Typography>
           <TryOutChip />
           <PencilOutlineIcon aria-hidden="true" sx={{ fontSize: 14, opacity: 0.7 }} />

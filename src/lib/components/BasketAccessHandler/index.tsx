@@ -7,6 +7,7 @@ import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
+import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 /**
  * Basket access: "Let example.com keep items in your wallet?". Granted as before, for the
@@ -29,6 +30,12 @@ const BasketAccessHandler = () => {
     // What the registry says about the basket on screen: its name, icon and description.
     const registry = useRegistryInfo('basket', basketRequests[0]?.basket)
 
+    // Whether this site has asked or been approved before (counted only while actually shown).
+    const { history, approve } = useSiteHistory(
+        basketRequests[0]?.originator,
+        basketAccessModalOpen && !skipping ? basketRequests[0]?.requestID : undefined
+    )
+
     // Handle denying the top request in the queue
     const handleDeny = async () => {
         if (basketRequests.length > 0) {
@@ -40,6 +47,7 @@ const BasketAccessHandler = () => {
     // Handle granting the top request in the queue
     const handleGrant = async () => {
         if (basketRequests.length > 0) {
+            approve(basketRequests[0].originator)
             void catchPermissionSave(managers.permissionsManager?.grantPermission({
                 requestID: basketRequests[0].requestID
             }), 'basket grant')
@@ -51,6 +59,7 @@ const BasketAccessHandler = () => {
         const others = targets.filter(r => r.requestID !== basketRequests[0]?.requestID)
         markGranted(others.map(r => r.requestID))
         for (const r of others) {
+            approve(r.originator)
             managers.permissionsManager?.grantPermission({ requestID: r.requestID })
                 ?.catch(error => {
                     console.error('Error granting basket access:', error)
@@ -87,6 +96,7 @@ const BasketAccessHandler = () => {
             }
         >
             <RegistryDescription info={registry} />
+            <ApprovalNotes history={history} />
             {reason && <PermissionNote>{t('perm_reason', { reason })}</PermissionNote>}
             {renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
             <VisualSignature seed={JSON.stringify(basketRequests[0])} label={t('basket_access_visual_signature_tooltip')} />

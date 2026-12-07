@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Autocomplete, Avatar, Box, Button, Chip, CircularProgress, IconButton, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
+import { Alert, Autocomplete, Avatar, Box, Button, Chip, CircularProgress, IconButton, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 
 import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
@@ -40,6 +40,7 @@ import { deliverDirect } from './directPayments'
 import { payerReceipt } from './directReceipts'
 import { deliveryProblem, liveStatus } from './delivery'
 import { fallbackPrompt, payIdentity, type FallbackReason } from './payFlow'
+import { ESTIMATE_MARGIN_BYTES, findMaxByDryRun, loadFeeRate, loadSpendableCoins, maxSendable, payPreview, rateFromFee, txSize, type FeeRate, type MaxResult } from './payMax'
 import { INSUFFICIENT_FUNDS, sendErrorMessage } from './payFlow'
 import { identityName } from '../../../utils/identityNames'
 import { toast } from '../../../utils/toast'
@@ -79,7 +80,7 @@ const IDENTITY_KEY = /^(02|03)[0-9a-f]{64}$/i
 export default function Payments() {
   const { t } = useTranslation()
   const context = useContext(WalletContext)
-  const { managers, chain, activeProfile, adminOriginator, peerPayClient, messageBoxUrl, useMessageBox, isHostAnointed, anointCurrentHost, anointmentLoading, switchingNetwork, directPay, openLiveReceiving, messageBoxReceived, retryMessageBoxPayment, settings } = context
+  const { managers, chain, activeProfile, adminOriginator, peerPayClient, messageBoxUrl, useMessageBox, isHostAnointed, anointCurrentHost, anointmentLoading, switchingNetwork, directPay, openLiveReceiving, messageBoxReceived, retryMessageBoxPayment, settings, useRemoteStorage } = context
   const wallet = managers.permissionsManager
   const scope = useMemo(() => ({ wallet, chain }), [wallet, chain])
   const scopeRef = useRef(scope)
@@ -136,6 +137,16 @@ export default function Payments() {
   /** Saved payments are stored but cannot be read: nothing new can be saved (see outbox.ts). */
   const [outboxUnreadable, setOutboxUnreadable] = useState(false)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
+  /** Max and the network fee (see payMax.ts): the wallet's own answer to Max, with the balance it was for. */
+  const [maxFound, setMaxFound] = useState<(MaxResult & { balance: number | null }) | null>(null)
+  const [maxBusy, setMaxBusy] = useState(false)
+  /** Max found nothing to send, or couldn't be worked out: said under the amount until it changes. */
+  const [maxProblem, setMaxProblem] = useState('')
+  /** A link asked for the most this wallet can send (?amount=max). */
+  const [maxRequested, setMaxRequested] = useState(false)
+  const [feeRate, setFeeRate] = useState<FeeRate | null>(null)
+  /** The spendable coins payments are funded from, for the fee estimate. */
+  const [coins, setCoins] = useState<number[] | null>(null)
   const refreshLock = useRef(false)
   /** Try again swaps the error for the list: focus stays on the requests card rather than falling to the page. */
   const requestsCard = useRef<HTMLDivElement>(null)
@@ -160,6 +171,8 @@ export default function Payments() {
 
   // A dial still reaching someone is for the wallet and network that were open: abort it (nothing is made before it connects).
   useEffect(() => { dialAbort.current?.abort(); setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setError(''); setNotice(''); setClipOffer(null) }, [wallet, chain])
+  // Max's answer and message belong to the wallet and network they were worked out for.
+  useEffect(() => { setMaxFound(null); setMaxProblem('') }, [wallet, chain])
   // The address book: suggested in the recipient field, named in the form and the review.
   const { contacts, save: saveContact } = useContacts()
   // Who may send payment requests (allowed or blocked), shared with Contacts.
@@ -174,6 +187,8 @@ export default function Payments() {
     const to = params.get('to'), from = params.get('from')
     if (!to && !from) return
     if (to) { const again = Number(params.get('amount')); identitySearch.handleInputChange(null, '', 'clear'); setRecipient(to); setRecipientLabel(''); setAmount(validAmount(again) ? again : null); setError(''); requestAnimationFrame(() => amountInput.current?.focus()) }
+    // ?amount=max ("Move my money" from a try-out wallet): the most this wallet can send, worked out as Max does.
+    if (to && params.get('amount') === 'max') setMaxRequested(true)
     if (from) { setRequestRecipient(from); setRequestOpen(true) }
     history.replace({ pathname: location.pathname, search: from ? '?tab=receive' : '' })
   }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -244,6 +259,48 @@ export default function Payments() {
   /** Paying this wallet's own identity, such as after scanning its own Receive code. */
   const ownIdentity = target?.kind === 'identity' && !!identity && target.recipient === identity
   const sendAmount = fixedAmount ?? amount
+  // The fee rate and the coins, for the fee shown under the amount; the coins again whenever the balance changes.
+  useEffect(() => { let alive = true; setFeeRate(null); void loadFeeRate(chain, !!useRemoteStorage, window.electronAPI?.fees).then(rate => { if (alive) setFeeRate(rate) }); return () => { alive = false } }, [chain, useRemoteStorage])
+  useEffect(() => { let alive = true; if (!wallet) { setCoins(null); return } void loadSpendableCoins(wallet, adminOriginator).then(list => { if (alive) setCoins(list) }).catch(() => { if (alive) setCoins(null) }); return () => { alive = false } }, [wallet, adminOriginator, overview.balance])
+  /** Max's answer holds only for the balance it was worked out for. */
+  const max = maxFound && maxFound.balance === overview.balance ? maxFound : null
+  /** A dry run shows the rate storage really uses; else the configured one (or the default for remote storage). */
+  const rate = max && !feeRate?.exact && rateFromFee(max.fee, txSize(max.inputs, 1)) > 0 ? rateFromFee(max.fee, txSize(max.inputs, 1)) : feeRate?.rate ?? 0
+  // The fee and the balance after it follow the amount once typing pauses.
+  const [settledAmount, setSettledAmount] = useState<number | null>(sendAmount ?? null)
+  useEffect(() => { const timer = setTimeout(() => setSettledAmount(sendAmount ?? null), 300); return () => clearTimeout(timer) }, [sendAmount])
+  const preview = useMemo(() => feeRate ? payPreview({ amount: settledAmount, balance: overview.balance, coins, rate, max }) : null, [feeRate, settledAmount, overview.balance, coins, rate, max])
+  /**
+   * Max: the most this wallet can send, after the network fee. The wallet's own dry run when it can
+   * (exact), else an estimate from the coins and the fee rate with a small margin (see payMax.ts).
+   */
+  const fillMax = async () => {
+    if (!wallet || maxBusy || mutationLock.current || switchingNetwork) return
+    const balance = overview.balance
+    setMaxBusy(true); setMaxProblem(''); setError('')
+    const release = beginUserWalletOperation()
+    try {
+      const found = await findMaxByDryRun(wallet, adminOriginator, balance)
+      if (scopeRef.current !== scope) return
+      let result = found
+      if (found) setMaxFound({ ...found, balance })
+      else {
+        const list = coins ?? await loadSpendableCoins(wallet, adminOriginator)
+        const estimate = feeRate ?? await loadFeeRate(chain, !!useRemoteStorage, window.electronAPI?.fees)
+        result = maxSendable(list.length ? list : balance ? [balance] : [], estimate.rate, ESTIMATE_MARGIN_BYTES)
+      }
+      if (scopeRef.current !== scope) return
+      if (!result || result.amount <= 0) { setAmount(null); setMaxProblem(t('payx_nothing_to_send')); return }
+      setAmount(result.amount)
+      requestAnimationFrame(() => amountInput.current?.focus())
+    } catch (problem) {
+      console.error('[Payments] Max failed:', problem)
+      if (scopeRef.current === scope) setMaxProblem(t('payx_max_failed'))
+    } finally { release(); setMaxBusy(false) }
+  }
+  useEffect(() => { if (maxRequested && wallet && overview.balance !== null && fixedAmount === undefined) { setMaxRequested(false); void fillMax() } }, [maxRequested, wallet, overview.balance, fixedAmount]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Typing an amount: Max's message no longer applies. */
+  const changeAmount = (value: number | null) => { setAmount(value); setMaxProblem('') }
   // Always a link, as BSV Wallet shows it: it names the message box only when there is one, so senders can always pay live.
   const receiveLink = useMemo(() => { try { return identity ? peerPayLink(identity, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined, requestAmount ?? undefined) : '' } catch { return '' } }, [useMessageBox, identity, messageBoxUrl, requestAmount])
   /** A scanned or pasted code. A face-to-face code (kilobytes long) stays the recipient, for its amount, but the field shows its payee. */
@@ -348,7 +405,7 @@ export default function Payments() {
       // Not saved yet: the confirmation offers to save them, with the name they were paid by.
       const offerName = review.name !== short(review.target.recipient) && !findContact(contacts, review.target.recipient) ? review.name : ''
       const offer = findContact(contacts, review.target.recipient) ? undefined : { action: { label: t('contacts_save_to'), onClick: () => history.push(`/dashboard/contacts?add=${encodeURIComponent(review.target.recipient)}${offerName ? `&name=${encodeURIComponent(offerName)}` : ''}`) } }
-      setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); notify(sent, offer); if (noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })) setCelebrate(true); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
+      setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setMaxFound(null); notify(sent, offer); if (noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })) setCelebrate(true); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)
@@ -429,9 +486,11 @@ export default function Payments() {
   const pending = outgoing.filter(row => !row.delivered)
   /** The amount alone is more than the balance (the fee comes on top), so Pay could only fail. */
   const shortOfFunds = !!review && !busy && overview.balance !== null && review.amount > overview.balance
+  /** The review names the fee too (the same estimate, or Max's exact fee). */
+  const reviewPreview = review && feeRate ? payPreview({ amount: review.amount, balance: overview.balance, coins, rate, max }) : null
   const savedForReview = review?.target.kind === 'identity' ? pending.find(row => row.recipient === review.target.recipient) : undefined
-  /** Said as soon as it is typed, not only in the review (which still holds Pay back). */
-  const overBalance = !review && validAmount(sendAmount) && overview.balance !== null && sendAmount! > overview.balance
+  /** Said as soon as it is typed, not only in the review (which still holds Pay back); with the fee, once typing pauses. */
+  const overBalance = !review && validAmount(sendAmount) && overview.balance !== null && (sendAmount! > overview.balance || (sendAmount === settledAmount && !!preview?.over))
   /** Paying someone from Pay again offers last time's amount, until an amount is typed. */
   const lastAmountOffer = fixedAmount === undefined && amount === null && target ? recents.find(row => row.recipient.toLowerCase() === target.recipient.toLowerCase())?.lastAmount ?? null : null
   // What is waiting on the user, first thing on the page; each item moves to its card.
@@ -481,16 +540,20 @@ export default function Payments() {
           <Autocomplete freeSolo openOnFocus options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || short(option.identityKey)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') { setRecipient(value.identityKey); setRecipientLabel(value.name || short(value.identityKey)) } }} noOptionsText="Enter an identity key or address" renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ mr: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{option.name || short(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, option.name ? short(option.identityKey) : ''].filter(Boolean).join(' · ') || 'Identity key'}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label="Recipient" placeholder="Name, @handle, email, or identity key" error={!!recipient && !target && looksLikeCode} helperText={recipientLabel && target ? short(target.recipient) : recipient && !target ? looksLikeCode ? targetError : 'Choose a person from the list, or paste their identity key.' : 'A name, identity key, payment link, or BSV address.'} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}<IconButton aria-label="Scan a payment code" title="Scan a payment code" sx={{ mr: .5 }} onClick={() => setScan(true)}><QrCodeOutlineIcon /></IconButton></> }} />} />
           {clipOffer && !recipient && <Chip sx={tonal} icon={<CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 16 }} />} label={t('pay_clipboard_offer', { value: short(clipOffer) })} title={clipOffer} onClick={() => { const value = clipOffer; setClipOffer(null); changeRecipient(undefined as never, value, 'input'); recipientInput.current?.focus() }} style={{ alignSelf: 'flex-start', marginTop: 12 }} />}
           <Box>
-            <AmountInput inputRef={amountInput} valueSats={sendAmount} onChangeSats={setAmount} label="Amount" fullWidth disabled={fixedAmount !== undefined} helperText={fixedAmount !== undefined ? 'Set by the recipient’s payment link.' : undefined} sx={bigAmount} />
+            <AmountInput inputRef={amountInput} valueSats={sendAmount} onChangeSats={changeAmount} label="Amount" fullWidth disabled={fixedAmount !== undefined} error={overBalance} helperText={fixedAmount !== undefined ? 'Set by the recipient’s payment link.' : undefined} sx={bigAmount}
+              InputProps={fixedAmount !== undefined ? undefined : { endAdornment: <InputAdornment position="end"><Button size="small" sx={[tonal, { minWidth: 56, fontWeight: 600 }]} onClick={() => void fillMax()} disabled={maxBusy || busy || switchingNetwork || overview.balance === 0} aria-busy={maxBusy} title={t('payx_max_hint')} aria-describedby="payments-max-hint">{maxBusy ? <CircularProgress size={16} aria-label={t('payx_max_working')} /> : t('payx_max')}</Button><Box component="span" id="payments-max-hint" sx={visuallyHidden}>{t('payx_max_hint')}</Box></InputAdornment> }} />
             <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap" sx={{ mt: 1, minHeight: 32 }}>
               <Typography variant="body2" color={overBalance ? 'warning.main' : 'text.secondary'} sx={{ fontVariantNumeric: 'tabular-nums' }}>{overview.balance === null ? '\u00a0' : <>{t('payments_v2_available')} <AmountDisplay>{overview.balance}</AmountDisplay></>}</Typography>
               {lastAmountOffer !== null && <Chip size="small" sx={tonal} label={t('payments_v2_same_as_last', { amount: formatAmount(lastAmountOffer) })} onClick={() => { setAmount(lastAmountOffer); amountInput.current?.focus() }} />}
             </Stack>
+            {/* The fee and what is left, once typing pauses; announced politely. "About" unless it is Max's own fee. */}
+            <Typography variant="body2" color="text.secondary" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums', minHeight: 20 }}>{preview && !preview.over && validAmount(sendAmount) && sendAmount === settledAmount ? <>{t(preview.exact ? 'payx_fee' : 'payx_fee_about')} <AmountDisplay>{preview.fee}</AmountDisplay> · {t('payx_balance_after')} <AmountDisplay>{preview.after}</AmountDisplay></> : null}</Typography>
+            {maxProblem && <Alert severity="warning" sx={{ mt: 1 }}>{maxProblem}</Alert>}
           </Box>
           {ownIdentity && <Alert severity="warning">This is your own wallet. Choose someone else to pay.</Alert>}
           {target?.kind === 'identity' && identityIssue && <Alert severity="warning">{identityIssue}</Alert>}
-          {overBalance && <Alert severity="warning">{t('pay_insufficient_funds')}</Alert>}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>Confirm details</Button><SubmitHint /></Box>
+          {overBalance && <Alert severity="warning" action={fixedAmount === undefined && preview?.over && preview.max > 0 ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{preview?.over && preview.max > 0 ? t('payx_over_max', { max: formatAmount(preview.max) }) : preview?.over ? t('payx_nothing_to_send') : t('pay_insufficient_funds')}</Alert>}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>Confirm details</Button><SubmitHint /></Box>
         </Stack>}
         {tab === 'receive' && <Stack spacing={3} role="tabpanel" id="payments-panel-receive" aria-labelledby="payments-tab-receive">
           <ToggleButtonGroup size="small" fullWidth exclusive sx={segmented} value={receiveKind} onChange={(_, value) => { if (value) setReceiveKind(value) }} aria-label="Receive payment type"><ToggleButton value="wallet">Wallet payment</ToggleButton><ToggleButton value="address">BSV address</ToggleButton></ToggleButtonGroup>
@@ -554,7 +617,7 @@ export default function Payments() {
     </Box>
     <QrScanner open={scan} onClose={closeScan} onRead={adoptCode} />
     <RequestPermissionsSheet open={permissionsOpen} onClose={() => setPermissionsOpen(false)} />
-    <BottomSheet open={!!review} onClose={closeReview} busy={busy} width="xs" title="Review your payment" actions={fallback ? <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy} onClick={closeReview}>Cancel</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send(true)}>{busy ? 'Sending…' : 'Send to message box'}</Button></> : <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy && (!reaching || cancelling)} onClick={() => { if (reaching) cancelReaching(); else closeReview() }}>{reaching ? cancelling ? 'Cancelling…' : 'Cancel' : 'Back'}</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send()}>{busy ? reaching ? `Reaching ${review?.name}…` : 'Sending…' : 'Pay'}</Button></>}><Stack spacing={2.5}><Box sx={{ textAlign: 'center', pt: 1 }}><Typography variant="body2" color="text.secondary">You’re sending</Typography><Typography variant="display" component="p" sx={{ mt: .5, fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{review?.amount || 0}</AmountDisplay></Typography><Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{review?.amount.toLocaleString()} sats + network fee</Typography></Box><Box sx={{ ...row, display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>{review && <SigilFace recipient={review.target.recipient} kind={review.target.kind} photo={findContact(contacts, review.target.recipient)?.avatarURL} />}<Box sx={{ minWidth: 0 }}><Typography variant="body2" color="text.secondary">To {review?.target.kind === 'identity' ? 'wallet identity' : 'BSV address'}</Typography>{review?.target.kind === 'identity' && review.name !== short(review.target.recipient) && <Typography variant="subtitle1" sx={{ mt: .5 }}>{review.name}</Typography>}<Typography variant="body2" sx={{ fontFamily: theme => theme.fonts.mono, mt: .5, wordBreak: 'break-all' }}>{review?.target.recipient}</Typography></Box></Box>{/* What to check, said once: payments are final. Off mainnet, which network it is, plainly. */}{chain !== 'main' && <Alert severity="info">{t('pay_review_test_network', { network: networkLabel(chain) })}</Alert>}<Stack direction="row" gap={1} alignItems="flex-start" sx={{ color: 'text.secondary' }}><AlertCircleOutlineIcon aria-hidden="true" sx={{ fontSize: 18, mt: '1px', flexShrink: 0 }} /><Typography variant="body2">{t('pay_review_final')}</Typography></Stack>{savedForReview && <Alert severity="warning">A payment of {savedForReview.amount.toLocaleString()} sats to this wallet is saved but was never delivered. Retry it from Saved payments instead of sending a new one.</Alert>}{review && keyCheck?.result === 'changed' && sameRecipient(keyCheck.recipient, review.target.recipient) && <Alert severity="warning" action={<Button color="inherit" size="small" disabled={busy} onClick={() => payNewKey(keyCheck.newKey)}>{t('contacts_key_use_new')}</Button>}>{t('contacts_key_changed', { name: review.name, certified: keyCheck.newName })}</Alert>}{fallback && review && <Alert severity="warning">{fallbackPrompt(fallback, review.name)}</Alert>}{shortOfFunds && <Alert severity="warning" id="payments-review-funds">{t('pay_insufficient_funds')}</Alert>}{error && <Alert severity="error">{error}</Alert>}</Stack></BottomSheet>
+    <BottomSheet open={!!review} onClose={closeReview} busy={busy} width="xs" title="Review your payment" actions={fallback ? <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy} onClick={closeReview}>Cancel</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send(true)}>{busy ? 'Sending…' : 'Send to message box'}</Button></> : <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy && (!reaching || cancelling)} onClick={() => { if (reaching) cancelReaching(); else closeReview() }}>{reaching ? cancelling ? 'Cancelling…' : 'Cancel' : 'Back'}</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send()}>{busy ? reaching ? `Reaching ${review?.name}…` : 'Sending…' : 'Pay'}</Button></>}><Stack spacing={2.5}><Box sx={{ textAlign: 'center', pt: 1 }}><Typography variant="body2" color="text.secondary">You’re sending</Typography><Typography variant="display" component="p" sx={{ mt: .5, fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{review?.amount || 0}</AmountDisplay></Typography><Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{review?.amount.toLocaleString()} sats + network fee</Typography>{reviewPreview && !reviewPreview.over && <Typography variant="caption" component="p" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{t(reviewPreview.exact ? 'payx_fee' : 'payx_fee_about')} <AmountDisplay>{reviewPreview.fee}</AmountDisplay> · {t('payx_balance_after')} <AmountDisplay>{reviewPreview.after}</AmountDisplay></Typography>}</Box><Box sx={{ ...row, display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>{review && <SigilFace recipient={review.target.recipient} kind={review.target.kind} photo={findContact(contacts, review.target.recipient)?.avatarURL} />}<Box sx={{ minWidth: 0 }}><Typography variant="body2" color="text.secondary">To {review?.target.kind === 'identity' ? 'wallet identity' : 'BSV address'}</Typography>{review?.target.kind === 'identity' && review.name !== short(review.target.recipient) && <Typography variant="subtitle1" sx={{ mt: .5 }}>{review.name}</Typography>}<Typography variant="body2" sx={{ fontFamily: theme => theme.fonts.mono, mt: .5, wordBreak: 'break-all' }}>{review?.target.recipient}</Typography></Box></Box>{/* What to check, said once: payments are final. Off mainnet, which network it is, plainly. */}{chain !== 'main' && <Alert severity="info">{t('pay_review_test_network', { network: networkLabel(chain) })}</Alert>}<Stack direction="row" gap={1} alignItems="flex-start" sx={{ color: 'text.secondary' }}><AlertCircleOutlineIcon aria-hidden="true" sx={{ fontSize: 18, mt: '1px', flexShrink: 0 }} /><Typography variant="body2">{t('pay_review_final')}</Typography></Stack>{savedForReview && <Alert severity="warning">A payment of {savedForReview.amount.toLocaleString()} sats to this wallet is saved but was never delivered. Retry it from Saved payments instead of sending a new one.</Alert>}{review && keyCheck?.result === 'changed' && sameRecipient(keyCheck.recipient, review.target.recipient) && <Alert severity="warning" action={<Button color="inherit" size="small" disabled={busy} onClick={() => payNewKey(keyCheck.newKey)}>{t('contacts_key_use_new')}</Button>}>{t('contacts_key_changed', { name: review.name, certified: keyCheck.newName })}</Alert>}{fallback && review && <Alert severity="warning">{fallbackPrompt(fallback, review.name)}</Alert>}{shortOfFunds && <Alert severity="warning" id="payments-review-funds">{t('pay_insufficient_funds')}</Alert>}{error && <Alert severity="error">{error}</Alert>}</Stack></BottomSheet>
   </Box>
 }
 

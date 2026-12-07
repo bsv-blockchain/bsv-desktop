@@ -1,13 +1,16 @@
 /**
  * The command palette (Cmd/Ctrl+K), after Raycast: type to find any page, setting or action
- * and run it with Enter.
+ * and run it with Enter, or a contact, an app or a recent transaction (paletteContent.ts).
  *
  *   - Opens from Cmd/Ctrl+K, View → Command palette…, the header's "Search or jump to…" field,
  *     or OPEN_PALETTE_EVENT. Cmd/Ctrl+K again closes it. It never opens over another sheet.
  *   - Lists this page's actions first (usePageCommands, section 'page'), under the page's name;
  *     with no query, recently run commands come first.
- *   - Up/Down move (wrapping), Enter runs and closes, Esc clears the query and then closes,
- *     hovering a row selects it.
+ *   - Once something is typed, Contacts, Apps and Activity follow the commands, at most five
+ *     each and then "Show all in …". They are read only while the palette is open
+ *     (PaletteContentLoader).
+ *   - Up/Down move (wrapping), Enter runs and closes, Cmd/Ctrl+Enter runs the row's second action
+ *     (Pay a contact, Manage an app), Esc clears the query and then closes, hovering a row selects it.
  *
  * Accessibility: the combobox pattern (WCAG 4.1.2). The input is a combobox that owns a listbox
  * of options in labelled groups, the selected option is its aria-activedescendant, and the
@@ -17,21 +20,40 @@
  * Safety: no command approves a payment or grants a permission (see commands.ts).
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useHistory, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Box, ButtonBase, Dialog, InputBase, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import WalletCheckDialog from '../WalletCheckDialog'
-import { SearchIcon } from '../icons'
+import AppTile from '../AppTile'
+import { ArrowDownIcon, ArrowForwardIcon, ArrowUpIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
 import { toast } from '../../utils/toast'
+import { openUrl } from '../../utils/openUrl'
+import ContactAvatar from '../../pages/Dashboard/Contacts/ContactAvatar'
 import { OPEN_PALETTE_EVENT, getCommands, openCommandPalette, subscribeCommands, type Command } from './commands'
 import { dedupeCommands, groupCommands, loadRecent, rememberRecent, type GroupId } from './paletteSearch'
+import { groupContent, showAllPath, supersededCommandIds, type ContentAction, type ContentFace, type ContentItem, type ContentSection } from './paletteContent'
+import PaletteContentLoader from './PaletteContentLoader'
 import { pageNameKey } from './routes'
-import { TOGGLE_PALETTE_EVENT, ariaKeyShortcuts, hasOpenOverlay, isMacPlatform, matchShortcut } from './shortcuts'
+import { TOGGLE_PALETTE_EVENT, ariaKeyShortcuts, formatShortcut, hasOpenOverlay, isMacPlatform, isSubmitShortcut, matchShortcut } from './shortcuts'
 import { Kbd, ShortcutKeys } from './Kbd'
 import { useGlobalCommands } from './useGlobalCommands'
 
 const PALETTE_ATTR = 'data-command-palette'
+const SECONDARY_SHORTCUT = 'mod+Enter'
+
+/** One row of the list: a command, or something found (a contact, an app, a transaction, "Show all"). */
+interface Row {
+  key: string
+  title: string
+  subtitle?: string
+  icon?: Command['icon']
+  face?: ContentFace
+  shortcut?: string
+  secondary?: { title: string; run: () => void }
+  run: () => void
+}
+interface RowGroup { id: GroupId | ContentSection; rows: Row[] }
 
 /** A sheet, dialog or menu other than the palette is open. */
 function otherOverlayOpen(): boolean {
@@ -43,6 +65,7 @@ function otherOverlayOpen(): boolean {
 export default function CommandPalette() {
   const { t } = useTranslation()
   const { pathname } = useLocation()
+  const history = useHistory()
   const baseId = useId()
   const listId = `${baseId}-list`
   const mac = isMacPlatform()
@@ -56,9 +79,42 @@ export default function CommandPalette() {
 
   const registered = useSyncExternalStore(subscribeCommands, getCommands)
   const commands = useMemo(() => dedupeCommands(registered), [registered])
-  const groups = useMemo(() => (open ? groupCommands(commands, query, recent) : []), [open, commands, query, recent])
-  const flat = useMemo(() => groups.flatMap(group => group.commands), [groups])
+
+  // Contacts, apps and activity: read while open (PaletteContentLoader), searched once something is typed.
+  const [content, setContent] = useState<{ items: ContentItem[]; loading: boolean }>({ items: [], loading: false })
+  const onContent = useCallback((items: ContentItem[], loading: boolean) => setContent({ items, loading }), [])
+  const sectionName = useCallback((section: ContentSection) => ({
+    contacts: t('contacts_title'),
+    appResults: t('a11y_page_apps'),
+    activity: t('a11y_page_activity'),
+  })[section], [t])
+  const contentGroups = useMemo(() => (open ? groupContent(content.items, query, (section, text, total): ContentItem => ({
+    id: `more:${section}`, section, more: true,
+    title: t('palx_show_all', { section: sectionName(section) }),
+    subtitle: t('palette_results', { count: total }),
+    action: { type: 'route', path: showAllPath(section, text) },
+    face: { kind: 'more', section },
+  })) : []), [open, content.items, query, t, sectionName])
+  const commandGroups = useMemo(() => {
+    if (!open) return []
+    // An app found under Apps is listed there once (with Manage access), not again as "Open <app>".
+    const superseded = supersededCommandIds(contentGroups)
+    return groupCommands(superseded.size ? commands.filter(command => !superseded.has(command.id)) : commands, query, recent)
+  }, [open, commands, query, recent, contentGroups])
+
+  const groups = useMemo<RowGroup[]>(() => [
+    ...commandGroups.map(group => ({ id: group.id, rows: group.commands.map((command): Row => ({
+      key: command.id, title: command.title, subtitle: command.subtitle, icon: command.icon, shortcut: command.shortcut, run: () => run(command),
+    })) })),
+    ...contentGroups.map(group => ({ id: group.id, rows: group.items.map((item): Row => ({
+      key: item.id, title: item.title, subtitle: item.subtitle, face: item.face,
+      secondary: item.secondary ? { title: item.secondary.title, run: () => runContent(item.secondary!.action) } : undefined,
+      run: () => runContent(item.action),
+    })) })),
+  ], [commandGroups, contentGroups]) // eslint-disable-line react-hooks/exhaustive-deps
+  const flat = useMemo(() => groups.flatMap(group => group.rows), [groups])
   const selected = flat.length ? Math.min(active, flat.length - 1) : -1
+  const selectedRow = selected >= 0 ? flat[selected] : undefined
 
   const openRef = useRef(false)
   openRef.current = open
@@ -75,6 +131,8 @@ export default function CommandPalette() {
     setQuery('')
     setActive(0)
     setRecent(loadRecent())
+    // What was found last time may belong to another wallet: the loader fills this again at once.
+    setContent({ items: [], loading: true })
     setOpen(true)
   }, [])
   const close = useCallback(() => setOpen(false), [])
@@ -105,6 +163,16 @@ export default function CommandPalette() {
     try { command.perform() } catch (error) { toast.error((error as Error)?.message || t('palette_command_failed')) }
   }
 
+  /** A found item's action: a page in the wallet, or an app opened in the browser as Apps opens it. */
+  const runContent = (action: ContentAction) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setOpen(false)
+    try {
+      if (action.type === 'url') void openUrl(action.url)
+      else if (history.location.pathname + history.location.search !== action.path) history.push(action.path)
+    } catch (error) { toast.error((error as Error)?.message || t('palette_command_failed')) }
+  }
+
   const onExited = () => {
     // Put focus back where it was, unless the command moved it (a new page or sheet).
     const current = document.activeElement
@@ -132,7 +200,10 @@ export default function CommandPalette() {
       }
       case 'Enter':
         event.preventDefault()
-        if (selected >= 0) run(flat[selected])
+        if (!selectedRow) return
+        // Cmd/Ctrl+Enter: the row's second action (Pay, Manage access), when it has one.
+        if (isSubmitShortcut(event, mac)) { selectedRow.secondary?.run(); return }
+        selectedRow.run()
         return
       case 'Escape':
         // First Esc clears the search; the next one closes (the Dialog handles that).
@@ -141,16 +212,23 @@ export default function CommandPalette() {
     }
   }
 
-  const groupLabel = (id: GroupId) => ({
+  const groupLabel = (id: GroupId | ContentSection) => ({
     recent: t('palette_group_recent'),
     page: t(pageNameKey(pathname)),
     navigate: t('palette_group_navigate'),
     wallet: t('palette_group_wallet'),
     apps: t('palette_group_apps'),
     help: t('palette_group_help'),
+    contacts: sectionName('contacts'),
+    appResults: sectionName('appResults'),
+    activity: sectionName('activity'),
   })[id]
 
-  const announcement = !query.trim() ? '' : flat.length === 0 ? t('palette_no_results') : flat.length === 1 ? t('palette_results_one') : t('palette_results', { count: flat.length })
+  // Still reading contacts, apps or activity, with nothing found yet: say so rather than "No results".
+  const searching = !!query.trim() && content.loading
+  const resultCount = flat.length - contentGroups.filter(group => group.items.some(item => item.more)).length
+  const announcement = !query.trim() ? '' : resultCount === 0 ? (searching ? t('palx_searching') : t('palx_no_results')) : resultCount === 1 ? t('palette_results_one') : t('palette_results', { count: resultCount })
+  const secondaryKeys = formatShortcut(SECONDARY_SHORTCUT, mac)
 
   let index = -1
   return <>
@@ -179,10 +257,10 @@ export default function CommandPalette() {
             fullWidth
             value={query}
             onChange={event => { setQuery(event.target.value); setActive(0) }}
-            placeholder={t('palette_placeholder')}
+            placeholder={t('palx_placeholder')}
             inputProps={{
               role: 'combobox',
-              'aria-label': t('palette_search_label'),
+              'aria-label': t('palx_search_label'),
               'aria-expanded': flat.length > 0,
               'aria-controls': listId,
               'aria-autocomplete': 'list',
@@ -194,27 +272,28 @@ export default function CommandPalette() {
           />
         </Box>
 
-        <Box id={listId} role="listbox" aria-label={t('palette_list_label')} sx={{ overflowY: 'auto', maxHeight: 'min(440px, 52vh)', p: 1 }}>
+        <Box id={listId} role="listbox" aria-label={t('palx_list_label')} sx={{ overflowY: 'auto', maxHeight: 'min(440px, 52vh)', p: 1 }}>
           {groups.map(group => {
             const headingId = `${baseId}-group-${group.id}`
             return (
               <Box key={group.id} role="group" aria-labelledby={headingId} sx={{ '& + &': { mt: 1 } }}>
                 <Typography id={headingId} role="presentation" variant="caption" color="text.secondary" sx={{ display: 'block', px: 1.5, pt: 1, pb: 0.5, fontWeight: 600 }}>{groupLabel(group.id)}</Typography>
-                {group.commands.map(command => {
+                {group.rows.map(row => {
                   index++
                   const i = index
                   const isSelected = i === selected
-                  const Icon = command.icon
+                  const Icon = row.icon ?? (row.face ? faceIcon(row.face) : undefined)
+                  const keys = [row.shortcut, row.secondary ? SECONDARY_SHORTCUT : ''].filter(Boolean).map(shortcut => ariaKeyShortcuts(shortcut!, mac)).join(' ')
                   return (
                     <Box
-                      key={`${group.id}-${command.id}`}
+                      key={`${group.id}-${row.key}`}
                       id={`${baseId}-opt-${i}`}
                       role="option"
                       aria-selected={isSelected}
-                      aria-keyshortcuts={command.shortcut ? ariaKeyShortcuts(command.shortcut, mac) : undefined}
+                      aria-keyshortcuts={keys || undefined}
                       onMouseMove={() => { if (!isSelected) setActive(i) }}
                       onMouseDown={event => event.preventDefault()}
-                      onClick={() => run(command)}
+                      onClick={() => row.run()}
                       sx={{
                         display: 'flex', alignItems: 'center', gap: 1.5, px: 1.5, py: 1, minHeight: 44, borderRadius: 2, cursor: 'pointer',
                         bgcolor: isSelected ? theme => theme.tokens.fill : 'transparent',
@@ -225,25 +304,35 @@ export default function CommandPalette() {
                         ...(isSelected && theme.palette.mode === 'light'
                           ? { bgcolor: theme.tokens.surfaceRaised, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.05)' }
                           : { bgcolor: theme.tokens.fillSecondary }) })}>
-                        {Icon && <Icon sx={{ fontSize: 17 }} />}
+                        {row.face?.kind === 'contact' ? <ContactAvatar contact={{ recipient: row.face.recipient, kind: row.face.contactKind, name: row.face.name, avatarURL: row.face.avatarURL }} size={24} />
+                          : row.face?.kind === 'app' ? <AppTile name={row.face.name} icon={row.face.icon} domain={row.face.domain} size={24} />
+                          : Icon && <Icon sx={{ fontSize: 17 }} />}
                       </Box>
                       <Box sx={{ minWidth: 0, flex: 1, display: 'flex', alignItems: 'baseline', gap: 1 }}>
-                        <Typography variant="body2" noWrap sx={{ fontWeight: 500, color: 'text.primary' }}>{command.title}</Typography>
-                        {command.subtitle && <Typography variant="caption" noWrap color="text.secondary" sx={{ minWidth: 0 }}>
-                          <Box component="span" sx={visuallyHidden}>, </Box>{command.subtitle}
+                        <Typography variant="body2" noWrap sx={{ fontWeight: 500, color: 'text.primary', flexShrink: 0, maxWidth: '70%' }}>{row.title}</Typography>
+                        {row.subtitle && <Typography variant="caption" noWrap color="text.secondary" sx={{ minWidth: 0 }}>
+                          <Box component="span" sx={visuallyHidden}>, </Box>{row.subtitle}
                         </Typography>}
+                        {row.secondary && <Box component="span" sx={visuallyHidden}>, {t(mac ? 'palx_secondary_sr_mac' : 'palx_secondary_sr', { action: row.secondary.title })}</Box>}
                       </Box>
-                      {command.shortcut && <ShortcutKeys shortcut={command.shortcut} />}
+                      {/* The second action, on the highlighted row: its name and keys, and a click target for the pointer. */}
+                      {row.secondary && isSelected && <Box component="span" aria-hidden="true"
+                        onClick={event => { event.stopPropagation(); row.secondary!.run() }}
+                        sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, flexShrink: 0, pl: 1, pr: 0.5, py: 0.25, borderRadius: 1.5, typography: 'caption', color: 'text.secondary', cursor: 'pointer', '&:hover': { color: 'text.primary' } }}>
+                        {row.secondary.title}<ShortcutKeys shortcut={SECONDARY_SHORTCUT} />
+                      </Box>}
+                      {row.shortcut && <ShortcutKeys shortcut={row.shortcut} />}
                     </Box>
                   )
                 })}
               </Box>
             )
           })}
-          {open && !flat.length && <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 3, textAlign: 'center' }}>{t('palette_no_results')}</Typography>}
+          {open && !flat.length && <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 3, textAlign: 'center' }}>{searching ? t('palx_searching') : t('palx_no_results')}</Typography>}
         </Box>
 
         <Box aria-hidden="true" sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 2.5, px: 2, py: 1, borderTop: '1px solid', borderColor: theme => theme.tokens.hairline, typography: 'caption', color: 'text.secondary' }}>
+          {selectedRow?.secondary && <Hint keys={secondaryKeys} label={selectedRow.secondary.title} />}
           <Hint keys={['↵']} label={t('palette_hint_open')} />
           <Hint keys={['↑', '↓']} label={t('palette_hint_move')} />
           <Hint keys={['esc']} label={t('palette_hint_close')} />
@@ -251,8 +340,17 @@ export default function CommandPalette() {
         <Box role="status" aria-live="polite" sx={visuallyHidden}>{open ? announcement : ''}</Box>
       </Box>
     </Dialog>
+    {/* Contacts, apps and activity are read only while the palette is open. */}
+    {open && <PaletteContentLoader onChange={onContent} />}
     <WalletCheckDialog open={checkOpen} onClose={() => setCheckOpen(false)} />
   </>
+}
+
+/** The tile's icon for a found item without a picture of its own. */
+function faceIcon(face: ContentFace): Command['icon'] | undefined {
+  if (face.kind === 'more') return ArrowForwardIcon
+  if (face.kind === 'activity') return face.direction === 'in' ? ArrowDownIcon : face.direction === 'out' ? ArrowUpIcon : SwapHorizontalOutlineIcon
+  return undefined
 }
 
 function Hint({ keys, label }: { keys: string[]; label: string }) {

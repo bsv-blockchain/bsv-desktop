@@ -6,7 +6,8 @@
  *   and the app opens straight on the Create or Restore screen (GREETER_START_KEY).
  * - Holds money, going to create: it already is a new wallet, so the way is to keep it (back it up).
  * - Holds money, going to a wallet you have: move the money there first, as a payment to that
- *   wallet's identity key (reviewed like any payment); then start over and restore it.
+ *   wallet's identity key of all it can send after the fee (Pay's Max; reviewed like any payment);
+ *   then start over and restore it.
  *
  * Unlike "Remove this wallet" there's nothing to type: an empty try-out wallet has nothing to lose,
  * and one with money is never removed from here.
@@ -24,7 +25,11 @@ import { RefreshIcon } from './icons'
 
 /** sessionStorage: which screen the welcome opens on after starting over ('create' | 'import'). */
 export const GREETER_START_KEY = 'greeterStart'
-/** Kept back from "Move my money" for the network fee; a try-out wallet with no more than this counts as empty. */
+/**
+ * A try-out wallet with no more than this counts as empty: a few sats are hardly worth moving and
+ * barely cover the fee. "Move my money" keeps nothing back: Pay works out the most it can send
+ * (`amount=max`, see Payments/payMax.ts), so only the network fee stays behind.
+ */
 export const TRY_OUT_FEE_ALLOWANCE = 500
 
 export type LeaveTarget = 'create' | 'import'
@@ -79,7 +84,7 @@ export default function LeaveTryOutDialog({ open, onClose, target, onKeep }: {
     const key = destination.trim()
     if (!IDENTITY_KEY.test(key) || !balance) return
     onClose()
-    history.push(`/dashboard/payments?tab=send&to=${encodeURIComponent(key.toLowerCase())}&amount=${balance - TRY_OUT_FEE_ALLOWANCE}`)
+    history.push(`/dashboard/payments?tab=send&to=${encodeURIComponent(key.toLowerCase())}&amount=max`)
   }
 
   const title = target === 'create' ? t('tryout_leave_create_title') : target === 'import' ? t('tryout_leave_import_title') : t('tryout_leave_title')

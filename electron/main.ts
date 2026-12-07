@@ -832,6 +832,16 @@ app.whenReady().then(async () => {
   createWindow();
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
+  // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and
+  // locks the wallet the way the Lock command does. Waking or unlocking the screen tells the lock
+  // screen the person is back, so it can open Touch ID / Windows Hello by itself.
+  const sendPowerEvent = (channel: 'system-lock' | 'system-resume') => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel);
+  };
+  powerMonitor.on('suspend', () => sendPowerEvent('system-lock'));
+  powerMonitor.on('lock-screen', () => sendPowerEvent('system-lock'));
+  powerMonitor.on('resume', () => sendPowerEvent('system-resume'));
+  powerMonitor.on('unlock-screen', () => sendPowerEvent('system-resume'));
 
   // Start HTTPS server on port 2121
   if (mainWindow) {

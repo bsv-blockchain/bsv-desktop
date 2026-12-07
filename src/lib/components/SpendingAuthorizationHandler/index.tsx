@@ -7,6 +7,7 @@ import { useAmountFormat, useMoreRequestCount, useSpendContext } from '../permis
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { scopeFor } from '../permissions/queueChoice'
 import { catchPermissionSave } from '../permissions/saveErrors'
+import { ApprovalNotes, PaymentOutcome, useSiteHistory } from '../permissions/ApprovalInsights'
 
 type Scope = 'once' | 'monthly'
 
@@ -49,6 +50,12 @@ const SpendingAuthorizationHandler: React.FC = () => {
     allowance: isPayment || isSpendingLimitIncrease,
   })
 
+  // Whether this site has asked or been approved before, and how its payments compare.
+  const { history, approve } = useSiteHistory(
+    currentPerm?.originator,
+    spendingAuthorizationModalOpen ? currentPerm?.requestID : undefined
+  )
+
   const handleCancel = () => {
     if (spendingRequests.length > 0) {
       void catchPermissionSave(managers.permissionsManager!.denyPermission(spendingRequests[0].requestID), 'spending deny')
@@ -58,6 +65,8 @@ const SpendingAuthorizationHandler: React.FC = () => {
 
   const handleGrant = async ({ singular = true, amount }: { singular?: boolean, amount?: number }) => {
     if (spendingRequests.length > 0) {
+      // A payment counts as a spend of its amount; a monthly limit is a ceiling, not a spend.
+      approve(spendingRequests[0].originator, isPayment ? spendingRequests[0].authorizationAmount : undefined)
       void catchPermissionSave(managers.permissionsManager!.grantPermission({
         requestID: spendingRequests[0].requestID,
         ephemeral: singular,
@@ -134,7 +143,11 @@ const SpendingAuthorizationHandler: React.FC = () => {
         suffix={limitRequest ? t('spending_limit_monthly_suffix') : undefined}
         secondary={amounts.secondary(amount) || undefined}
       />
-      <SpendContextBlock context={spendContext} amount={isPayment ? amount : undefined} format={formatSats} />
+      {/* What will happen: the amount paid and the balance it leaves (the balance line only once it loads). */}
+      {isPayment && <PaymentOutcome amount={amount} balance={spendContext?.balance} />}
+      {/* The site's monthly limit, when it has one; the balance is in the outcome above. */}
+      <SpendContextBlock context={spendContext} format={formatSats} />
+      <ApprovalNotes history={history} spend={isPayment ? amount : undefined} />
       {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_note')}</PermissionNote>}
       {isPayment && currentPerm.description && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
       {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}

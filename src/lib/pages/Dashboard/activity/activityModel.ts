@@ -1,11 +1,12 @@
 /**
  * What the Activity screen knows about a wallet action, kept pure so it can be tested.
  *
- * A BRC-100 `WalletAction` carries no timestamp (txid, satoshis, status, isOutgoing,
- * description, labels, version, lockTime and, when asked for, inputs and outputs), so the
- * list is never grouped by day: it stays in the wallet's own order, newest first, and is
- * sorted into what people ask of it most: what came in, what went out, and what is still
- * waiting to confirm.
+ * A BRC-100 `WalletAction` carries no timestamp of its own (txid, satoshis, status, isOutgoing,
+ * description, labels, version, lockTime and, when asked for, inputs and outputs). The wallet
+ * says when each was made only when asked through a BRC-114 time label (`actionTimeOf`, read
+ * by activity/useActionTimes.ts): then the list is grouped by day. Without one it stays a single
+ * run. Either way it keeps the wallet's own order, newest first, and is sorted into what people
+ * ask of it most: what came in, what went out, and what is still waiting to confirm.
  */
 import type { ActionStatus, WalletAction } from '@bsv/sdk'
 
@@ -58,18 +59,30 @@ export function matchesFilter(action: Pick<WalletAction, 'satoshis' | 'status'>,
   }
 }
 
+/** A typed number with its separators and sign taken out ("1,500", "1 500", "-2500"), or null. */
+export function amountDigits(text: string): string | null {
+  const digits = text.replace(/[\s,._'’+\-−]/g, '')
+  return /^\d+$/.test(digits) ? digits : null
+}
+
 /**
  * Whether an action matches what was typed: its description, transaction ID (any part, so a
- * pasted prefix finds it), status (raw and as shown), labels, and amount in satoshis
- * ("1500" finds +1,500 and −1,500; separators and a sign are ignored).
+ * pasted prefix finds it), status (raw and as shown), labels, `extra` words the screen knows
+ * (who it was with, the description in plain words), and amount in satoshis ("1500" finds
+ * +1,500 and −1,500; separators and a sign are ignored). Every word typed must match.
  */
-export function matchesSearch(action: Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>, query: string, statusLabel = ''): boolean {
+export function matchesSearch(action: Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>, query: string, statusLabel = '', extra: (string | null | undefined)[] = []): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  const haystack = [action.description, action.txid, action.status, statusLabel, ...(action.labels ?? [])].filter(Boolean).join(' ').toLowerCase()
-  if (needle.split(/\s+/).every(word => haystack.includes(word))) return true
-  const digits = needle.replace(/[\s,._'+\-−]/g, '')
-  return /^\d+$/.test(digits) && String(Math.abs(action.satoshis)).includes(digits)
+  const amount = String(Math.abs(action.satoshis))
+  const haystack = [action.description, action.txid, action.status, statusLabel, ...(action.labels ?? []), ...extra].filter(Boolean).join(' ').toLowerCase()
+  const whole = amountDigits(needle)
+  if (whole && amount.includes(whole)) return true
+  return needle.split(/\s+/).every(word => {
+    if (haystack.includes(word)) return true
+    const digits = amountDigits(word)
+    return !!digits && amount.includes(digits)
+  })
 }
 
 export type ActivityCounts = Record<ActivityFilter, number>
@@ -86,9 +99,10 @@ export function countByFilter(actions: Pick<WalletAction, 'satoshis' | 'status'>
   return counts
 }
 
-/** Filter, then search: what the list shows. */
-export function visibleActivity<T extends Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>>(actions: T[], filter: ActivityFilter, query: string, statusLabel: (status: string) => string = () => '', advanced?: AdvancedFilter): T[] {
-  return actions.filter(action => matchesFilter(action, filter) && (!advanced || matchesAdvanced(action, advanced)) && matchesSearch(action, query, statusLabel(action.status)))
+/** Filter, then search: what the list shows. `searchText`: more words each action answers to. */
+export function visibleActivity<T extends Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>>(actions: T[], filter: ActivityFilter, query: string, statusLabel: (status: string) => string = () => '', advanced?: AdvancedFilter, searchText?: (action: T) => (string | null | undefined)[]): T[] {
+  const searching = !!query.trim()
+  return actions.filter(action => matchesFilter(action, filter) && (!advanced || matchesAdvanced(action, advanced)) && matchesSearch(action, query, statusLabel(action.status), searching && searchText ? searchText(action) : []))
 }
 
 /** A filter remembered for the session, when it is one this version knows. */
@@ -127,7 +141,7 @@ export const ACTIVITY_FILTER_VIEW_KEY = 'view.activity.filter'
  *   admin originator <app>  added by the permissions manager to every action an app makes
  * Whatever else an app adds ("advent calendar card") is a tag. Bookkeeping labels (direction,
  * timestamps, addresses, keys, random IDs) are never shown.
- * There is no date to filter by: a WalletAction carries none.
+ * There is no date filter: dates come from a second read (useActionTimes) and may be missing.
  * ------------------------------------------------------------------------------------------- */
 
 export const ACTIVITY_KINDS = ['address', 'identity', 'funding', 'app', 'other'] as const
@@ -169,7 +183,7 @@ export function activityKind(action: Pick<WalletAction, 'labels'>): ActivityKind
 export function isTagLabel(label: string): boolean {
   const value = label.trim()
   if (!value || BOOKKEEPING.has(value.toLowerCase())) return false
-  if (/^(admin |ts:|to-address:)/i.test(value)) return false
+  if (/^(admin |ts:|to-address:|action time )/i.test(value)) return false
   if (/^[13mn][1-9a-hj-np-z]{25,34}$/i.test(value)) return false // a BSV address
   if (/^0[23][0-9a-f]{64}$/i.test(value) || /^[0-9a-f]{64}$/i.test(value)) return false // a key or txid
   if (/^[a-z0-9_-]{24,}$/i.test(value) && /\d/.test(value)) return false // a random ID
@@ -268,4 +282,84 @@ const KNOWN_DESCRIPTIONS: [RegExp, string][] = [
 export function knownDescriptionKey(description: string | undefined | null): string | null {
   const text = (description ?? '').trim()
   return KNOWN_DESCRIPTIONS.find(([pattern]) => pattern.test(text))?.[1] ?? null
+}
+
+/* ------------------------------------------------------------------------------------------- *
+ * Days. The wallet tells when an action was made only when listActions is asked with a BRC-114
+ * time label ("action time from 0"): each action then carries "action time <ms>". Address
+ * payments received here also carry "ts:<ms>" (Payments/AddressReceive.tsx).
+ * ------------------------------------------------------------------------------------------- */
+
+/** The label that asks listActions for every action with its time (BRC-114: from the epoch). */
+export const ACTION_TIME_QUERY_LABEL = 'action time from 0'
+
+const TIME_LABEL = /^(?:action time |ts:)(\d{1,15})$/
+
+/** When an action was made (ms since the epoch), from its labels, or undefined. */
+export function actionTimeOf(action: Pick<WalletAction, 'labels'>): number | undefined {
+  for (const label of action.labels ?? []) {
+    const match = TIME_LABEL.exec(label.trim())
+    if (match) { const ms = Number(match[1]); if (ms > 0 && Number.isSafeInteger(ms)) return ms }
+  }
+  return undefined
+}
+
+/** The calendar day of a moment in local time, as a whole number (DST never splits a day). */
+export function localDay(ms: number): number {
+  const date = new Date(ms)
+  return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000)
+}
+
+export interface DayGroup<T> {
+  /** the local day (see localDay), or null when nothing in the list is dated */
+  day: number | null
+  /** a moment on that day, for its heading */
+  time: number | null
+  /** where the group's first item sits in the whole list */
+  start: number
+  items: T[]
+}
+
+/**
+ * The list cut into days, keeping its order: each run of one day is a group. An undated item
+ * (one the wallet has no time for) stays with the item above it; any at the top join the first
+ * dated group. When nothing is dated the whole list is one group with no day, so no headings.
+ */
+export function groupByDay<T>(items: T[], timeOf: (item: T) => number | undefined): DayGroup<T>[] {
+  const firstDated = items.findIndex(item => timeOf(item) !== undefined)
+  if (firstDated < 0) return items.length ? [{ day: null, time: null, start: 0, items: [...items] }] : []
+  const groups: DayGroup<T>[] = []
+  let current: DayGroup<T> | null = null
+  items.forEach((item, index) => {
+    const time = timeOf(index < firstDated ? items[firstDated] : item)
+    const day = time === undefined ? null : localDay(time)
+    if (!current || (day !== null && day !== current.day)) {
+      current = { day, time: time ?? null, start: index, items: [] }
+      groups.push(current)
+    }
+    current.items.push(item)
+  })
+  return groups
+}
+
+const format = (locale: string | undefined, options: Intl.DateTimeFormatOptions, date: Date) => {
+  try { return new Intl.DateTimeFormat(locale, options).format(date) } catch { return new Intl.DateTimeFormat(undefined, options).format(date) }
+}
+const capitalized = (text: string, locale: string | undefined) => {
+  try { return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1) } catch { return text.charAt(0).toUpperCase() + text.slice(1) }
+}
+
+/**
+ * A day's heading, as Rainbow and Phantom put them: "Today", "Yesterday", the weekday for the
+ * rest of the past week ("Tuesday"), then the date ("12 March", or "March 12" as the language
+ * writes it), with the year when it isn't this year. `words` are the translated Today and Yesterday.
+ */
+export function dayHeading(time: number, now: number, locale: string | undefined, words: { today: string; yesterday: string }): string {
+  const ago = localDay(now) - localDay(time)
+  if (ago <= 0) return words.today // a clock a little ahead still reads as today
+  if (ago === 1) return words.yesterday
+  const date = new Date(time)
+  if (ago < 7) return capitalized(format(locale, { weekday: 'long' }, date), locale)
+  const withYear = date.getFullYear() !== new Date(now).getFullYear()
+  return capitalized(format(locale, { day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}) }, date), locale)
 }

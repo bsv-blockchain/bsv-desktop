@@ -91,6 +91,14 @@ export interface ElectronAPI {
   onHttpRequestCancelled: (callback: (event: { request_id: number; reason?: string }) => void) => void;
   sendHttpResponse: (response: any) => void;
   removeHttpRequestListener: () => void;
+  /**
+   * The computer sleeping or locking its screen (onSystemLock) and waking or unlocking
+   * (onSystemResume), from Electron's powerMonitor. Each returns an unsubscribe function.
+   */
+  power?: {
+    onSystemLock: (callback: () => void) => () => void;
+    onSystemResume: (callback: () => void) => () => void;
+  };
   /** Transaction status changes seen by the monitor worker. Returns an unsubscribe function. */
   onTxStatusChanged?: (callback: (event: TxStatusChangedEvent) => void) => () => void;
   storage: {

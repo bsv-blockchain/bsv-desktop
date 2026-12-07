@@ -187,3 +187,151 @@ describe('activity: library descriptions in plain words', () => {
     expect(knownDescriptionKey(undefined)).toBeNull()
   })
 })
+
+import { ACTION_TIME_QUERY_LABEL, actionTimeOf, amountDigits, dayHeading, groupByDay, localDay } from '../src/lib/pages/Dashboard/activity/activityModel'
+import { readActionTimes } from '../src/lib/pages/Dashboard/activity/readActionTimes'
+
+describe('activity: search by name, plain description and amount', () => {
+  it('matches the words the screen adds (a contact or app name, a plain description)', () => {
+    expect(matchesSearch(sent, 'alice', '', ['Alice Smith'])).toBe(true)
+    expect(matchesSearch(sent, 'alice tip', '', ['Alice Smith'])).toBe(true)
+    expect(matchesSearch(sent, 'bob', '', ['Alice Smith'])).toBe(false)
+    expect(matchesSearch(token, 'findable', '', [null, undefined, 'Findable on the network'])).toBe(true)
+  })
+  it('matches a name and an amount together, with or without separators', () => {
+    expect(matchesSearch(sent, 'alice 2,500', '', ['Alice'])).toBe(true)
+    expect(matchesSearch(sent, 'alice 2500', '', ['Alice'])).toBe(true)
+    expect(matchesSearch(sent, 'alice 9,999', '', ['Alice'])).toBe(false)
+    expect(matchesSearch(received, '1 500')).toBe(true)
+    expect(matchesSearch(received, "1'500")).toBe(true)
+  })
+  it('matches a transaction ID prefix', () => {
+    const one = { ...sent, txid: '3f2a9c' + '0'.repeat(58) }
+    expect(matchesSearch(one, '3F2A9C')).toBe(true)
+    expect(matchesSearch(one, '3f2a9d')).toBe(false)
+  })
+  it('reads a typed number without its separators and sign', () => {
+    expect(amountDigits('1,500')).toBe('1500')
+    expect(amountDigits('-2 500')).toBe('2500')
+    expect(amountDigits('1.5k')).toBeNull()
+    expect(amountDigits('')).toBeNull()
+  })
+  it('only asks for extra words while searching, and passes each action to them', () => {
+    let calls = 0
+    const words = (a: any) => { calls++; return a === sent ? ['Alice'] : [] }
+    expect(visibleActivity(all, 'all', '', undefined, undefined, words)).toEqual(all)
+    expect(calls).toBe(0)
+    expect(visibleActivity(all, 'all', 'alice', undefined, undefined, words)).toEqual([sent])
+    expect(visibleActivity(all, 'received', 'alice', undefined, undefined, words)).toEqual([])
+  })
+})
+
+describe('activity: times and days', () => {
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime()
+  it('reads the BRC-114 time label and the address-payment ts: label', () => {
+    expect(ACTION_TIME_QUERY_LABEL).toBe('action time from 0')
+    expect(actionTimeOf({ labels: ['legacy', 'action time 1741770000000'] })).toBe(1741770000000)
+    expect(actionTimeOf({ labels: ['ts:1741770000001'] })).toBe(1741770000001)
+    expect(actionTimeOf({ labels: ['action time soon', 'ts:', 'ts:0'] })).toBeUndefined()
+    expect(actionTimeOf({})).toBeUndefined()
+  })
+  it('never shows the time label as a tag', () => {
+    expect(isTagLabel('action time 1741770000000')).toBe(false)
+  })
+  it('counts days in local time', () => {
+    expect(localDay(at(2026, 3, 12, 0)) ).toBe(localDay(at(2026, 3, 12, 23)))
+    expect(localDay(at(2026, 3, 13, 0)) - localDay(at(2026, 3, 12, 23))).toBe(1)
+  })
+  it('groups runs of one day, keeping the order and the flat index of each first row', () => {
+    const items = [
+      { id: 'a', t: at(2026, 3, 12, 18) }, { id: 'b', t: at(2026, 3, 12, 9) },
+      { id: 'c', t: undefined }, { id: 'd', t: at(2026, 3, 10) }, { id: 'e', t: at(2025, 12, 31) },
+    ]
+    const groups = groupByDay(items, item => item.t)
+    expect(groups.map(g => g.items.map(i => i.id))).toEqual([['a', 'b', 'c'], ['d'], ['e']])
+    expect(groups.map(g => g.start)).toEqual([0, 3, 4])
+    expect(groups[0].day).toBe(localDay(at(2026, 3, 12)))
+  })
+  it('puts undated rows at the top with the first dated day, and makes one headless group when nothing is dated', () => {
+    const top = groupByDay([{ t: undefined }, { t: at(2026, 3, 12) }], item => item.t)
+    expect(top).toHaveLength(1)
+    expect(top[0].time).toBe(at(2026, 3, 12))
+    const none = groupByDay([{ t: undefined }, { t: undefined }], item => item.t)
+    expect(none).toEqual([{ day: null, time: null, start: 0, items: [{ t: undefined }, { t: undefined }] }])
+    expect(groupByDay([], () => 1)).toEqual([])
+  })
+  it('names days: Today, Yesterday, the weekday this past week, then the date (with the year when not this year)', () => {
+    const now = at(2026, 3, 12, 10) // a Thursday
+    const words = { today: 'Today', yesterday: 'Yesterday' }
+    expect(dayHeading(at(2026, 3, 12, 1), now, 'en-GB', words)).toBe('Today')
+    expect(dayHeading(at(2026, 3, 13), now, 'en-GB', words)).toBe('Today') // clock skew
+    expect(dayHeading(at(2026, 3, 11, 23), now, 'en-GB', words)).toBe('Yesterday')
+    expect(dayHeading(at(2026, 3, 10), now, 'en-GB', words)).toBe('Tuesday')
+    expect(dayHeading(at(2026, 3, 6), now, 'en-GB', words)).toBe('Friday')
+    expect(dayHeading(at(2026, 3, 5), now, 'en-GB', words)).toBe('5 March')
+    expect(dayHeading(at(2025, 11, 2), now, 'en-GB', words)).toBe('2 November 2025')
+  })
+  it('follows the language, capitalising a weekday as a heading', () => {
+    const now = at(2026, 3, 12, 10)
+    const words = { today: 'Hoy', yesterday: 'Ayer' }
+    expect(dayHeading(at(2026, 3, 10), now, 'es', words)).toBe('Martes')
+    expect(dayHeading(at(2026, 3, 5), now, 'es', words)).toBe('5 de marzo')
+    expect(dayHeading(at(2026, 3, 5), now, 'en', words)).toBe('March 5')
+    expect(dayHeading(at(2026, 3, 5), now, 'not a locale!!', words)).toMatch(/5/)
+  })
+})
+
+describe('activity: reading times from the wallet', () => {
+  const fakeWallet = (total: number, labelFor: (i: number) => string[] = i => [`action time ${1_000_000 + i}`]) => {
+    const calls: any[] = []
+    const wallet = {
+      calls,
+      listActions: async (args: any) => {
+        calls.push(args)
+        const from = args.offset ?? 0, to = Math.min(total, from + args.limit)
+        const actions = Array.from({ length: Math.max(0, to - from) }, (_, k) => ({ txid: `tx${from + k}`, labels: labelFor(from + k) }))
+        return { totalActions: total, actions }
+      },
+    }
+    return wallet
+  }
+  it('asks with the BRC-114 label and labels, for the newest `count` actions', async () => {
+    const wallet = fakeWallet(50)
+    const times = await readActionTimes(wallet as any, 'admin.test', 10)
+    expect(wallet.calls[0]).toMatchObject({ labels: ['action time from 0'], includeLabels: true })
+    expect([...times.keys()]).toEqual(Array.from({ length: 10 }, (_, k) => `tx${40 + k}`))
+    expect(times.get('tx49')).toBe(1_000_049)
+  })
+  it('reads everything in one page when it fits, and nothing when the wallet has no times', async () => {
+    const small = fakeWallet(5)
+    expect((await readActionTimes(small as any, 'admin.test', 30)).size).toBe(5)
+    expect(small.calls).toHaveLength(1)
+    expect((await readActionTimes(fakeWallet(5, () => ['legacy']) as any, 'admin.test', 30)).size).toBe(0)
+    expect((await readActionTimes(fakeWallet(0) as any, 'admin.test', 30)).size).toBe(0)
+  })
+  it('pages past 1000', async () => {
+    const wallet = fakeWallet(2500)
+    const times = await readActionTimes(wallet as any, 'admin.test', 2500)
+    expect(times.size).toBe(2500)
+    expect(wallet.calls.every((c: any) => c.limit <= 1000)).toBe(true)
+  })
+})
+
+describe('activity page: days, search link and export', () => {
+  const page = () => readFileSync(join(__dirname, '../src/lib/pages/Dashboard/Activity.tsx'), 'utf8')
+  it('groups the page list by day, in labelled groups', () => {
+    expect(page()).toMatch(/const times = useActionTimes\(actions\)/)
+    expect(page()).toMatch(/<ActivityList [^\n]*times=\{times\}/)
+    expect(page()).toMatch(/role="group" aria-labelledby=\{id\}/)
+  })
+  it('opens ?search=… once, alongside ?filter=…', () => {
+    expect(page()).toMatch(/params\.get\('search'\)/)
+    expect(page()).toMatch(/params\.get\('filter'\)/)
+    expect(page()).toMatch(/historyNav\.replace\(\{ pathname: location\.pathname, search: '' \}\)/)
+  })
+  it('exports through the app\'s save path, reading all activity first, and offers it in the palette', () => {
+    expect(page()).toMatch(/readRecentActions\(wallet, adminOriginator, totalActions\)/)
+    expect(page()).toMatch(/onDownloadFile\(new Blob\(\[csv\], \{ type: 'text\/csv;charset=utf-8' \}\)/)
+    expect(page()).toMatch(/id: 'activity\.export-csv'/)
+  })
+})

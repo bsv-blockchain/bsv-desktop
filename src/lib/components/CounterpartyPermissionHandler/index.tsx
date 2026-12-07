@@ -10,6 +10,7 @@ import { useMoreRequestCount } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { KeyOutlineIcon } from '../icons'
 import { ResolvedDetails, ResolvedProtocolIcon, ResolvedProtocolName } from '../permissions/registry'
+import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 /**
  * Counterparty permissions: "Let example.com use your wallet keys?" with one named
@@ -29,6 +30,12 @@ const CounterpartyPermissionHandler = () => {
   const moreCount = useMoreRequestCount()
 
   const currentRequest = counterpartyPermissionRequests[0]
+
+  // Whether this site has asked or been approved before (counted only while actually shown).
+  const { history, approve } = useSiteHistory(
+    currentRequest?.originator,
+    counterpartyPermissionModalOpen ? currentRequest?.requestID : undefined
+  )
 
   const protocols = useMemo(() => {
     return currentRequest?.permissions?.protocols || []
@@ -60,6 +67,7 @@ const CounterpartyPermissionHandler = () => {
 
   const handleGrant = async () => {
     if (currentRequest?.requestID) {
+      approve(currentRequest.originator)
       try {
         if (currentRequest.requestID.startsWith('group-peer:')) {
           await (managers.permissionsManager as any)?.grantGroupedPermission?.({
@@ -132,6 +140,7 @@ const CounterpartyPermissionHandler = () => {
           canRevoke={false}
         />
       </Box>
+      <ApprovalNotes history={history} />
 
       {protocols.length > 0 && (
         <>

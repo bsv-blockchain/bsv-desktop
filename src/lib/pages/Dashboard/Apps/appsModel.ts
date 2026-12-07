@@ -204,8 +204,12 @@ export function sortDiscover(cards: AppCard[], sort: DiscoverSort, locale?: stri
 
 /* ------------------------------ Connected: what each app may do ----------------------------- */
 
-/** What a connected app was granted: a spending allowance (sats a month), and identity access. */
-export interface AppAccessSummary { spend: number; identity: boolean }
+/**
+ * What a connected app was granted: a spending allowance (sats a month), and identity access.
+ * `spent` is what the wallet has counted against that allowance this month (see useAppAccess):
+ * undefined when there is no allowance or it couldn't be read.
+ */
+export interface AppAccessSummary { spend: number; identity: boolean; spent?: number }
 export type ConnectedFilter = 'all' | 'spend' | 'stale' | 'identity'
 export const CONNECTED_FILTERS: readonly ConnectedFilter[] = ['all', 'spend', 'stale', 'identity']
 export const STALE_DAYS = 90
@@ -226,4 +230,53 @@ export function countConnected(apps: AppCard[], access: Record<string, AppAccess
   const counts: Record<ConnectedFilter, number> = { all: apps.length, spend: 0, stale: 0, identity: 0 }
   for (const app of apps) for (const filter of ['spend', 'stale', 'identity'] as const) if (matchesConnected(app, filter, access[bare(app.domain)], now)) counts[filter]++
   return counts
+}
+
+/* --------------------------- Connected: spending against the limit --------------------------- */
+
+/** From this share of its monthly limit, a row says the app is almost at it. */
+export const NEAR_LIMIT = 0.8
+export type SpendLevel = 'ok' | 'near' | 'reached'
+export interface SpendUsage { spent: number; limit: number; percent: number; level: SpendLevel }
+
+/**
+ * How much of its monthly limit an app has used, for the row's meter: nothing when it has no
+ * limit or the month's spending couldn't be read. More received than spent counts as nothing
+ * spent. "Reached" is the wallet's own rule: a payment fits only while spent + amount ≤ limit,
+ * so at the limit the next payment asks you again.
+ */
+export function spendUsage(access: AppAccessSummary | undefined): SpendUsage | null {
+  const limit = access?.spend ?? 0
+  if (!(limit > 0) || access?.spent === undefined || !Number.isFinite(access.spent)) return null
+  const spent = Math.max(0, access.spent)
+  const ratio = spent / limit
+  const level: SpendLevel = ratio >= 1 ? 'reached' : ratio >= NEAR_LIMIT ? 'near' : 'ok'
+  // Floor, so 99.6% doesn't read as a full meter before the limit is reached.
+  return { spent, limit, percent: level === 'reached' ? 100 : Math.min(99, Math.floor(ratio * 100)), level }
+}
+
+/* ------------------------------ Connected: disconnect unused apps ----------------------------- */
+
+/**
+ * The apps "Disconnect unused apps" offers: the ones in the stale filter. Pinned ones are listed
+ * but left unticked, since pinning says you mean to keep them.
+ */
+export function disconnectCandidates(apps: AppCard[], now = Date.now()): { apps: AppCard[]; ticked: string[] } {
+  const stale = apps.filter(app => isStale(app, now))
+  return { apps: stale, ticked: stale.filter(app => !app.isPinned).map(app => app.domain) }
+}
+
+/* ------------------------------------- Links into Apps -------------------------------------- */
+
+/**
+ * What a link into Apps asks for: `?tab=connected|discover`, and `?filter=stale|spend|identity`
+ * (which means the Connected tab). Anything else is ignored.
+ */
+export function readAppsLink(search: string): { tab?: AppsTab; filter?: ConnectedFilter } {
+  const params = new URLSearchParams(search)
+  const tab = params.get('tab'), filter = params.get('filter')
+  const asked: { tab?: AppsTab; filter?: ConnectedFilter } = {}
+  if (APPS_TABS.includes(tab as AppsTab)) asked.tab = tab as AppsTab
+  if (CONNECTED_FILTERS.includes(filter as ConnectedFilter) && filter !== 'all') { asked.filter = filter as ConnectedFilter; asked.tab = 'connected' }
+  return asked
 }

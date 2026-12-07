@@ -6,6 +6,8 @@ import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import Menu from '../../navigation/Menu'
 import SidebarIcon from '../../navigation/SidebarIcon'
+import { useProfileCount } from '../../navigation/useProfileCount'
+import HeaderProfileButton from './HeaderProfileButton'
 import { SIDEBAR_DURATION_MS, SIDEBAR_EASE, TOGGLE_SIDEBAR_EVENT, contentOffset, readSidebarCollapsed, writeSidebarCollapsed, type SidebarLayout } from '../../navigation/sidebarState'
 import { registerCommands } from '../../components/shell/commands'
 import PageLoading from '../../components/PageLoading'
@@ -70,6 +72,8 @@ export default function Dashboard() {
     return () => window.removeEventListener(TOGGLE_SIDEBAR_EVENT, onToggle)
   }, [])
   const location = useLocation()
+  // The open profile is named in the header once there is more than one to mix up.
+  const profileCount = useProfileCount()
   // A floating sidebar closes when the page changes or the window crosses a breakpoint.
   useEffect(() => { setPeek(false) }, [location.pathname, layout])
   // …and on Esc, wherever focus is. Captured first, so Esc closes it rather than going back a page.
@@ -131,7 +135,8 @@ export default function Dashboard() {
         <Stack direction="row" gap={1} alignItems="center">{/* The sidebar's logo toggles it; only the hidden drawer (narrow windows) needs a way in from here. */}{layout === 'drawer' && <><ShortcutTooltip label={sidebarLabel} shortcut="mod+B"><IconButton aria-label={sidebarLabel} aria-expanded={sidebarOpen} aria-controls="app-sidebar" onClick={toggleSidebar} sx={{ color: 'text.secondary', ml: -1 }}><SidebarIcon sx={{ fontSize: 20 }} /></IconButton></ShortcutTooltip><Box aria-hidden="true" sx={{ width: '1px', height: 18, bgcolor: 'divider', mx: 0.5 }} /></>}<Typography component="nav" aria-label={t('a11y_breadcrumb')} variant="body2" color="text.secondary" noWrap sx={{ minWidth: 0 }}>{/* Home is the root: just its name. Elsewhere "Wallet / Page", and Wallet goes home. */}{area && <><Box component={RouterLink} to="/dashboard" sx={{ color: 'text.secondary', textDecoration: 'none', borderRadius: 1, px: 0.5, mx: -0.5, transition: 'color 120ms, background-color 120ms', '&:hover': { color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary } }}>{t('home_title')}</Box><Box component="span" aria-hidden="true" sx={{ mx: 1.5, color: 'text.secondary' }}>/</Box></>}{walletSubpage ? <><Box component={RouterLink} to="/dashboard/wallet-settings" sx={{ color: 'text.secondary', textDecoration: 'none', borderRadius: 1, px: 0.5, mx: -0.5, transition: 'color 120ms, background-color 120ms', '&:hover': { color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary } }}>{label}</Box><Box component="span" aria-hidden="true" sx={{ mx: 1.5, color: 'text.secondary' }}>/</Box><Box component="span" aria-current="page" sx={{ color: 'text.primary', fontWeight: 600 }}>{walletSubpage}</Box></> : <Box component="span" aria-current="page" sx={{ color: 'text.primary', fontWeight: 600 /* current page stands out in the breadcrumb */ }}>{label}</Box>}</Typography>{/* On the wallet's own page, its settings sit right beside its name. */}{!area && <Tooltip title={t('wallet_settings_title')}><IconButton component={RouterLink} to="/dashboard/wallet-settings" size="small" aria-label={t('wallet_settings_title')} sx={{ color: 'text.secondary', ml: -0.5 }}><SettingsOutlineIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>}</Stack>
         {/* Search sits in the middle of the header (three columns: path, search, tools). */}
         <Box sx={{ justifySelf: 'center' }}><CommandPaletteButton compact={compact} /></Box>
-        <Stack direction="row" gap={1} alignItems="center" sx={{ justifySelf: 'end' }}>
+        <Stack direction="row" gap={1} alignItems="center" sx={{ justifySelf: 'end', minWidth: 0 }}>
+          {profileCount > 1 && activeProfile && <HeaderProfileButton name={activeProfile.name || t('home_my_wallet')} identityKey={activeProfile.identityKey} compact={compact} />}
           <ShortcutTooltip label={t('header_refresh')} shortcut="mod+R"><IconButton aria-label={t('header_refresh')} onClick={refresh} sx={{ color: 'text.secondary' }}><RefreshIcon sx={{ fontSize: 19 }} /></IconButton></ShortcutTooltip>
           {/* The network as its icon; the tooltip names it and how to change it. A test network gets an orange dot. */}
           <ShortcutTooltip label={t('header_network_tooltip', { network: chainNames[chain] || chain })} shortcut="mod+shift+,"><IconButton onClick={() => window.dispatchEvent(new CustomEvent('open-network-settings'))} aria-label={t('header_network_label', { network: chainNames[chain] || chain })} sx={{ color: 'text.secondary', position: 'relative' }}>

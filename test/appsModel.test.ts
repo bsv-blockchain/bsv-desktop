@@ -142,3 +142,64 @@ describe('apps: sorting and connected filters', () => {
     expect(countConnected(apps, access, now)).toEqual({ all: 3, spend: 1, stale: 2, identity: 1 })
   })
 })
+
+import { disconnectCandidates, NEAR_LIMIT, readAppsLink, spendUsage } from '../src/lib/pages/Dashboard/Apps/appsModel'
+
+describe('apps: spending against the monthly limit', () => {
+  it('shows nothing without a limit, or when the month\'s spending is unknown', () => {
+    expect(spendUsage(undefined)).toBeNull()
+    expect(spendUsage({ spend: 0, identity: false, spent: 10 })).toBeNull()
+    expect(spendUsage({ spend: 10_000, identity: false })).toBeNull()
+    expect(spendUsage({ spend: 10_000, identity: false, spent: Number.NaN })).toBeNull()
+  })
+  it('reads spent of limit, calm below 80%', () => {
+    expect(spendUsage({ spend: 10_000, identity: false, spent: 1_200 })).toEqual({ spent: 1_200, limit: 10_000, percent: 12, level: 'ok' })
+    expect(spendUsage({ spend: 10_000, identity: false, spent: 7_999 })?.level).toBe('ok')
+  })
+  it('counts more received than spent as nothing spent', () => {
+    expect(spendUsage({ spend: 10_000, identity: false, spent: -500 })).toMatchObject({ spent: 0, percent: 0, level: 'ok' })
+  })
+  it('is almost at the limit from 80%, and never shows a full meter before the limit', () => {
+    expect(NEAR_LIMIT).toBe(0.8)
+    expect(spendUsage({ spend: 10_000, identity: false, spent: 8_000 })?.level).toBe('near')
+    expect(spendUsage({ spend: 10_000, identity: false, spent: 9_999 })).toMatchObject({ level: 'near', percent: 99 })
+  })
+  it('has reached the limit at 100% (the next payment asks again), and caps the meter', () => {
+    expect(spendUsage({ spend: 10_000, identity: false, spent: 10_000 })).toMatchObject({ level: 'reached', percent: 100 })
+    expect(spendUsage({ spend: 10_000, identity: false, spent: 25_000 })).toMatchObject({ level: 'reached', percent: 100, spent: 25_000 })
+  })
+})
+
+describe('apps: disconnect unused apps', () => {
+  const day = 86_400_000, now = Date.UTC(2026, 11, 7)
+  it('offers the apps not used for 3 months, with pinned ones unticked', () => {
+    const apps = [
+      { name: 'Recent', description: '', domain: 'recent.example', lastUsed: now - day },
+      { name: 'Old', description: '', domain: 'old.example', lastUsed: now - 120 * day },
+      { name: 'Never', description: '', domain: 'never.example' },
+      { name: 'Kept', description: '', domain: 'kept.example', lastUsed: now - 200 * day, isPinned: true },
+    ]
+    const { apps: offered, ticked } = disconnectCandidates(apps, now)
+    expect(offered.map(app => app.domain)).toEqual(['old.example', 'never.example', 'kept.example'])
+    expect(ticked).toEqual(['old.example', 'never.example'])
+  })
+  it('the stale filter and the offer agree (just over 90 days)', () => {
+    const edge = [{ name: 'a', description: '', domain: 'a', lastUsed: now - 90 * day }, { name: 'b', description: '', domain: 'b', lastUsed: now - 90 * day - 1 }]
+    expect(disconnectCandidates(edge, now).apps.map(app => app.domain)).toEqual(['b'])
+    expect(countConnected(edge, {}, now).stale).toBe(1)
+  })
+})
+
+describe('apps: links into the Connected tab', () => {
+  it('opens a tab, or the Connected tab filtered', () => {
+    expect(readAppsLink('?tab=discover')).toEqual({ tab: 'discover' })
+    expect(readAppsLink('?tab=connected&filter=stale')).toEqual({ tab: 'connected', filter: 'stale' })
+    expect(readAppsLink('?filter=spend')).toEqual({ tab: 'connected', filter: 'spend' })
+    expect(readAppsLink('?tab=discover&filter=identity')).toEqual({ tab: 'connected', filter: 'identity' })
+  })
+  it('ignores anything else', () => {
+    expect(readAppsLink('')).toEqual({})
+    expect(readAppsLink('?tab=nope&filter=all')).toEqual({})
+    expect(readAppsLink('?tab=connected&filter=everything')).toEqual({ tab: 'connected' })
+  })
+})

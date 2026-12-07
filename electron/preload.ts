@@ -58,6 +58,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  // The computer going to sleep or locking its screen ('system-lock'), and waking or unlocking
+  // ('system-resume'): the wallet locks on the first (if the setting is on), the lock screen
+  // opens biometrics on the second. Each returns an unsubscribe function.
+  power: {
+    onSystemLock: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('system-lock', listener);
+      return () => { ipcRenderer.removeListener('system-lock', listener); };
+    },
+    onSystemResume: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('system-resume', listener);
+      return () => { ipcRenderer.removeListener('system-resume', listener); };
+    },
+  },
+
   // Commands from the native app menu (Go, View → Command palette and Refresh, Help → Keyboard shortcuts).
   appCommands: {
     onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => {

@@ -6,9 +6,9 @@
  * A filter field finds any setting by name or keyword ("/" focuses it, Down moves into the
  * results), and every preference is also in the ⌘K palette.
  */
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useHistory } from 'react-router-dom'
-import { Box, Button, InputAdornment, MenuItem, Paper, Select, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
+import { Box, Button, InputAdornment, MenuItem, Paper, Select, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -19,15 +19,23 @@ import { UserContext } from '../../../UserContext'
 import { useLanguage, languageNames } from '../../../i18n/LanguageContext'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { openFirstRun } from '../../../components/firstRun/firstRunStore'
+import LockOnSleepSwitch, { LOCK_ON_SLEEP_HINT_KEY, LOCK_ON_SLEEP_TITLE_KEY } from '../../../components/shell/LockOnSleepSwitch'
+import { useNotificationsEnabled } from '../../../components/shell/NotificationsSwitch'
 import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_LABEL_KEYS, AUTO_LOCK_OPTIONS, LOCK_WALLET_EVENT, readAutoLockMinutes, writeAutoLockMinutes } from '../../../components/shell/autoLock'
-import { CashOutlineIcon, ChevronForwardIcon, DesktopOutlineIcon, GlobeOutlineIcon, LockClosedOutlineIcon, MoonOutlineIcon, SearchIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../../../components/icons'
+import { CashOutlineIcon, ChevronForwardIcon, DesktopOutlineIcon, GlobeOutlineIcon, LockClosedOutlineIcon, MoonOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { ShortcutTooltip } from '../../../components/shell/Kbd'
 import { pageSearchSx, useSearchField } from '../useSearchField'
 import WalletAvatar from '../../../components/WalletAvatar'
 import { CurrencyIcon, currencyName } from '../../../components/CurrencyIcon'
-import { filterSettings } from './settingsHub'
-import { focusRing, rowHover, rowPressed, SettingsSection, tonal, TONAL_BUTTON_SX, type SectionSpec } from './settingsRows'
+import { appsReviewPath, BACKUP_CHECK_PATH, BACKUP_PATH, filterSettings, formatBackupAge, RECOMMENDED_AUTO_LOCK_MINUTES, reviewApps, securityOverview, type SecurityCheck, type SecurityOverview } from './settingsHub'
+import { getWalletBackupTime, WALLET_BACKED_UP_EVENT } from '../../../services/walletCheck/backupMarker'
+import { vaultStatus } from '../../../services/secrets'
+import { biometricPlatform } from '../../../utils/lockScreen'
+import { connectedCards } from '../Apps/appsModel'
+import type { RecentApp } from '../Apps/getApps'
+import { useAppAccess } from '../Apps/useAppAccess'
+import { focusRing, rowHover, rowPressed, SettingsSection, tonal, TONAL_BUTTON_SX, type RowSpec, type SectionSpec } from './settingsRows'
 
 const networks = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 const CURRENCIES = ['BSV', 'SATS', 'USD', 'EUR', 'GBP'] as const
@@ -42,7 +50,7 @@ const DIRECT_PAY_PATH = '/dashboard/settings/advanced#direct-payments'
 const CONTROL_WIDTH = 272
 
 export default function Settings() {
-  const { chain, settings, updateDisplayPreferences, activeProfile } = useContext(WalletContext)
+  const { chain, settings, updateDisplayPreferences, activeProfile, recentApps, loginType } = useContext(WalletContext)
   const { appVersion, setManualUpdateInfo } = useContext(UserContext)
   const { currentLanguage, setCurrentLanguage, supportedLanguages } = useLanguage()
   const { t, i18n } = useTranslation()
@@ -59,12 +67,52 @@ export default function Settings() {
 
   // Settings → Lock automatically: kept on this device; the dashboard's idle timer (useAutoLock) reads it.
   const [autoLock, setAutoLock] = useState(() => readAutoLockMinutes())
+  const [notificationsOn, setNotificationsOn] = useNotificationsEnabled()
   const chooseAutoLock = (minutes: number) => { writeAutoLockMinutes(minutes); setAutoLock(readAutoLockMinutes()) }
   useEffect(() => {
     const sync = () => setAutoLock(readAutoLockMinutes())
     window.addEventListener(AUTO_LOCK_CHANGED_EVENT, sync)
     return () => window.removeEventListener(AUTO_LOCK_CHANGED_EVENT, sync)
   }, [])
+
+  // The security check-up (after 1Password's Watchtower): backup, its yearly check, locking,
+  // biometrics and the apps worth a look. Backing up happens on another page, so it is read again
+  // whenever a backup is recorded.
+  const [backedUpAt, setBackedUpAt] = useState<string | null>(() => activeProfile?.id?.length ? getWalletBackupTime(activeProfile.id) : null)
+  useEffect(() => {
+    const read = () => setBackedUpAt(activeProfile?.id?.length ? getWalletBackupTime(activeProfile.id) : null)
+    read()
+    window.addEventListener(WALLET_BACKED_UP_EVENT, read)
+    return () => window.removeEventListener(WALLET_BACKED_UP_EVENT, read)
+  }, [activeProfile?.id])
+  const [biometrics, setBiometrics] = useState<{ available: boolean; on: boolean } | null>(null)
+  useEffect(() => {
+    let alive = true
+    void vaultStatus().then(status => { if (alive) setBiometrics({ available: !!status?.hasVault && !!status?.biometricsAvailable, on: !!status?.methods?.includes('se') }) }).catch(() => { /* not in the desktop app */ })
+    return () => { alive = false }
+  }, [])
+  const connected = useMemo(() => connectedCards((recentApps || []) as RecentApp[]), [recentApps])
+  const { access, loaded: accessLoaded } = useAppAccess(connected, connected.length > 0)
+  // Apps are judged once each one's access is known; with none connected there is nothing to review.
+  const appsKnown = connected.length > 0 && accessLoaded
+  const overview = useMemo(() => securityOverview({
+    backedUpAt,
+    autoLockMinutes: autoLock,
+    biometrics,
+    apps: appsKnown ? reviewApps(connected, access) : null,
+    // The yearly check runs on the recovery phrase, which only recovery-phrase wallets keep here.
+    canCheckBackup: loginType === 'mnemonic',
+  }), [backedUpAt, autoLock, biometrics, appsKnown, connected, access, loginType])
+  const turnOnAutoLock = () => {
+    chooseAutoLock(RECOMMENDED_AUTO_LOCK_MINUTES)
+    toast.success(t('settings_v2_auto_lock_on_toast'))
+  }
+  // An auto-lock that is already on: the row takes you to its setting below.
+  const focusAutoLock = () => {
+    const select = document.getElementById('settings-security-heading')?.parentElement?.querySelector<HTMLElement>('[role="combobox"]')
+    select?.scrollIntoView?.({ block: 'center' })
+    select?.focus()
+  }
 
   const searchField = useSearchField({
     value: query,
@@ -131,12 +179,16 @@ export default function Settings() {
         <Select size="small" labelId={titleId} value={currentLanguage} onChange={event => setCurrentLanguage(event.target.value)} SelectDisplayProps={{ 'aria-describedby': hintId } as any} sx={{ width: CONTROL_WIDTH }}>
           {supportedLanguages.map(language => <MenuItem key={language} value={language}>{languageNames[language] || language}</MenuItem>)}
         </Select> },
+      { kind: 'control', id: 'notifications', title: t('notify_setting_label'), description: t('notify_setting_description'), text: ['notifications alerts notify payment request approval background'], render: ({ titleId, hintId }) =>
+        <Switch checked={notificationsOn} onChange={event => setNotificationsOn(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },
     ] },
     { id: 'security', title: t('settings_section_security'), rows: [
       { kind: 'control', id: 'auto-lock', title: t('settings_auto_lock_title'), description: t('settings_auto_lock_hint'), text: ['auto-lock lock idle inactivity timeout away security'], render: ({ titleId, hintId }) =>
         <Select size="small" labelId={titleId} value={autoLock} onChange={event => chooseAutoLock(Number(event.target.value))} SelectDisplayProps={{ 'aria-describedby': hintId } as any} sx={{ width: CONTROL_WIDTH }}>
           {AUTO_LOCK_OPTIONS.map(minutes => <MenuItem key={minutes} value={minutes}>{t(AUTO_LOCK_LABEL_KEYS[minutes])}</MenuItem>)}
         </Select> },
+      { kind: 'control', id: 'lock-on-sleep', title: t(LOCK_ON_SLEEP_TITLE_KEY), description: t(LOCK_ON_SLEEP_HINT_KEY), text: ['lock sleep screen lock lid suspend security'], render: ({ titleId, hintId }) =>
+        <LockOnSleepSwitch titleId={titleId} hintId={hintId} /> },
       { kind: 'control', id: 'lock-now', title: t('cmd_lock'), description: t('settings_v2_lock_now_hint'), text: ['lock now sign out log out close security'], render: ({ titleId, hintId }) =>
         <ShortcutTooltip shortcut="mod+L"><Button onClick={lockNow} aria-describedby={`${titleId} ${hintId}`} startIcon={<LockClosedOutlineIcon />} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('settings_v2_lock_now_button')}</Button></ShortcutTooltip> },
     ] },
@@ -176,6 +228,8 @@ export default function Settings() {
     </Stack>
     <Box role="status" sx={visuallyHidden}>{filtering ? t('settings_v2_results', { count: matchCount }) : ''}</Box>
 
+    {/* How safe the wallet is: hidden while filtering, so results come first. */}
+    {!filtering && <SecurityCheckup overview={overview} autoLock={autoLock} onTurnOnAutoLock={turnOnAutoLock} onShowAutoLock={focusAutoLock} />}
 
     <Box id="settings-results" ref={results}>
       {shown.map(section => <SettingsSection key={section.id} section={section} />)}
@@ -183,5 +237,67 @@ export default function Settings() {
         <EmptyState compact headingComponent="h2" title={t('settings_v2_no_results_title', { query: query.trim() })} body={t('settings_v2_no_results_body')} action={{ label: t('settings_v2_clear_search'), onClick: () => { setQuery(''); searchField.inputRef.current?.focus() } }} />
       </Paper>}
     </Box>
+  </Box>
+}
+
+/** One row of the check-up: its words, and where its fix is (a page, or a change made here). */
+function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Record<string, unknown>) => string; age: string; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void }): RowSpec {
+  const { t, age } = ctx
+  const warn = (ok: boolean) => ok ? 'default' as const : 'warning' as const
+  const countText = (prefix: string, count: number) => count === 0 ? t(`${prefix}_none`) : count === 1 ? t(`${prefix}_one`) : t(`${prefix}_many`, { count })
+  switch (check.id) {
+    case 'backup': return { kind: 'link', id: 'checkup-backup', to: BACKUP_PATH, text: [], title: t('sec_item_backup_title'),
+      description: check.ok ? t('sec_backed_up_ago', { when: age }) : t('settings_v2_status_backup_body'),
+      value: check.ok ? t('sec_value_done') : t('sec_value_back_up'), valueTone: warn(check.ok) }
+    case 'backup-check': return { kind: 'link', id: 'checkup-backup-check', to: BACKUP_CHECK_PATH, text: [], title: t('sec_check_title'),
+      description: check.ok ? t('sec_item_check_ok', { when: age }) : t('sec_item_check_due', { when: age }),
+      value: check.ok ? t('sec_value_up_to_date') : t('sec_value_check_now'), valueTone: warn(check.ok) }
+    case 'auto-lock': return { kind: 'link', id: 'checkup-auto-lock', onClick: check.ok ? ctx.onShowAutoLock : ctx.onTurnOnAutoLock, text: [], title: t('settings_auto_lock_title'),
+      description: check.ok ? t('sec_item_lock_on') : t('settings_v2_status_auto_lock_body'),
+      value: check.ok ? t(AUTO_LOCK_LABEL_KEYS[ctx.autoLock] || 'sec_value_on') : t('sec_value_turn_on'), valueTone: warn(check.ok) }
+    case 'stale-spending': return { kind: 'link', id: 'checkup-stale', to: appsReviewPath('stale'), text: [], title: t('sec_item_stale_title'),
+      description: countText('sec_item_stale', check.count ?? 0), value: check.ok ? t('sec_value_done') : t('sec_value_review'), valueTone: warn(check.ok) }
+    case 'identity-apps': return { kind: 'link', id: 'checkup-identity', to: appsReviewPath('identity'), text: [], title: t('sec_item_identity_title'),
+      description: countText('sec_item_identity', check.count ?? 0), value: check.ok ? t('sec_value_none') : t('sec_value_review') }
+    case 'biometrics': {
+      const platform = biometricPlatform()
+      return { kind: 'control', id: 'checkup-biometrics', text: [], title: t(`sec_item_bio_${platform}`),
+        description: check.ok ? t('sec_item_bio_on') : t('sec_item_bio_off'),
+        render: ({ hintId }) => <Typography variant="body2" aria-describedby={hintId} color="text.secondary" sx={{ px: 1 }}>{check.ok ? t('sec_value_on') : t('sec_value_off')}</Typography> }
+    }
+  }
+}
+
+/**
+ * The security check-up at the top of Settings: how many items are done, the one thing to do
+ * next in a sentence, then each item as a row with its status on the right and its fix one press
+ * away.
+ */
+function SecurityCheckup({ overview, autoLock, onTurnOnAutoLock, onShowAutoLock }: { overview: SecurityOverview; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void }) {
+  const { t, i18n } = useTranslation()
+  const age = overview.backedUpAt ? formatBackupAge(overview.backedUpAt, new Date(), i18n.language) : ''
+  const left = overview.total - overview.done
+  const statusTitle = overview.next === null ? t('settings_v2_status_done') : left === 1 ? t('settings_v2_status_one') : t('settings_v2_status_many', { count: left })
+  const statusBody = overview.next === 'backup' ? t('settings_v2_status_backup_body')
+    : overview.next === 'backup-check' ? t('sec_status_check_body')
+    : overview.next === 'auto-lock' ? t('settings_v2_status_auto_lock_body')
+    : overview.next === 'stale-spending' ? t('sec_status_stale_body')
+    : t('sec_status_done_body')
+  const rows = overview.checks.map(check => checkupRow(check, { t, age, autoLock, onTurnOnAutoLock, onShowAutoLock }))
+  const allDone = overview.next === null
+  const StatusIcon = allDone ? ShieldCheckmarkOutlineIcon : WarningOutlineIcon
+  return <Box component="section" aria-labelledby="security-checkup-heading">
+    <Stack direction="row" justifyContent="space-between" alignItems="baseline" gap={2} sx={{ mb: 1, px: 0.5 }}>
+      <Typography id="security-checkup-heading" component="h2" variant="subtitle1" sx={{ fontWeight: 500 }}>{t('sec_overview_title')}</Typography>
+      <Typography variant="caption" color="text.secondary">{t('sec_overview_progress', { done: overview.done, total: overview.total })}</Typography>
+    </Stack>
+    <Stack direction="row" gap={1.5} alignItems="flex-start" sx={{ mb: 1.5, px: 0.5 }}>
+      <StatusIcon aria-hidden="true" sx={{ mt: 0.25, fontSize: 22, color: allDone ? 'success.main' : 'warning.main' }} />
+      <Box>
+        <Typography variant="subtitle2" component="p">{statusTitle}</Typography>
+        <Typography variant="body2" color="text.secondary">{statusBody}</Typography>
+      </Box>
+    </Stack>
+    <SettingsSection section={{ id: 'security-checkup', rows }} />
   </Box>
 }

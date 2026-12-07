@@ -206,6 +206,27 @@ export function setRecentAppPinned(profileId: string, domain: string, isPinned: 
 }
 
 /**
+ * Drops apps from the saved Connected list (after their access was taken back). An app that
+ * asks the wallet for something again is added back by updateRecentApp. Returns the saved list,
+ * or null if it couldn't be written.
+ */
+export function removeRecentApps(profileId: string, domains: string[], storage: Pick<Storage, "getItem" | "setItem"> | undefined = typeof window === "undefined" ? undefined : window.localStorage): RecentApp[] | null {
+  try {
+    if (!storage) return null;
+    const key = getRecentAppsStorageKey(profileId);
+    const raw = storage.getItem(key);
+    const apps: RecentApp[] = raw ? (JSON.parse(raw) as RecentAppsStorage).apps ?? [] : [];
+    const gone = new Set(domains.map(domain => domain.replace(/^https?:\/\//, "")));
+    const kept = apps.filter(app => !gone.has(app.domain));
+    storage.setItem(key, JSON.stringify({ apps: kept }));
+    return kept;
+  } catch (error) {
+    console.error("Error removing recent apps from localStorage:", error);
+    return null;
+  }
+}
+
+/**
  * Utility to resolve an array of domains in parallel (kept for existing callers)
  */
 export const resolveAppDataFromDomain = async ({

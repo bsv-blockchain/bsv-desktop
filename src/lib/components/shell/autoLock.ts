@@ -14,7 +14,15 @@
  * again later, instead of showing an error nobody asked for.
  */
 export const LOCK_WALLET_EVENT = 'lock-wallet'
-export interface LockWalletDetail { auto?: boolean }
+export interface LockWalletDetail {
+  auto?: boolean
+  /**
+   * Why it locks, for the lock screen (biometricAutoPrompt.ts): 'system' when the computer slept
+   * or locked. Missing: 'idle' with `auto` (the idle timer), else the person locked. After idle and
+   * system locks the lock screen opens Touch ID by itself when the person comes back.
+   */
+  reason?: 'idle' | 'system'
+}
 
 /** localStorage: minutes of inactivity before the wallet locks itself; 0 or missing = never. */
 export const AUTO_LOCK_KEY = 'autoLockMinutes'
@@ -30,6 +38,82 @@ export const AUTO_LOCK_LABEL_KEYS: Record<number, string> = {
 }
 /** Settings dispatches this when the preference changes, so the running timer picks it up. */
 export const AUTO_LOCK_CHANGED_EVENT = 'auto-lock-changed'
+
+/**
+ * localStorage: "Lock when the computer sleeps or locks". On by default, so only "off" is saved
+ * ('0'). Kept when the wallet is removed, like the auto-lock minutes (a preference of this computer).
+ */
+export const LOCK_ON_SLEEP_KEY = 'lockOnSystemSleep'
+/** Dispatched when the preference changes, so the running listener picks it up. */
+export const LOCK_ON_SLEEP_CHANGED_EVENT = 'lock-on-sleep-changed'
+
+export function readLockOnSleep(storage: ReadStorage | undefined = browserStorage()): boolean {
+  try { return storage?.getItem(LOCK_ON_SLEEP_KEY) !== '0' } catch { return true }
+}
+
+export function writeLockOnSleep(on: boolean, storage: WriteStorage | undefined = browserStorage(), target: Pick<EventTarget, 'dispatchEvent'> | undefined = typeof window === 'undefined' ? undefined : window): void {
+  try {
+    if (on) storage?.removeItem(LOCK_ON_SLEEP_KEY)
+    else storage?.setItem(LOCK_ON_SLEEP_KEY, '0')
+  } catch { /* storage unavailable: the choice lasts until the app reloads */ }
+  target?.dispatchEvent(new Event(LOCK_ON_SLEEP_CHANGED_EVENT))
+}
+
+/** A system lock asked for while the wallet was busy: ask again this often, this many times. */
+export const SYSTEM_LOCK_RETRY_MS = 3_000
+export const SYSTEM_LOCK_MAX_ATTEMPTS = 40
+
+export interface SystemLock {
+  /** The computer is going to sleep or its screen locked. */
+  locked: () => void
+  stop: () => void
+}
+
+/**
+ * Locks the wallet when the computer sleeps or locks, if the preference is on. A successful lock
+ * reloads the window, so this keeps asking while the window is still here (the wallet was busy
+ * sending a payment or answering an app) for up to two minutes. Unlike the idle timer it doesn't
+ * wait for open sheets: the person has left the computer.
+ */
+export function createSystemLock(options: {
+  enabled: () => boolean
+  lock: () => void
+  setTimer?: (callback: () => void, ms: number) => unknown
+  clearTimer?: (handle: unknown) => void
+  retryMs?: number
+  maxAttempts?: number
+}): SystemLock {
+  const {
+    enabled, lock,
+    setTimer = (callback, ms) => setTimeout(callback, ms),
+    clearTimer = handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    retryMs = SYSTEM_LOCK_RETRY_MS,
+    maxAttempts = SYSTEM_LOCK_MAX_ATTEMPTS,
+  } = options
+  let handle: unknown = null
+  let attempts = 0
+  let stopped = false
+  const attempt = () => {
+    handle = null
+    if (stopped || !enabled()) return
+    attempts++
+    lock()
+    if (attempts < maxAttempts) handle = setTimer(attempt, retryMs)
+  }
+  return {
+    locked() {
+      if (stopped || !enabled()) return
+      if (handle !== null) clearTimer(handle)
+      attempts = 0
+      attempt()
+    },
+    stop() {
+      stopped = true
+      if (handle !== null) clearTimer(handle)
+      handle = null
+    },
+  }
+}
 
 /** localStorage: the open profile's display name, for the lock screen. Never a key. */
 export const LOCK_SCREEN_PROFILE_NAME_KEY = 'lockScreenProfileName'

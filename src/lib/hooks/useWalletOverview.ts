@@ -2,21 +2,34 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { WalletContext } from '../WalletContext'
 import { readRecentActions } from '../utils/walletOverview'
 import { loadAccountBalance } from '../utils/loadAccountBalance'
+import { readOverviewCache, writeOverviewCache, type WalletOverviewCache } from '../utils/walletOverviewCache'
 import type { WalletAction } from '@bsv/sdk'
 
+/**
+ * The balance and recent activity for Home, Activity and Payments.
+ *
+ * Instant start: the last read for this wallet and network (utils/walletOverviewCache.ts) is
+ * shown at once, with `stale` true and `loading` false, and the fresh read replaces it quietly.
+ * `refreshing` is true while any read runs, cached data on screen or not. A failed read keeps
+ * the saved figures on screen (still `stale`) and sets `error`.
+ */
 export function useWalletOverview(limit = 30) {
   const { managers, adminOriginator, chain, activeProfile } = useContext(WalletContext)
-  const [balance, setBalance] = useState<number | null>(null)
-  const [actions, setActions] = useState<WalletAction[]>([])
-  const [totalActions, setTotalActions] = useState(0)
-  const [loading, setLoading] = useState(true)
+  const identityKey = activeProfile?.identityKey
+  const [seed] = useState(() => readOverviewCache(identityKey, chain))
+  const [balance, setBalance] = useState<number | null>(seed?.balance ?? null)
+  const [actions, setActions] = useState<WalletAction[]>((seed?.actions as WalletAction[]) ?? [])
+  const [totalActions, setTotalActions] = useState(seed?.totalActions ?? 0)
+  // Saved figures on screen, not yet replaced by a fresh read; and when they were read.
+  const [cachedAt, setCachedAt] = useState<number | null>(seed?.savedAt ?? null)
+  const [reading, setReading] = useState(true)
   const [error, setError] = useState('')
   const generation = useRef(0)
   const refresh = useCallback(async () => {
     const current = ++generation.current
     const wallet = managers.permissionsManager
-    if (!wallet) { setLoading(false); return }
-    setLoading(true)
+    if (!wallet) { setReading(false); return }
+    setReading(true)
     try {
       const [amount, recent] = await Promise.all([
         loadAccountBalance(wallet, adminOriginator),
@@ -26,16 +39,28 @@ export function useWalletOverview(limit = 30) {
       setBalance(amount)
       setActions(recent.actions)
       setTotalActions(recent.totalActions)
+      setCachedAt(null)
       setError('')
+      writeOverviewCache(identityKey, chain, { balance: amount, actions: recent.actions, totalActions: recent.totalActions })
     } catch (error) {
       if (current === generation.current) setError(error.message || "Couldn't refresh your wallet. Try again.")
-    } finally { if (current === generation.current) setLoading(false) }
-  }, [managers.permissionsManager, adminOriginator, chain, activeProfile?.identityKey, limit])
+    } finally { if (current === generation.current) setReading(false) }
+  }, [managers.permissionsManager, adminOriginator, chain, identityKey, limit])
   // Another wallet, network or profile: what was shown is not theirs. Loading more (a higher
   // `limit`) keeps the list on screen and the next read adds the older actions under it.
   useEffect(() => {
     setBalance(null); setActions([]); setTotalActions(0)
   }, [managers.permissionsManager, chain, activeProfile?.identityKey])
+  // ...and that wallet's saved figures, if any, are shown until its read lands (same render).
+  useEffect(() => {
+    const saved: WalletOverviewCache | null = readOverviewCache(identityKey, chain)
+    if (saved) {
+      setBalance(saved.balance)
+      setActions(saved.actions as WalletAction[])
+      setTotalActions(saved.totalActions)
+    }
+    setCachedAt(saved?.savedAt ?? null)
+  }, [managers.permissionsManager, chain, activeProfile?.identityKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void refresh()
     const update = () => { void refresh() }
@@ -47,5 +72,6 @@ export function useWalletOverview(limit = 30) {
       window.removeEventListener('tx-status-changed', update)
     }
   }, [refresh])
-  return { balance, actions, totalActions, loading, error, refresh }
+  const stale = cachedAt !== null
+  return { balance, actions, totalActions, loading: reading && !stale, refreshing: reading, stale, cachedAt, error, refresh }
 }

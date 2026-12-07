@@ -35,13 +35,15 @@ import LoadFailed from './LoadFailed'
 import { RowMenu, useRowMenu } from './RowMenu'
 import { useWalletRefresh } from './useWalletRefresh'
 import { copyFromCommand } from './copyCommand'
-import { setRecentAppPinned, type RecentApp } from './Apps/getApps'
+import { removeRecentApps, setRecentAppPinned, type RecentApp } from './Apps/getApps'
 import CategoryFilter from './Apps/CategoryFilter'
 import AppDetailsSheet from './Apps/AppDetailsSheet'
+import DisconnectSheet from './Apps/DisconnectSheet'
+import { disconnectApps, originatorOf, type PermissionsRevoker } from './Apps/disconnectApps'
 import { useAppAccess } from './Apps/useAppAccess'
 import KeyHints from './Apps/KeyHints'
 import {
-  ALL_CATEGORIES, APPS_TABS, categoryLabel, CONNECTED_FILTERS, countConnected, DISCOVER_SORTS, isStale, matchesConnected, sortDiscover, type ConnectedFilter, type DiscoverSort, isNew, newestApps, subtitleOf, appAddress, appCardShortcut, appCategories, bare, catalogCards, connectedCards, connectedDomains,
+  ALL_CATEGORIES, APPS_TABS, categoryLabel, CONNECTED_FILTERS, countConnected, disconnectCandidates, DISCOVER_SORTS, isStale, matchesConnected, readAppsLink, spendUsage, type SpendUsage, sortDiscover, type ConnectedFilter, type DiscoverSort, isNew, newestApps, subtitleOf, appAddress, appCardShortcut, appCategories, bare, catalogCards, connectedCards, connectedDomains,
   describes, effectiveCategory, inCategory, launchableUrl, matchesSearch, relativeTime, splitPinned, type AppCard, type AppsTab,
 } from './Apps/appsModel'
 
@@ -83,28 +85,35 @@ const filterChipSx = (on: boolean) => ({
   '&:hover': { bgcolor: tint(on ? 0.14 : 0.07), color: 'text.primary' }, '&.Mui-focusVisible': focusRing(2),
 })
 const PILL_SX = { typography: 'caption', px: 1, py: 0.25, borderRadius: 999, color: 'text.secondary', bgcolor: tint(0.06) } as const
+/** The spending meter's fill: quiet until the app nears its limit. No motion, so nothing to reduce. */
+const meterFill = (level: SpendUsage['level']) => level === 'ok' ? 'text.secondary' : 'warning.main'
 
 export default function AppsHub() {
   const { t, i18n } = useTranslation()
-  const { recentApps: savedApps, activeProfile, chain } = useContext(WalletContext)
+  const { recentApps: savedApps, activeProfile, chain, managers } = useContext(WalletContext)
   const recentApps = savedApps as RecentApp[]
   const profileId = activeProfile?.id ? Utils.toBase64(activeProfile.id) : ''
   const history = useHistory()
-  // ?tab=connected (from the home screen's checkup) wins over the tab last used, kept across
-  // launches. With nothing remembered: your apps if you have any, otherwise the directory.
-  const [tab, setTabState] = useState<AppsTab>(() => {
-    const asked = new URLSearchParams(history.location.search).get('tab')
-    return APPS_TABS.includes(asked as AppsTab) ? asked as AppsTab : readChoice(VIEW_KEYS.appsTab, APPS_TABS, recentApps.length ? 'connected' : 'discover')
-  })
+  // ?tab=connected (from the home screen's checkup) or ?filter=stale|spend|identity (from
+  // Security) wins over the tab last used, kept across launches. With nothing remembered: your
+  // apps if you have any, otherwise the directory.
+  const [tab, setTabState] = useState<AppsTab>(() => readAppsLink(history.location.search).tab ?? readChoice(VIEW_KEYS.appsTab, APPS_TABS, recentApps.length ? 'connected' : 'discover'))
   const setTab = (next: AppsTab) => { setTabState(next); writeChoice(VIEW_KEYS.appsTab, next) }
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState(ALL_CATEGORIES)
-  // ?search=… (from elsewhere, e.g. Identity's "Get certified") starts the directory searched.
+  // ?search=… (from elsewhere, e.g. Identity's "Get certified") starts the directory searched;
+  // ?tab=connected&filter=stale|spend|identity opens your apps filtered. Also when the link is
+  // followed while Apps is already showing.
   const routeLocation = useLocation()
   useEffect(() => {
     const asked = new URLSearchParams(routeLocation.search).get('search')
-    if (!asked) return
-    setTab('discover'); setSearch(asked)
+    const link = readAppsLink(routeLocation.search)
+    if (!asked && !link.tab) return
+    if (asked) { setTab('discover'); setSearch(asked) }
+    else {
+      setTab(link.tab)
+      if (link.tab === 'connected') { setConnectedFilter(link.filter ?? 'all'); setSearch('') }
+    }
     history.replace({ pathname: routeLocation.pathname, search: '' })
   }, [routeLocation.search]) // eslint-disable-line react-hooks/exhaustive-deps
   const [catalog, setCatalog] = useState<PublishedApp[]>([])
@@ -144,10 +153,13 @@ export default function AppsHub() {
   const setDiscoverSort = (next: DiscoverSort) => { setDiscoverSortState(next); writeChoice('view.apps.sort', next) }
   const [hideUsed, setHideUsedState] = useState(() => readChoice('view.apps.hideUsed', ['on', 'off'] as const, 'off') === 'on')
   const setHideUsed = (next: boolean) => { setHideUsedState(next); writeChoice('view.apps.hideUsed', next ? 'on' : 'off') }
-  const [connectedFilter, setConnectedFilter] = useState<ConnectedFilter>('all')
+  const [connectedFilter, setConnectedFilter] = useState<ConnectedFilter>(() => readAppsLink(history.location.search).filter ?? 'all')
   const [sortMenu, setSortMenu] = useState<HTMLElement | null>(null)
   const connectedAll = useMemo(() => connectedCards(recentApps), [recentApps])
-  const access = useAppAccess(connectedAll, tab === 'connected')
+  const { access, loaded: accessLoaded, reload: reloadAccess } = useAppAccess(connectedAll, tab === 'connected')
+  useWalletRefresh(reloadAccess)
+  /** spend and identity filters wait for the first look at what apps may do */
+  const waitingForAccess = tab === 'connected' && !accessLoaded && (connectedFilter === 'spend' || connectedFilter === 'identity')
   const connectedCounts = useMemo(() => countConnected(connectedAll, access), [connectedAll, access])
   const apps = useMemo<AppCard[]>(() => tab === 'connected'
     ? connectedAll.filter(app => matchesSearch(app, search) && matchesConnected(app, connectedFilter, access[bare(app.domain)]))
@@ -177,6 +189,41 @@ export default function AppsHub() {
     if (!updated.length) { refocus.current = null; toast.error(t('apps_v2_pin_failed')); return }
     window.dispatchEvent(new CustomEvent('recentAppsUpdated', { detail: { profileId, origin: saved.domain } }))
     toast.success(t(isPinned ? 'apps_v2_pinned_toast' : 'apps_v2_unpinned_toast', { name: app.name }))
+  }
+
+  /**
+   * Disconnect unused apps: revoke everything the chosen stale apps hold (as Manage access does),
+   * then drop the ones fully revoked from the list. Revocation is on chain, so no undo: the
+   * sheet is the confirmation. Apps that couldn't be fully revoked stay, and say so.
+   */
+  const unused = useMemo(() => disconnectCandidates(connectedAll), [connectedAll])
+  const [disconnecting, setDisconnecting] = useState(false)
+  const disconnectButton = useRef<HTMLButtonElement>(null)
+  const runDisconnect = async (domains: string[], onProgress: (finished: number, total: number) => void) => {
+    const revoker = managers.permissionsManager as unknown as PermissionsRevoker | undefined
+    if (!revoker) { toast.error(t('appsx_disconnect_failed', { count: domains.length })); return }
+    const results = await disconnectApps(revoker, domains, onProgress)
+    const done = results.filter(result => result.done)
+    const failed = results.length - done.length
+    for (const result of results) {
+      if (!result.revoked.length) continue
+      // Any Manage access list still on screen drops what was revoked.
+      window.dispatchEvent(new CustomEvent('protocol-permissions-changed', { detail: { op: 'revoke', originator: originatorOf(result.domain), revoked: result.revoked.map(token => ({ txid: token.txid, outputIndex: token.outputIndex, counterparty: token.counterparty })) } }))
+    }
+    if (done.length && profileId && removeRecentApps(profileId, done.map(result => result.domain))) {
+      window.dispatchEvent(new CustomEvent('recentAppsUpdated', { detail: { profileId } }))
+    }
+    reloadAccess()
+    setDisconnecting(false)
+    if (done.length && done.length === unused.apps.length && connectedFilter === 'stale') setConnectedFilter('all')
+    if (done.length) toast.success(t('appsx_disconnect_done', { count: done.length }))
+    if (failed) toast.error(t('appsx_disconnect_failed', { count: failed }))
+  }
+  /** after the sheet: back to the button, or to the list if the button has gone */
+  const afterDisconnectSheet = () => {
+    const button = disconnectButton.current
+    if (button?.isConnected) button.focus()
+    else if (!document.activeElement || document.activeElement === document.body) panel.current?.focus()
   }
 
   // Arrow keys move through the cards following the grid's columns; Enter opens the app.
@@ -286,14 +333,35 @@ export default function AppsHub() {
   </Box>
 
   /** Connected: a calm row per app, Open first, Manage access beside it, pin on hover */
+  const numbers = new Intl.NumberFormat(i18n.language)
+  /**
+   * How much of its monthly limit an app has used: "1,200 of 10,000 sats this month" over a slim
+   * meter, with "Almost at its limit" from 80% and "Limit reached — the app will ask again" at
+   * 100%, in the warning colour (the words carry it; the meter is decoration).
+   */
+  const usageLine = (usage: SpendUsage, id: string) => <Stack direction="row" alignItems="center" columnGap={1} rowGap={0.25} flexWrap="wrap" sx={{ mt: 0.75 }}>
+    <Box aria-hidden="true" sx={{ flex: '0 0 auto', width: 96, height: 4, borderRadius: 999, bgcolor: tint(0.1), overflow: 'hidden' }}>
+      <Box sx={{ width: `${usage.percent}%`, minWidth: usage.spent > 0 ? 4 : 0, height: '100%', borderRadius: 999, bgcolor: meterFill(usage.level) }} />
+    </Box>
+    <Typography id={id} variant="caption" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+      {usage.level === 'reached'
+        ? <Box component="span" sx={{ color: 'warning.main', fontWeight: 600 }}>{t('appsx_limit_reached')}</Box>
+        : <>{t('appsx_usage', { spent: numbers.format(usage.spent), limit: numbers.format(usage.limit) })}{usage.level === 'near' && <>{' · '}<Box component="span" sx={{ color: 'warning.main', fontWeight: 600 }}>{t('appsx_near_limit')}</Box></>}</>}
+    </Typography>
+  </Stack>
   const connectedRow = (app: AppCard, index: number) => {
     const nameId = `app-row-${index}-name`
     const when = relativeTime(app.lastUsed, Date.now(), i18n.language)
-    return <Box key={app.domain} {...menu.rowProps(app)} {...roving.itemProps(index)} onKeyDown={cardKeyDown(app)} role="group" aria-labelledby={nameId} aria-describedby={`app-row-${index}-meta`} aria-keyshortcuts={cardShortcuts(app)} sx={ROW_SX}>
+    const granted = access[bare(app.domain)]
+    const usage = spendUsage(granted)
+    const usageId = `app-row-${index}-usage`
+    return <Box key={app.domain} {...menu.rowProps(app)} {...roving.itemProps(index)} onKeyDown={cardKeyDown(app)} role="group" aria-labelledby={nameId} aria-describedby={usage ? `app-row-${index}-meta ${usageId}` : `app-row-${index}-meta`} aria-keyshortcuts={cardShortcuts(app)} sx={ROW_SX}>
       <AppTile name={app.name || app.domain} icon={app.icon} domain={app.domain} size={40} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography id={nameId} variant="subtitle1" component={sectioned ? 'h3' : 'h2'} noWrap title={app.name} sx={{ fontWeight: 600, lineHeight: 1.35 }}>{app.name}</Typography>
-        <Typography id={`app-row-${index}-meta`} variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{[app.domain, when ? t('apps_v2_last_used', { when }) : (isStale(app) ? t('apps_not_used_lately') : ''), access[bare(app.domain)]?.spend ? t('apps_can_spend', { amount: access[bare(app.domain)].spend.toLocaleString() }) : '', access[bare(app.domain)]?.identity ? t('apps_sees_identity') : ''].filter(Boolean).join(' · ')}</Typography>
+        {/* With the month's spending known, the meter says the limit; otherwise the line does. */}
+        <Typography id={`app-row-${index}-meta`} variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{[app.domain, when ? t('apps_v2_last_used', { when }) : (isStale(app) ? t('apps_not_used_lately') : ''), granted?.spend && !usage ? t('apps_can_spend', { amount: numbers.format(granted.spend) }) : '', granted?.identity ? t('apps_sees_identity') : ''].filter(Boolean).join(' · ')}</Typography>
+        {usage && usageLine(usage, usageId)}
       </Box>
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ ml: 'auto', flexShrink: 0 }}>
         <Tooltip title={app.isPinned ? t('apps_v2_unpin') : t('apps_v2_pin')}>
@@ -313,7 +381,10 @@ export default function AppsHub() {
     <Paper sx={{ borderRadius: 4, p: 1 }}>{rows.map((app, i) => connectedRow(app, offset + i))}</Paper>
   </Box>
 
-  const empty = filtering
+  const filteringConnected = tab === 'connected' && connectedFilter !== 'all' && connectedAll.length > 0
+  const empty = filteringConnected && !search.trim()
+    ? <EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('apps_v2_no_match_title')} body={t('appsx_filter_empty_body')} action={{ label: t('appsx_show_all'), onClick: () => setConnectedFilter('all') }} />
+    : filtering
     ? <EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('apps_v2_no_match_title')} body={t('apps_v2_no_match_body')}
       action={directoryMatches ? { label: t('apps_v2_look_in_discover'), onClick: () => setTab('discover') } : { label: t('apps_v2_clear_search'), onClick: clearFilters }} />
     : tab === 'connected'
@@ -345,7 +416,7 @@ export default function AppsHub() {
       </Stack>}
     </Stack>
     {/* how many apps a search or category leaves, for screen readers */}
-    <Box role="status" sx={visuallyHidden}>{filtering && !firstLoad ? t('apps_v2_results', { n: apps.length }) : ''}</Box>
+    <Box role="status" sx={visuallyHidden}>{(filtering || filteringConnected) && !firstLoad && !waitingForAccess ? t('apps_v2_results', { n: apps.length }) : ''}</Box>
     {error && <Alert severity="info" sx={{ mb: 3 }} onClose={() => setError('')}>{error}</Alert>}
     {/* A failed refresh keeps the directory already shown. */}
     {loadError && catalog.length > 0 && tab === 'discover' && <Alert severity="info" sx={{ mb: 3 }} action={<Button onClick={() => void load()} disabled={loading}>{t('try_again')}</Button>}>{t('apps_load_failed')}. {t('apps_load_failed_body')}</Alert>}
@@ -355,14 +426,19 @@ export default function AppsHub() {
     </Stack>}
     {tab === 'discover' && <CategoryFilter categories={categories} value={activeCategory} total={directory.length} onChange={setCategory} />}
     {/* Connected: what deserves a look. Only the filters something matches, with their counts. */}
-    {tab === 'connected' && connectedAll.length > 0 && (connectedCounts.spend + connectedCounts.stale + connectedCounts.identity > 0) && <Stack role="group" aria-label={t('apps_connected_filters')} direction="row" flexWrap="wrap" gap={1} sx={{ mb: 3 }}>
-      {CONNECTED_FILTERS.filter(filter => filter === 'all' || connectedCounts[filter] > 0 || connectedFilter === filter).map(filter =>
-        <ButtonBase key={filter} aria-pressed={connectedFilter === filter} onClick={() => setConnectedFilter(filter)} sx={filterChipSx(connectedFilter === filter)}>
-          {t(`apps_filter_${filter}`)}<Box component="span" sx={{ color: 'text.secondary', fontWeight: 400, fontVariantNumeric: 'tabular-nums' }}>{connectedCounts[filter]}</Box>
-        </ButtonBase>)}
+    {tab === 'connected' && connectedAll.length > 0 && (connectedCounts.spend + connectedCounts.stale + connectedCounts.identity > 0 || connectedFilter !== 'all') && <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ mb: 3 }}>
+      <Stack role="group" aria-label={t('apps_connected_filters')} direction="row" flexWrap="wrap" gap={1}>
+        {CONNECTED_FILTERS.filter(filter => filter === 'all' || connectedCounts[filter] > 0 || connectedFilter === filter).map(filter =>
+          <ButtonBase key={filter} aria-pressed={connectedFilter === filter} onClick={() => setConnectedFilter(filter)} sx={filterChipSx(connectedFilter === filter)}>
+            {t(`apps_filter_${filter}`)}<Box component="span" sx={{ color: 'text.secondary', fontWeight: 400, fontVariantNumeric: 'tabular-nums' }}>{connectedCounts[filter]}</Box>
+          </ButtonBase>)}
+      </Stack>
+      {/* One step to tidy up: shown while some apps haven't been used for 3 months. */}
+      {unused.apps.length > 0 && <Button ref={disconnectButton} size="small" aria-haspopup="dialog" onClick={() => setDisconnecting(true)} sx={{ ...TONAL_SX, ml: { sm: 'auto' }, height: 32 }}>{t('appsx_disconnect_unused')}</Button>}
     </Stack>}
     <Box ref={panel} tabIndex={-1} role="tabpanel" id="apps-tabpanel" aria-labelledby={`apps-tab-${tab}`} sx={{ outline: 'none' }}>
       {tab === 'discover' && loading && !catalog.length ? <SkeletonRegion label={t('a11y_home_loading_apps')} sx={GRID}>{[1, 2, 3, 4, 5, 6].map(item => <SkeletonCard key={item} sx={{ minHeight: 210 }} />)}</SkeletonRegion>
+        : waitingForAccess && !apps.length ? <SkeletonRegion label={t('appsx_checking_access')} sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>{[1, 2, 3].map(item => <SkeletonCard key={item} sx={{ minHeight: 64 }} />)}</SkeletonRegion>
         : tab === 'discover' && loadError && !catalog.length ? <Paper sx={{ borderRadius: 4 }}><LoadFailed headingComponent="h2" title={t('apps_load_failed')} body={t('apps_load_failed_body')} onRetry={retry} /></Paper>
         : !apps.length ? <Paper sx={{ borderRadius: 4 }}>{empty}</Paper>
         : tab === 'discover' ? <>{!filtering && newShelf}<Box {...roving.containerProps} sx={{ ...GRID, ...GRID_QUIET_SX }}>{apps.map(discoverCard)}</Box></>
@@ -373,6 +449,7 @@ export default function AppsHub() {
         </Box>}
       {apps.length > 0 && !firstLoad && <KeyHints canManage={tab === 'connected'} />}
     </Box>
+    <DisconnectSheet open={disconnecting} apps={unused.apps} ticked={unused.ticked} onClose={() => setDisconnecting(false)} onConfirm={runDisconnect} onExited={afterDisconnectSheet} />
     <AppDetailsSheet app={details} connected={!!details && isConnected(details)} onClose={() => setDetails(null)} onOpen={app => launch(app)} onManage={app => { setDetails(null); manage(app) }} />
     <RowMenu menu={menu} label={menu.opened ? t('apps_more_actions_for', { name: menu.opened.item.name }) : ''} items={app => [
       { label: t('apps_menu_open'), icon: <OpenOutlineIcon fontSize="small" />, onClick: () => launch(app) },

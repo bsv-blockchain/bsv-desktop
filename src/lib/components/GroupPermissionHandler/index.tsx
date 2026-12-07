@@ -8,6 +8,7 @@ import PermissionSheet, { GroupList, PermissionActions, PermissionNote, type Gro
 import { useAmountFormat, useMoreRequestCount } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { ResolvedLabel, type RegistryKind } from '../permissions/registry'
+import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 import { CardOutlineIcon, FileTrayOutlineIcon, KeyOutlineIcon, PersonCircleOutlineIcon } from '../icons'
 
 interface SpendingAuthorization {
@@ -77,6 +78,12 @@ const GroupPermissionHandler = () => {
   const moreCount = useMoreRequestCount()
   const amounts = useAmountFormat()
 
+  // Whether this site has asked or been approved before (counted only while actually shown).
+  const { history, approve } = useSiteHistory(
+    groupPermissionRequests[0]?.originator,
+    groupPermissionModalOpen ? groupPermissionRequests[0]?.requestID : undefined
+  )
+
   const handleCancel = async () => {
     // Deny the current group permission request
     if (requestID) {
@@ -134,6 +141,7 @@ const GroupPermissionHandler = () => {
       }
 
       if (requestID) {
+        approve(originator || groupPermissionRequests[0]?.originator)
         try {
           await managers?.permissionsManager.grantGroupedPermission({
             requestID,
@@ -365,6 +373,7 @@ const GroupPermissionHandler = () => {
       {/* Each row opens to the items it covers, each with its own checkbox, all selected to start. */}
       <GroupList key={requestID ?? ''} rows={rows} />
       <PermissionNote>{t('group_permission_intro_text')}</PermissionNote>
+      <ApprovalNotes history={history} />
     </PermissionSheet>
   )
 }

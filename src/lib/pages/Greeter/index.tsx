@@ -13,7 +13,7 @@ import { DEFAULT_CHAIN, MESSAGEBOX_HOST } from '../../config'
 import type { WalletNetwork as WalletChain } from '../../networkConfig'
 import { GREETER_START_KEY } from '../../components/LeaveTryOutDialog'
 import * as secrets from '../../services/secrets'
-import { deriveMnemonicWallet, normalizeRecoveryPhrase, generateEntropyShares, generateRecoveryPhrase, parseShare, recoverSecretFromShares, verifyMnemonicWallet } from '../../utils/mnemonicRecovery'
+import { deriveMnemonicWallet, findSharesInText, normalizeRecoveryPhrase, generateEntropyShares, generateRecoveryPhrase, parseShare, recoverSecretFromShares, verifyMnemonicWallet } from '../../utils/mnemonicRecovery'
 import { MnemonicProfileWalletManager } from '../../services/MnemonicProfileWalletManager'
 import { classifyImportInput, isDesktopV2ByDefault, keySecretFromBytes, looksLikeHexKey, countWords, type ImportSecret } from '../../utils/importSecret'
 import RecoveryPhrase from '../../components/RecoveryPhrase'
@@ -340,6 +340,19 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     await exportFile({ data, filename: `${t('greeter_share_file_name', { n: index + 1 })}.txt`, type: 'text/plain' })
   }
 
+  /** Saved share files (the .txt the app writes, in any language): pull the share codes out and fill the fields. */
+  const openShareFiles = async (files: FileList | null) => {
+    if (!files?.length) return
+    setError('')
+    const texts = await Promise.all([...files].map(file => file.size > 64_000 ? Promise.resolve('') : file.text()))
+    const found = texts.flatMap(findSharesInText)
+    if (!found.length) { setError(t('greeter_share_files_none')); return }
+    setShareInputs(current => {
+      const merged = [...current.filter(share => share.trim()), ...found.filter(share => !current.includes(share))].slice(0, 3)
+      return [...merged, '', '', ''].slice(0, 3)
+    })
+  }
+
   const isWorking = busy || initializingBackendServices
   /** Backup shares, checked: two of the saved shares, pasted or scanned back, must restore this phrase. */
   const shareCheck = useMemo((): { tone: 'hint' | 'ok' | 'bad'; text: string } | null => {
@@ -616,7 +629,13 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 4 }}>{desktopV2Selected ? t('greeter_desktop_v2_on') : t('greeter_desktop_v2_off')}</Typography>
         </Box>}
       </> : <>
-        <Button variant="outlined" startIcon={<ScanOutlineIcon />} onClick={() => setScanShares(true)}>{t('greeter_scan_backup_shares')}</Button>
+        {/* Two ways in besides pasting: scan the QR codes, or open the saved share files (any number at once). */}
+        <Stack direction="row" gap={1} sx={{ '& > *': { flex: '1 1 0' } }}>
+          <Button variant="outlined" startIcon={<ScanOutlineIcon />} onClick={() => setScanShares(true)}>{t('greeter_scan_backup_shares')}</Button>
+          <Button variant="outlined" component="label" startIcon={<DocumentTextOutlineIcon />}>{t('greeter_open_share_files')}
+            <input type="file" hidden multiple accept=".txt,text/plain" onChange={event => { void openShareFiles(event.target.files); event.target.value = '' }} />
+          </Button>
+        </Stack>
         {shareInputs.map((share, index) => <TextField key={index} label={index === 2 ? t('greeter_backup_share_n_optional', { n: index + 1 }) : t('greeter_backup_share_n', { n: index + 1 })} value={share} onChange={e => setShareInputs(values => values.map((v, i) => i === index ? e.target.value : v))} multiline minRows={2} fullWidth autoComplete="off" inputProps={{ spellCheck: false }} />)}
         <Typography variant="caption" color="text.secondary">{t('greeter_restore_shares_hint')}</Typography>
       </>}

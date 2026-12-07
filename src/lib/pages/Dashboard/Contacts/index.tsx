@@ -64,6 +64,21 @@ export default function Contacts() {
     history.replace({ pathname: location.pathname, search: '' })
   }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ⌘K: ?search=<words> fills the search; ?open=<recipient> opens that contact once the list has loaded.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (params.has('add')) return
+    const query = params.get('search'), recipient = params.get('open')
+    if (query === null && recipient === null) return
+    if (recipient !== null && !loaded) return
+    if (query !== null) setSearch(query)
+    if (recipient) {
+      const found = contacts.find(contact => contact.recipient.toLowerCase() === recipient.toLowerCase())
+      if (found) setOpen(found)
+    }
+    history.replace({ pathname: location.pathname, search: '' })
+  }, [location.search, loaded]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // People paid from this device who aren't saved yet.
   const recentsKey = identity ? recentsStorageKey(identity, chain) : ''
   const [recents, setRecents] = useState<RecentRecipient[]>([])

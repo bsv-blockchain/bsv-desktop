@@ -22,6 +22,8 @@ import { usePaymentsWaiting } from '../components/shell/usePaymentsWaiting'
 import { registerCommands } from '../components/shell/commands'
 import { LOCK_WALLET_EVENT, rememberLockScreenHasProfiles, rememberLockScreenProfileName, takeProfilesAfterUnlock, type LockWalletDetail } from '../components/shell/autoLock'
 import { ShortcutTooltip } from '../components/shell/Kbd'
+import { WALLET_PROFILES_CHANGED_EVENT } from './useProfileCount'
+import { readProfileColor, rememberLastOpenProfileColor, WALLET_COLOR_CHANGED_EVENT } from '../services/walletColors'
 import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
 import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
 
@@ -127,6 +129,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       await refreshAppWallet()
       bridgeReady = true
       setProfiles(await managers.walletManager.listProfiles())
+      window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
       toast.success(t('profiles_added_toast', { name: name.trim() }))
       setName('')
     } catch (error) {
@@ -148,6 +151,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       setProfiles(updated)
       const renamed = updated.find(p => p.identityKey === activeProfile?.identityKey)
       if (renamed && renamed.name !== activeProfile.name) setActiveProfile({ ...activeProfile, name: renamed.name })
+      window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
       setRenaming(null)
     } catch (error) {
       toast.error(error.message || "Couldn't rename the profile")
@@ -199,6 +203,14 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   // The lock screen greets the open profile by name (never its key). Removing the wallet clears
   // local storage, this entry included; no profile (mid-removal) leaves it alone.
   useEffect(() => { rememberLockScreenProfileName(activeProfile?.name) }, [activeProfile?.name])
+  // …and shows it in its colour (services/walletColors.ts): the name and colour only, never the key.
+  useEffect(() => {
+    if (!activeProfile?.identityKey) return
+    const remember = () => rememberLastOpenProfileColor(activeProfile.name, readProfileColor(activeProfile.identityKey))
+    remember()
+    window.addEventListener(WALLET_COLOR_CHANGED_EVENT, remember)
+    return () => window.removeEventListener(WALLET_COLOR_CHANGED_EVENT, remember)
+  }, [activeProfile?.name, activeProfile?.identityKey])
   // Whether there is more than one profile to open (only that fact, for the lock screen's offer).
   useEffect(() => {
     if (!supportsProfiles) { rememberLockScreenHasProfiles(false); return }
@@ -282,7 +294,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       <Box aria-hidden="true" sx={{ height: '1px', mx: 3, bgcolor: 'divider' }} />
       <Box sx={{ px: 1.5, pt: 1, pb: 1.5 }}>
         <Button fullWidth onClick={() => setProfileOpen(true)} aria-haspopup="dialog" aria-label={expanded ? undefined : activeProfile?.name || 'My wallet'} endIcon={<ChevronForwardIcon sx={{ fontSize: '18px !important', color: 'text.secondary', ...fade }} /> /* opens another view (the Profiles sheet), like every row that leads somewhere */} sx={{ textAlign: 'left', color: 'text.primary', justifyContent: 'space-between', px: expanded ? 1.5 : 0.75 /* the rail fits the avatar alone */, py: 1, borderRadius: 2.5, transition: 'padding 200ms ease', minWidth: 0, overflow: 'hidden', '& .MuiButton-endIcon': { ml: 1, mr: 0 } }}>
-          <Box sx={{ display: 'flex', gap: 1.2, alignItems: 'center', minWidth: 0 }}><WalletAvatar name={activeProfile?.name || 'My wallet'} size={32} /><Box sx={{ minWidth: 0, ...fade }}><Typography variant="subtitle2" noWrap title={activeProfile?.name || 'My wallet'}>{activeProfile?.name || 'My wallet'}</Typography><Stack direction="row" alignItems="center" gap={0.75}><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Wallet profile</Typography><TryOutChip /></Stack></Box></Box>
+          <Box sx={{ display: 'flex', gap: 1.2, alignItems: 'center', minWidth: 0 }}><WalletAvatar name={activeProfile?.name || 'My wallet'} identityKey={activeProfile?.identityKey} size={32} /><Box sx={{ minWidth: 0, ...fade }}><Typography variant="subtitle2" noWrap title={activeProfile?.name || 'My wallet'}>{activeProfile?.name || 'My wallet'}</Typography><Stack direction="row" alignItems="center" gap={0.75}><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Wallet profile</Typography><TryOutChip /></Stack></Box></Box>
         </Button>
       </Box>
       {/* The edge is a handle too, as in shadcn/ui: click it to collapse or expand. Mouse only;
@@ -320,7 +332,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
             </Stack>} sx={{ '& .MuiListItemSecondaryAction-root': { right: 12 } }}>
             <ListItemButton aria-current={profile.active ? 'true' : undefined} disabled={busy} onClick={() => profile.active ? setProfileOpen(false) : void switchProfile(profile)}
               sx={{ borderRadius: 2, gap: 1.5, py: 1, pr: 2 + tools * 5 + (profile.active ? 3.5 : 0), ...(profile.active ? { bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } } : {}) }}>
-              <WalletAvatar name={profile.name} size={40} />
+              <WalletAvatar name={profile.name} identityKey={profile.identityKey} size={40} />
               <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${profile.identityKey?.slice(0, 8)}…${profile.identityKey?.slice(-6)}`} secondaryTypographyProps={{ title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
             </ListItemButton>
           </ListItem>

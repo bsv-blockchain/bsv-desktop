@@ -6,10 +6,14 @@
  * open, it waits and looks again every few seconds, and locks once it has closed. The lock itself
  * is the menu's (LOCK_WALLET_EVENT), with its own checks: if the wallet is still busy (an app
  * request over the HTTP bridge, a payment going out) it doesn't lock and this asks again later.
+ *
+ * Also "Lock when the computer sleeps or locks" (on by default): the main process reports sleep
+ * and screen lock (`power.onSystemLock`) and the wallet locks the same way, without waiting for
+ * open sheets, since the person has left (createSystemLock in autoLock.ts).
  */
 import { useContext, useEffect, useRef, useState } from 'react'
 import { WalletContext } from '../../WalletContext'
-import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, LOCK_WALLET_EVENT, createIdleLock, readAutoLockMinutes, type LockWalletDetail } from './autoLock'
+import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, LOCK_WALLET_EVENT, createIdleLock, createSystemLock, readAutoLockMinutes, readLockOnSleep, type LockWalletDetail } from './autoLock'
 import { hasOpenOverlay } from './shortcuts'
 
 /** Any dialog, sheet, menu or popover on screen, MUI or not. */
@@ -30,6 +34,18 @@ export function useAutoLock(): void {
     window.addEventListener(AUTO_LOCK_CHANGED_EVENT, reread)
     window.addEventListener('storage', onStorage)
     return () => { window.removeEventListener(AUTO_LOCK_CHANGED_EVENT, reread); window.removeEventListener('storage', onStorage) }
+  }, [])
+
+  // Sleep or screen lock. The preference is read each time, so a change in Settings applies at once.
+  useEffect(() => {
+    const subscribe = window.electronAPI?.power?.onSystemLock
+    if (typeof subscribe !== 'function') return
+    const system = createSystemLock({
+      enabled: () => readLockOnSleep(),
+      lock: () => window.dispatchEvent(new CustomEvent<LockWalletDetail>(LOCK_WALLET_EVENT, { detail: { auto: true, reason: 'system' } })),
+    })
+    const unsubscribe = subscribe(() => system.locked())
+    return () => { system.stop(); unsubscribe?.() }
   }, [])
 
   useEffect(() => {

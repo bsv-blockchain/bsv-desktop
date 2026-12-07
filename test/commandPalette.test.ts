@@ -3,6 +3,7 @@ import { dedupeCommands, fieldScore, groupCommands, loadRecent, pushRecent, reme
 import { pageNameKey, parentRoute } from '../src/lib/components/shell/routes'
 import { ariaKeyShortcuts, formatShortcut, isBackKey, isSubmitShortcut, matchShortcut, type KeyLike } from '../src/lib/components/shell/shortcuts'
 import type { Command } from '../src/lib/components/shell/commands'
+import { activityItems, activityPath, appItems, appLaunchUrl, contactItems, contactPath, groupContent, payPath, prefixScore, scoreContent, searchContent, showAllPath, supersededCommandIds, SECTION_LIMIT, type ContentItem, type ContentSection } from '../src/lib/components/shell/paletteContent'
 
 const noop = () => {}
 const cmd = (id: string, title: string, extra: Partial<Command> = {}): Command => ({ id, title, section: 'navigate', perform: noop, ...extra })
@@ -191,5 +192,132 @@ describe('palette duplicates', () => {
       { id: 'go.apps.again', title: 'apps ', section: 'navigate' },
     ]
     expect(dedupeCommands(list).map(c => c.id)).toEqual(['home.pay', 'go.apps'])
+  })
+})
+
+describe('palette content (contacts, apps, activity)', () => {
+  const KEY_A = '02' + 'ab'.repeat(32)
+  const KEY_B = '03' + 'cd'.repeat(32)
+  const words = { pay: 'Pay', address: 'Address' }
+  const appWords = { manage: 'Manage access', details: 'View details', connected: 'Connected' }
+
+  const people = contactItems([
+    { kind: 'identity', recipient: KEY_A, name: 'Alice Smith', certifiedName: 'Alice S.' },
+    { kind: 'identity', recipient: KEY_B, name: 'Bob', favourite: true },
+    { kind: 'address', recipient: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT', name: '' },
+  ], words)
+
+  it('finds contacts by name, certified name and the start of a key or address', () => {
+    expect(ids(searchContent(people, 'ali'))).toEqual([`contact:${KEY_A}`])
+    expect(ids(searchContent(people, 'alice s.'))).toEqual([`contact:${KEY_A}`])
+    expect(ids(searchContent(people, KEY_B.slice(0, 6)))).toEqual([`contact:${KEY_B}`])
+    expect(ids(searchContent(people, '1boat'))).toHaveLength(1)
+  })
+
+  it('never matches a key from its middle, or from too short a start', () => {
+    expect(searchContent(people, 'abab')).toEqual([])
+    expect(searchContent(people, '02')).toEqual([])
+    expect(searchContent(people, '02a')).toEqual([])
+  })
+
+  it('opens a contact, and pays them as the second action', () => {
+    const alice = people[0]
+    expect(alice.action).toEqual({ type: 'route', path: `/dashboard/contacts?open=${KEY_A}` })
+    expect(alice.secondary).toEqual({ title: 'Pay', action: { type: 'route', path: `/dashboard/payments?tab=send&to=${KEY_A}` } })
+    expect(contactPath('a b')).toBe('/dashboard/contacts?open=a%20b')
+    expect(payPath(KEY_A)).toBe(`/dashboard/payments?tab=send&to=${KEY_A}`)
+  })
+
+  it('a nameless contact is titled by its short address and marked as an address', () => {
+    const row = people[2]
+    expect(row.title).toBe('1BoatSLR…ETtpyT')
+    expect(row.subtitle).toBe('Address')
+  })
+
+  it('favourites win a tie', () => {
+    const list = contactItems([
+      { kind: 'identity', recipient: KEY_A, name: 'Sam One' },
+      { kind: 'identity', recipient: KEY_B, name: 'Sam Two', favourite: true },
+    ], words)
+    expect(ids(searchContent(list, 'sam'))).toEqual([`contact:${KEY_B}`, `contact:${KEY_A}`])
+  })
+
+  it('fuzzy matches count only on a title', () => {
+    const list = activityItems([{ txid: 'f'.repeat(64), satoshis: -10, title: 'Payment sent', description: 'zebra quagga yak' }])
+    expect(searchContent(list, 'zqy')).toEqual([])
+    expect(searchContent(list, 'pymt')).toHaveLength(1)
+  })
+
+  it('apps: connected first, a directory listing of a connected app left out, unsafe addresses refused', () => {
+    const rows = appItems(
+      [{ name: 'Coin Flip', domain: 'coinflip.app' }],
+      [
+        { name: 'Coin Flip', domain: 'https://CoinFlip.app/', url: 'https://coinflip.app' },
+        { name: 'Coin Market', domain: 'coinmarket.io', category: 'Finance' },
+        { name: 'Bad', domain: 'bad.app', url: 'javascript:alert(1)' },
+      ],
+      appWords,
+    )
+    expect(ids(rows)).toEqual(['app:coinflip.app', 'app:coinmarket.io'])
+    expect(ids(searchContent(rows, 'coin'))).toEqual(['app:coinflip.app', 'app:coinmarket.io'])
+    expect(rows[0].action).toEqual({ type: 'url', url: 'https://coinflip.app/' })
+    expect(rows[0].secondary).toEqual({ title: 'Manage access', action: { type: 'route', path: '/dashboard/manage-app/coinflip.app' } })
+    expect(rows[1].secondary?.action).toEqual({ type: 'route', path: '/dashboard/apps?search=Coin%20Market' })
+    expect(ids(searchContent(rows, 'finance'))).toEqual(['app:coinmarket.io'])
+    expect(appLaunchUrl({ domain: 'x.app', url: 'file:///etc/passwd' })).toBeNull()
+  })
+
+  it('activity: by who, description, amount (only when shown) and txid start; newest wins a tie', () => {
+    const tx1 = 'aa11' + '0'.repeat(60), tx2 = 'bb22' + '0'.repeat(60)
+    const rows = activityItems([
+      { txid: tx1, satoshis: -1500, title: 'Alice Smith', who: 'Alice Smith', description: 'Coffee', amount: '-1,500 sats' },
+      { txid: tx2, satoshis: 2500, title: 'Payment received', who: 'Bob', description: 'Payment received', amount: '' },
+    ])
+    expect(ids(searchContent(rows, 'coffee'))).toEqual([`activity:${tx1}`])
+    expect(ids(searchContent(rows, 'bob'))).toEqual([`activity:${tx2}`])
+    expect(ids(searchContent(rows, '1,500'))).toEqual([`activity:${tx1}`])
+    expect(searchContent(rows, '2500')).toEqual([]) // amounts hidden
+    expect(ids(searchContent(rows, 'bb22'))).toEqual([`activity:${tx2}`])
+    expect(rows[0].subtitle).toBe('Coffee · -1,500 sats')
+    expect(rows[0].face).toEqual({ kind: 'activity', direction: 'out' })
+    expect(rows[0].action).toEqual({ type: 'route', path: activityPath(tx1) })
+    expect(activityPath('abc')).toBe('/dashboard/activity?search=abc&open=abc')
+  })
+
+  it('groups sections in order, five each, then "Show all", and nothing without a query', () => {
+    const many = contactItems(Array.from({ length: 8 }, (_, i) => ({ kind: 'identity' as const, recipient: `02${String(i).repeat(64)}`.slice(0, 66), name: `Sam ${i}` })), words)
+    const apps = appItems([{ name: 'Sam Pay', domain: 'sampay.app' }], [], appWords)
+    const recent = activityItems([{ txid: 'c'.repeat(64), satoshis: 5, title: 'Sam 1', amount: '' }])
+    const more = (section: ContentSection, query: string, total: number): ContentItem => ({ id: `more:${section}`, section, title: `all ${total}`, more: true, action: { type: 'route', path: showAllPath(section, query) } })
+    // Given activity first: the order is still Contacts, Apps, Activity.
+    const groups = groupContent([...recent, ...apps, ...many], 'sam', more)
+    expect(groups.map(g => g.id)).toEqual(['contacts', 'appResults', 'activity'])
+    expect(groups[0].items).toHaveLength(SECTION_LIMIT + 1)
+    expect(groups[0].total).toBe(8)
+    expect(groups[0].items[SECTION_LIMIT]).toMatchObject({ more: true, title: 'all 8', action: { path: '/dashboard/contacts?search=sam' } })
+    expect(groups[1].items).toHaveLength(1)
+    expect(groupContent([...many], '   ', more)).toEqual([])
+    expect(groupContent([...many], 'zzzz', more)).toEqual([])
+  })
+
+  it('show-all links search the section for what was typed', () => {
+    expect(showAllPath('contacts', ' al ')).toBe('/dashboard/contacts?search=al')
+    expect(showAllPath('appResults', 'coin flip')).toBe('/dashboard/apps?search=coin%20flip')
+    expect(showAllPath('activity', '1500')).toBe('/dashboard/activity?search=1500')
+  })
+
+  it('an app listed under Apps replaces its "Open <app>" command', () => {
+    const groups = groupContent(appItems([{ name: 'Coin Flip', domain: 'coinflip.app' }], [], appWords), 'coin')
+    expect([...supersededCommandIds(groups)]).toEqual(['apps.open.coinflip.app'])
+    expect(supersededCommandIds(groupContent(people, 'ali')).size).toBe(0)
+  })
+
+  it('prefix scoring: amounts from two digits, ignoring separators and sign', () => {
+    expect(prefixScore(['1500'], '15')).toBeGreaterThan(0)
+    expect(prefixScore(['1500'], '1')).toBe(0)
+    expect(prefixScore(['1500'], '+1 500')).toBeGreaterThan(0)
+    expect(prefixScore(['deadbeef'], 'dead')).toBeGreaterThan(0)
+    expect(prefixScore(['deadbeef'], 'dea')).toBe(0)
+    expect(scoreContent({ id: 'x', title: 'Payments' }, 'pay')).toBe(scoreCommand({ id: 'x', title: 'Payments' }, 'pay'))
   })
 })

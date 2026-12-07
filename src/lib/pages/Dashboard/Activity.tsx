@@ -7,10 +7,14 @@
  *   now and then load older activity, read a transaction's details
  *   rarely       technical fields (status code, version, lock time), behind "Technical details"
  *
- * Wallet actions carry no date, so the list is not grouped by day: it keeps the wallet's order.
+ * The list keeps the wallet's order, cut into days ("Today", "Yesterday", "Tuesday", "12 March")
+ * when the wallet can say when each action was made (activity/useActionTimes.ts). Search finds a
+ * name (a contact or an app), a description, an amount or a transaction ID, and
+ * /dashboard/activity?search=… opens with one filled in. Export CSV saves what the search and
+ * filters show, reading older activity first so nothing is left out.
  * Amounts follow the home screen's "Hide balance".
  */
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
 import { Alert, Box, Button, IconButton, InputAdornment, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
@@ -27,9 +31,11 @@ import { ActivityArt } from '../../components/art/ActivityArt'
 import { NoMatchArt } from '../../components/art/NoMatchArt'
 import { HealthyArt } from '../../components/art/HealthyArt'
 import { WalletContext } from '../../WalletContext'
+import { UserContext } from '../../UserContext'
+import { readRecentActions } from '../../utils/walletOverview'
 import { useWalletOverview } from '../../hooks/useWalletOverview'
 import { wocExplorerBase } from '../../utils/woc'
-import { AppsOutlineIcon, ArrowDownIcon, ArrowUpIcon, CheckmarkCircleOutlineIcon, CopyOutlineIcon, PersonAddOutlineIcon, SettingsOutlineIcon, EllipsisHorizontalIcon, EyeOffOutlineIcon, EyeOutlineIcon, FileTrayOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, CloseIcon, ReceiptOutlineIcon, RefreshIcon, SearchIcon, SyncOutlineIcon } from '../../components/icons'
+import { AppsOutlineIcon, ArrowDownIcon, ArrowUpIcon, CheckmarkCircleOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, PersonAddOutlineIcon, SettingsOutlineIcon, EllipsisHorizontalIcon, EyeOffOutlineIcon, EyeOutlineIcon, FileTrayOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, CloseIcon, ReceiptOutlineIcon, RefreshIcon, SearchIcon, SyncOutlineIcon } from '../../components/icons'
 import { usePageCommands, type Command } from '../../components/shell/commands'
 import { Kbd, ShortcutKeys } from '../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
@@ -44,8 +50,10 @@ import { ActivityAmount, TxFace, quickActionsFor, saveContactFrom, useActionWho,
 import { ActivityDetails } from './activity/ActivityDetails'
 import { ACTIVITY_PANEL_ID, ActivityFilters, activityTabId } from './activity/ActivityFilters'
 import { useHideBalance } from './activity/useHideBalance'
-import { activityKind, activityTags, knownDescriptionKey, ACTIVITY_ADVANCED_VIEW_KEY, ACTIVITY_FILTER_VIEW_KEY, NO_ADVANCED_FILTER, activityState, advancedCount, countByFilter, fallbackTitleKey, filterOptions, isCopyShortcut, parseAdvanced, parseFilter, shortTxid, statusKeys, visibleActivity, type ActivityFilter, type AdvancedFilter } from './activity/activityModel'
+import { actionTimeOf, activityDirection, dayHeading, groupByDay, activityKind, activityTags, knownDescriptionKey, ACTIVITY_ADVANCED_VIEW_KEY, ACTIVITY_FILTER_VIEW_KEY, NO_ADVANCED_FILTER, activityState, advancedCount, countByFilter, fallbackTitleKey, filterOptions, isCopyShortcut, parseAdvanced, parseFilter, shortTxid, statusKeys, visibleActivity, type ActivityFilter, type AdvancedFilter } from './activity/activityModel'
 import { ActivityFilterSheet, KIND_LABEL_KEYS, STATE_LABEL_KEYS, tagName } from './activity/ActivityFilterSheet'
+import { readActionTimes, useActionTimes } from './activity/useActionTimes'
+import { activityCsv, activityCsvFileName, type ActivityCsvRow } from './activity/activityCsv'
 
 /** The quick actions' icons (each button is named by its tooltip text). */
 const QUICK_ICONS: Record<QuickAction, JSX.Element> = {
@@ -90,10 +98,13 @@ function scrollParent(element: HTMLElement | null): HTMLElement | null {
  * and ⌘C (Ctrl+C) on a focused row copies its transaction ID.
  * `skeletonRows`: how many placeholder rows to draw on first load. `onRetry` shows a load
  * failure with Try again (when `failed` and nothing has loaded). `masked`: amounts as "•••".
+ * `times`: when each action was made (by txid); given, the rows are grouped under day headings
+ * (at `headingComponent`'s level), and the keyboard still moves through every row as one list.
  */
-export function ActivityList({ actions, loading, emptyAction = false, skeletonRows = 5, failed = false, onRetry, headingComponent = 'h3', handle, masked = false }: { actions: WalletAction[]; masked?: boolean; loading?: boolean; emptyAction?: boolean; skeletonRows?: number; failed?: boolean; onRetry?: () => void; headingComponent?: 'h2' | 'h3'; handle?: MutableRefObject<ActivityListHandle | null> }) {
+export function ActivityList({ actions, loading, emptyAction = false, skeletonRows = 5, failed = false, onRetry, headingComponent = 'h3', handle, masked = false, times }: { actions: WalletAction[]; masked?: boolean; loading?: boolean; emptyAction?: boolean; skeletonRows?: number; failed?: boolean; onRetry?: () => void; headingComponent?: 'h2' | 'h3'; handle?: MutableRefObject<ActivityListHandle | null>; times?: ReadonlyMap<string, number> }) {
   const { chain } = useContext(WalletContext)
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const dayId = useId()
   const [selected, setSelected] = useState<WalletAction | null>(null)
   const menu = useRowMenu<WalletAction>()
   const explorer = chain !== 'ttn' && chain !== 'tstn'
@@ -178,8 +189,8 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
   }
   if (failed && !actions.length && onRetry) return <LoadFailed headingComponent={headingComponent} title={t('activity_load_failed')} body={t('activity_load_failed_body')} onRetry={onRetry} />
   if (loading && !actions.length) return <SkeletonRegion label={t('a11y_home_loading_activity')}><SkeletonList count={skeletonRows} /></SkeletonRegion>
-  return <>
-    {!actions.length ? <EmptyState art={<ActivityArt />} headingComponent={headingComponent} title={t('activity_v2_empty_title')} body={t('activity_v2_empty_body')} action={emptyAction ? { label: t('activity_v2_empty_action'), to: '/dashboard/payments?tab=receive' } : undefined} /> : <Box ref={roving.containerProps.ref} onKeyDown={onListKeyDown} sx={ROVING_LIST_SX}>{actions.map((action, index) => {
+  /** One row; `divided`: a hairline under it (not under the last row of a day or of the list). */
+  const renderRow = (action: WalletAction, index: number, divided: boolean) => {
       const state = activityState(action.status)
       const who = whoOf(action)
       const quick = quickActionsFor(action, who, explorer)
@@ -192,7 +203,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
         '& .row-amount': { transition: 'opacity 120ms ease' },
         ...(quick.length ? { '@media (hover: hover)': { '&:hover .row-quick, &:focus-within .row-quick': { opacity: 1, pointerEvents: 'auto' }, '&:hover .row-amount, &:focus-within .row-amount': { opacity: 0 } } } : {}) }}>
         <Box component="button" onClick={() => setSelected(action)} {...menu.rowProps(action)} {...roving.itemProps(index)} aria-keyshortcuts={keys || undefined}
-          sx={{ gridColumn: '1 / -1', gridRow: 1, display: 'grid', gridTemplateColumns: 'subgrid', columnGap: 2, alignItems: 'center', position: 'relative', width: '100%', textAlign: 'left', px: 2, py: 1.75, border: 0, bgcolor: 'transparent', color: 'text.primary', font: 'inherit', cursor: 'pointer', '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, ...ROVING_ROW_SX, ...(index < actions.length - 1 ? ROW_DIVIDER_SX : {}) }}>
+          sx={{ gridColumn: '1 / -1', gridRow: 1, display: 'grid', gridTemplateColumns: 'subgrid', columnGap: 2, alignItems: 'center', position: 'relative', width: '100%', textAlign: 'left', px: 2, py: 1.75, border: 0, bgcolor: 'transparent', color: 'text.primary', font: 'inherit', cursor: 'pointer', '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, ...ROVING_ROW_SX, ...(divided ? ROW_DIVIDER_SX : {}) }}>
           <TxFace action={action} who={who} />
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="subtitle2" noWrap title={action.description || undefined}>{title(action)}</Typography>
@@ -219,7 +230,25 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
           </Tooltip>)}
         </Stack>}
       </Box>
-    })}</Box>}
+  }
+  // Days, when the wallet said when each action was made; else one run with no headings.
+  const groups = times ? groupByDay(actions, action => (action.txid ? times.get(action.txid) : undefined) ?? actionTimeOf(action)) : []
+  const now = Date.now()
+  const days = { today: t('actx_today'), yesterday: t('actx_yesterday') }
+  const dated = groups.some(group => group.time !== null)
+  return <>
+    {!actions.length ? <EmptyState art={<ActivityArt />} headingComponent={headingComponent} title={t('activity_v2_empty_title')} body={t('activity_v2_empty_body')} action={emptyAction ? { label: t('activity_v2_empty_action'), to: '/dashboard/payments?tab=receive' } : undefined} /> : <Box ref={roving.containerProps.ref} onKeyDown={onListKeyDown} sx={ROVING_LIST_SX}>{dated
+      ? groups.map((group, g) => {
+        const id = `${dayId}-day-${group.start}`
+        // A labelled group, so moving into a new day from the keyboard says which day it is.
+        return <Box key={`${group.day}-${group.start}`} role="group" aria-labelledby={id}>
+          <Typography id={id} component={headingComponent} variant="subtitle2" sx={{ px: 2, pt: g === 0 ? 2 : 2.5, pb: 0.75, color: 'text.secondary', fontWeight: 600, fontSize: 13, lineHeight: 1.4 }}>
+            {group.time !== null ? dayHeading(group.time, now, i18n.language, days) : ''}
+          </Typography>
+          {group.items.map((action, i) => renderRow(action, group.start + i, i < group.items.length - 1))}
+        </Box>
+      })
+      : actions.map((action, index) => renderRow(action, index, index < actions.length - 1))}</Box>}
     <ActivityDetails action={selected} onClose={() => setSelected(null)} masked={masked} chain={chain} />
     <RowMenu menu={menu} label={menu.opened ? t('activity_menu_label', { name: title(menu.opened.item) }) : ''} items={action => [
       ...(action.txid ? [{ label: t('a11y_copy_txid'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => action.txid }] : []),
@@ -249,12 +278,17 @@ export default function Activity() {
   const [filterFor, setFilterFor] = useState(filterKey)
   if (filterFor !== filterKey) { setFilterFor(filterKey); setFilterState(parseFilter(readSession(filterKey))) }
   const setFilter = (value: ActivityFilter) => { setFilterState(value); writeSession(filterKey, value) }
-  // ?filter=pending (from Home's pending line) opens that tab, once.
+  // ?filter=pending (from Home's pending line) opens that tab, and ?search=… (from the ⌘K palette)
+  // that search, once. A search on its own opens All, so a tab left on Sent can't hide what was asked for;
+  // with both, both apply. The Filters sheet's choices stay as they were (their chips show above the list).
   const location = useLocation(), historyNav = useHistory()
   useEffect(() => {
-    const asked = new URLSearchParams(location.search).get('filter')
-    if (!asked) return
-    setFilter(parseFilter(asked))
+    const params = new URLSearchParams(location.search)
+    const askedFilter = params.get('filter'), askedSearch = params.get('search')
+    if (!askedFilter && askedSearch === null) return
+    if (askedSearch !== null) setSearch(askedSearch.slice(0, 200))
+    if (askedFilter) setFilter(parseFilter(askedFilter))
+    else if (askedSearch) setFilter('all')
     historyNav.replace({ pathname: location.pathname, search: '' })
   }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
   // The Filters sheet's choices, kept for the session like the tab and the search.
@@ -265,12 +299,20 @@ export default function Activity() {
   const setAdvanced = (value: AdvancedFilter) => { setAdvancedState(value); writeSession(advancedKey, advancedCount(value) ? JSON.stringify(value) : '') }
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersOn = advancedCount(advanced)
-  const { recentApps } = useContext(WalletContext)
+  const { recentApps, managers, adminOriginator } = useContext(WalletContext)
+  const { onDownloadFile } = useContext(UserContext)
+  const times = useActionTimes(actions)
+  // What search reads besides the action itself: who it was with (a contact's or an app's name,
+  // their key or address) and the description in plain words, as the row shows them.
+  const whoOf = useActionWho()
+  const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
+  const statusLabel = (status: string) => { const keys = statusKeys(status); return keys ? t(keys.label) : '' }
+  const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action)] }
   // Tab counts and the sheet's counts are both of what the other filters leave.
   const advancedOnly = useMemo(() => visibleActivity(actions, 'all', '', undefined, advanced), [actions, advanced])
   const counts = useMemo(() => countByFilter(advancedOnly), [advancedOnly])
   const options = useMemo(() => filterOptions(visibleActivity(actions, filter, '')), [actions, filter])
-  const filtered = useMemo(() => visibleActivity(actions, filter, search, status => { const keys = statusKeys(status); return keys ? t(keys.label) : '' }, advanced), [actions, filter, search, t, advanced])
+  const filtered = useMemo(() => visibleActivity(actions, filter, search, statusLabel, advanced, searchText), [actions, filter, search, t, advanced, whoOf]) // eslint-disable-line react-hooks/exhaustive-deps
   const failed = !!error && !actions.length
   const firstLoad = loading && !actions.length
   // Try again swaps the error for the skeleton: focus stays on the list rather than falling to the page.
@@ -282,6 +324,45 @@ export default function Activity() {
   const latestTxid = actions.find(action => action.txid)?.txid
   const canLoadMore = totalActions > actions.length
   const loadMore = () => setLimit(value => value + 30)
+  // Export CSV: what the tab, the search and the filters show, over all of the activity (older
+  // activity not loaded yet is read first, so the file never stops at what is on screen).
+  const [exporting, setExporting] = useState(false)
+  const exportCsv = async () => {
+    const wallet = managers.permissionsManager
+    if (!wallet || exporting) return
+    setExporting(true)
+    try {
+      const everything = totalActions > actions.length ? (await readRecentActions(wallet, adminOriginator, totalActions)).actions : actions
+      const known = new Map(times)
+      if (everything.some(action => action.txid && !known.has(action.txid))) {
+        try { for (const [txid, time] of await readActionTimes(wallet, adminOriginator, everything.length)) known.set(txid, time) } catch { /* no dates: the Date column stays empty */ }
+      }
+      const rows = visibleActivity(everything, filter, search, statusLabel, advanced, searchText)
+      if (!rows.length) { toast.info(t('actx_export_nothing')); return }
+      const csvRows: ActivityCsvRow[] = rows.map(action => {
+        const who = whoOf(action), cp = who.counterparty
+        const statusKey = statusKeys(action.status)
+        return {
+          time: (action.txid ? known.get(action.txid) : undefined) ?? actionTimeOf(action),
+          direction: activityDirection(action),
+          satoshis: action.satoshis,
+          name: who.contact ? whoName(who) : who.app?.name ?? '',
+          identityKey: cp?.kind === 'identityKey' ? cp.value : '',
+          address: who.payable?.kind === 'address' ? who.payable.recipient : cp?.kind === 'address' ? cp.value : '',
+          description: describe(action),
+          status: statusKey ? t(statusKey.label) : action.status,
+          txid: action.txid ?? '',
+        }
+      })
+      const csv = activityCsv(csvRows, {
+        headers: [t('actx_csv_date'), t('actx_csv_direction'), t('actx_csv_amount'), t('actx_csv_counterparty'), t('actx_csv_identity_key'), t('actx_csv_address'), t('actx_csv_description'), t('actx_csv_status'), t('actx_csv_txid')],
+        directions: { in: t('actx_csv_in'), out: t('actx_csv_out'), neutral: t('actx_csv_none') },
+      })
+      await onDownloadFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), activityCsvFileName(chain, new Date()))
+    } catch {
+      toast.error(t('actx_export_failed'))
+    } finally { setExporting(false) }
+  }
   const filterTitles: Record<ActivityFilter, string> = { all: t('activity_v2_cmd_filter_all'), received: t('activity_v2_cmd_filter_received'), sent: t('activity_v2_cmd_filter_sent'), pending: t('activity_v2_cmd_filter_pending') }
   usePageCommands('activity', [
     { id: 'activity.refresh', title: t('cmd_activity_refresh'), section: 'page', icon: RefreshIcon, shortcut: 'mod+R', perform: () => void refresh() },
@@ -292,8 +373,9 @@ export default function Activity() {
     { id: 'activity.filters', title: t('cmd_activity_filters'), section: 'page', icon: OptionsOutlineIcon, keywords: ['filter', 'status', 'type', 'app', 'tag', 'amount'], perform: () => setFiltersOpen(true) },
     ...(filtersOn ? [{ id: 'activity.clear-filters', title: t('activity_filters_clear_all'), section: 'page', icon: CloseIcon, keywords: ['filter', 'reset'], perform: () => setAdvanced(NO_ADVANCED_FILTER) } satisfies Command] : []),
     { id: 'activity.toggle-amounts', title: masked ? t('activity_v2_cmd_show_amounts') : t('activity_v2_cmd_hide_amounts'), section: 'page', icon: masked ? EyeOutlineIcon : EyeOffOutlineIcon, keywords: ['privacy', 'balance', 'hide', 'show'], perform: () => setMasked(!masked) },
+    ...(actions.length ? [{ id: 'activity.export-csv', title: t('actx_cmd_export'), section: 'page', icon: DownloadOutlineIcon, keywords: ['csv', 'export', 'download', 'save', 'spreadsheet'], perform: () => void exportCsv() } satisfies Command] : []),
     ...(canLoadMore && !loading ? [{ id: 'activity.load-more', title: t('activity_v2_load_more'), section: 'page', icon: ArrowDownIcon, keywords: ['older', 'more'], perform: loadMore } satisfies Command] : []),
-  ], [t, refresh, latestTxid, filtered.length, filter, masked, canLoadMore, loading, filterKey, filtersOn, advancedKey])
+  ], [t, refresh, latestTxid, filtered.length, filter, masked, canLoadMore, loading, filterKey, filtersOn, advancedKey, actions, search, advanced, exporting, times, whoOf, totalActions])
 
   const narrowed = !!search.trim() || filter !== 'all' || filtersOn > 0
   const announcement = narrowed && !firstLoad && !failed ? t('activity_v2_results', { shown: filtered.length, total: actions.length }) : ''
@@ -307,6 +389,12 @@ export default function Activity() {
         <Typography color="text.secondary" sx={{ mt: 1 }}>{t('activity_v2_subtitle')}</Typography>
       </Box>
       {/* Hide amounts lives in the app header, for every page; ⌘K still has it here too. */}
+      {actions.length > 0 && <Tooltip title={t('actx_export_hint')} describeChild>
+        <Button onClick={() => void exportCsv()} aria-disabled={exporting || undefined} startIcon={<DownloadOutlineIcon />}
+          sx={{ flexShrink: 0, mt: 0.5, color: 'text.secondary', fontWeight: 500, borderRadius: 999, px: 1.75, '&:hover': { bgcolor: theme => theme.tokens.fillTertiary } }}>
+          {exporting ? t('actx_exporting') : t('actx_export')}
+        </Button>
+      </Tooltip>}
     </Stack>
     {/* A refresh that fails over activity already shown keeps it, with the error above. */}
     {error && !failed && <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{error}</Alert>}
@@ -336,12 +424,12 @@ export default function Activity() {
       </Box>)}
       <Box component="li"><Button size="small" onClick={() => setAdvanced(NO_ADVANCED_FILTER)} sx={{ height: 28, color: 'text.secondary', borderRadius: 999, px: 1.25 }}>{t('activity_filters_clear_all')}</Button></Box>
     </Stack>}
-    <ActivityFilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} value={advanced} onChange={setAdvanced} options={options} apps={recentApps} resultCount={visibleActivity(actions, filter, search, undefined, advanced).length} loadedCount={actions.length} moreToLoad={canLoadMore} />
+    <ActivityFilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} value={advanced} onChange={setAdvanced} options={options} apps={recentApps} resultCount={visibleActivity(actions, filter, search, statusLabel, advanced, searchText).length} loadedCount={actions.length} moreToLoad={canLoadMore} />
     <Box role="status" sx={visuallyHidden}>{announcement}</Box>
-    <Paper ref={list} tabIndex={-1} id={ACTIVITY_PANEL_ID} role="tabpanel" aria-labelledby={activityTabId(filter)} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}>{filtered.length === 0 && search && !failed && !(loading && !actions.length) ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_v2_no_match')} body={t('activity_v2_no_match_body')} action={{ label: t('activity_v2_clear_search'), onClick: () => { setSearch(''); searchField.inputRef.current?.focus() } }} /></Box>
+    <Paper ref={list} tabIndex={-1} id={ACTIVITY_PANEL_ID} role="tabpanel" aria-labelledby={activityTabId(filter)} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}>{filtered.length === 0 && search && !failed && !(loading && !actions.length) ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_v2_no_match')} body={t('actx_no_match_body')} action={{ label: t('activity_v2_clear_search'), onClick: () => { setSearch(''); searchField.inputRef.current?.focus() } }} /></Box>
       : filtered.length === 0 && filtersOn > 0 && !failed && !firstLoad && actions.length > 0 ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_filters_no_match')} body={canLoadMore ? t('activity_v2_empty_filter_more') : t('activity_filters_no_match_body')} action={{ label: t('activity_filters_clear_all'), onClick: () => setAdvanced(NO_ADVANCED_FILTER) }} /></Box>
       : filtered.length === 0 && filter !== 'all' && !failed && !firstLoad && actions.length > 0 ? <FilterEmpty filter={filter} more={canLoadMore} onShowAll={() => setFilter('all')} />
-      : <ActivityList actions={filtered} loading={loading} failed={failed && !loading} onRetry={retry} headingComponent="h2" skeletonRows={8} emptyAction handle={rows} masked={masked} />}</Paper>
+      : <ActivityList actions={filtered} loading={loading} failed={failed && !loading} onRetry={retry} headingComponent="h2" skeletonRows={8} emptyAction handle={rows} masked={masked} times={times} />}</Paper>
     {filtered.length > 0 && <KeyHints />}
     {canLoadMore && <Stack alignItems="center" gap={1} sx={{ mt: 3 }}>
       <Button color="inherit" onClick={loadMore} disabled={loading} sx={{ px: 2.5, borderRadius: 999, bgcolor: theme => alpha(theme.palette.text.primary, 0.06), '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.09) } }}>{loading ? t('activity_v2_loading_more') : t('activity_v2_load_more')}</Button>

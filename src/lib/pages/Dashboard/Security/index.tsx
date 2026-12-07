@@ -1,9 +1,9 @@
-import { useContext, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { Alert, Box, Button, Chip, Paper, Stack, Typography } from '@mui/material'
 
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
-import { Link as RouterLink, useHistory } from 'react-router-dom'
+import { Link as RouterLink, useHistory, useLocation } from 'react-router-dom'
 import { PrivateKey, Utils } from '@bsv/sdk'
 import { WalletContext } from '../../../WalletContext'
 import * as secrets from '../../../services/secrets'
@@ -12,14 +12,19 @@ import { useExportDataToFile } from '../../../utils/exportDataToFile'
 import RecoveryPhrase from '../../../components/RecoveryPhrase'
 import ChangePassword from '../Settings/Password'
 import RecoveryKey from '../Settings/RecoveryKey'
-import { markWalletBackedUp } from '../../../services/walletCheck/backupMarker'
+import { getWalletBackupTime, markWalletBackedUp, WALLET_BACKED_UP_EVENT } from '../../../services/walletCheck/backupMarker'
 import Celebration from '../../../components/Celebration'
 import CopyTextButton from '../CopyTextButton'
-import { DownloadOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
+import { DownloadOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, MedkitOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
+import { useEmergencyKit, type KitRequest } from '../../../components/EmergencyKit/useEmergencyKit'
+import { parseBackupTime } from '../Settings/settingsHub'
+import BackupCheck from './BackupCheck'
+import { requestedCheck } from './backupCheckModel'
 
 export default function Security() {
   const { t } = useTranslation()
   const history = useHistory()
+  const location = useLocation()
   const { loginType, activeProfile, managers } = useContext(WalletContext)
   const [revealed, setRevealed] = useState(false)
   const [shares, setShares] = useState<string[]>([])
@@ -43,6 +48,33 @@ export default function Security() {
       try { ids = managers.walletManager?.listProfiles?.().map((profile: any) => profile.id) || ids } catch { }
     }
     ids.forEach(id => markWalletBackedUp(id))
+  }
+  // When this wallet was last backed up (saved, copied, split, printed or checked): read again whenever one is recorded.
+  const [backedUpAt, setBackedUpAt] = useState(() => parseBackupTime(activeProfile?.id?.length ? getWalletBackupTime(activeProfile.id) : null))
+  useEffect(() => {
+    const read = () => setBackedUpAt(parseBackupTime(activeProfile?.id?.length ? getWalletBackupTime(activeProfile.id) : null))
+    read()
+    window.addEventListener(WALLET_BACKED_UP_EVENT, read)
+    return () => window.removeEventListener(WALLET_BACKED_UP_EVENT, read)
+  }, [activeProfile?.id])
+  // ?check=phrase (from Settings' security check-up) opens the check straight away.
+  const [initialCheck] = useState(() => requestedCheck(location.search))
+
+  // The emergency kit names the wallet the phrase first made (profile 0), whichever profile is open.
+  const walletName = useMemo(() => {
+    let name = ''
+    if (modern) {
+      try { name = managers.walletManager?.listProfiles?.().find((profile: any) => profile.identityKey === identityKey)?.name || '' } catch { /* the open profile's name */ }
+    }
+    return name || (activeProfile?.identityKey === identityKey ? activeProfile?.name : '') || t('home_my_wallet')
+  }, [modern, managers.walletManager, identityKey, activeProfile?.identityKey, activeProfile?.name, t])
+  const kit = useEmergencyKit({ walletName, identityKey })
+  const printKit = async (request: KitRequest) => {
+    setError('')
+    try {
+      await kit.print(request)
+      if (request.kind === 'phrase') noteBackup()
+    } catch { setError(t('sec_print_failed')) }
   }
 
   const copyFailed = () => setError('Couldn\'t copy to the clipboard. You can save the backup to a file instead.')
@@ -83,10 +115,14 @@ export default function Security() {
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 2 }}>
             <CopyTextButton value={mnemonic || keyHex} onCopied={noteBackup} onFailed={copyFailed} disabled={!mnemonic && !keyHex}>{mnemonic ? 'Copy recovery phrase' : 'Copy private key'}</CopyTextButton>
             <Button startIcon={<DownloadOutlineIcon />} onClick={savePhrase} disabled={!mnemonic && !keyHex}>Save recovery file</Button>
+            {mnemonic && <Button startIcon={<MedkitOutlineIcon />} onClick={() => void printKit({ kind: 'phrase', phrase: mnemonic })} disabled={kit.printing} aria-describedby="emergency-kit-hint">{kit.printing ? t('sec_printing') : t('sec_print_kit')}</Button>}
             <Button startIcon={<EyeOffOutlineIcon />} onClick={() => { setRevealed(false); setShares([]) }}>Hide</Button>
           </Stack>
+          {mnemonic && <Typography id="emergency-kit-hint" variant="caption" color="text.secondary" component="p" sx={{ mt: 1.5, maxWidth: '68ch' }}>{t('sec_print_kit_hint')}</Typography>}
         </> : <Button startIcon={<EyeOutlineIcon />} variant="outlined" onClick={() => setRevealed(true)} disabled={!mnemonic && !keyHex}>{mnemonic ? 'Show recovery phrase' : 'Show private key'}</Button>}
       </Paper>
+      {modern && <BackupCheck phrase={mnemonic} sharesAvailable={wordCount === 12} backedUpAt={backedUpAt} initialMethod={initialCheck}
+        onPassed={noteBackup} />}
       {modern && <Paper elevation={0} sx={{ p: 3, borderRadius: 4 }}>
         <Typography variant="h4" component="h2" sx={{ mb: 1 }}>Backup shares</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>Create three shares and keep each one in a different place. Any two of them restore your recovery phrase, so losing one is okay. The shares also work in BSV Wallet.</Typography>
@@ -98,7 +134,11 @@ export default function Security() {
               {/* QR codes stay dark on a white tile in both modes so they scan. */}
               <Box sx={{ p: 1.5, bgcolor: '#fff', borderRadius: 2, width: 'fit-content', mx: 'auto' }}><QRCodeSVG value={share} size={144} level="M" role="img" aria-label={t('a11y_settings_share_qr', { number: index + 1 })} /></Box>
               <Typography variant="caption" component="p" sx={{ fontFamily: theme => theme.fonts.mono, overflowWrap: 'anywhere', mt: 2 }}>{share}</Typography>
-              <Stack spacing={0.5} sx={{ mt: 1.5 }}><Button size="small" startIcon={<DownloadOutlineIcon />} onClick={() => saveShare(share, index)}>Save share {index + 1}</Button><CopyTextButton size="small" value={share} onFailed={copyFailed}>Copy share</CopyTextButton></Stack>
+              <Stack spacing={0.5} sx={{ mt: 1.5 }}>
+                <Button size="small" startIcon={<DownloadOutlineIcon />} onClick={() => saveShare(share, index)}>Save share {index + 1}</Button>
+                <CopyTextButton size="small" value={share} onFailed={copyFailed}>Copy share</CopyTextButton>
+                <Button size="small" startIcon={<MedkitOutlineIcon />} onClick={() => void printKit({ kind: 'share', share, index, total: shares.length })} disabled={kit.printing}>{t('sec_print_share_kit', { n: index + 1 })}</Button>
+              </Stack>
             </Paper>)}
           </Box>
         </>}

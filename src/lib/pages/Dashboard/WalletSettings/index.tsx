@@ -17,6 +17,7 @@ import TryOutChip from '../../../components/tryout/TryOutChip'
 import { isTryOutWallet } from '../../../services/walletCheck/tryOutMarker'
 import CopyButton from '../../../components/CopyButton'
 import WalletAvatar from '../../../components/WalletAvatar'
+import ProfileColorPicker from './ProfileColorPicker'
 import { getWalletBackupTime } from '../../../services/walletCheck/backupMarker'
 import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, IdCardOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, ShieldCheckmarkOutlineIcon, OptionsOutlineIcon } from '../../../components/icons'
 import { usePageCommands } from '../../../components/shell/commands'
@@ -111,7 +112,7 @@ export default function WalletSettings() {
     <Paper component="section" elevation={0} aria-label={profileName} sx={{ borderRadius: 4, mb: 4, overflow: 'hidden', bgcolor: 'background.paper' }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ xs: 'stretch', sm: 'center' }} gap={2} sx={{ p: 3 }}>
         <Stack direction="row" alignItems="center" gap={2} sx={{ flex: 1, minWidth: 0 }}>
-          <WalletAvatar name={profileName} size={52} />
+          <WalletAvatar name={profileName} identityKey={identityKey} size={52} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
             {renaming !== null
               ? <Box component="form" onSubmit={event => { event.preventDefault(); void saveName() }} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, maxWidth: 420 }}>
@@ -134,6 +135,8 @@ export default function WalletSettings() {
         </Stack>
         <Button onClick={openProfiles} aria-haspopup="dialog" sx={{ ...TONAL_BUTTON_SX, alignSelf: { xs: 'flex-start', sm: 'center' } }}>{t('wallet_settings_switch_profile')}</Button>
       </Stack>
+      {/* Its colour, so it's easy to tell profiles apart (kept on this computer). */}
+      {identityKey && <ProfileColorPicker identityKey={identityKey} />}
     </Paper>
 
     {sections.map(section => <SettingsSection key={section.id} section={section} />)}

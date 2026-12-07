@@ -7,6 +7,7 @@ import { useAllowAll, useMoreRequestCount } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
+import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 
 type CertificateAccessRequest = {
   requestID: string
@@ -43,6 +44,12 @@ const CertificateAccessHandler = () => {
   // What the registry says about the certificate type on screen: its name, icon, description and field names.
   const registry = useRegistryInfo('certificate', (certificateRequests[0] as CertificateAccessRequest | undefined)?.certificateType)
 
+  // Whether this site has asked or been approved before (counted only while actually shown).
+  const { history, approve } = useSiteHistory(
+    certificateRequests[0]?.originator,
+    certificateAccessModalOpen && !skipping ? certificateRequests[0]?.requestID : undefined
+  )
+
   const handleDeny = async () => {
     if (!certificateRequests.length) return
     const answered = certificateRequests[0].requestID
@@ -62,6 +69,7 @@ const CertificateAccessHandler = () => {
   const handleGrant = async () => {
     if (!certificateRequests.length) return
     const { requestID, originator } = certificateRequests[0] as CertificateAccessRequest
+    approve(originator)
     try {
       setGranting(true)
       await managers.permissionsManager?.grantPermission({ requestID })
@@ -78,6 +86,7 @@ const CertificateAccessHandler = () => {
     const others = targets.filter(r => r.requestID !== certificateRequests[0]?.requestID)
     markGranted(others.map(r => r.requestID))
     for (const { requestID, originator } of others) {
+      approve(originator)
       managers.permissionsManager?.grantPermission({ requestID })
         ?.then(() => { window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } })) })
         ?.catch(error => {
@@ -132,6 +141,7 @@ const CertificateAccessHandler = () => {
     >
       <RegistryDescription info={registry} />
       <FieldChips fields={[...new Set((fieldsArray ?? []).map(fieldLabel))]} />
+      <ApprovalNotes history={history} />
       {description && <PermissionNote>{t('perm_reason', { reason: description })}</PermissionNote>}
       {renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
       <VisualSignature seed={JSON.stringify(certificateRequests[0])} label={t('certificate_access_visual_signature_tooltip')} />

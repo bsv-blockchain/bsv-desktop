@@ -10,9 +10,10 @@
  * VaultGate mounts above the wallet tree (and often before AppThemeProvider), so it carries
  * its own ThemeProvider using the same palette tokens as Theme.tsx.
  *
- * Biometrics come first: on a cold start with biometrics enrolled the prompt opens once by
- * itself. Not after the user locked the app (the `vault-locked` event), and never again
- * after a cancel or a failure.
+ * Biometrics come first: with biometrics enrolled the prompt opens once by itself, like
+ * 1Password: on a cold start when the window is shown and focused, and after the idle timer or
+ * the computer sleeping or locking when the person comes back. Not after the person locked the
+ * app themselves, and never again after a cancel or a failure (shell/biometricAutoPrompt.ts).
  *
  * A forgotten device password has a way out: reset this computer's lock and restore the
  * wallet with its recovery phrase (services/resetLockedDevice.ts), behind a confirmation.
@@ -42,7 +43,8 @@ import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import WalletAvatar from './WalletAvatar'
 import { dragRegion } from './shell/windowChrome'
-import { askProfilesAfterUnlock, readLockScreenHasProfiles } from './shell/autoLock'
+import { LOCK_WALLET_EVENT, askProfilesAfterUnlock, readLockScreenHasProfiles, type LockWalletDetail } from './shell/autoLock'
+import { lockReasonFor, rememberLockReason, shouldAutoPromptBiometrics, takeLockReason, type LockReason, type LockRequest } from './shell/biometricAutoPrompt'
 
 import AppLogo from './AppLogo'
 import BottomSheet from './BottomSheet'
@@ -113,6 +115,11 @@ function readProfileName(): string {
   }
 }
 
+/** The window is on screen and has focus. */
+function isWindowActive(): boolean {
+  try { return document.visibilityState === 'visible' && document.hasFocus() } catch { return false }
+}
+
 const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser' }) => {
   const { t } = useTranslation()
   const prefersDark = useMediaQuery('(prefers-color-scheme: dark)')
@@ -145,8 +152,16 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   const [resetError, setResetError] = useState<string | null>(null)
 
   const passwordRef = useRef<HTMLInputElement>(null)
-  // The biometric prompt opens by itself at most once, and never after the user locked.
+  // The biometric prompt opens by itself at most once per lock screen, and never after the user locked.
   const autoPrompted = useRef(false)
+  // Why the vault locked: handed over by the page that locked (it reloads), null on a cold start.
+  const [lockReason, setLockReason] = useState<LockReason | null>(() => takeLockReason())
+  // The last lock asked for with a reason (idle timer, system sleep or lock), to tell a lock that
+  // lands now apart from one the person asked for.
+  const lastLockRequest = useRef<LockRequest | null>(null)
+  // The window is on screen and focused; the person came back since the lock (focus, wake, pointer).
+  const [windowActive, setWindowActive] = useState(() => isWindowActive())
+  const [returned, setReturned] = useState(false)
   const shakeTimer = useRef<ReturnType<typeof setTimeout>>()
 
   const finishReady = useCallback(async () => {
@@ -190,10 +205,21 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
       setGateMode((m) => (m === 'ready' ? 'enroll' : m))
       setError(null)
     }
+    const onLockRequested = (event: Event) => {
+      const detail = (event as CustomEvent<LockWalletDetail>).detail
+      lastLockRequest.current = { reason: detail?.reason || (detail?.auto ? 'idle' : 'user'), at: Date.now() }
+    }
     const onLocked = () => {
-      // The user locked the app (or logged out): show unlock, never re-enroll, and don't
-      // open the biometric prompt by itself; they're right here and chose to lock.
-      autoPrompted.current = true
+      // Locked: show unlock, never re-enroll. The person locked it (or logged out): don't open
+      // the biometric prompt by itself; they're right here and chose to lock. The idle timer or
+      // the computer sleeping: open it when they come back. Locking reloads the window, so the
+      // reason goes to the next page too.
+      const reason = lockReasonFor(lastLockRequest.current, Date.now())
+      lastLockRequest.current = null
+      rememberLockReason(reason)
+      setLockReason(reason)
+      setReturned(false)
+      autoPrompted.current = reason === 'user'
       setPassphrase('')
       setConfirm('')
       setError(null)
@@ -209,9 +235,11 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     }
     window.addEventListener('vault-needs-enroll', onNeedsEnroll)
     window.addEventListener('vault-locked', onLocked)
+    window.addEventListener(LOCK_WALLET_EVENT, onLockRequested)
     return () => {
       window.removeEventListener('vault-needs-enroll', onNeedsEnroll)
       window.removeEventListener('vault-locked', onLocked)
+      window.removeEventListener(LOCK_WALLET_EVENT, onLockRequested)
     }
   }, [])
 
@@ -334,12 +362,47 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     }
   }, [finishReady, showVaultError, t])
 
-  // Cold start with biometrics enrolled: open the prompt once by itself.
+  // Whether the window is in front, and whether the person came back, while the unlock screen shows.
   useEffect(() => {
-    if (!showBioUnlock || autoPrompted.current) return
+    if (!isUnlock) return
+    const update = () => setWindowActive(isWindowActive())
+    const back = () => { update(); setReturned(true) }
+    const onVisibility = () => { if (document.visibilityState === 'visible') back(); else update() }
+    // Woke or unlocked the screen: a new occasion, even after a lock the person chose.
+    const onResume = () => {
+      autoPrompted.current = false
+      setLockReason((reason) => (reason === 'user' ? 'system' : reason))
+      back()
+    }
+    window.addEventListener('focus', back)
+    window.addEventListener('blur', update)
+    window.addEventListener('pointermove', back, { passive: true })
+    document.addEventListener('visibilitychange', onVisibility)
+    const unsubscribe = window.electronAPI?.power?.onSystemResume?.(onResume)
+    update()
+    return () => {
+      window.removeEventListener('focus', back)
+      window.removeEventListener('blur', update)
+      window.removeEventListener('pointermove', back)
+      document.removeEventListener('visibilitychange', onVisibility)
+      unsubscribe?.()
+    }
+  }, [isUnlock])
+
+  // Open the biometric prompt by itself, once, when the rules allow (shell/biometricAutoPrompt.ts).
+  useEffect(() => {
+    if (!shouldAutoPromptBiometrics({
+      locked: isUnlock && !!status?.hasVault && !!status?.locked,
+      biometricsEnrolled: showBioUnlock,
+      alreadyPrompted: autoPrompted.current,
+      busy,
+      reason: lockReason,
+      windowActive,
+      returned,
+    })) return
     autoPrompted.current = true
     void handleUnlockBiometrics()
-  }, [showBioUnlock, handleUnlockBiometrics])
+  }, [isUnlock, status, showBioUnlock, busy, lockReason, windowActive, returned, handleUnlockBiometrics])
 
   const handleEnroll = async () => {
     if (busy) return

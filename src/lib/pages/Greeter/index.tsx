@@ -643,7 +643,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const footerLinks = <><Typography variant="caption">v{appVersion}</Typography><Link component={RouterLink} to="/privacy" variant="caption" color="inherit">{t('greeter_footer_privacy')}</Link><Link component={RouterLink} to="/usage" variant="caption" color="inherit">{t('greeter_footer_terms')}</Link></>
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', pb: welcome ? { xs: '240px', md: 0 } : 0 }}>
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', pb: welcome ? { xs: '300px', md: 0 } : 0 }}>
       {/* The onboarding's drifting lights on every screen of this flow; livelier while the wallet opens. */}
       <DriftBackground speed={opening ? 3 : 1} />
       <OfflineBanner />

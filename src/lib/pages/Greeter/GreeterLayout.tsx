@@ -46,7 +46,8 @@ export function ExplainerPanel({ art, groups, columns = false, inline = false, l
   live?: boolean
 }) {
   return <Box component="aside" aria-live={live ? 'polite' : undefined} sx={bare ? undefined : { borderRadius: 5, bgcolor: theme => theme.tokens.fillTertiary, backdropFilter: 'blur(12px)', px: { xs: 2, sm: 3 }, pt: art ? 3 : 2.5, pb: 2.5 }}>
-    {art && <Box sx={{ display: 'flex', justifyContent: 'center', overflow: 'hidden', mb: bare ? 3 : 2.5, zoom: bare ? { xs: 0.8, sm: 1.05, lg: 1.3 } : { xs: 0.8, sm: 1, lg: 1.2 }, '@media (max-height: 720px) and (max-width: 899px)': { zoom: 0.6, mb: 1.5 } }}>{art}</Box>}
+    {art && <Box sx={{ display: 'flex', justifyContent: 'center', overflow: 'hidden', mb: bare ? 3 : 2.5, zoom: bare ? { xs: 0.8, sm: 1.05, lg: 1.3 } : { xs: 0.8, sm: 1, lg: 1.2 }, // One column in a short window: the picture goes, so the words and buttons fit.
+      '@media (max-height: 839px) and (max-width: 899px)': { display: 'none' } }}>{art}</Box>}
     <Stack spacing={2.5} sx={{ ...(bare ? { mx: 'auto', width: 'fit-content', maxWidth: '100%' } : {}), ...(listOnWide ? { display: { xs: 'none', md: 'flex' } } : {}) }}>
       {groups.map((group, index) => <Box key={group.heading || index}>
         {group.heading && <Typography variant="overline" component="h2" color="text.secondary" sx={{ display: 'block', mb: 1, lineHeight: 1.6 }}>{group.heading}</Typography>}

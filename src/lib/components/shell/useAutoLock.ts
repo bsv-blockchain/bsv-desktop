@@ -16,9 +16,17 @@
  */
 import { useContext, useEffect, useRef, useState } from 'react'
 import { WalletContext } from '../../WalletContext'
-import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, LOCK_WALLET_EVENT, createIdleLock, createSystemLock, readEffectiveAutoLockMinutes, readLockOnSleep, type LockWalletDetail } from './autoLock'
+import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, LOCK_WALLET_EVENT, createIdleLock, createSystemLock, readEffectiveAutoLockMinutes, readLockOnSleep, type IdleLock, type LockWalletDetail } from './autoLock'
 import { PROFILE_SETTINGS_CHANGED_EVENT, PROFILE_SETTINGS_KEY } from '../../utils/profileSettings'
 import { hasOpenOverlay } from './shortcuts'
+
+/** The running idle timer, for autoLockAt (one dashboard, so one timer at a time). */
+let runningIdle: IdleLock | null = null
+
+/** When the idle timer will lock the wallet (ms), or null when "Lock automatically" is off. */
+export function autoLockAt(): number | null {
+  return runningIdle?.lockAt() ?? null
+}
 
 /** Any dialog, sheet, menu or popover on screen, MUI or not. */
 function dialogOpen(): boolean {
@@ -62,6 +70,7 @@ export function useAutoLock(): void {
       isBlocked: () => pending.current || dialogOpen(),
       lock: () => window.dispatchEvent(new CustomEvent<LockWalletDetail>(LOCK_WALLET_EVENT, { detail: { auto: true } })),
     })
+    runningIdle = idle
     const onActivity = () => idle.activity()
     const onVisibility = () => { if (document.visibilityState === 'visible') idle.activity() }
     // Capture, so a sheet that stops its keys still counts; passive, so scrolling never waits on this.
@@ -72,6 +81,7 @@ export function useAutoLock(): void {
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       idle.stop()
+      if (runningIdle === idle) runningIdle = null
       events.forEach(name => window.removeEventListener(name, onActivity, options))
       window.removeEventListener('focus', onActivity)
       document.removeEventListener('visibilitychange', onVisibility)

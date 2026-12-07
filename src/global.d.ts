@@ -30,9 +30,45 @@ export interface TrayWalletState {
   approvals?: number
   people?: { name: string; recipient: string }[]
   identityKey?: string
+  /** navigator.onLine */
+  online?: boolean
+  /** the last successful read of balance and activity (ms) */
+  checkedAt?: number
+  /** the last read failed for lack of a network */
+  errorKind?: 'offline' | 'unreachable'
+  /** when the idle timer locks the wallet (ms); none when it's off */
+  autoLockAt?: number
+  /** up to 5 things waiting, named; amounts formatted, left out while the balance is hidden */
+  waiting?: { kind: 'spend' | 'access' | 'request'; who: string; amount?: string }[]
+  /** the latest actions (up to 5) */
+  recent?: { txid: string; amount?: string; who?: string; at?: number; pending?: boolean }[]
+  /** the link Get paid shows (peerpay:…) */
+  paymentLink?: string
+  /** profiles, when there is more than one (id: the profile id joined with commas) */
+  profiles?: { id: string; name: string; active: boolean }[]
+  /** recent apps to open in the browser (http(s) only) */
+  apps?: { name: string; url: string }[]
+  /** notifications muted until (ms) */
+  mutedUntil?: number
 }
 
+/** What the tray menu asks the page to change (electron/tray.ts TRAY_ACTIONS). */
+export type TrayActionRequest =
+  | { action: 'hide-balance'; value: boolean }
+  | { action: 'switch-profile'; value: string }
+  | { action: 'mute'; value: '1h' | 'tomorrow' | 'off' }
+
 export interface TraySettings { openAtLogin: boolean; keepInDock: boolean; platform: string }
+
+/** Mirrors electron/globalHotkey.ts. */
+export type HotkeyId = 'off' | 'letter-b' | 'letter-w' | 'extra-b';
+export interface HotkeyState {
+  choice: HotkeyId;
+  /** each choice's keys as written on this platform ('' for off) */
+  choices: { id: HotkeyId; accelerator: string | null; label: string }[];
+  /** 'taken': another app has the keys */
+  error: 'taken' | null;
+}
 
 export interface ElectronAPI {
   walletData: {
@@ -88,8 +124,22 @@ export interface ElectronAPI {
     /** the menu's words in the app's language (keys tray_*) */
     setLabels?: (labels: Record<string, string>) => void;
     onNavigate: (callback: (route: string) => void) => () => void;
+    /** Hide balance, switch profile, mute: from the menu (validate before applying) */
+    onAction?: (callback: (request: { action: string; value: unknown }) => void) => () => void;
     getSettings: () => Promise<TraySettings>;
     setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
+  };
+  /** Pause apps: while paused the local bridge refuses every app (see electron/bridgeControl.ts). */
+  bridge?: {
+    getPaused: () => Promise<boolean>;
+    setPaused: (paused: boolean) => Promise<boolean>;
+    /** Returns an unsubscribe function. */
+    onPausedChange: (callback: (paused: boolean) => void) => () => void;
+  };
+  /** The shortcut that opens the tray menu from any app (see electron/globalHotkey.ts). */
+  hotkey?: {
+    get: () => Promise<HotkeyState>;
+    set: (choice: HotkeyId) => Promise<HotkeyState & { ok: boolean }>;
   };
   /** Clear the clipboard if it still holds exactly this text. */
   clearClipboardIf?: (expected: string) => Promise<void>;
@@ -162,6 +212,8 @@ export interface ElectronAPI {
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;
+    /** Unlocked from the tray with Touch ID. Returns an unsubscribe function. */
+    onUnlockedExternally?: (callback: () => void) => () => void;
   };
   bootConfig: {
     get: () => Promise<any>;

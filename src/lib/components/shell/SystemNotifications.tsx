@@ -10,7 +10,8 @@
  *   background (the Payments page only lists them while it's open and showing).
  *
  * Clicking one brings the window forward and opens the right place. The rules and texts are in
- * utils/osNotifications.ts.
+ * utils/osNotifications.ts. Muted from the tray menu (notificationSettings.ts), none show until the
+ * mute ends; what arrives meanwhile isn't shown later.
  */
 import { useContext, useEffect, useMemo, useRef } from 'react'
 import { useHistory } from 'react-router-dom'
@@ -23,7 +24,7 @@ import { useContacts } from '../../pages/Dashboard/Contacts/useContacts'
 import { findContact } from '../../pages/Dashboard/Contacts/contactsModel'
 import { identityName } from '../../utils/identityNames'
 import { isHttpBridgePaused } from '../../services/httpBridgeSession'
-import { readNotificationsEnabled } from '../../utils/notificationSettings'
+import { notificationsMuted, readNotificationsEnabled } from '../../utils/notificationSettings'
 import {
   approvalNotice, createPaymentNotifier, diffApprovals, freshPaymentRequests, paymentRequestNotice,
   senderLabel, shouldNotify, windowInFront, type OsNotice,
@@ -52,7 +53,8 @@ export default function SystemNotifications() {
   /** Shows `notice` if the preference is on and the window isn't in front. */
   const show = useMemo(() => (notice: OsNotice) => {
     const supported = typeof Notification === 'function'
-    if (!shouldNotify({ enabled: readNotificationsEnabled(), inFront: windowInFront(typeof document === 'undefined' ? undefined : document), supported })) return
+    // Muted from the tray (for an hour, until tomorrow): nothing shows until then.
+    if (!shouldNotify({ enabled: readNotificationsEnabled() && !notificationsMuted(), inFront: windowInFront(typeof document === 'undefined' ? undefined : document), supported })) return
     const { t: translate } = latest.current
     try {
       const note = new Notification(translate(notice.title.key, notice.title.params), { body: translate(notice.body.key, notice.body.params), tag: notice.tag, silent: !!notice.silent })

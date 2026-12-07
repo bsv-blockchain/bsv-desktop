@@ -69,8 +69,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('tray:navigate', listener);
       return () => { ipcRenderer.removeListener('tray:navigate', listener); };
     },
+    // What the menu asks the page to change (hide-balance, switch-profile, mute); main sends only those.
+    onAction: (callback: (request: { action: string; value: unknown }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, request: { action: string; value: unknown }) => callback(request);
+      ipcRenderer.on('tray:action', listener);
+      return () => { ipcRenderer.removeListener('tray:action', listener); };
+    },
     getSettings: () => ipcRenderer.invoke('tray:get-settings'),
     setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => ipcRenderer.invoke('tray:set-settings', next),
+  },
+
+  // Pause apps (electron/bridgeControl.ts): while paused, the local bridge refuses every app.
+  bridge: {
+    getPaused: (): Promise<boolean> => ipcRenderer.invoke('bridge:get-paused'),
+    setPaused: (paused: boolean): Promise<boolean> => ipcRenderer.invoke('bridge:set-paused', paused),
+    onPausedChange: (callback: (paused: boolean) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, paused: boolean) => callback(paused === true);
+      ipcRenderer.on('bridge:paused-changed', listener);
+      return () => { ipcRenderer.removeListener('bridge:paused-changed', listener); };
+    },
+  },
+
+  // The shortcut that opens the tray menu from any app (electron/globalHotkey.ts).
+  hotkey: {
+    get: () => ipcRenderer.invoke('hotkey:get'),
+    set: (choice: string) => ipcRenderer.invoke('hotkey:set', choice),
   },
 
   // The computer going to sleep or locking its screen ('system-lock'), and waking or unlocking
@@ -246,6 +269,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     lock: (): Promise<void> => ipcRenderer.invoke('vault:lock'),
     endSession: (): Promise<void> => ipcRenderer.invoke('vault:end-session'),
     destroy: (): Promise<void> => ipcRenderer.invoke('vault:destroy'),
+    // Unlocked from the tray with Touch ID (electron/trayUnlock.ts). Returns the unsubscribe.
+    onUnlockedExternally: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('vault:unlocked-externally', listener);
+      return () => { ipcRenderer.removeListener('vault:unlocked-externally', listener); };
+    },
   },
 
   bootConfig: {

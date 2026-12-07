@@ -213,6 +213,8 @@ export interface IdleLock {
   /** Someone used the app. Locks instead if the limit has already passed (after sleep, say). */
   activity: () => void
   stop: () => void
+  /** When it will lock if nothing else happens (ms; for the tray's "Locks in 12 min"); null once stopped. */
+  lockAt: () => number | null
 }
 
 /**
@@ -273,6 +275,9 @@ export function createIdleLock(options: IdleLockOptions): IdleLock {
       stopped = true
       if (handle !== null) clearTimer(handle)
       handle = null
+    },
+    lockAt() {
+      return stopped ? null : last + limitMs
     },
   }
 }

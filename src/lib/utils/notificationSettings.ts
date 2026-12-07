@@ -57,3 +57,49 @@ export function subscribeNotificationsEnabled(fn: (enabled: boolean) => void): (
     window.removeEventListener('storage', onStorage)
   }
 }
+
+// ---- Mute (from the tray menu: for 1 hour, until tomorrow, off) -------------------------------
+
+/** localStorage: notifications are muted until this time (ms since epoch); missing = not muted. */
+export const NOTIFICATIONS_MUTED_KEY = 'bsv-desktop-notifications-muted-until-v1'
+export const NOTIFICATIONS_MUTED_EVENT = 'notification-mute-changed'
+/** "Until tomorrow" ends at this local hour the next day. */
+export const MUTE_UNTIL_HOUR = 8
+
+export type MuteChoice = '1h' | 'tomorrow' | 'off'
+
+/** When a mute choice made at `now` ends (0 for off). */
+export function muteDeadline(choice: MuteChoice, now: number = Date.now()): number {
+  if (choice === '1h') return now + 60 * 60_000
+  if (choice === 'tomorrow') {
+    const date = new Date(now)
+    date.setDate(date.getDate() + 1)
+    date.setHours(MUTE_UNTIL_HOUR, 0, 0, 0)
+    return date.getTime()
+  }
+  return 0
+}
+
+/** When the mute ends, or 0 when notifications aren't muted (an ended mute reads as 0). */
+export function readMutedUntil(store: StorageLike | null = storage(), now: number = Date.now()): number {
+  try {
+    const until = Number(store?.getItem(NOTIFICATIONS_MUTED_KEY))
+    return Number.isFinite(until) && until > now ? until : 0
+  } catch { return 0 }
+}
+
+export function notificationsMuted(store: StorageLike | null = storage(), now: number = Date.now()): boolean {
+  return readMutedUntil(store, now) > 0
+}
+
+/** Mutes until `until` (ms), or unmutes for 0. */
+export function writeMutedUntil(until: number, store: (StorageLike & Partial<Pick<Storage, 'removeItem'>>) | null = storage()): void {
+  try {
+    if (until > 0) store?.setItem(NOTIFICATIONS_MUTED_KEY, String(Math.floor(until)))
+    else if (store?.removeItem) store.removeItem(NOTIFICATIONS_MUTED_KEY)
+    else store?.setItem(NOTIFICATIONS_MUTED_KEY, '0')
+  } catch { /* blocked storage: the mute lasts for this session only */ }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent<number>(NOTIFICATIONS_MUTED_EVENT, { detail: until > 0 ? until : 0 }))
+  }
+}

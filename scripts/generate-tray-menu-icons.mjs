@@ -24,6 +24,8 @@ const ICONS = {
   requests: 'CashOutlineIcon', approvals: 'ShieldCheckmarkOutlineIcon', activity: 'TimeOutlineIcon', copy: 'CopyOutlineIcon',
   lock: 'LockClosedOutlineIcon', open: 'DesktopOutlineIcon', settings: 'SettingsOutlineIcon', about: 'InformationCircleOutlineIcon',
   updates: 'ArrowUpCircleOutlineIcon', quit: 'PowerOutlineIcon',
+  link: 'LinkOutlineIcon', apps: 'AppsOutlineIcon', profile: 'PersonCircleOutlineIcon', mute: 'MoonOutlineIcon',
+  restart: 'RefreshIcon', fingerprint: 'FingerPrintOutlineIcon', online: 'CloudOutlineIcon', offline: 'CloudOfflineOutlineIcon',
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'tray-menu-'))

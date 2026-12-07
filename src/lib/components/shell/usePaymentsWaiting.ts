@@ -45,6 +45,11 @@ export function usePaymentsWaiting(): number {
 
 /** Payment requests waiting for this wallet, as the Payments page last counted them (0 until it has). */
 export function usePaymentRequestCount(): number {
+  return usePaymentRequests().count
+}
+
+/** The same, with the first few requests (who asks, how much) when the Payments page listed them. */
+export function usePaymentRequests(): { count: number; items: { sender: string; amount: number }[] } {
   const { managers, chain, adminOriginator } = useContext(WalletContext)
   const wallet = managers.permissionsManager
   const [identity, setIdentity] = useState('')
@@ -56,5 +61,6 @@ export function usePaymentRequestCount(): number {
     return () => { alive = false }
   }, [wallet, chain, adminOriginator])
   useEffect(() => { setLastRequests(null); return subscribePaymentRequests(setLastRequests) }, [wallet, chain])
-  return requestsFor(lastRequests, identity, chain)
+  const count = requestsFor(lastRequests, identity, chain)
+  return { count, items: count && Array.isArray(lastRequests?.items) ? lastRequests.items.slice(0, count) : [] }
 }

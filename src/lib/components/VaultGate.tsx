@@ -343,7 +343,10 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     }
   }
 
+  // The lock screen's own Touch ID unlock is running (it finishes by itself; see the tray unlock below).
+  const ownBioUnlock = useRef(false)
   const handleUnlockBiometrics = useCallback(async () => {
+    ownBioUnlock.current = true
     setBusy(true)
     setBioBusy(true)
     setError(null)
@@ -357,10 +360,38 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     } catch (err: any) {
       setError(err?.message || t('vault_gate_error_bio'))
     } finally {
+      ownBioUnlock.current = false
       setBusy(false)
       setBioBusy(false)
     }
   }, [finishReady, showVaultError, t])
+
+  // Unlocked with Touch ID from the tray menu (electron/trayUnlock.ts): main already ran the same
+  // biometric unlock; finish here as after the Touch ID button. No prompt of our own after it.
+  const gateModeRef = useRef(gateMode)
+  gateModeRef.current = gateMode
+  const finishingExternal = useRef(false)
+  useEffect(() => {
+    const subscribe = window.electronAPI?.vault?.onUnlockedExternally
+    if (typeof subscribe !== 'function') return
+    return subscribe(() => {
+      // The lock screen's own prompt was joined by the tray's: that one finishes.
+      if (gateModeRef.current !== 'unlock' || finishingExternal.current || ownBioUnlock.current) return
+      autoPrompted.current = true
+      finishingExternal.current = true
+      void secrets.vaultStatus()
+        .then(async (s) => {
+          setStatus(s)
+          // Only when the vault really is open now.
+          if (s.hasVault && !s.locked) {
+            setError(null)
+            await finishReady()
+          }
+        })
+        .catch((err) => console.error('[VaultGate] external unlock failed:', err))
+        .finally(() => { finishingExternal.current = false })
+    })
+  }, [finishReady])
 
   // Whether the window is in front, and whether the person came back, while the unlock screen shows.
   useEffect(() => {

@@ -72,18 +72,35 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
     setLimit(next)
   }
   const paid = paidOf(originator)
+  // Each choice in words, and (when it has an amount) what that is in money.
+  const options = [
+    { key: DEFAULT, label: global > 0 ? t('autopay_default', { amount: sats(global) }) : t('autopay_default_off'), money: global > 0 ? amounts.fiatValue(global) : '' },
+    { key: '0', label: t('autopay_always_ask'), money: '' },
+    ...presets.map(preset => ({ key: String(preset), label: t('autopay_up_to', { amount: sats(preset) }), money: amounts.fiatValue(preset) })),
+  ]
 
-  return <Box component="section" aria-labelledby={labelId} sx={{ mb: 3, maxWidth: '68ch' }}>
-    <Typography id={labelId} variant="subtitle2" component="h2">{t('autopay_site_label')}</Typography>
-    <Typography id={hintId} variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25, mb: 1 }}>{t('autopay_site_hint')}</Typography>
+  // One card, as the app's settings rows: what it is on the left (and what it paid lately), the choice
+  // on the right; on narrow windows the choice goes under the words, full width.
+  return <Box component="section" aria-labelledby={labelId}
+    sx={{ mb: 3, p: { xs: 2, sm: 2.5 }, borderRadius: 4, bgcolor: 'background.paper', display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, gap: 2 }}>
+    <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Typography id={labelId} variant="subtitle2" component="h2">{t('autopay_site_label')}</Typography>
+      <Typography id={hintId} variant="body2" color="text.secondary" component="p" sx={{ mt: 0.25, maxWidth: '60ch', textWrap: 'pretty' }}>{t('autopay_site_hint')}</Typography>
+      {paid > 0 && <Typography id={paidId} component="p" variant="caption" sx={{ display: 'inline-block', mt: 1, px: 1.25, py: 0.25, borderRadius: 999, fontWeight: 600, fontVariantNumeric: 'tabular-nums', bgcolor: theme => theme.tokens.fillSecondary }}>
+        {t('autopay_paid_24h', { amount: amounts.text(paid) })}
+      </Typography>}
+    </Box>
     <Select size="small" value={value} onChange={event => choose(String(event.target.value))}
       inputProps={{ 'aria-labelledby': labelId }}
       SelectDisplayProps={{ 'aria-labelledby': labelId, 'aria-describedby': paid > 0 ? `${hintId} ${paidId}` : hintId } as any}
-      sx={{ minWidth: 240 }}>
-      <MenuItem value={DEFAULT}>{global > 0 ? t('autopay_default', { amount: sats(global) }) : t('autopay_default_off')}</MenuItem>
-      <MenuItem value="0">{t('autopay_always_ask')}</MenuItem>
-      {presets.map(preset => <MenuItem key={preset} value={String(preset)}>{t('autopay_up_to', { amount: sats(preset) })}</MenuItem>)}
+      // Closed: the choice, then its money value after a dot.
+      renderValue={key => { const option = options.find(o => o.key === key); return option ? <>{option.label}{option.money && <Box component="span" sx={{ color: 'text.secondary' }}>{` · ${option.money}`}</Box>}</> : '' }}
+      sx={{ flexShrink: 0, minWidth: { sm: 260 }, width: { xs: '100%', sm: 'auto' } }}>
+      {/* Open: each choice with its money value at the end, in grey. */}
+      {options.map(option => <MenuItem key={option.key} value={option.key} sx={{ justifyContent: 'space-between' }}>
+        <span>{option.label}</span>
+        {option.money && <Box component="span" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums', ml: 3 }}>{option.money}</Box>}
+      </MenuItem>)}
     </Select>
-    {paid > 0 && <Typography id={paidId} variant="body2" color="text.secondary" sx={{ mt: 1, fontVariantNumeric: 'tabular-nums' }}>{t('autopay_paid_24h', { amount: amounts.text(paid) })}</Typography>}
   </Box>
 }

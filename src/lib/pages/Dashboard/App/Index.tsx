@@ -22,7 +22,9 @@ import { History } from 'history'
 import { WalletContext } from '../../../WalletContext'
 import { WalletAction } from '@bsv/sdk'
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps'
+import { Box } from '@mui/material'
 import PageHeader from '../../../components/PageHeader'
+import AppTile from '../../../components/AppTile'
 import RecentActions from '../../../components/RecentActions'
 import AccessAtAGlance from '../../../components/AccessAtAGlance'
 import fetchAndCacheAppData from '../../../utils/fetchAndCacheAppData'
@@ -331,7 +333,9 @@ const App: React.FC<AppsProps> = ({ history }) => {
             </Typography>
           }
           icon={appIcon}
-          buttonTitle="Launch"
+          // The app's own tile (its icon, else its site's favicon, else a lettered tile), as elsewhere.
+          iconNode={<Box aria-hidden="true"><AppTile name={appName} icon={appIcon && appIcon !== DEFAULT_APP_ICON ? appIcon : undefined} domain={appDomain} size={72} /></Box>}
+          buttonTitle={t('apps_menu_open')}
           buttonIcon={<OpenOutlineIcon aria-hidden />}
           onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
         />

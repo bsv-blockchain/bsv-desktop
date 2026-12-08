@@ -284,7 +284,7 @@ export default function AppsHub() {
   /** the visible More button; the same menu opens on right-click or Shift+F10 */
   const moreButton = (app: AppCard, sx = {}) => <Tooltip title={t('apps_more_actions')}><IconButton size="small" aria-label={t('apps_more_actions_for', { name: app.name })} aria-haspopup="menu" aria-expanded={menu.opened?.item === app} onClick={event => menu.openFrom(app, event.currentTarget)} sx={sx}><EllipsisHorizontalIcon fontSize="small" /></IconButton></Tooltip>
   const openButton = (app: AppCard, nameId: string) => <Button size="small" onClick={() => launch(app)} aria-describedby={nameId} variant="contained" disableElevation endIcon={<OpenOutlineIcon sx={{ fontSize: 15 }} />} sx={OPEN_SX}>{t('apps_menu_open')}</Button>
-  const manageButton = (app: AppCard, nameId: string) => <Button size="small" component={RouterLink} to={manageRoute(app)} aria-describedby={nameId} startIcon={<ShieldCheckmarkOutlineIcon sx={{ fontSize: 16 }} />} sx={TONAL_SX}>{t('apps_menu_manage')}</Button>
+  const manageButton = (app: AppCard, nameId: string) => <Button size="small" component={RouterLink} to={manageRoute(app)} aria-label={t('home_manage_access_for', { name: app.name })} aria-describedby={nameId} startIcon={<SettingsOutlineIcon sx={{ fontSize: 16 }} />} sx={{ ...TONAL_SX, bgcolor: 'transparent' }}>{t('apps_details_manage')}</Button>
 
   /**
    * Discover: a store tile (App Store / Play). Icon, name, a one-line subtitle, then category,
@@ -382,7 +382,7 @@ export default function AppsHub() {
       </Box>
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ ml: 'auto', flexShrink: 0 }}>
         <Tooltip title={app.isPinned ? t('apps_v2_unpin') : t('apps_v2_pin')}>
-          <IconButton className="pin-toggle" size="small" aria-pressed={!!app.isPinned} aria-label={t('apps_v2_pin_name', { name: app.name })} onClick={() => void togglePin(app)} sx={{ color: app.isPinned ? 'text.primary' : 'text.secondary', bgcolor: app.isPinned ? tint(0.07) : undefined }}>
+          <IconButton className="pin-toggle" size="small" aria-pressed={!!app.isPinned} aria-label={t('apps_v2_pin_name', { name: app.name })} onClick={() => void togglePin(app)} sx={{ color: app.isPinned ? 'text.primary' : 'text.secondary', '&:hover': { color: 'text.primary' } }}>
             <PinOutlineIcon sx={{ fontSize: 18 }} />
           </IconButton>
         </Tooltip>
@@ -473,7 +473,7 @@ export default function AppsHub() {
     <RowMenu menu={menu} label={menu.opened ? t('apps_more_actions_for', { name: menu.opened.item.name }) : ''} items={app => [
       { label: t('apps_menu_open'), icon: <OpenOutlineIcon fontSize="small" />, onClick: () => launch(app) },
       ...(isConnected(app) ? [
-        { label: t('apps_menu_manage'), icon: <ShieldCheckmarkOutlineIcon fontSize="small" />, onClick: () => manage(app) },
+        { label: t('apps_menu_manage'), icon: <SettingsOutlineIcon fontSize="small" />, onClick: () => manage(app) },
         { label: recentApps.find(entry => bare(entry.domain) === bare(app.domain))?.isPinned ? t('apps_v2_unpin') : t('apps_v2_pin'), icon: <PinOutlineIcon fontSize="small" />, onClick: () => void togglePin(app) },
       ] : []),
       { label: t('apps_menu_copy_address'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => appAddress(app) },

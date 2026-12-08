@@ -1,6 +1,7 @@
 import { useState, useEffect, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Chip, Avatar, Stack, Typography, Divider, Box } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
 
 import makeStyles from '@mui/styles/makeStyles'
@@ -168,7 +169,8 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
         width: '100%',
         flexWrap: 'wrap'
       }}>
-        <Typography variant="subtitle2" sx={{ flexShrink: 0 }}>{t('proto_chip_protocol')}:</Typography>
+        {/* "Protocol:" for screen readers; the chip and its description say what it is. */}
+        <Box component="span" sx={visuallyHidden}>{t('proto_chip_protocol')}: </Box>
         <Chip
           style={theme.templates?.chip ? { ...theme.templates.chip({ size, backgroundColor }), height: 'auto' } : {
             height: `${size * 32}px`,
@@ -228,29 +230,15 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
           >
             {description || t('proto_chip_description_not_found')}
           </Typography>
+          {/* Its scope (and when it ends), one quiet line under what it is */}
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25 }}>
+            {t('proto_chip_scope')}: {securityLevelExplainer(securityLevel)}{expires ? ` · ${expires}` : ''}
+          </Typography>
         </Box>
       </Stack>
       {(counterparty && securityLevel > 1) && <CounterpartyChip
         counterparty={counterparty}
       />}
-      {expires &&
-        <>
-          <Divider />
-          <Stack sx={{
-            minHeight: '3em', width: '100%'
-          }}>
-            {expires}
-          </Stack>
-        </>}
-      <Divider />
-      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" useFlexGap sx={{
-        minHeight: '3em', width: '100%', flexWrap: 'wrap'
-      }}>
-        <Typography variant="subtitle2">{t('proto_chip_scope')}:</Typography>
-        <Box px={3}>
-          <Typography variant="body2">{securityLevelExplainer(securityLevel)}</Typography>
-        </Box>
-      </Stack>
     </Stack>
   )
 }

@@ -101,6 +101,9 @@ export function expandingSearchSx(width = 280) {
     transition: EXPAND_TRANSITION,
     '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
     '&:focus-within, &:has(input:not(:placeholder-shown))': { width },
+    // A placeholder too long for the open field ends in an ellipsis rather than being cut mid-letter.
+    '& input::placeholder': { textOverflow: 'ellipsis' },
+    '& input': { textOverflow: 'ellipsis' },
     // Left open with words in it: a faint fill, so it still reads as a field.
     '&:not(:focus-within):has(input:not(:placeholder-shown)) .MuiOutlinedInput-root': { bgcolor: (theme: Theme) => alpha(theme.palette.text.primary, 0.05) },
     // The icon lets clicks through to the field (MUI focuses the input on a click on the field itself).

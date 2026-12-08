@@ -394,13 +394,14 @@ function SecurityCheckup({ overview, autoLock, onTurnOnAutoLock, onShowAutoLock,
   const rows = overview.checks.map(check => checkupRow(check, { t, age, autoLock, onTurnOnAutoLock, onShowAutoLock, biometricsSwitch }))
   const allDone = overview.next === null
   const StatusIcon = allDone ? ShieldCheckmarkOutlineIcon : WarningOutlineIcon
-  // The status as a header card: a tinted panel in the status colour (the icon in its own circle, what to
+  // The status as a header card: a tinted panel in the status colour (the icon in its own circle, level
+  // with the title and its line, not the bar under them; what to
   // do next, and a bar of steps showing how far along), with the checkup's rows in the card below it.
   const tone = (theme: Theme) => allDone ? theme.tokens.success : theme.tokens.warning
   return <Box component="section" aria-labelledby="security-checkup-heading">
     <Typography id="security-checkup-heading" component="h2" variant="subtitle1" sx={{ fontWeight: 500, mb: 1, px: 0.5 }}>{t('sec_overview_title')}</Typography>
-    <Stack direction="row" gap={2} alignItems="center" sx={{ mb: 1.5, p: { xs: 2, sm: 2.5 }, borderRadius: 4, bgcolor: theme => alpha(tone(theme), theme.palette.mode === 'dark' ? 0.14 : 0.1) }}>
-      <Box aria-hidden="true" sx={{ width: 44, height: 44, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', color: tone, bgcolor: theme => alpha(tone(theme), theme.palette.mode === 'dark' ? 0.2 : 0.14) }}>
+    <Stack direction="row" gap={2} alignItems="flex-start" sx={{ mb: 1.5, p: { xs: 2, sm: 2.5 }, borderRadius: 4, bgcolor: theme => alpha(tone(theme), theme.palette.mode === 'dark' ? 0.14 : 0.1) }}>
+      <Box aria-hidden="true" sx={{ width: 44, height: 44, flexShrink: 0, mt: '1px', borderRadius: '50%', display: 'grid', placeItems: 'center', color: tone, bgcolor: theme => alpha(tone(theme), theme.palette.mode === 'dark' ? 0.2 : 0.14) }}>
         <StatusIcon sx={{ fontSize: 24 }} />
       </Box>
       <Box sx={{ flex: 1, minWidth: 0 }}>

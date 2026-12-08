@@ -18,7 +18,10 @@ export interface EmptyStateAction {
   to?: string
 }
 
-export function EmptyState({ art, title, body, action, compact = false, headingComponent = 'h3' }: {
+/** The picture height empty states share where they sit side by side (Manage access's tabs). */
+export const EMPTY_ART_HEIGHT = 160
+
+export function EmptyState({ art, title, body, action, compact = false, headingComponent = 'h3', artHeight }: {
   art?: ReactNode
   title: string
   body?: ReactNode
@@ -27,6 +30,8 @@ export function EmptyState({ art, title, body, action, compact = false, headingC
   compact?: boolean
   /** the heading level that fits where this sits in the page outline */
   headingComponent?: ElementType
+  /** a fixed height for the picture (centred in it), so empty states side by side (tabs) keep their words in one place */
+  artHeight?: number
 }) {
   return (
     <Box sx={{
@@ -35,7 +40,7 @@ export function EmptyState({ art, title, body, action, compact = false, headingC
       animation: `${fadeIn} 260ms ease-out`,
       '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
     }}>
-      {art && <Box sx={{ mb: compact ? 2 : 3 }}>{art}</Box>}
+      {art && <Box sx={{ mb: compact ? 2 : 3, ...(artHeight && { height: artHeight, display: 'flex', alignItems: 'center', justifyContent: 'center' }) }}>{art}</Box>}
       <Typography component={headingComponent} variant="h5" sx={{ textWrap: 'balance', maxWidth: '34ch' }}>{title}</Typography>
       {body && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: '44ch', textWrap: 'balance' }}>{body}</Typography>}
       {action && (

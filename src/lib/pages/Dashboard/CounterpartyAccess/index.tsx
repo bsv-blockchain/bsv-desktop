@@ -7,8 +7,10 @@ import {
   Tab,
   Grid,
 } from '@mui/material';
+import { pillTabs } from '../../../components/pillTabs';
 
 import { useHistory, useParams } from 'react-router-dom';
+import { deterministicImage } from '../../../utils/deterministicImage';
 import { toast } from '../../../utils/toast'
 import PageHeader from '../../../components/PageHeader'; // Assuming this component exists and is TSX
 import CounterpartyChip from '../../../components/CounterpartyChip'; // Assuming this component exists and is TSX
@@ -68,15 +70,18 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
 
   return (
     <Box>
-      <Tabs value={value} onChange={handleChange} aria-label={t('a11y_access_counterparty_tabs_label')} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
+      {/* The app's pill tabs, only as wide as they need; they scroll sideways when the window is narrow. */}
+      <Tabs value={value} onChange={handleChange} aria-label={t('a11y_access_counterparty_tabs_label')} variant="scrollable" scrollButtons={false}
+        sx={theme => ({ ...pillTabs(theme), mb: 1, width: 'fit-content', maxWidth: '100%' })}>
         <Tab label={t('counterparty_tab_trust_endorsements')} id="counterparty-tab-0" aria-controls="counterparty-tabpanel-0" />
         <Tab label={t('counterparty_tab_protocol_access')} id="counterparty-tab-1" aria-controls="counterparty-tabpanel-1" />
         <Tab label={t('counterparty_tab_certificates_revealed')} id="counterparty-tab-2" aria-controls="counterparty-tabpanel-2" />
       </Tabs>
       <TabPanel value={value} index={0}>
-        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
+        {/* Said only over endorsements; with none, the empty state says it. */}
+        {trustEndorsements.length > 0 && <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_trust_endorsements_description')}
-        </Typography>
+        </Typography>}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {trustEndorsements.length > 0 ? (
             trustEndorsements.map((endorsement, index) => (
@@ -97,9 +102,7 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
         <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_protocol_access_description')}
         </Typography>
-        <Box sx={{ p: { xs: 1, sm: 4 } }}>
-          <ProtocolPermissionList counterparty={counterparty} itemsDisplayed='protocols' showEmptyList canRevoke />
-        </Box>
+        <ProtocolPermissionList counterparty={counterparty} itemsDisplayed='protocols' showEmptyList canRevoke />
       </TabPanel>
       <TabPanel value={value} index={2}>
         <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
@@ -239,7 +242,7 @@ const CounterpartyAccess: React.FC = () => {
               </Typography>
             </Box>
           }
-          icon={identity?.avatarURL || DEFAULT_APP_ICON}
+          icon={identity?.avatarURL || deterministicImage(counterparty)}
           showButton={false}
           buttonTitle="" // Added dummy prop
           onClick={() => { }} // Added dummy prop

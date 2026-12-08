@@ -4,6 +4,7 @@ import { Button, Typography, Grid, Link, Paper, Box } from '@mui/material';
 import { useHistory, useParams, useLocation } from 'react-router-dom';
 import { toast } from '../../../utils/toast'
 import { useTranslation } from 'react-i18next';
+import { deterministicImage } from '../../../utils/deterministicImage';
 import PageHeader from '../../../components/PageHeader';
 import { WalletContext } from '../../../WalletContext';
 import { UserContext } from '../../../UserContext';
@@ -189,7 +190,7 @@ const BasketAccess: React.FC = () => {
               </Typography>
             </Box>
           }
-          icon={iconURL} // Pass icon URL
+          icon={iconURL || deterministicImage(basketId)}
           buttonTitle='Export contents'
           buttonIcon={<DownloadOutlineIcon aria-hidden />}
           onClick={handleExport}

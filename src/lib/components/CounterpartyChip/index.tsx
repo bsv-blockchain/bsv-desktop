@@ -1,6 +1,8 @@
 import { useContext, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Avatar, Chip, Divider, Stack, Typography } from '@mui/material'
+import { Avatar, Box, Button, Chip, Stack, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
+import { alpha } from '@mui/material/styles'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
 import makeStyles from '@mui/styles/makeStyles'
 
@@ -26,6 +28,8 @@ interface CounterpartyChipProps extends RouteComponentProps {
   onCloseClick?: () => void
   canRevoke?: boolean
   label?: string
+  /** show the label before the chip ("Verifier:"); off in lists where the row says what it is */
+  showLabel?: boolean
 }
 
 const CounterpartyChip: React.FC<CounterpartyChipProps> = ({
@@ -37,7 +41,8 @@ const CounterpartyChip: React.FC<CounterpartyChipProps> = ({
   expires,
   onCloseClick = () => { },
   canRevoke = false,
-  label = 'Counterparty'
+  label = 'Counterparty',
+  showLabel = true,
 }) => {
   const theme = useTheme()
   const classes = useStyles()
@@ -107,13 +112,12 @@ const CounterpartyChip: React.FC<CounterpartyChipProps> = ({
 
   return (
     <>
-      <Divider />
-      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" useFlexGap sx={{
-        minHeight: '3em', width: '100%', flexWrap: 'wrap'
-      }}>
-        <Typography variant="subtitle2">
-          {label}:
-        </Typography>
+      {/* One row: the label (or, in lists, just for screen readers), who (the chip), then when the
+          permission ends and Revoke at the end. */}
+      <Stack direction="row" alignItems="center" gap={1.5} useFlexGap sx={{ width: '100%', flexWrap: 'wrap', py: 0.25 }}>
+        {showLabel
+          ? <Typography variant="subtitle2" component="span">{label}:</Typography>
+          : <Box component="span" sx={visuallyHidden}>{label}: </Box>}
         <Chip
           style={theme.templates?.chip ? { ...theme.templates.chip({ size }), height: 'auto' } : {
             height: `${size * 32}px`,
@@ -124,12 +128,12 @@ const CounterpartyChip: React.FC<CounterpartyChipProps> = ({
             margin: '4px'
           }}
           // Only revocable chips take a delete action (Delete/Backspace key included).
+          // Revoking is the pill beside the chip; the chip keeps Delete/Backspace for it, without its own ✕.
           onDelete={canRevoke ? onCloseClick : undefined}
-          deleteIcon={canRevoke ? <CloseIcon titleAccess={t('a11y_chip_revoke', { name: identity.name })} /> : undefined}
-          sx={{ '& .MuiTouchRipple-root': { display: clickable ? 'block' : 'none' } }}
+          sx={{ '& .MuiTouchRipple-root': { display: clickable ? 'block' : 'none' }, '& .MuiChip-deleteIcon': { display: 'none' } }}
           icon={
             identity.avatarURL && !avatarError ? (
-              <Avatar sx={{ width: '2.5em', height: '2.5em' }}>
+              <Avatar sx={{ width: '2.5em', height: '2.5em', bgcolor: 'transparent' }}>
                 {/* Decorative: the name is the chip's text. */}
                 <Img
                   src={identity.avatarURL}
@@ -179,12 +183,14 @@ const CounterpartyChip: React.FC<CounterpartyChipProps> = ({
             }
           } : undefined}
         />
+        <Box sx={{ flex: 1 }} />
+        {expires && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{expires}</Typography>}
+        {canRevoke && onCloseClick && <Button size="small" color="error" onClick={onCloseClick} aria-label={t('a11y_chip_revoke', { name: identity.name })}
+          sx={{ textTransform: 'none', borderRadius: 999, px: 1.75, py: 0.5, fontWeight: 600, flexShrink: 0,
+            bgcolor: theme => alpha(theme.palette.error.main, 0.1), '&:hover': { bgcolor: theme => alpha(theme.palette.error.main, 0.16) } }}>
+          {t('cert_access_list_revoke')}
+        </Button>}
       </Stack>
-      {expires && <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{
-        minHeight: '2.5em', width: '100%'
-      }}>
-        <span className={classes.expiryHoverText}>{expires}</span>
-      </Stack>}
     </>
   )
 }

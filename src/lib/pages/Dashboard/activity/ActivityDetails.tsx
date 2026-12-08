@@ -19,7 +19,7 @@ import { toast } from '../../../utils/toast'
 import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import BottomSheet from '../../../components/BottomSheet'
-import { AlertCircleOutlineIcon, CheckmarkCircleOutlineIcon, ChevronDownIcon, CopyOutlineIcon, OpenOutlineIcon, RefreshIcon, SyncOutlineIcon, PersonAddOutlineIcon } from '../../../components/icons'
+import { AlertCircleOutlineIcon, CheckmarkCircleOutlineIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, OpenOutlineIcon, RefreshIcon, SyncOutlineIcon, PersonAddOutlineIcon } from '../../../components/icons'
 import CustomDialog from '../../../components/CustomDialog'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
 import { plainWalletError } from '../../../utils/walletErrors'
@@ -28,8 +28,9 @@ import { WALLET_REFRESH_EVENT } from '../useWalletRefresh'
 import { wocExplorerBase, type Chain } from '../../../utils/woc'
 import { ActivityAmount, TxFace, canSaveContact, saveContactFrom, useActionWho, whoName } from './ActivityParts'
 import { useHistory } from 'react-router-dom'
-import { activityDirection, activityState, fallbackTitleKey, knownDescriptionKey, shortTxid, statusKeys } from './activityModel'
+import { activityApp, activityDirection, activityState, fallbackTitleKey, knownDescriptionKey, shortTxid, statusKeys } from './activityModel'
 import AmountDisplay from '../../../components/AmountDisplay'
+import AppTile from '../../../components/AppTile'
 import { WalletContext } from '../../../WalletContext'
 import { readActionFee } from './actionFee'
 import { cleanNote, NOTE_MAX } from './actionNotes'
@@ -41,13 +42,19 @@ export function ActivityDetails({ action, onClose, masked, chain, time }: { acti
   const explorer = chain !== 'ttn' && chain !== 'tstn'
   return (
     <BottomSheet open={!!action} onClose={onClose} title={t('activity_menu_details')} actions={action && <DetailsActions key={`${action.txid}-${action.status}`} action={action} explorer={explorer} chain={chain} onClose={onClose} time={time} />}>
-      {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} time={time} />}
+      {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} time={time} onClose={onClose} />}
     </BottomSheet>
   )
 }
 
-function DetailsBody({ action, masked, explorer, chain, time }: { action: WalletAction; masked: boolean; explorer: boolean; chain: Chain; time?: number }) {
+function DetailsBody({ action, masked, explorer, chain, time, onClose }: { action: WalletAction; masked: boolean; explorer: boolean; chain: Chain; time?: number; onClose: () => void }) {
   const { t } = useTranslation()
+  const history = useHistory()
+  const { recentApps } = useContext(WalletContext)
+  // The app that made it (the permissions manager labels every app's actions): its tile and name, a way to its page.
+  const appDomain = activityApp(action)
+  const app = appDomain ? recentApps.find(entry => entry.domain.replace(/^https?:\/\//, '').replace(/\/+$/, '') === appDomain) : undefined
+  const appName = app?.name || appDomain || ''
   const fee = useActionFee(action, time)
   const stuck = useStuckOffer(action, time)
   const [technical, setTechnical] = useState(false)
@@ -103,6 +110,17 @@ function DetailsBody({ action, masked, explorer, chain, time }: { action: Wallet
         <Typography variant="body2" color="text.secondary">{t('actcon_fee_label')}</Typography>
         <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{masked ? <Box component="span" role="img" aria-label={t('home_balance_hidden')}>•••</Box> : <AmountDisplay>{fee}</AmountDisplay>}</Typography>
       </Stack>}
+
+      {appDomain && <ButtonBase onClick={() => { onClose(); history.push(`/dashboard/app/${encodeURIComponent(app?.domain || appDomain)}`) }} aria-label={t('activity_v2_open_app', { name: appName })}
+        sx={{ width: '100%', justifyContent: 'flex-start', gap: 1.5, px: 2, py: 1.25, borderRadius: 3, textAlign: 'left', bgcolor: theme => theme.tokens.fillTertiary, transition: 'background-color 120ms',
+          '&:hover': { bgcolor: theme => theme.tokens.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }}>
+        <AppTile name={appName} icon={app?.iconImageUrl} domain={appDomain} size={36} />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography variant="caption" color="text.secondary" component="span" sx={{ display: 'block' }}>{t('activity_v2_app')}</Typography>
+          <Typography variant="body2" component="span" noWrap sx={{ display: 'block', fontWeight: 600 }}>{appName}</Typography>
+        </Box>
+        <ChevronForwardIcon aria-hidden="true" sx={{ fontSize: 18, color: 'text.secondary', flexShrink: 0, '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />
+      </ButtonBase>}
 
       {action.txid && <NoteField txid={action.txid} />}
 

@@ -652,8 +652,9 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const openingMain = <Stack alignItems="center" spacing={3} sx={{ textAlign: 'center', mx: 'auto', maxWidth: 480 }}>
     {startupError ? <ErrorArt /> : <Box role="progressbar" aria-label={t('greeter_opening_title')} aria-valuemin={1} aria-valuemax={openingSteps.length} aria-valuenow={openingStep + 1} aria-valuetext={openingSteps[openingStep]}><KeyTurnArt /></Box>}
     <Box>
-      <Typography variant="h1" sx={{ mb: 1.5 }}>{startupError ? t('greeter_opening_failed_title') : t('greeter_opening_title')}</Typography>
-      <Typography color="text.secondary" sx={{ maxWidth: '44ch', mx: 'auto', textWrap: 'pretty' }}>{startupError ? t('greeter_opening_failed_body') : t('greeter_opening_body')}</Typography>
+      <Typography variant="h1" sx={{ mb: startupError ? 1.5 : 0 }}>{startupError ? t('greeter_opening_failed_title') : t('greeter_opening_title')}</Typography>
+      {/* While opening, the title and the step below say enough; if it failed, what happened. */}
+      {startupError && <Typography color="text.secondary" sx={{ maxWidth: '44ch', mx: 'auto', textWrap: 'pretty' }}>{t('greeter_opening_failed_body')}</Typography>}
     </Box>
     {/* One step at a time, the one being done now. */}
     {!startupError && <ProgressSteps label={t('greeter_opening_title')} current={openingStep} steps={openingSteps} />}

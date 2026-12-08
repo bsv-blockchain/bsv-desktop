@@ -21,7 +21,7 @@ import { EmptyState } from '../../../components/art/EmptyState'
 import { CollectiblesArt } from '../../../components/art/CollectiblesArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
-import { ArrowBackIcon, ChevronDownIcon, EllipsisHorizontalIcon, ImageOutlineIcon, RefreshIcon, SearchIcon } from '../../../components/icons'
+import { ArrowBackIcon, ChevronDownIcon, EllipsisHorizontalIcon, GridOutlineIcon, ImageOutlineIcon, ListOutlineIcon, RefreshIcon, SearchIcon } from '../../../components/icons'
 import type { Chain } from '../../../utils/woc'
 import LoadFailed from '../LoadFailed'
 import { useRovingList, ROVING_ATTR } from '../useRovingList'
@@ -31,8 +31,9 @@ import { readActionTimes } from '../activity/readActionTimes'
 import CollectibleImage from './CollectibleImage'
 import CollectibleSheet from './CollectibleSheet'
 import { BurnCollectibleDialog, SendCollectibleSheet } from './CollectibleActions'
-import { COLLECTION_SORTS, ITEM_SORTS, displayName, groupCollections, matchesCollection, matchesItem, sortCollections, sortItems, type Collectible, type Collection, type CollectionSort, type ItemSort } from './collectiblesModel'
+import { COLLECTION_SORTS, ITEM_SORTS, displayName, splitTraits, traitLabel, groupCollections, matchesCollection, matchesItem, sortCollections, sortItems, type Collectible, type Collection, type CollectionSort, type ItemSort } from './collectiblesModel'
 import { useCollectibles } from './useCollectibles'
+import { relativeTime } from '../Apps/appsModel'
 import { isChosenCover, useCoverChoices, withCovers } from './coverChoice'
 import CoverPicker from './CoverPicker'
 import { RowMenu, useRowMenu } from '../RowMenu'
@@ -64,6 +65,17 @@ const ITEMS_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, mi
 const GRID_QUIET_SX = { [`&:has([${ROVING_ATTR}]:focus-visible) [${ROVING_ATTR}]:hover:not(:focus-visible)`]: { backgroundImage: 'none', transform: 'none', boxShadow: (theme: Theme) => theme.palette.mode === 'light' ? CARD_REST_LIGHT : 'none' } } as const
 const filterChipSx = { flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 0.75, height: 32, px: 1.5, borderRadius: 999, typography: 'body2', fontWeight: 500, color: 'text.secondary', bgcolor: tint(0.04), '&:hover': { bgcolor: tint(0.07), color: 'text.primary' }, '&.Mui-focusVisible': focusRing } as const
 const SORT_KEYS = { collections: 'view.collectibles.sort', items: 'view.collectibles.itemSort' }
+/** Cards or a list: remembered across launches, for the collections and for a collection's items separately. */
+const LAYOUT_KEYS = { collections: 'view.collectibles.layout', items: 'view.collectibles.itemLayout' }
+const LAYOUTS = ['cards', 'list'] as const
+/** List view: one row per collection or item, on one surface with hairlines between. */
+const LIST_SX = { display: 'flex', flexDirection: 'column', bgcolor: 'background.paper', borderRadius: 4, overflow: 'hidden',
+  '& > li + li': { borderTop: (theme: Theme) => `1px solid ${theme.tokens.hairline}` } } as const
+const ROW_SX = {
+  display: 'flex', alignItems: 'center', gap: 1.5, width: '100%', textAlign: 'start', px: 2, py: 1.25, paddingInlineEnd: 7,
+  transition: 'background-color 120ms', '&:hover': { bgcolor: (theme: Theme) => theme.tokens.fillTertiary },
+  '&.Mui-focusVisible': { outline: '2px solid', outlineColor: (theme: Theme) => theme.tokens.focusRing, outlineOffset: -2 },
+} as const
 
 export default function Collectibles() {
   const { t, i18n } = useTranslation()
@@ -96,6 +108,13 @@ export default function Collectibles() {
   useEffect(() => { setSearch('') }, [collectionId])
   const [collectionSort, setCollectionSort] = useState<CollectionSort>(() => readChoice(SORT_KEYS.collections, COLLECTION_SORTS, 'name'))
   const [itemSort, setItemSort] = useState<ItemSort>(() => readChoice(SORT_KEYS.items, ITEM_SORTS, 'number'))
+  const [collectionLayout, setCollectionLayout] = useState<typeof LAYOUTS[number]>(() => readChoice(LAYOUT_KEYS.collections, LAYOUTS, 'cards'))
+  const [itemLayout, setItemLayout] = useState<typeof LAYOUTS[number]>(() => readChoice(LAYOUT_KEYS.items, LAYOUTS, 'cards'))
+  const layout = collectionId ? itemLayout : collectionLayout
+  const setLayout = (value: typeof LAYOUTS[number]) => {
+    if (collectionId) { setItemLayout(value); writeChoice(LAYOUT_KEYS.items, value) } else { setCollectionLayout(value); writeChoice(LAYOUT_KEYS.collections, value) }
+  }
+  const asList = layout === 'list'
   const [sortMenu, setSortMenu] = useState<HTMLElement | null>(null)
 
   const shownCollections = useMemo(() => sortCollections(collections.filter(row => matchesCollection(row, search)), collectionSort, locale), [collections, search, collectionSort, locale])
@@ -170,16 +189,45 @@ export default function Collectibles() {
     <TextField size="small" type="search" placeholder={searchLabel} value={search} onChange={event => setSearch(event.target.value)} inputRef={searchField.inputRef}
       inputProps={{ ...searchField.inputProps, 'aria-label': searchLabel }}
       InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 20 }} aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }}
-      sx={expandingSearchSx(280)} />
+      sx={expandingSearchSx(320)} />
     <ButtonBase aria-haspopup="menu" aria-expanded={!!sortMenu} aria-label={t('collect_sort_label', { sort: t(`collect_sort_${sort}`) })} onClick={event => setSortMenu(event.currentTarget)} sx={filterChipSx}>
       {t(`collect_sort_${sort}`)}<ChevronDownIcon aria-hidden="true" sx={{ fontSize: 15 }} />
     </ButtonBase>
+    {/* Cards or a list */}
+    <Stack direction="row" role="group" aria-label={t('collect_view_label')} sx={{ flexShrink: 0, p: 0.25, borderRadius: 999, bgcolor: tint(0.04) }}>
+      {([['cards', GridOutlineIcon, t('collect_view_cards')], ['list', ListOutlineIcon, t('collect_view_list')]] as const).map(([value, Icon, label]) =>
+        <Tooltip key={value} title={label}>
+          <IconButton onClick={() => setLayout(value)} aria-pressed={layout === value} aria-label={label}
+            sx={{ width: 32, height: 32, borderRadius: 999, color: layout === value ? 'text.primary' : 'text.secondary',
+              bgcolor: layout === value ? 'background.paper' : 'transparent', boxShadow: layout === value ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
+              '&:hover': { bgcolor: layout === value ? 'background.paper' : tint(0.06) } }}>
+            <Icon sx={{ fontSize: 17 }} />
+          </IconButton>
+        </Tooltip>)}
+    </Stack>
     <Menu anchorEl={sortMenu} open={!!sortMenu} onClose={() => setSortMenu(null)}>
       {sorts.map(value => <MenuItem key={value} selected={value === sort} onClick={() => setSort(value)}>{t(`collect_sort_${value}`)}</MenuItem>)}
     </Menu>
   </Stack>
 
-  const collectionCard = (row: Collection, index: number) => <ButtonBase key={row.id} component={RouterLink} to={`/dashboard/collectibles/${row.id}`} {...roving.itemProps(index)}
+  /** List rows: when something arrived, at the row's end (how long ago, over the date), as on Home. */
+  const arrived = (at: number | undefined) => at ? <Box component="time" dateTime={new Date(at).toISOString()} sx={{ flexShrink: 0, textAlign: 'end' }}>
+    <Typography variant="body2" component="span" noWrap sx={{ display: 'block', fontWeight: 500 }}>{relativeTime(at, Date.now(), locale)}</Typography>
+    <Typography variant="caption" component="span" color="text.secondary" noWrap sx={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>{new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })}</Typography>
+  </Box> : null
+
+  const collectionCard = (row: Collection, index: number) => asList
+    ? <ButtonBase key={row.id} component={RouterLink} to={`/dashboard/collectibles/${row.id}`} {...roving.itemProps(index)}
+        aria-label={t('collect_collection_card', { name: row.name, count: row.items.length })} sx={ROW_SX}>
+        <Box sx={{ width: 48, flexShrink: 0 }}><CollectibleImage item={row.cover} chain={chain} radius={10} /></Box>
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography variant="subtitle2" component="h2" noWrap title={row.name} dir="auto" sx={nameSx}>{row.name}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{t('collect_items_count', { count: row.items.length, n: numbers.format(row.items.length) })}</Typography>
+        </Box>
+        {/* when its newest item arrived */}
+        {arrived(Math.max(0, ...row.items.map(item => times.get(item.txid) ?? 0)))}
+      </ButtonBase>
+    : <ButtonBase key={row.id} component={RouterLink} to={`/dashboard/collectibles/${row.id}`} {...roving.itemProps(index)}
     aria-label={t('collect_collection_card', { name: row.name, count: row.items.length })} sx={{ ...CARD_SX, height: '100%' }}>
     <CollectibleImage item={row.cover} chain={chain} radius={12} />
     <Box sx={{ px: 0.75, pt: 1.25, pb: 0.5 }}>
@@ -189,7 +237,23 @@ export default function Collectibles() {
     </Box>
   </ButtonBase>
 
-  const itemCard = (item: Collectible, index: number) => <ButtonBase key={item.outpoint} data-outpoint={item.outpoint} {...roving.itemProps(index)}
+  const itemCard = (item: Collectible, index: number) => asList
+    ? <ButtonBase key={item.outpoint} data-outpoint={item.outpoint} {...roving.itemProps(index)}
+        onClick={() => { lastOpened.current = item.outpoint; setItemParam(item.outpoint) }} aria-haspopup="dialog" sx={ROW_SX}>
+        <Box sx={{ width: 44, flexShrink: 0 }}><CollectibleImage item={item} chain={chain} radius={8} /></Box>
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography variant="subtitle2" component="span" noWrap title={item.name} dir="auto" sx={{ ...nameSx, display: 'block' }}>{displayName(item)}</Typography>
+          {/* what describes it: the first two traits (not one that only repeats its number) */}
+          <Typography variant="caption" component="span" color="text.secondary" noWrap dir="auto" sx={{ display: 'block' }}>
+            {splitTraits(item.traits).described.filter(([, value]) => item.number === undefined || value.trim() !== String(item.number)).slice(0, 2).map(([key, value]) => `${traitLabel(key)} ${value}`).join(' · ')}
+          </Typography>
+        </Box>
+        {/* its number, as a badge as tall as the two lines beside it */}
+        {item.number !== undefined && <Box component="span" sx={{ flexShrink: 0, alignSelf: 'stretch', display: 'grid', placeItems: 'center', minWidth: 44, px: 1.25, my: 0.25, borderRadius: 2.5,
+          bgcolor: tint(0.06), typography: 'subtitle1', fontWeight: 600, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>#{numbers.format(item.number)}</Box>}
+        {arrived(times.get(item.txid))}
+      </ButtonBase>
+    : <ButtonBase key={item.outpoint} data-outpoint={item.outpoint} {...roving.itemProps(index)}
     onClick={() => { lastOpened.current = item.outpoint; setItemParam(item.outpoint) }} aria-haspopup="dialog" sx={{ ...CARD_SX, p: 1 }}>
     <CollectibleImage item={item} chain={chain} radius={10} />
     <Box sx={{ px: 0.5, pt: 1, pb: 0.25, minWidth: 0 }}>
@@ -212,14 +276,14 @@ export default function Collectibles() {
   else if (collectionId && !collection) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_collection_gone')} body={t('collect_collection_gone_body')} action={{ label: t('collect_all_collections'), to: '/dashboard/collectibles' }} /></Paper>
   else if (!count) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_no_match')} body={t('collect_no_match_body')} action={{ label: t('collect_clear_search'), onClick: () => setSearch('') }} /></Paper>
   else body = <Box component="ul" {...roving.containerProps} aria-label={collection ? t('collect_items_list', { name: collection.name }) : t('collect_collections_list')}
-    sx={{ ...(collection ? ITEMS_GRID : COLLECTIONS_GRID), ...GRID_QUIET_SX, listStyle: 'none', p: 0, m: 0 }}>
+    sx={{ ...(asList ? LIST_SX : collection ? ITEMS_GRID : COLLECTIONS_GRID), ...GRID_QUIET_SX, listStyle: 'none', p: 0, m: 0 }}>
     {collection ? shownItems.map((item, index) => <Box component="li" key={item.outpoint} {...itemMenu.rowProps(item)}
         sx={{ minWidth: 0, position: 'relative', '&:hover .card-more, &:focus-within .card-more': { opacity: 1 } }}>
         {itemCard(item, index)}
         {canApplyCover(item) && <Tooltip title={t('collect_more_actions')}>
           <IconButton className="card-more" tabIndex={-1} aria-label={t('collect_more_actions_for', { name: displayName(item) })} aria-haspopup="menu" aria-expanded={itemMenu.opened?.item === item}
             onClick={event => itemMenu.openFrom(item, event.currentTarget)}
-            sx={{ position: 'absolute', bottom: 8, insetInlineEnd: 8, width: 30, height: 30, opacity: itemMenu.opened?.item === item ? 1 : 0, transition: 'opacity 120ms',
+            sx={{ position: 'absolute', ...(asList ? { top: '50%', insetInlineEnd: 12, transform: 'translateY(-50%)' } : { bottom: 8, insetInlineEnd: 8 }), width: 30, height: 30, opacity: itemMenu.opened?.item === item ? 1 : 0, transition: 'opacity 120ms',
               bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill }, '@media (hover: none)': { opacity: 1 } }}>
             <EllipsisHorizontalIcon sx={{ fontSize: 16 }} />
           </IconButton>
@@ -232,7 +296,7 @@ export default function Collectibles() {
         <Tooltip title={t('collect_more_actions')}>
           <IconButton className="card-more" tabIndex={-1} aria-label={t('collect_more_actions_for', { name: row.name })} aria-haspopup="menu" aria-expanded={cardMenu.opened?.item === row}
             onClick={event => cardMenu.openFrom(row, event.currentTarget)}
-            sx={{ position: 'absolute', bottom: 10, insetInlineEnd: 10, width: 34, height: 34, opacity: cardMenu.opened?.item === row ? 1 : 0, transition: 'opacity 120ms',
+            sx={{ position: 'absolute', ...(asList ? { top: '50%', insetInlineEnd: 12, transform: 'translateY(-50%)' } : { bottom: 10, insetInlineEnd: 10 }), width: 34, height: 34, opacity: cardMenu.opened?.item === row ? 1 : 0, transition: 'opacity 120ms',
               bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill }, '@media (hover: none)': { opacity: 1 } }}>
             <EllipsisHorizontalIcon sx={{ fontSize: 18 }} />
           </IconButton>

@@ -67,7 +67,10 @@ export function useAmountFormat () {
     return fiat ? '' : money(amount, 'USD')
   }, [fiat, currency, money, sats])
 
-  return { parts, text, secondary }
+  /** the amount in money: the chosen currency when it's money, else US dollars ('' until a rate is known) */
+  const fiatValue = useCallback((amount: number): string => money(amount, fiat ? currency : 'USD'), [fiat, currency, money])
+
+  return { parts, text, secondary, fiatValue }
 }
 
 export type SpendContext = {

@@ -24,6 +24,7 @@ import { visuallyHidden } from '@mui/utils'
 import type { WalletAction } from '@bsv/sdk'
 import { useTranslation } from 'react-i18next'
 import { useHistory, useLocation } from 'react-router-dom'
+import { relativeTime } from './Apps/appsModel'
 import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
 import { SkeletonList, SkeletonRegion } from '../../components/Skeleton'
@@ -107,7 +108,7 @@ function scrollParent(element: HTMLElement | null): HTMLElement | null {
  * `times`: when each action was made (by txid); given, the rows are grouped under day headings
  * (at `headingComponent`'s level), and the keyboard still moves through every row as one list.
  */
-export function ActivityList({ actions, loading, emptyAction = false, skeletonRows = 5, failed = false, onRetry, headingComponent = 'h3', handle, masked = false, times }: { actions: WalletAction[]; masked?: boolean; loading?: boolean; emptyAction?: boolean; skeletonRows?: number; failed?: boolean; onRetry?: () => void; headingComponent?: 'h2' | 'h3'; handle?: MutableRefObject<ActivityListHandle | null>; times?: ReadonlyMap<string, number> }) {
+export function ActivityList({ actions, loading, emptyAction = false, skeletonRows = 5, failed = false, onRetry, headingComponent = 'h3', handle, masked = false, times, dayHeadings = true }: { actions: WalletAction[]; /** group under day headings when times are known (Home's short list doesn't) */ dayHeadings?: boolean; masked?: boolean; loading?: boolean; emptyAction?: boolean; skeletonRows?: number; failed?: boolean; onRetry?: () => void; headingComponent?: 'h2' | 'h3'; handle?: MutableRefObject<ActivityListHandle | null>; times?: ReadonlyMap<string, number> }) {
   const { chain } = useContext(WalletContext)
   const { t, i18n } = useTranslation()
   const dayId = useId()
@@ -229,7 +230,15 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
           {(action.satoshis !== 0 || masked) ? <Stack className="row-amount" alignItems="flex-end" sx={{ textAlign: 'right' }}>
             <Typography variant="subtitle2" component="span"><ActivityAmount action={action} masked={masked} /></Typography>
             {!masked && chain === 'main' && <Typography variant="caption" color="text.secondary" sx={{ mt: 0.25, ...(state === 'failed' ? { textDecoration: 'line-through' } : {}) }}><AmountDisplay counterpart>{Math.abs(action.satoshis)}</AmountDisplay></Typography>}
-          </Stack> : <Box />}
+          </Stack> : (() => {
+            // Nothing moved (a collectible, a contact saved…): when it happened in the amount's place,
+            // how long ago over the date, as on Home's lists.
+            const at = (action.txid ? times?.get(action.txid) : undefined) ?? actionTimeOf(action)
+            return at ? <Box component="time" className="row-amount" dateTime={new Date(at).toISOString()} sx={{ textAlign: 'right' }}>
+              <Typography variant="subtitle2" component="span" noWrap sx={{ display: 'block' }}>{relativeTime(at, Date.now(), i18n.language)}</Typography>
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25, fontVariantNumeric: 'tabular-nums' }}>{new Date(at).toLocaleDateString(i18n.language, { dateStyle: 'medium' })}</Typography>
+            </Box> : <Box />
+          })()}
         </Box>
         {quick.length > 0 && <Stack className="row-quick" direction="row" spacing={0.5} sx={{ gridColumn: 3, gridRow: 1, justifySelf: 'end', zIndex: 1, mr: 2, display: { xs: 'none', sm: 'flex' } }}>
           {quick.map(id => <Tooltip key={id} title={quickLabel(id, action, who)} disableInteractive>
@@ -242,7 +251,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
       </Box>
   }
   // Days, when the wallet said when each action was made; else one run with no headings.
-  const groups = times ? groupByDay(actions, action => (action.txid ? times.get(action.txid) : undefined) ?? actionTimeOf(action)) : []
+  const groups = times && dayHeadings ? groupByDay(actions, action => (action.txid ? times.get(action.txid) : undefined) ?? actionTimeOf(action)) : []
   const now = Date.now()
   const days = { today: t('actx_today'), yesterday: t('actx_yesterday') }
   const dated = groups.some(group => group.time !== null)

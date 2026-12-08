@@ -1,3 +1,4 @@
+import { SettingsOutlineIcon } from './icons'
 import React, {
   useCallback,
   useContext,
@@ -211,28 +212,26 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
 
   return (
     <div style={{ paddingTop: '1em' }}>
-      {/* Sits under the App page's h1, so it's an h2 styled as before (1.3.1). */}
-      <Typography
-        variant="h4"
-        component="h2"
-        color="textPrimary"
-        sx={{ mb: 1.5 }}
-      >
-        {t('access_at_a_glance_title')}
-      </Typography>
+      {/* The heading, with Manage at its end: the way into everything this card summarises. */}
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 1.5 }}>
+        {/* Sits under the App page's h1, so it's an h2 (1.3.1). */}
+        <Typography variant="h4" component="h2" color="textPrimary">
+          {t('access_at_a_glance_title')}
+        </Typography>
+        <Button
+          onClick={() => history.push({ pathname: manageAppPath })}
+          aria-current={history.location.pathname === manageAppPath ? 'page' : undefined}
+          aria-label={t('home_manage_access_for', { name: originator })}
+          startIcon={<SettingsOutlineIcon sx={{ fontSize: 17 }} />}
+          sx={{ flexShrink: 0, borderRadius: 999, px: 2, fontWeight: 600, color: 'text.primary', bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } }}
+        >
+          {t('apps_details_manage')}
+        </Button>
+      </Box>
 
-      {/* ---------------------- Basket + Protocol list ---------------- */}
-      {/* A plain region, not a <ul>: its children are chips and nested lists,
-          not list items (1.3.1). */}
-      <Box
-        sx={{
-          bgcolor: 'background.paper',
-          borderRadius: '0.25em',
-          p: 2.5,
-          minHeight: '13em',
-          position: 'relative',
-        }}
-      >
+      {/* One card: the most recent basket, protocol and certificate (each only when there is one), or
+          a note that nothing has access yet. No room is kept for what isn't there. */}
+      <Box sx={{ bgcolor: 'background.paper', borderRadius: 4, p: 2.5, position: 'relative' }}>
         {/* First load only: a refresh keeps the baskets already shown. */}
         {isLoadingBaskets && recentBasketAccess.length === 0 && (
           <SkeletonRegion label={t('access_at_a_glance_loading_baskets')} sx={{ px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -262,16 +261,7 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
           listHeaderTitle={t('access_at_a_glance_most_recent_protocol')}
           onEmptyList={() => setProtocolIsEmpty(true)}
         />
-      </Box>
 
-      {/* ---------------------- Certificate list ---------------------- */}
-      <Box
-        sx={{
-          bgcolor: 'background.paper',
-          borderRadius: '0.25em',
-          minHeight: '13em',
-        }}
-      >
         <CertificateAccessList
           app={originator}
           itemsDisplayed="certificates"
@@ -284,30 +274,12 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
           onEmptyList={() => setCertificateIsEmpty(true)}
         />
 
-
         {!isLoadingBaskets &&
           recentBasketAccess.length === 0 &&
           certificateIsEmpty &&
           protocolIsEmpty && (
             <EmptyState compact art={<PermissionsArt scale={0.7} />} title={t('access_at_a_glance_no_recent_access')} headingComponent="h3" />
           )}
-      </Box>
-
-      {/* ---------------------- Manage app button --------------------- */}
-      <Box textAlign="center" sx={{ p: '1em' }}>
-        <Button
-          onClick={() => history.push({ pathname: manageAppPath })}
-          // The selected state is shown by colour; expose it too (1.4.1, 4.1.2).
-          aria-current={history.location.pathname === manageAppPath ? 'page' : undefined}
-          sx={{
-            backgroundColor:
-              history.location.pathname === manageAppPath
-                ? 'action.selected'
-                : 'inherit',
-          }}
-        >
-          {t('access_at_a_glance_manage_app')}
-        </Button>
       </Box>
     </div>
   )

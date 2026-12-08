@@ -18,7 +18,7 @@ import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
 import { registerCommands, type Command } from './commands'
 import { SHOW_SHORTCUTS_EVENT } from './shortcuts'
-import { AppsOutlineIcon, CloudUploadOutlineIcon, DiamondOutlineIcon, DesktopOutlineIcon, DownloadOutlineIcon, GlobeOutlineIcon, HelpCircleOutlineIcon, IdCardOutlineIcon, InformationCircleOutlineIcon, MoonOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, PeopleOutlineIcon, TimeOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, GridOutlineIcon, HardwareChipOutlineIcon, WalletOutlineIcon, PersonAddOutlineIcon } from '../icons'
+import { AppsOutlineIcon, CloudUploadOutlineIcon, DiamondOutlineIcon, DesktopOutlineIcon, DownloadOutlineIcon, GlobeOutlineIcon, HelpCircleOutlineIcon, IdCardOutlineIcon, InformationCircleOutlineIcon, MoonOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, PeopleOutlineIcon, TimeOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, GridOutlineIcon, MedkitOutlineIcon, WalletOutlineIcon, PersonAddOutlineIcon } from '../icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../icons/moneyArrows'
 
 const CHAIN_NAMES: Record<string, string> = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
@@ -87,7 +87,7 @@ export function useGlobalCommands({ onTroubleshoot }: { onTroubleshoot: () => vo
         },
       })),
 
-      { id: 'help.troubleshoot', section: 'help', title: t('cmd_troubleshoot'), icon: HardwareChipOutlineIcon, keywords: ['fix', 'check', 'problem', 'repair', 'help'], perform: () => live.current.onTroubleshoot() },
+      { id: 'help.troubleshoot', section: 'help', title: t('cmd_troubleshoot'), icon: MedkitOutlineIcon, keywords: ['fix', 'check', 'problem', 'repair', 'help'], perform: () => live.current.onTroubleshoot() },
       { id: 'help.tour', section: 'help', title: t('cmd_tour'), icon: HelpCircleOutlineIcon, keywords: ['guide', 'help', 'learn'], perform: () => live.current.tour.start() },
       { id: 'help.welcome', section: 'help', title: t('cmd_welcome'), icon: InformationCircleOutlineIcon, keywords: ['first run', 'intro', 'setup'], perform: () => openFirstRun() },
       { id: 'help.shortcuts', section: 'help', title: t('shortcuts_title'), icon: GridOutlineIcon, shortcut: 'mod+/', keywords: ['keys', 'keyboard', 'hotkeys'], perform: () => window.dispatchEvent(new Event(SHOW_SHORTCUTS_EVENT)) },

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { WalletContext } from '../../WalletContext'
 import isImageUrl from '../../utils/isImageUrl'
 import { generateDefaultIcon } from '../../constants/popularApps'
 
@@ -14,8 +15,21 @@ export function normalizeAppLabel (label: string): string {
  * Who an app is: its manifest name and its icon (favicon, else a generated one), cached in
  * localStorage. AppChip's lookup, shared so permission prompts show the same identity.
  */
+/** The best icon a web manifest lists: the largest square one, as an absolute address. */
+export function manifestIcon (manifest: any, base: string): string | null {
+  const icons: any[] = Array.isArray(manifest?.icons) ? manifest.icons : []
+  const size = (icon: any) => Math.max(0, ...String(icon?.sizes || '').split(/\s+/).map((s: string) => Number(s.split('x')[0]) || 0))
+  const best = icons.filter(icon => icon && typeof icon.src === 'string' && !/maskable/.test(String(icon.purpose || ''))).sort((a, b) => size(b) - size(a))[0]
+    ?? icons.find(icon => icon && typeof icon.src === 'string')
+  if (!best) return null
+  try { return new URL(best.src, base).href } catch { return null }
+}
+
 export function useAppIdentity (rawLabel: string) {
   const label = normalizeAppLabel(rawLabel)
+  // The icon the wallet saved when the app was used (from its manifest), first choice when there is one.
+  const recentApps = (useContext(WalletContext) as any)?.recentApps as Array<{ domain: string; iconImageUrl?: string }> | undefined
+  const savedIcon = recentApps?.find(app => normalizeAppLabel(app.domain).replace(/\/+$/, '') === label.replace(/\/+$/, ''))?.iconImageUrl
   const [parsedLabel, setParsedLabel] = useState(label)
   const [appIconImageUrl, setAppIconImageUrl] = useState(generateDefaultIcon(label))
   const [imageError, setImageError] = useState(false)
@@ -45,9 +59,10 @@ export function useAppIdentity (rawLabel: string) {
         setAppIconImageUrl(cachedFavicon)
       }
 
-      // Always try to fetch the latest favicon
+      // The icon the wallet saved is used as is; else try the site's favicon (the manifest's icon, below, wins if it has one).
+      if (savedIcon && !cancelled) { setAppIconImageUrl(savedIcon); setImageError(false) }
       const faviconUrl = `https://${label}/favicon.ico`
-      if (await isImageUrl(faviconUrl) && !cancelled) {
+      if (!savedIcon && !cachedFavicon && await isImageUrl(faviconUrl) && !cancelled) {
         setAppIconImageUrl(faviconUrl)
         window.localStorage.setItem(faviconKey, faviconUrl)
       }
@@ -82,6 +97,12 @@ export function useAppIdentity (rawLabel: string) {
           setParsedLabel(manifestResponse.name);
           window.localStorage.setItem(manifestKey, JSON.stringify(manifestResponse)); // Cache the manifest data
         }
+        // The manifest's own icon is better than favicon.ico (many sites have only one of them).
+        const fromManifest = manifestIcon(manifestResponse, url)
+        if (fromManifest && !savedIcon && await isImageUrl(fromManifest) && !cancelled) {
+          setAppIconImageUrl(fromManifest)
+          window.localStorage.setItem(faviconKey, fromManifest)
+        }
       } catch (error) {
         console.error('Fetch error:', error); // Handle fetch errors
       }
@@ -89,7 +110,7 @@ export function useAppIdentity (rawLabel: string) {
 
     fetchAndCacheData()
     return () => { cancelled = true }
-  }, [label])
+  }, [label, savedIcon])
 
   return {
     /** the label without prefix or scheme */

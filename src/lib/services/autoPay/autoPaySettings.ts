@@ -34,8 +34,8 @@ export const AUTO_PAY_COOLDOWN_MS = 10_000
 export const AUTO_PAY_DAILY_CAP_SATS = 10 * DEFAULT_AUTO_PAY_THRESHOLD
 /** The wallet-wide choice: 0 is "Always ask". */
 export const AUTO_PAY_THRESHOLDS: readonly number[] = [0, 100, 1_000, 10_000, 100_000]
-/** The per-app choices besides Default and Always ask (mobile's AUTO_APPROVE_SITE_LIMIT_PRESETS). */
-export const AUTO_PAY_SITE_PRESETS: readonly number[] = [100, 1_000, 10_000]
+/** The per-app choices besides Default and Always ask; the top one is the daily cap (any amount up to it can also be typed). */
+export const AUTO_PAY_SITE_PRESETS: readonly number[] = [218, 218_000, AUTO_PAY_DAILY_CAP_SATS]
 
 export const AUTO_PAY_KEY_PREFIX = 'autopay-v1'
 /** Fired on window after a setting or the ledger changes, so open screens can re-read. */

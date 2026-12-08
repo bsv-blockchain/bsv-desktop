@@ -342,11 +342,8 @@ export const SpendingAuthorizationList: FC<Props> = ({
                       : undefined
                   }
                   sx={{
-                    width: { xs: '100%', sm: 200 },
-                    flex: { xs: 1, sm: '0 0 auto' },
+                    width: 220,
                     maxWidth: '100%',
-                    '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0, height: '100%' },
-                    '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 },
                     '& input': { cursor: isEditingLimit ? 'text' : 'pointer' },
                     '& input[type=number]': { MozAppearance: 'textfield' },
                     '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
@@ -450,8 +447,12 @@ export const SpendingAuthorizationList: FC<Props> = ({
                     startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment>
                   }}
                   sx={{
-                    width: 220,
+                    width: { xs: '100%', sm: 200 },
+                    flex: { xs: 1, sm: '0 0 auto' },
                     maxWidth: '100%',
+                    // Joined to Save limit: square on the right, where the button meets it.
+                    '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0, height: '100%' },
+                    '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 },
                     '& input[type=number]': { MozAppearance: 'textfield' },
                     '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
                     '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 }

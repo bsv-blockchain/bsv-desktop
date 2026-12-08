@@ -25,7 +25,7 @@ describe('auto-pay defaults (as mobile)', () => {
     expect(DEFAULT_AUTO_PAY_THRESHOLD).toBe(100_000)
     expect(AUTO_PAY_COOLDOWN_MS).toBe(10_000)
     expect(AUTO_PAY_DAILY_CAP_SATS).toBe(1_000_000)
-    expect(AUTO_PAY_SITE_PRESETS).toEqual([100, 1_000, 10_000])
+    expect(AUTO_PAY_SITE_PRESETS).toEqual([218, 218_000, 1_000_000])
     expect(AUTO_PAY_THRESHOLDS).toEqual([0, 100, 1_000, 10_000, 100_000])
   })
 })

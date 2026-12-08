@@ -8,15 +8,16 @@
  * same 24-hour total for its rows.
  */
 import { useCallback, useContext, useEffect, useId, useState } from 'react'
-import { Box, MenuItem, Select, Typography } from '@mui/material'
+import { Box, Button, InputAdornment, MenuItem, Select, TextField, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 
 import { WalletContext } from '../../WalletContext'
 import { useAmountFormat } from '../permissions/hooks'
 import { useSatsLabel } from './useSatsLabel'
-import { AUTO_PAY_CHANGED_EVENT, AUTO_PAY_SITE_PRESETS } from '../../services/autoPay/autoPaySettings'
+import { AUTO_PAY_CHANGED_EVENT, AUTO_PAY_DAILY_CAP_SATS, AUTO_PAY_SITE_PRESETS } from '../../services/autoPay/autoPaySettings'
 import { autoPaidLast24h, readSiteLimitNow, readThresholdNow, writeSiteLimitNow } from '../../services/autoPay/autoPayStore'
 
+const CUSTOM = 'custom'
 const DEFAULT = 'default'
 
 /** Re-reads whenever auto-pay changes (a setting, or a payment that went out on its own). */
@@ -72,6 +73,12 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
     setLimit(next)
   }
   const paid = paidOf(originator)
+  // The list's own amount field: any whole number of sats up to the daily cap.
+  const [open, setOpen] = useState(false)
+  const [custom, setCustom] = useState('')
+  const customSats = /^\d+$/.test(custom.trim()) ? Number(custom.trim()) : NaN
+  const customOk = Number.isSafeInteger(customSats) && customSats >= 1 && customSats <= AUTO_PAY_DAILY_CAP_SATS
+  const saveCustom = () => { if (!customOk) return; choose(String(customSats)); setCustom(''); setOpen(false) }
   // Each choice in words, and (when it has an amount) what that is in money.
   const options = [
     { key: DEFAULT, label: global > 0 ? t('autopay_default', { amount: sats(global) }) : t('autopay_default_off'), money: global > 0 ? amounts.fiatValue(global) : '' },
@@ -90,7 +97,8 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
         {t('autopay_paid_24h', { amount: amounts.text(paid) })}
       </Typography>}
     </Box>
-    <Select size="small" value={value} onChange={event => choose(String(event.target.value))}
+    <Select size="small" value={value} onChange={event => { if (event.target.value !== CUSTOM) choose(String(event.target.value)) }}
+      open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}
       inputProps={{ 'aria-labelledby': labelId }}
       SelectDisplayProps={{ 'aria-labelledby': labelId, 'aria-describedby': paid > 0 ? `${hintId} ${paidId}` : hintId } as any}
       // Closed: the choice, then its money value after a dot.
@@ -101,6 +109,20 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
         <span>{option.label}</span>
         {option.money && <Box component="span" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums', ml: 3 }}>{option.money}</Box>}
       </MenuItem>)}
+      {/* Any other amount, typed here: the field keeps its keys (no jumping between choices as you type). */}
+      <Box component="li" role="none" sx={{ listStyle: 'none', px: 1, pt: 1, pb: 0.5, mt: 0.5, borderTop: theme => `1px solid ${theme.tokens.hairline}` }}
+        onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+        <Box sx={{ display: 'flex' }}>
+          <TextField size="small" value={custom} onChange={event => setCustom(event.target.value.replace(/[^\d]/g, ''))}
+            onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); saveCustom() } }}
+            placeholder={t('autopay_custom_label')} inputProps={{ inputMode: 'numeric', 'aria-label': t('autopay_custom_label') }}
+            error={!!custom && !customOk} helperText={custom && !customOk ? t('autopay_custom_max', { max: sats(AUTO_PAY_DAILY_CAP_SATS) }) : undefined}
+            InputProps={{ endAdornment: <InputAdornment position="end">sats</InputAdornment> }}
+            sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0 }, '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 } }} />
+          <Button variant="contained" disableElevation onClick={saveCustom} disabled={!customOk}
+            sx={{ borderRadius: '0 10px 10px 0', px: 2, fontWeight: 600, alignSelf: 'flex-start', minHeight: 40 }}>{t('autopay_custom_set')}</Button>
+        </Box>
+      </Box>
     </Select>
   </Box>
 }

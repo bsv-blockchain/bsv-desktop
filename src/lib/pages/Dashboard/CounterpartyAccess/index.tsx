@@ -8,6 +8,7 @@ import {
   Grid,
 } from '@mui/material';
 import { pillTabs } from '../../../components/pillTabs';
+import { RevealArt } from '../../../components/art/RevealArt';
 
 import { useHistory, useParams } from 'react-router-dom';
 import { deterministicImage } from '../../../utils/deterministicImage';
@@ -105,15 +106,10 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
         <ProtocolPermissionList counterparty={counterparty} itemsDisplayed='protocols' showEmptyList canRevoke />
       </TabPanel>
       <TabPanel value={value} index={2}>
-        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
-          {t('counterparty_certificates_revealed_description')}
-        </Typography>
-        {/* --- CertificateAccessList Placeholder --- */}
-        <Box sx={{ p: 2, bgcolor: theme => theme.tokens.fillTertiary, borderRadius: 3, textAlign: 'center' }}>
-          <Typography variant="body2" color="textSecondary">{t('counterparty_certificate_access_list_placeholder')}</Typography>
-          {/* <CertificateAccessList counterparty={counterparty} itemsDisplayed='apps' canRevoke /> */}
-        </Box>
-        {/* --- End Placeholder --- */}
+        {/* Nothing revealed to them yet (the list of revealed details isn't wired up): no description over
+            nothing, just the empty state. */}
+        <EmptyState compact art={<RevealArt scale={0.85} />} headingComponent="h2"
+          title={t('counterparty_revealed_empty_title')} body={t('counterparty_revealed_empty_body')} />
       </TabPanel>
     </Box>
   );

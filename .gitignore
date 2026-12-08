@@ -38,3 +38,6 @@ docs/superpowers
 .claude/
 openspec/
 /.env
+
+# Local EPIC development bundle
+/public/epic-local/

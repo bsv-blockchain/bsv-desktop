@@ -804,8 +804,10 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
 
-  // Start HTTPS server on port 2121
-  if (mainWindow) {
+  // The paired development wallets sign directly in their own renderer.
+  // Leave the public BRC-100 bridge with the user's installed wallet.
+  const localEpicWallet = !app.isPackaged && isDev && process.env.VITE_EPIC_LOCAL === '1';
+  if (mainWindow && !localEpicWallet) {
     try {
       httpServerCleanup = await startHttpServer(mainWindow);
     } catch (error) {

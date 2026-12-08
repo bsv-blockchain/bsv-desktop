@@ -343,3 +343,16 @@ describe('trait values that are references', () => {
     expect(shortId('f6b7147a-f15f-4a13-9daf-92bc60ce8040')).toBe('f6b714…8040')
   })
 })
+
+describe('chosen collection covers', () => {
+  it('uses the chosen item while it is still in the collection, else the usual cover', async () => {
+    const { withCovers, isChosenCover } = await import('../src/lib/pages/Dashboard/Collectibles/coverChoice')
+    const a = { outpoint: 'a.0' } as any, b = { outpoint: 'b.0' } as any
+    const collection = { id: 'c1', name: 'C', items: [a, b], cover: a } as any
+    expect(withCovers([collection], 'main', { 'main:c1': 'b.0' })[0].cover).toBe(b)
+    expect(withCovers([collection], 'main', { 'main:c1': 'gone.0' })[0].cover).toBe(a)
+    expect(withCovers([collection], 'test', { 'main:c1': 'b.0' })[0].cover).toBe(a)
+    expect(isChosenCover(collection, 'main', { 'main:c1': 'b.0' })).toBe(true)
+    expect(isChosenCover(collection, 'main', { 'main:c1': 'gone.0' })).toBe(false)
+  })
+})

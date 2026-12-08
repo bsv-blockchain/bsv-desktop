@@ -11,16 +11,17 @@
  */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useHistory, useLocation, useParams } from 'react-router-dom'
-import { Alert, Box, Button, ButtonBase, InputAdornment, Menu, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, ButtonBase, IconButton, InputAdornment, Menu, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../../WalletContext'
+import { toast } from '../../../utils/toast'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { CollectiblesArt } from '../../../components/art/CollectiblesArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
-import { ArrowBackIcon, ChevronDownIcon, SearchIcon } from '../../../components/icons'
+import { ArrowBackIcon, ChevronDownIcon, EllipsisHorizontalIcon, ImageOutlineIcon, RefreshIcon, SearchIcon } from '../../../components/icons'
 import type { Chain } from '../../../utils/woc'
 import LoadFailed from '../LoadFailed'
 import { useRovingList, ROVING_ATTR } from '../useRovingList'
@@ -32,6 +33,9 @@ import CollectibleSheet from './CollectibleSheet'
 import { BurnCollectibleDialog, SendCollectibleSheet } from './CollectibleActions'
 import { COLLECTION_SORTS, ITEM_SORTS, displayName, groupCollections, matchesCollection, matchesItem, sortCollections, sortItems, type Collectible, type Collection, type CollectionSort, type ItemSort } from './collectiblesModel'
 import { useCollectibles } from './useCollectibles'
+import { isChosenCover, useCoverChoices, withCovers } from './coverChoice'
+import CoverPicker from './CoverPicker'
+import { RowMenu, useRowMenu } from '../RowMenu'
 
 const tint = (amount: number) => (theme: Theme) => alpha(theme.palette.text.primary, amount)
 const wash = (amount: number) => (theme: Theme) => `linear-gradient(${alpha(theme.palette.text.primary, amount)}, ${alpha(theme.palette.text.primary, amount)})`
@@ -75,7 +79,16 @@ export default function Collectibles() {
   /** Names (often Latin) laid out by their own direction, so a cut in a right-to-left page loses their end, not their start. */
   const nameSx = { textAlign: rtl ? 'right' : 'left' } as const
 
-  const collections = useMemo(() => groupCollections(data.items, locale), [data.items, locale])
+  // Covers you chose (one of your items per collection) replace the usual ones everywhere.
+  const { choices: coverChoices, setCover } = useCoverChoices(chain)
+  const collections = useMemo(() => withCovers(groupCollections(data.items, locale), chain, coverChoices), [data.items, locale, chain, coverChoices])
+  const cardMenu = useRowMenu<Collection>()
+  const [coverFor, setCoverFor] = useState<Collection | null>(null)
+  const itemMenu = useRowMenu<Collectible>()
+  /** an item that has a picture and isn't its collection's cover yet can be made it */
+  const canApplyCover = (item: Collectible) => (item.picture.kind === 'inline' || item.picture.kind === 'b')
+    && collections.find(row => row.id === item.collectionId)?.cover?.outpoint !== item.outpoint
+  const applyCover = (item: Collectible) => { setCover(item.collectionId, item.outpoint); toast.success(t('collect_cover_applied', { name: item.collectionName })) }
   const collection = collectionId ? collections.find(row => row.id === collectionId) : undefined
 
   const [search, setSearch] = useState('')
@@ -167,10 +180,11 @@ export default function Collectibles() {
   </Stack>
 
   const collectionCard = (row: Collection, index: number) => <ButtonBase key={row.id} component={RouterLink} to={`/dashboard/collectibles/${row.id}`} {...roving.itemProps(index)}
-    aria-label={t('collect_collection_card', { name: row.name, count: row.items.length })} sx={CARD_SX}>
+    aria-label={t('collect_collection_card', { name: row.name, count: row.items.length })} sx={{ ...CARD_SX, height: '100%' }}>
     <CollectibleImage item={row.cover} chain={chain} radius={12} />
     <Box sx={{ px: 0.75, pt: 1.25, pb: 0.5 }}>
-      <Typography variant="subtitle1" component="h2" noWrap title={row.name} dir="auto" sx={{ ...nameSx, fontWeight: 600 }}>{row.name}</Typography>
+      <Typography variant="subtitle1" component="h2" title={row.name} dir="auto"
+        sx={{ ...nameSx, fontWeight: 600, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', textWrap: 'balance' }}>{row.name}</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{t('collect_items_count', { count: row.items.length, n: numbers.format(row.items.length) })}</Typography>
     </Box>
   </ButtonBase>
@@ -199,8 +213,31 @@ export default function Collectibles() {
   else if (!count) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_no_match')} body={t('collect_no_match_body')} action={{ label: t('collect_clear_search'), onClick: () => setSearch('') }} /></Paper>
   else body = <Box component="ul" {...roving.containerProps} aria-label={collection ? t('collect_items_list', { name: collection.name }) : t('collect_collections_list')}
     sx={{ ...(collection ? ITEMS_GRID : COLLECTIONS_GRID), ...GRID_QUIET_SX, listStyle: 'none', p: 0, m: 0 }}>
-    {collection ? shownItems.map((item, index) => <Box component="li" key={item.outpoint} sx={{ minWidth: 0 }}>{itemCard(item, index)}</Box>)
-      : shownCollections.map((row, index) => <Box component="li" key={row.id} sx={{ minWidth: 0 }}>{collectionCard(row, index)}</Box>)}
+    {collection ? shownItems.map((item, index) => <Box component="li" key={item.outpoint} {...itemMenu.rowProps(item)}
+        sx={{ minWidth: 0, position: 'relative', '&:hover .card-more, &:focus-within .card-more': { opacity: 1 } }}>
+        {itemCard(item, index)}
+        {canApplyCover(item) && <Tooltip title={t('collect_more_actions')}>
+          <IconButton className="card-more" tabIndex={-1} aria-label={t('collect_more_actions_for', { name: displayName(item) })} aria-haspopup="menu" aria-expanded={itemMenu.opened?.item === item}
+            onClick={event => itemMenu.openFrom(item, event.currentTarget)}
+            sx={{ position: 'absolute', bottom: 8, insetInlineEnd: 8, width: 30, height: 30, opacity: itemMenu.opened?.item === item ? 1 : 0, transition: 'opacity 120ms',
+              bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill }, '@media (hover: none)': { opacity: 1 } }}>
+            <EllipsisHorizontalIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Tooltip>}
+      </Box>)
+      : shownCollections.map((row, index) => <Box component="li" key={row.id} {...cardMenu.rowProps(row)}
+        sx={{ minWidth: 0, position: 'relative', '&:hover .card-more, &:focus-within .card-more': { opacity: 1 } }}>
+        {collectionCard(row, index)}
+        {/* More (…), at the card's bottom corner on hover; from the keyboard, Shift+F10 or the menu key on the card */}
+        <Tooltip title={t('collect_more_actions')}>
+          <IconButton className="card-more" tabIndex={-1} aria-label={t('collect_more_actions_for', { name: row.name })} aria-haspopup="menu" aria-expanded={cardMenu.opened?.item === row}
+            onClick={event => cardMenu.openFrom(row, event.currentTarget)}
+            sx={{ position: 'absolute', bottom: 10, insetInlineEnd: 10, width: 34, height: 34, opacity: cardMenu.opened?.item === row ? 1 : 0, transition: 'opacity 120ms',
+              bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill }, '@media (hover: none)': { opacity: 1 } }}>
+            <EllipsisHorizontalIcon sx={{ fontSize: 18 }} />
+          </IconButton>
+        </Tooltip>
+      </Box>)}
   </Box>
 
   const sheetItem = browseList.find(item => item.outpoint === itemParam)
@@ -220,13 +257,24 @@ export default function Collectibles() {
     <Box role="status" sx={visuallyHidden}>{search && data.loaded ? t('collect_results', { count }) : ''}</Box>
     {body}
 
+    <RowMenu menu={cardMenu} label={cardMenu.opened ? t('collect_more_actions_for', { name: cardMenu.opened.item.name }) : ''} items={row => [
+      { label: t('collect_choose_cover'), icon: <ImageOutlineIcon fontSize="small" />, onClick: () => setCoverFor(row) },
+      ...(isChosenCover(row, chain, coverChoices) ? [{ label: t('collect_reset_cover'), icon: <RefreshIcon fontSize="small" />, onClick: () => setCover(row.id, null) }] : []),
+    ]} />
+    <RowMenu menu={itemMenu} label={itemMenu.opened ? t('collect_more_actions_for', { name: displayName(itemMenu.opened.item) }) : ''} items={item => canApplyCover(item)
+      ? [{ label: t('collect_apply_cover'), icon: <ImageOutlineIcon fontSize="small" />, onClick: () => applyCover(item) }] : []} />
+    <CoverPicker collection={coverFor ? collections.find(row => row.id === coverFor.id) ?? null : null} chain={chain} custom={!!coverFor && isChosenCover(coverFor, chain, coverChoices)}
+      onPick={outpoint => { if (coverFor) setCover(coverFor.id, outpoint); setCoverFor(null) }}
+      onReset={() => { if (coverFor) setCover(coverFor.id, null); setCoverFor(null) }}
+      onClose={() => setCoverFor(null)} />
     <CollectibleSheet list={browseList} outpoint={itemParam} total={browseList.length} chain={chain} receivedAt={sheetItem ? times.get(sheetItem.txid) : undefined}
       busy={false} paused={!!sending || !!burning}
       onBrowse={outpoint => { lastOpened.current = outpoint; setItemParam(outpoint, true) }}
       onClose={() => setItemParam(null)}
       onSend={setSending} onBurn={setBurning}
       collectionHref={item => `/dashboard/collectibles/${item.collectionId}`}
-      collectionCover={item => collections.find(row => row.id === item.collectionId)?.cover} />
+      collectionCover={item => collections.find(row => row.id === item.collectionId)?.cover}
+      canApplyCover={canApplyCover} onApplyCover={applyCover} />
     <SendCollectibleSheet item={sending} chain={chain} wallet={data.wallet} originator={data.originator} inbox={data.inbox} remoteStorage={!!useRemoteStorage}
       onClose={() => setSending(null)} onSent={afterMove} addPending={data.addPending} />
     <BurnCollectibleDialog item={burning} chain={chain} wallet={data.wallet} originator={data.originator} remoteStorage={!!useRemoteStorage}

@@ -16,7 +16,7 @@ import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import BottomSheet from '../../../components/BottomSheet'
-import { CheckmarkIcon, ChevronDownIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, LayersOutlineIcon, TimeOutlineIcon, CubeOutlineIcon, SyncOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, CopyOutlineIcon, FlameOutlineIcon, OpenOutlineIcon, PaperPlaneOutlineIcon } from '../../../components/icons'
+import { CheckmarkIcon, ChevronDownIcon, DownloadOutlineIcon, ImageOutlineIcon, EllipsisHorizontalIcon, LayersOutlineIcon, TimeOutlineIcon, CubeOutlineIcon, SyncOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, CopyOutlineIcon, FlameOutlineIcon, OpenOutlineIcon, PaperPlaneOutlineIcon } from '../../../components/icons'
 import { toast, toastCopied } from '../../../utils/toast'
 import { isTypingTarget } from '../../../components/shell/shortcuts'
 import { wocExplorerBase, type Chain } from '../../../utils/woc'
@@ -146,7 +146,7 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   </Box>
 }
 
-export default function CollectibleSheet({ list, outpoint, total, chain, receivedAt, busy, paused, onBrowse, onClose, onSend, onBurn, collectionHref, collectionCover }: {
+export default function CollectibleSheet({ list, outpoint, total, chain, receivedAt, busy, paused, onBrowse, onClose, onSend, onBurn, collectionHref, collectionCover, canApplyCover, onApplyCover }: {
   /** the list it browses (already filtered and sorted) */
   list: Collectible[]
   outpoint: string | null
@@ -165,6 +165,9 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
   collectionHref: (item: Collectible) => string
   /** the picture that stands for the item's collection (its cover) */
   collectionCover?: (item: Collectible) => Collectible | undefined
+  /** whether it can be made its collection's cover (it has a picture and isn't already) */
+  canApplyCover?: (item: Collectible) => boolean
+  onApplyCover?: (item: Collectible) => void
 }) {
   const { t, i18n } = useTranslation()
   const titleId = useId()
@@ -221,8 +224,11 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
   // centred between them (equal side columns) the collection's cover (a link to its page), the item's name and where it is
   // in the list ("3 of 919", with a thin bar showing how far along).
   const navButton = { width: 36, height: 36, borderRadius: 999 } as const
+  // The side controls sit a little higher than the centre, which reads better under the grab handle
+  // (nudged, so the centre's place doesn't change).
+  const SIDE_LIFT = { position: 'relative', top: -6 } as const
   const header = item && <Box sx={{ display: 'grid', gridTemplateColumns: '1fr minmax(0, auto) 1fr', alignItems: 'center', columnGap: 1.5, minHeight: 52, pt: 0.5 }}>
-    <Stack direction="row" sx={{ justifySelf: 'start', p: 0.25, borderRadius: 999, bgcolor: tint(0.06) }}>
+    <Stack direction="row" sx={{ justifySelf: 'start', p: 0.25, borderRadius: 999, bgcolor: tint(0.06), ...SIDE_LIFT }}>
       <Tooltip title={t('collect_previous')}><span><IconButton onClick={() => previous && onBrowse(previous.outpoint)} disabled={!previous} aria-label={t('collect_previous')} aria-keyshortcuts={rtl ? 'ArrowRight' : 'ArrowLeft'} sx={navButton}>{rtl ? <ChevronForwardIcon /> : <ChevronBackIcon />}</IconButton></span></Tooltip>
       <Tooltip title={t('collect_next')}><span><IconButton onClick={() => next && onBrowse(next.outpoint)} disabled={!next} aria-label={t('collect_next')} aria-keyshortcuts={rtl ? 'ArrowLeft' : 'ArrowRight'} sx={navButton}>{rtl ? <ChevronBackIcon /> : <ChevronForwardIcon />}</IconButton></span></Tooltip>
     </Stack>
@@ -245,7 +251,7 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
         </Stack>
       </Box>
     </Stack>
-    <IconButton onClick={onClose} disabled={busy} aria-label={t('sheet_close')} sx={{ ...navButton, justifySelf: 'end', bgcolor: tint(0.06), '&:hover': { bgcolor: tint(0.1) } }}><CloseIcon /></IconButton>
+    <IconButton onClick={onClose} disabled={busy} aria-label={t('sheet_close')} sx={{ ...navButton, justifySelf: 'end', bgcolor: tint(0.06), '&:hover': { bgcolor: tint(0.1) }, ...SIDE_LIFT }}><CloseIcon /></IconButton>
     {/* Browsing says where you are. */}
     <Box role="status" sx={visuallyHidden}>{t('collect_position_named', { name: title, n: position, total })}</Box>
   </Box>
@@ -253,8 +259,8 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
   // The actions, docked at the bottom with the sheet scrolling under them: on wide windows pinned
   // to the foot of the details column (the picture's column runs down past them), in one column
   // across the sheet's own footer. In them: Send and Burn, half each, then More (…) with the rest: View on
-  // chain, Copy location, Open collection, Show in Activity (when it's there), Save picture (when it
-  // has one). Narrow windows: across the width.
+  // chain, Copy location, Open collection, Show in Activity (when it's there), Apply as cover and Save picture (when
+  // it has a picture). Narrow windows: across the width.
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const closeMore = () => setMoreAnchor(null)
   const picture = usePicture(item, chain, !!item)
@@ -295,6 +301,7 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
       <MenuItem onClick={() => void copyLocation()}><ListItemIcon><CopyOutlineIcon fontSize="small" /></ListItemIcon>{t('collect_copy_location')}</MenuItem>
       <MenuItem component={RouterLink} to={collectionHref(item)} onClick={() => { closeMore(); onClose() }}><ListItemIcon><LayersOutlineIcon fontSize="small" /></ListItemIcon>{t('collect_menu_open_collection')}</MenuItem>
       {receivedAt && <MenuItem component={RouterLink} to={`/dashboard/activity?txid=${item.txid}`} onClick={() => { closeMore(); onClose() }}><ListItemIcon><TimeOutlineIcon fontSize="small" /></ListItemIcon>{t('collect_show_in_activity')}</MenuItem>}
+      {onApplyCover && canApplyCover?.(item) && <MenuItem onClick={() => { closeMore(); onApplyCover(item) }}><ListItemIcon><ImageOutlineIcon fontSize="small" /></ListItemIcon>{t('collect_apply_cover')}</MenuItem>}
       {picture.status === 'ready' && <MenuItem onClick={() => void savePicture()}><ListItemIcon><DownloadOutlineIcon fontSize="small" /></ListItemIcon>{t('collect_save_picture')}</MenuItem>}
     </Menu>
   </Box> : undefined

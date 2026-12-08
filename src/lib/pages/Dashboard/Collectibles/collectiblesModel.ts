@@ -156,6 +156,75 @@ export function sentenceCase(text: string): string {
  * ("Door 2 · 1bbe9ee1 #15", number 15 → "Door 2 · 1bbe9ee1"). The name stays as it is when that
  * would leave nothing, or when the number at its end is a different one.
  */
+/**
+ * What a trait's value is, so it can be shown usefully: an identifier (a UUID, a transaction, an
+ * outpoint, a public key, other long hex) or a web address is a reference, not a description;
+ * anything else is ordinary text.
+ */
+export type TraitValue =
+  | { kind: 'text' }
+  | { kind: 'uuid' | 'hex' }
+  | { kind: 'txid'; txid: string }
+  | { kind: 'outpoint'; txid: string; vout: number }
+  | { kind: 'pubkey'; key: string }
+  | { kind: 'url'; href: string }
+
+export function classifyTraitValue(raw: string): TraitValue {
+  const value = raw.trim()
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return { kind: 'uuid' }
+  if (/^[0-9a-f]{64}$/i.test(value)) return { kind: 'txid', txid: value.toLowerCase() }
+  const outpoint = /^([0-9a-f]{64})[._:]([0-9]{1,6})$/i.exec(value)
+  if (outpoint) return { kind: 'outpoint', txid: outpoint[1].toLowerCase(), vout: Number(outpoint[2]) }
+  if (/^0[23][0-9a-f]{64}$/i.test(value)) return { kind: 'pubkey', key: value.toLowerCase() }
+  if (/^[0-9a-f]{24,}$/i.test(value)) return { kind: 'hex' }
+  if (/^https?:\/\/[^\s]+$/i.test(value)) {
+    try { const url = new URL(value); return { kind: 'url', href: url.href } } catch { /* not a real address */ }
+  }
+  return { kind: 'text' }
+}
+
+/** The traits that describe the item (for its tiles), and the references (for Details). */
+export function splitTraits(traits: Array<[string, string]>): { described: Array<[string, string]>; references: Array<[string, string, TraitValue]> } {
+  const described: Array<[string, string]> = []
+  const references: Array<[string, string, TraitValue]> = []
+  for (const [key, value] of traits) {
+    const kind = classifyTraitValue(value)
+    if (kind.kind === 'text') described.push([key, value]); else references.push([key, value, kind])
+  }
+  return { described, references }
+}
+
+/** A metadata key as a label: "artworkId" → "Artwork ID", "mint_number" → "Mint number". */
+export function traitLabel(key: string): string {
+  const words = key.trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/\s+/).filter(Boolean)
+    .map((word, index) => {
+      if (/^(id|url|uri|uuid|txid|nft|bsv)$/i.test(word)) return word.toUpperCase()
+      const lower = /^[A-Z][a-z]/.test(word) || /^[a-z]/.test(word) ? word.toLowerCase() : word
+      return index === 0 ? sentenceCase(lower) : lower
+    })
+  return words.join(' ') || key
+}
+
+/** A long identifier, short enough to read: its start and end. */
+export function shortId(value: string, head = 6, tail = 4): string {
+  const text = value.trim()
+  return text.length > head + tail + 1 ? `${text.slice(0, head)}…${text.slice(-tail)}` : text
+}
+
+/**
+ * How big a trait's value is shown, by its length (in characters as people see them): a short
+ * one like "1" or "15" big and light, so it fills its tile like a figure; a word like "Gold"
+ * medium; anything longer at reading size and semibold, as before.
+ */
+export type TraitSize = 'big' | 'medium' | 'normal'
+export function traitSize(value: string): TraitSize {
+  const length = Array.from(value.trim()).length
+  return length <= 3 ? 'big' : length <= 8 ? 'medium' : 'normal'
+}
+
 export function displayName(item: Pick<Collectible, 'name' | 'number'>): string {
   if (item.number === undefined) return item.name
   const stripped = item.name.replace(new RegExp(`[\\s·,:\\-–—]*#\\s*0*${item.number}\\s*$`), '').trim()

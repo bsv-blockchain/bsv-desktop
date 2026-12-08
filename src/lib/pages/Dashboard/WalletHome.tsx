@@ -79,7 +79,8 @@ export default function WalletHome() {
     <Typography variant="h1" sx={visuallyHidden}>{t('home_title')}</Typography>
     {/* Nothing loaded at all: the activity card says so, with Try again (one alert, not two). */}
     {error && !activityFailed && <Alert severity="error" sx={{ mb: 3 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{error}</Alert>}
-    <Stack gap={3}>
+    {/* data-reveal-stagger: after the wallet opens, these arrive one by one (components/shell/shellReveal.ts). */}
+    <Stack gap={3} data-reveal-stagger>
       {/* Every visit: the balance and the three things people come to do. */}
       <BalanceCard balance={balance} loading={loading} chain={chain} profileName={activeProfile?.name || t('home_my_wallet')} remote={useRemoteStorage} identityKey={activeProfile?.identityKey} pendingIn={pending.in} pendingOut={pending.out} requests={requestCount} people={people} actions={actions} totalActions={totalActions} />
       {/* A try-out wallet: what it is, and the ways on (keep it, or a wallet of your own). */}

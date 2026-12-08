@@ -307,3 +307,39 @@ describe('send and burn, end to end against a stand-in wallet', () => {
     expect(store.has('k')).toBe(false)
   })
 })
+
+describe('traitSize', () => {
+  it('shows short values big, words medium, longer values at reading size', async () => {
+    const { traitSize } = await import('../src/lib/pages/Dashboard/Collectibles/collectiblesModel')
+    expect(traitSize('1')).toBe('big')
+    expect(traitSize('15')).toBe('big')
+    expect(traitSize(' 365 ')).toBe('big')
+    expect(traitSize('Gold')).toBe('medium')
+    expect(traitSize('2026-12-01')).toBe('normal')
+    expect(traitSize('Snowy village')).toBe('normal')
+    expect(traitSize('雪の村')).toBe('big')
+  })
+})
+
+describe('trait values that are references', () => {
+  it('tells identifiers and addresses from descriptions', async () => {
+    const { classifyTraitValue, splitTraits, traitLabel, shortId } = await import('../src/lib/pages/Dashboard/Collectibles/collectiblesModel')
+    const txid = 'b266ea0d2bc033758762be1e618e772301cf5ed8cc99d50ca702858422b4067d'
+    expect(classifyTraitValue('f6b7147a-f15f-4a13-9daf-92bc60ce8040').kind).toBe('uuid')
+    expect(classifyTraitValue(txid)).toEqual({ kind: 'txid', txid })
+    expect(classifyTraitValue(`${txid}_0`)).toEqual({ kind: 'outpoint', txid, vout: 0 })
+    expect(classifyTraitValue(`${txid}.2`)).toEqual({ kind: 'outpoint', txid, vout: 2 })
+    expect(classifyTraitValue(`02${txid}`).kind).toBe('pubkey')
+    expect(classifyTraitValue('https://example.com/a').kind).toBe('url')
+    expect(classifyTraitValue('Door 1').kind).toBe('text')
+    expect(classifyTraitValue('15').kind).toBe('text')
+    expect(classifyTraitValue('deadbeef').kind).toBe('text')
+    const { described, references } = splitTraits([['door', '1'], ['artworkId', 'f6b7147a-f15f-4a13-9daf-92bc60ce8040']])
+    expect(described).toEqual([['door', '1']])
+    expect(references.map(([key]) => key)).toEqual(['artworkId'])
+    expect(traitLabel('artworkId')).toBe('Artwork ID')
+    expect(traitLabel('mint_number')).toBe('Mint number')
+    expect(traitLabel('Door')).toBe('Door')
+    expect(shortId('f6b7147a-f15f-4a13-9daf-92bc60ce8040')).toBe('f6b714…8040')
+  })
+})

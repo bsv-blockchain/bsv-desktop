@@ -10,6 +10,8 @@ import HeaderProfileButton from './HeaderProfileButton'
 import HeaderLockButton from './HeaderLockButton'
 import { CONTENT_OFFSET_VAR, SIDEBAR_DURATION_MS, SIDEBAR_EASE, TOGGLE_SIDEBAR_EVENT, contentOffset, readSidebarCollapsed, writeSidebarCollapsed, type SidebarLayout } from '../../navigation/sidebarState'
 import { registerCommands } from '../../components/shell/commands'
+import DriftBackground from '../../components/art/DriftBackground'
+import { fadeAway, shellRevealSx, REVEAL_TOTAL_MS } from '../../components/shell/shellReveal'
 import PageLoading from '../../components/PageLoading'
 import ErrorBoundary from '../../components/ErrorBoundary'
 import { TourProvider } from '../../components/tour/TourContext'
@@ -150,10 +152,20 @@ export default function Dashboard() {
     window.addEventListener('scroll', update, { passive: true })
     return () => window.removeEventListener('scroll', update)
   }, [])
+  // The app arriving after "Opening your wallet": plays once per mount (launch, every unlock),
+  // then the styles go so later pages just appear (components/shell/shellReveal.ts).
+  const [revealing, setRevealing] = useState(true)
+  useEffect(() => {
+    if (!pageLoaded) return
+    const done = window.setTimeout(() => setRevealing(false), REVEAL_TOTAL_MS)
+    return () => window.clearTimeout(done)
+  }, [pageLoaded])
   if (!pageLoaded) return <PageLoading />
   if (!managers.permissionsManager && !switchingNetwork) return <Redirect to="/" />
 
-  return <TourProvider setMenuOpen={setMenuOpen} compact={compact}><Box sx={{ minHeight: '100vh' }}>
+  return <TourProvider setMenuOpen={setMenuOpen} compact={compact}><Box sx={{ minHeight: '100vh', ...(revealing && shellRevealSx) }}>
+    {/* The opening screen's drifting lights, fading out under the arriving app. */}
+    {revealing && <Box aria-hidden="true" sx={{ position: 'fixed', inset: 0, zIndex: -1, pointerEvents: 'none', animation: `${fadeAway} 900ms ease-out forwards`, '@media (prefers-reduced-motion: reduce)': { animationDuration: '200ms' } }}><DriftBackground speed={3} /></Box>}
     <Backdrop open={switchingNetwork} sx={{ zIndex: theme => theme.zIndex.drawer + 1, bgcolor: theme => theme.tokens.scrim, backdropFilter: 'blur(3px)' }}><PaperStatus busy={switchingNetwork} /></Backdrop>
     <Menu menuOpen={menuOpen} setMenuOpen={setMenuOpen} layout={layout} expanded={expanded} onToggle={toggleSidebar} onPeekClose={() => setPeek(false)} toggleLabel={layout === 'drawer' ? t('sidebar_close') : sidebarLabel} />
     <FirstRunHost />

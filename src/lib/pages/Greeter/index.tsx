@@ -23,7 +23,7 @@ import { getWalletService } from '../../hooks/useWalletService'
 import QrScanner from '../Dashboard/Payments/QrScanner'
 import { recoveryOptionsFor } from '../Recovery/recoveryOptions'
 import { derivePresentationKeyFromMnemonic } from '../../utils/keyMaterial'
-import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CodeSlashOutlineIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, LockClosedOutlineIcon, PeopleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../components/icons'
+import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CodeSlashOutlineIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, PeopleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon } from '../../components/icons'
 import OfflineBanner from '../../components/shell/OfflineBanner'
 import { markFirstRunSeen, markWalletCreated } from '../../components/firstRun/firstRunStore'
 import { toast } from '../../utils/toast'
@@ -34,7 +34,7 @@ import { markTryOutWallet } from '../../services/walletCheck/tryOutMarker'
 import { readSkipBackupCheck } from '../../utils/devSettings'
 import PhraseCheck from './PhraseCheck'
 import { makePhraseCheck, phraseCheckPassed } from './phraseCheckModel'
-import { LockArt } from '../../components/art/LockArt'
+import { KeyTurnArt } from '../../components/art/KeyTurnArt'
 import { BrowserSignArt } from '../../components/art/BrowserSignArt'
 import { ErrorArt } from '../../components/art/ErrorArt'
 import { RestoreArt } from '../../components/art/RestoreArt'
@@ -387,7 +387,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const restoring = mode === 'import' && !legacy
   const creating = mode === 'create' && !legacy && !tryingOut
   /** The deciding screens get an explainer column; the doing steps get one focused card. */
-  const twoColumn = welcome || opening || restoring || creating
+  const twoColumn = welcome || restoring || creating
   const goBack = () => {
     if (creating && createStep === 'check') { setCreateStep('show'); setError(''); return }
     setMode('welcome'); setPhrase(''); setError('')
@@ -647,21 +647,25 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     </Button>}
   </Stack>
 
-  const openingMain = <Stack alignItems="flex-start" spacing={3}>
+  // One centred column: the key turning in its lock (or what went wrong), the words, then the steps.
+  const openingSteps = [t('greeter_opening_step_read'), t('greeter_opening_step_keys'), t('greeter_opening_step_connect')]
+  const openingMain = <Stack alignItems="center" spacing={3} sx={{ textAlign: 'center', mx: 'auto', maxWidth: 480 }}>
+    {startupError ? <ErrorArt /> : <Box role="progressbar" aria-label={t('greeter_opening_title')} aria-valuemin={1} aria-valuemax={openingSteps.length} aria-valuenow={openingStep + 1} aria-valuetext={openingSteps[openingStep]}><KeyTurnArt /></Box>}
     <Box>
       <Typography variant="h1" sx={{ mb: 1.5 }}>{startupError ? t('greeter_opening_failed_title') : t('greeter_opening_title')}</Typography>
-      <Typography color="text.secondary" sx={{ maxWidth: '44ch', textWrap: 'pretty' }}>{startupError ? t('greeter_opening_failed_body') : t('greeter_opening_body')}</Typography>
+      <Typography color="text.secondary" sx={{ maxWidth: '44ch', mx: 'auto', textWrap: 'pretty' }}>{startupError ? t('greeter_opening_failed_body') : t('greeter_opening_body')}</Typography>
     </Box>
-    {!startupError && <ProgressSteps label={t('greeter_opening_title')} current={openingStep} steps={[t('greeter_opening_step_read'), t('greeter_opening_step_keys'), t('greeter_opening_step_connect')]} />}
+    {/* One step at a time, the one being done now. */}
+    {!startupError && <ProgressSteps label={t('greeter_opening_title')} current={openingStep} steps={openingSteps} />}
     {startupError && <>
-      <Alert severity="error" sx={{ alignSelf: 'stretch' }}>{startupError}</Alert>
+      <Alert severity="error" sx={{ alignSelf: 'stretch', textAlign: 'start' }}>{startupError}</Alert>
       <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 340 }}>
         <Button fullWidth variant="contained" size="large" onClick={() => getWalletService().retrySavedWallet()} aria-keyshortcuts="Enter">{t('try_again')}<KeyCap>↵</KeyCap></Button>
         {loginType === 'mnemonic' && <Button fullWidth size="large" onClick={() => setMode('import')} sx={TONAL}>{t('greeter_use_recovery_phrase')}</Button>}
         <Button fullWidth size="large" component={RouterLink} to="/recovery/wallet-data" sx={TONAL}>{t('greeter_open_data_files')}</Button>
       </Stack>
     </>}
-    {error && <Alert severity="error" sx={{ alignSelf: 'stretch' }}>{error}</Alert>}
+    {error && <Alert severity="error" sx={{ alignSelf: 'stretch', textAlign: 'start' }}>{error}</Alert>}
   </Stack>
 
   const footerLinks = <><Typography variant="caption">v{appVersion}</Typography><Link component={RouterLink} to="/privacy" variant="caption" color="inherit">{t('greeter_footer_privacy')}</Link><Link component={RouterLink} to="/usage" variant="caption" color="inherit">{t('greeter_footer_terms')}</Link></>
@@ -682,12 +686,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
             <LegacyUnlock onReady={() => history.replace('/dashboard')} />
           </Paper>
         ) : opening ? (
-          <TwoColumn main={openingMain} aside={<ExplainerPanel bare
-            art={startupError ? <ErrorArt /> : <Box role="progressbar" aria-label={t('greeter_opening_title')}><LockArt /></Box>}
-            groups={[{ items: [
-              { icon: <LockClosedOutlineIcon />, title: t('greeter_opening_kept_title'), text: t('greeter_opening_kept_text') },
-              { icon: <ShieldCheckmarkOutlineIcon />, title: t('greeter_opening_apps_wait_title'), text: t('greeter_opening_apps_wait_text') },
-            ] }]} />} />
+          openingMain
         ) : welcome ? (
           <TwoColumn
             main={<Stack alignItems={{ xs: 'center', md: 'flex-start' }} sx={{ textAlign: { xs: 'center', md: 'left' } }}>

@@ -55,7 +55,7 @@ import { biometricPlatform, passwordStrength, rateLimitSeconds, type PasswordStr
 import { createAppTheme } from './Theme'
 import { ArrowForwardIcon, CheckmarkCircleIcon, EllipseOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, FingerPrintOutlineIcon, WarningOutlineIcon } from './icons'
 import DriftBackground from './art/DriftBackground'
-import { ExplainerPanel, TwoColumn } from '../pages/Greeter/GreeterLayout'
+import { ExplainerPanel } from '../pages/Greeter/GreeterLayout'
 
 type Mode = 'loading' | 'ready' | 'unlock' | 'enroll'
 
@@ -709,12 +709,16 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
         {gateMode === 'loading' ? (
           <CircularProgress color="info" aria-label={t('a11y_vault_loading')} />
         ) : (
-          // Two columns like the other entry screens: unlocking on the left, and on the right the
-          // lock picture with what being locked means. One column when narrow, the picture on top.
-          <Box sx={{ width: '100%', maxWidth: 1100 }}>
-          <TwoColumn
-            aside={<ExplainerPanel bare art={<LockArt />} groups={[]} />}
-            main={<Box sx={{ width: '100%', maxWidth: 440, mx: { xs: 'auto', md: 0 }, textAlign: { xs: 'center', md: 'left' } }}>
+          // Unlocking and the lock picture as one balanced pair, centred in the window with a set gap
+          // between them (not stretched across a wide grid, which left the form hugging the left edge
+          // and a wide empty right). One column when narrow, the picture on top.
+          <Box sx={{ width: '100%', display: 'grid', justifyContent: 'center', alignItems: 'center',
+            gridTemplateColumns: { xs: 'minmax(0, 440px)', md: 'minmax(0, 420px) auto' },
+            columnGap: { md: 8, lg: 12 }, rowGap: { xs: 3, sm: 4 } }}>
+            <Box sx={{ order: { xs: -1, md: 0 }, gridColumn: { md: 2 }, gridRow: { md: 1 }, minWidth: 0 }}>
+              <ExplainerPanel bare art={<LockArt />} groups={[]} />
+            </Box>
+            <Box sx={{ gridColumn: { md: 1 }, gridRow: { md: 1 }, width: '100%', minWidth: 0, textAlign: { xs: 'center', md: 'left' } }}>
 
             {isUnlock && (profileName || networkName) && (
               <Stack direction="row" alignItems="center" justifyContent={{ xs: 'center', md: 'flex-start' }} gap={1} sx={{ mb: 1.5 }}>
@@ -745,7 +749,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
                 {otherProfile ? t('vault_gate_other_profile_on') : t('vault_gate_other_profile')}
               </Button>
             )}
-          </Box>} />
+            </Box>
           </Box>
         )}
       </Box>

@@ -36,14 +36,28 @@ import { useCollectibles } from './useCollectibles'
 const tint = (amount: number) => (theme: Theme) => alpha(theme.palette.text.primary, amount)
 const wash = (amount: number) => (theme: Theme) => `linear-gradient(${alpha(theme.palette.text.primary, amount)}, ${alpha(theme.palette.text.primary, amount)})`
 const focusRing = { outline: '2px solid', outlineColor: (theme: Theme) => theme.tokens.focusRing, outlineOffset: 2 }
+/**
+ * Light mode: white cards on the light-grey page, held apart by a hairline and a soft shadow; on hover
+ * a card lifts (a deeper shadow, a point up) instead of greying, which would sink it into the page.
+ * Dark mode: cards are told apart by fill, and a hover brightens them.
+ */
+const CARD_REST_LIGHT = '0 0 0 1px rgba(17,17,17,0.06), 0 1px 2px rgba(17,17,17,0.05)'
+const CARD_HOVER_LIGHT = '0 0 0 1px rgba(17,17,17,0.08), 0 6px 16px -4px rgba(17,17,17,0.14), 0 2px 4px rgba(17,17,17,0.05)'
 const CARD_SX = {
   display: 'block', width: '100%', textAlign: 'left', borderRadius: 4, overflow: 'hidden', bgcolor: 'background.paper', p: 1.25,
-  transition: 'transform 160ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
-  '&:hover': { backgroundImage: wash(0.04) }, '&:active': { backgroundImage: wash(0.08) }, '&.Mui-focusVisible': focusRing,
+  boxShadow: (theme: Theme) => theme.palette.mode === 'light' ? CARD_REST_LIGHT : 'none',
+  transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, background-image 120ms', '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
+  '&:hover': (theme: Theme) => theme.palette.mode === 'light'
+    ? { boxShadow: CARD_HOVER_LIGHT, transform: 'translateY(-2px)' }
+    : { backgroundImage: wash(0.06)(theme) },
+  '&:active': (theme: Theme) => theme.palette.mode === 'light'
+    ? { boxShadow: CARD_REST_LIGHT, transform: 'none', backgroundImage: wash(0.03)(theme) }
+    : { backgroundImage: wash(0.1)(theme) },
+  '&.Mui-focusVisible': focusRing,
 } as const
 const COLLECTIONS_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 2 } as const
 const ITEMS_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))', gap: 1.5 } as const
-const GRID_QUIET_SX = { [`&:has([${ROVING_ATTR}]:focus-visible) [${ROVING_ATTR}]:hover:not(:focus-visible)`]: { backgroundImage: 'none' } } as const
+const GRID_QUIET_SX = { [`&:has([${ROVING_ATTR}]:focus-visible) [${ROVING_ATTR}]:hover:not(:focus-visible)`]: { backgroundImage: 'none', transform: 'none', boxShadow: (theme: Theme) => theme.palette.mode === 'light' ? CARD_REST_LIGHT : 'none' } } as const
 const filterChipSx = { flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 0.75, height: 32, px: 1.5, borderRadius: 999, typography: 'body2', fontWeight: 500, color: 'text.secondary', bgcolor: tint(0.04), '&:hover': { bgcolor: tint(0.07), color: 'text.primary' }, '&.Mui-focusVisible': focusRing } as const
 const SORT_KEYS = { collections: 'view.collectibles.sort', items: 'view.collectibles.itemSort' }
 
@@ -211,7 +225,8 @@ export default function Collectibles() {
       onBrowse={outpoint => { lastOpened.current = outpoint; setItemParam(outpoint, true) }}
       onClose={() => setItemParam(null)}
       onSend={setSending} onBurn={setBurning}
-      collectionHref={item => `/dashboard/collectibles/${item.collectionId}`} />
+      collectionHref={item => `/dashboard/collectibles/${item.collectionId}`}
+      collectionCover={item => collections.find(row => row.id === item.collectionId)?.cover} />
     <SendCollectibleSheet item={sending} chain={chain} wallet={data.wallet} originator={data.originator} inbox={data.inbox} remoteStorage={!!useRemoteStorage}
       onClose={() => setSending(null)} onSent={afterMove} addPending={data.addPending} />
     <BurnCollectibleDialog item={burning} chain={chain} wallet={data.wallet} originator={data.originator} remoteStorage={!!useRemoteStorage}

@@ -41,6 +41,8 @@ export interface BottomSheetProps {
   onBack?: () => void
   /** buttons pinned under the content */
   actions?: ReactNode
+  /** fade the content out at the bottom while there's more below (default); off when the content docks its own bar there */
+  fadeBottom?: boolean
   /** an icon or avatar beside the title */
   icon?: ReactNode
   width?: keyof typeof WIDTHS
@@ -62,7 +64,7 @@ export interface BottomSheetProps {
   header?: ReactNode
 }
 
-export default function BottomSheet({ open, onClose, title, description, onBack, actions, icon, width = 'sm', busy = false, hideClose = false, titleComponent = 'h2', labelledBy, children, DialogProps, hero, header }: BottomSheetProps) {
+export default function BottomSheet({ open, onClose, title, description, onBack, actions, fadeBottom = true, icon, width = 'sm', busy = false, hideClose = false, titleComponent = 'h2', labelledBy, children, DialogProps, hero, header }: BottomSheetProps) {
   const { t } = useTranslation()
   const baseId = useId()
   const titleId = `${baseId}-title`
@@ -135,7 +137,7 @@ export default function BottomSheet({ open, onClose, title, description, onBack,
         onScroll={event => measure(event.currentTarget)}
         sx={{
           flex: 1, overflowY: 'auto', px: 3, pt: 1, pb: actions ? 2 : 3,
-          maskImage: `linear-gradient(to bottom, ${edges.top ? 'transparent' : '#000'} 0, #000 ${edges.top ? 20 : 0}px, #000 calc(100% - ${edges.bottom ? 24 : 0}px), ${edges.bottom ? 'transparent' : '#000'} 100%)`,
+          maskImage: `linear-gradient(to bottom, ${edges.top ? 'transparent' : '#000'} 0, #000 ${edges.top ? 20 : 0}px, #000 calc(100% - ${edges.bottom && fadeBottom ? 24 : 0}px), ${edges.bottom && fadeBottom ? 'transparent' : '#000'} 100%)`,
         }}
       >{children}</Box>
 

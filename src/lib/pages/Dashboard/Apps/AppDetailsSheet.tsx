@@ -3,7 +3,7 @@
  * publisher, the one action (Get, or Open once you use it) and Manage access, then the full
  * description, screenshots, what's new and tags. Opened by clicking a directory card.
  */
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { Box, Button, Stack, Tooltip, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -17,8 +17,10 @@ import { WalletContext } from '../../../WalletContext'
 import { categoryLabel, isNew, type AppCard } from './appsModel'
 import { AppTrustWarning, useAppTrust, VerifiedBadge } from '../../../components/permissions/AppTrustBadge'
 
-export default function AppDetailsSheet({ app, connected, onClose, onOpen, onManage }: {
+export default function AppDetailsSheet({ app, connected, onClose, onOpen, onManage, children }: {
   app: AppCard | null
+  /** more about it, under the header (Home adds what the app may do with your wallet) */
+  children?: ReactNode
   connected: boolean
   onClose: () => void
   onOpen: (app: AppCard) => void
@@ -82,6 +84,7 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
     </Box> : undefined}>
     {!onImage && header}
     <AppTrustWarning mismatch={trust.nameMismatch} sx={{ mt: 3 }} />
+    {children}
 
     {view.description && <Typography variant="body1" sx={{ mt: 3, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{view.description}</Typography>}
 

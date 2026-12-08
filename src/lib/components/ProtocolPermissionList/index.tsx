@@ -725,7 +725,7 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
       {displayCount && (
         <center>
           <Typography variant="caption" component="p" color="textSecondary" sx={{ mt: 1, fontVariantNumeric: 'tabular-nums' }}>
-            <i>Protocol permissions: {perms.length}</i>
+            {t('proto_list_count', { count: perms.reduce((n, group) => n + group.permissions.length, 0) })}
           </Typography>
         </center>
       )}

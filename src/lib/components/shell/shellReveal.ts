@@ -45,7 +45,8 @@ const arrive = (name: ReturnType<typeof keyframes>, delay: number) => ({
 
 const page = 2 * REVEAL_STEP_MS
 const sections = Object.fromEntries(Array.from({ length: STAGGERED }, (_, i) =>
-  [`& [data-reveal-stagger] > :nth-child(${i + 1})`, arrive(fromBelow, page + i * REVEAL_STEP_MS)]))
+  // The app never renders on the server, so Emotion's warning about :nth-child doesn't apply.
+  [`& [data-reveal-stagger] > :nth-child(${i + 1}) /* emotion-disable-server-rendering-unsafe-selector-warning-please-do-not-use-this-the-warning-exists-for-a-reason */`, arrive(fromBelow, page + i * REVEAL_STEP_MS)]))
 
 /** `sx` for the dashboard's outermost box while it reveals */
 export const shellRevealSx = {

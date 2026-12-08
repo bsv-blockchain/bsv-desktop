@@ -58,7 +58,7 @@ const PageHeader: FC<PageHeaderProps> = ({
         <Button
           onClick={onBackClick || (() => history.go(-1))}
           size="small"
-          startIcon={<ArrowBackIcon />}
+          startIcon={<ArrowBackIcon sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />}
           sx={{ color: 'text.secondary', marginInlineStart: -1, mb: 1.5, gap: 0.75, '& .MuiButton-startIcon': { m: 0 } }}
         >
           {t('back_button')}

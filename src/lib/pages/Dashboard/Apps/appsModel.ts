@@ -280,3 +280,10 @@ export function readAppsLink(search: string): { tab?: AppsTab; filter?: Connecte
   if (CONNECTED_FILTERS.includes(filter as ConnectedFilter) && filter !== 'all') { asked.filter = filter as ConnectedFilter; asked.tab = 'connected' }
   return asked
 }
+
+/** The domain in /dashboard/app/<domain>, if the address names one. */
+export function appDomainFromPath(pathname: string): string | undefined {
+  const match = /^\/dashboard\/app\/([^/]+)/.exec(pathname)
+  if (!match) return undefined
+  try { return decodeURIComponent(match[1]) } catch { return undefined }
+}

@@ -28,6 +28,9 @@ export function homeCollectibles(items: Collectible[], limit = HOME_COLLECTIBLES
   return [...items].sort((a, b) => (times.get(b.txid) ?? 0) - (times.get(a.txid) ?? 0) || order.get(b.outpoint)! - order.get(a.outpoint)!).slice(0, limit)
 }
 
+/** Names can be in any script (dir="auto"); either way they line up with the page's own side. */
+const START_SX = { textAlign: 'left', '[dir="rtl"] &': { textAlign: 'right' } } as const
+
 export default function HomeCollectiblesCard({ items, loading, chain, wallet, originator }: {
   items: Collectible[]; loading: boolean; chain: Chain
   /** to read when each arrived */
@@ -60,8 +63,8 @@ export default function HomeCollectiblesCard({ items, loading, chain, wallet, or
                   '&:hover': { bgcolor: theme => theme.tokens.fillTertiary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
                 <Box sx={{ width: 40, flexShrink: 0 }}><CollectibleImage item={item} chain={chain} radius={8} /></Box>
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Typography variant="subtitle2" noWrap dir="auto" title={item.name}>{name}</Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap dir="auto" sx={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
+                  <Typography variant="subtitle2" noWrap dir="auto" title={item.name} sx={START_SX}>{name}</Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap dir="auto" sx={{ ...START_SX, display: 'block', fontVariantNumeric: 'tabular-nums' }}>
                     {item.collectionName}{item.number !== undefined ? ` · #${numbers.format(item.number)}` : ''}
                   </Typography>
                 </Box>

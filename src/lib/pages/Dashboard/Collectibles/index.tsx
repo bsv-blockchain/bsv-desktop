@@ -244,7 +244,7 @@ export default function Collectibles() {
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography variant="subtitle2" component="span" noWrap title={item.name} dir="auto" sx={{ ...nameSx, display: 'block' }}>{displayName(item)}</Typography>
           {/* what describes it: the first two traits (not one that only repeats its number) */}
-          <Typography variant="caption" component="span" color="text.secondary" noWrap dir="auto" sx={{ display: 'block' }}>
+          <Typography variant="caption" component="span" color="text.secondary" noWrap dir="auto" sx={{ ...nameSx, display: 'block' }}>
             {splitTraits(item.traits).described.filter(([, value]) => item.number === undefined || value.trim() !== String(item.number)).slice(0, 2).map(([key, value]) => `${traitLabel(key)} ${value}`).join(' · ')}
           </Typography>
         </Box>

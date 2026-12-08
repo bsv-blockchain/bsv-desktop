@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 
 import { useLocation } from 'react-router-dom'
+import { appDomainFromPath } from '../Apps/appsModel'
 import { useTranslation } from 'react-i18next'
 import { History } from 'history'
 
@@ -113,14 +114,19 @@ const App: React.FC<AppsProps> = ({ history }) => {
   /* ---------- Router & persisted params -------------------------- */
   const { t } = useTranslation()
   useBackCommand(history)
-  const { state } = useLocation<LocationState>()
-  const initialDomain =
-    state?.domain || sessionStorage.getItem('lastAppDomain') || 'unknown.com'
+  const { state, pathname } = useLocation<LocationState>()
+  // The app is named in the address (/dashboard/app/<domain>); links that don't pass it in
+  // their state (Activity's details, app chips) rely on that.
+  const pathDomain = appDomainFromPath(pathname)
+  const lastDomain = sessionStorage.getItem('lastAppDomain')
+  const initialDomain = state?.domain || pathDomain || lastDomain || 'unknown.com'
+  // What was kept for the last app is only good for that same app.
+  const sameAsLast = initialDomain === lastDomain
   const initialName =
-    state?.appName || sessionStorage.getItem('lastAppName') || initialDomain
+    state?.appName || (sameAsLast && sessionStorage.getItem('lastAppName')) || initialDomain
   const initialIcon =
     state?.iconImageUrl ||
-    sessionStorage.getItem('lastAppIcon') ||
+    (sameAsLast && sessionStorage.getItem('lastAppIcon')) ||
     DEFAULT_APP_ICON
 
   /* ---------- Context ------------------------------------------- */
@@ -278,15 +284,16 @@ const App: React.FC<AppsProps> = ({ history }) => {
 
   /* ---------- Handle domain change via router ------------------- */
   useEffect(() => {
-    if (state?.domain && state.domain !== appDomain) {
-      setAppDomain(state.domain)
-      setAppName(state.appName || state.domain)
-      setAppIcon(state.iconImageUrl || DEFAULT_APP_ICON)
+    const next = state?.domain || pathDomain
+    if (next && next !== appDomain) {
+      setAppDomain(next)
+      setAppName(state?.appName || next)
+      setAppIcon(state?.iconImageUrl || DEFAULT_APP_ICON)
       setPage(0)
       setAppActions([])
       setAllActionsShown(false)
     }
-  }, [state, appDomain])
+  }, [state, pathDomain, appDomain])
 
   /* ---------- Load lightweight app metadata --------------------- */
   useEffect(() => {

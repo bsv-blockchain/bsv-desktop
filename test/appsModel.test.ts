@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ALL_CATEGORIES, appCardShortcut, appCategories, catalogCards, connectedCards, connectedDomains, effectiveCategory,
+  ALL_CATEGORIES, appCardShortcut, appDomainFromPath, appCategories, catalogCards, connectedCards, connectedDomains, effectiveCategory,
   inCategory, launchableUrl, matchesSearch, relativeTime, splitPinned, type AppCard,
 } from '../src/lib/pages/Dashboard/Apps/appsModel'
 
@@ -201,5 +201,15 @@ describe('apps: links into the Connected tab', () => {
     expect(readAppsLink('')).toEqual({})
     expect(readAppsLink('?tab=nope&filter=all')).toEqual({})
     expect(readAppsLink('?tab=connected&filter=everything')).toEqual({ tab: 'connected' })
+  })
+})
+
+describe('appDomainFromPath', () => {
+  it('reads the app from the address, so links without state open the right app', () => {
+    expect(appDomainFromPath('/dashboard/app/seasonsgreetings-bsva.vercel.app')).toBe('seasonsgreetings-bsva.vercel.app')
+    expect(appDomainFromPath(`/dashboard/app/${encodeURIComponent('https://peck.shop:3000')}`)).toBe('https://peck.shop:3000')
+    expect(appDomainFromPath('/dashboard/app')).toBeUndefined()
+    expect(appDomainFromPath('/dashboard/apps')).toBeUndefined()
+    expect(appDomainFromPath('/dashboard/app/%E0%A4%A')).toBeUndefined()
   })
 })

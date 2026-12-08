@@ -15,7 +15,7 @@ import RecoveryKey from '../Settings/RecoveryKey'
 import { getWalletBackupTime, markWalletBackedUp, WALLET_BACKED_UP_EVENT } from '../../../services/walletCheck/backupMarker'
 import Celebration from '../../../components/Celebration'
 import CopyTextButton from '../CopyTextButton'
-import { DownloadOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, MedkitOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
+import { ArrowBackIcon, DownloadOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, MedkitOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
 import { useEmergencyKit, type KitRequest } from '../../../components/EmergencyKit/useEmergencyKit'
 import { useReauth } from '../../../components/ReauthSheet'
 import { parseBackupTime } from '../Settings/settingsHub'
@@ -111,7 +111,7 @@ export default function Security() {
   }
 
   return <Box sx={{ maxWidth: 900, mx: 'auto', p: { xs: 2.5, md: 4 } }}>
-    <Button component={RouterLink} to="/dashboard/wallet-settings" sx={{ mb: 2 }}><span aria-hidden="true">←&nbsp;</span>{t('wallet_settings_back')}</Button>
+    <Button component={RouterLink} to="/dashboard/wallet-settings" size="small" startIcon={<ArrowBackIcon sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />} sx={{ color: 'text.secondary', marginInlineStart: -1, mb: 2, gap: 0.75, '& .MuiButton-startIcon': { m: 0 } }}>{t('wallet_settings_back')}</Button>
     <Typography variant="h1" sx={{ mb: 1 }}>{t('greeter_backup_title')}</Typography>
     <Typography color="text.secondary" sx={{ mb: 4, maxWidth: '68ch', textWrap: 'balance' }}>{t('sec2_intro')}</Typography>
     {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}

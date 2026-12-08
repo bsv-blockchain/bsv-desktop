@@ -130,7 +130,6 @@ const CounterpartyAccess: React.FC = () => {
   /** bumped by Try again, to run the loads once more */
   const [attempt, setAttempt] = useState(0);
   const [loadingIdentity, setLoadingIdentity] = useState<boolean>(true);
-  const [loadingTrust, setLoadingTrust] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const identityClient = new IdentityClient(managers.permissionsManager, undefined, adminOriginator)
@@ -166,7 +165,7 @@ const CounterpartyAccess: React.FC = () => {
         }
 
       } catch (err: any) {
-        console.error('Failed to fetch counterparty identity:', err);
+        setTrustEndorsements([]);
         setError(prev => prev ? `${prev}; Couldn't load identity: ${err.message}` : `Couldn't load identity: ${err.message}`);
         console.error('[CounterpartyAccess] Identity failed:', err);
         toast.error("Couldn't load identity");
@@ -188,36 +187,8 @@ const CounterpartyAccess: React.FC = () => {
     // The read needs the permissions manager, which can arrive after the wallet manager: run it again then.
   }, [counterparty, managers.walletManager, managers.permissionsManager, adminOriginator, attempt]);
 
-  // Fetch Trust Endorsements
-  useEffect(() => {
-    const fetchTrust = async () => {
-      // TODO: Replace Signia discoverByIdentityKey with WalletContext/SDK equivalent
-      // This might involve managers.trustManager or lookupManager.
-      identityClient.resolveByIdentityKey({ identityKey: counterparty })
-      if (!managers.walletManager) return; // Or relevant manager
-
-      setLoadingTrust(true);
-      // Don't reset global error here, identity might have failed
-      try {
-        console.warn('Trust endorsement fetching logic needs implementation using WalletContext/SDK.');
-        // Placeholder logic:
-        const placeholderTrust: DisplayableIdentity[] = []; // Assume empty for now
-        setTrustEndorsements(placeholderTrust);
-
-      } catch (err: any) {
-        console.error('Failed to fetch trust endorsements:', err);
-        setError(prev => prev ? `${prev}; Couldn't load trust endorsements: ${err.message}` : `Couldn't load trust endorsements: ${err.message}`);
-        console.error('[CounterpartyAccess] Endorsements failed:', err);
-        toast.error("Couldn't load endorsements");
-      } finally {
-        setLoadingTrust(false);
-      }
-    };
-
-    fetchTrust();
-  }, [counterparty, managers.walletManager, attempt]); // TODO: Re-evaluate dependency on trusted entities
-
-  const isLoading = loadingIdentity || loadingTrust;
+  // The endorsements are the identity lookup's results (above).
+  const isLoading = loadingIdentity;
 
   // Only the first load draws skeletons; Try again keeps the page in place.
   if (isLoading && !identity) {

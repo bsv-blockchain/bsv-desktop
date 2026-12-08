@@ -1,8 +1,7 @@
 export default theme => ({
+  // As wide and as placed as the other settings pages (Wallet settings: 880, from the page's edge).
   root: {
-    padding: theme.spacing(3),
-    maxWidth: '800px',
-    margin: '0 auto'
+    maxWidth: '880px'
   },
   section: {
     marginBottom: theme.spacing(4)

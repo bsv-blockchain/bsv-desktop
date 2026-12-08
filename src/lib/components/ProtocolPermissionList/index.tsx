@@ -105,7 +105,12 @@ export interface ProtocolPermissionListProps {
 // `./style` export you want to build upon.
 const CARD_SX = { bgcolor: 'background.paper' } as const
 /** Revoke as a pill: a soft red fill that deepens on hover. */
-const REVOKE_SX = { bgcolor: (theme: any) => alpha(theme.palette.error.main, 0.1), '&:hover': { bgcolor: (theme: any) => alpha(theme.palette.error.main, 0.16) } } as const
+// On light surfaces the tint pulls the red under 4.5:1, so the words take the darker red there.
+const REVOKE_SX = {
+  bgcolor: (theme: any) => alpha(theme.palette.error.main, 0.1),
+  color: (theme: any) => theme.palette.mode === 'light' ? theme.palette.error.dark : theme.palette.error.main,
+  '&:hover': { bgcolor: (theme: any) => alpha(theme.palette.error.main, 0.16) },
+} as const
 
 const useStyles = makeStyles(() => ({
   // Each permission on its own soft card (no rules between rows); the cards stack with a small gap.

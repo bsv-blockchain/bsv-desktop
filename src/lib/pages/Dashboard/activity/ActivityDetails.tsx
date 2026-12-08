@@ -41,7 +41,7 @@ export function ActivityDetails({ action, onClose, masked, chain, time }: { acti
   const { t } = useTranslation()
   const explorer = chain !== 'ttn' && chain !== 'tstn'
   return (
-    <BottomSheet open={!!action} onClose={onClose} title={t('activity_menu_details')} actions={action && <DetailsActions key={`${action.txid}-${action.status}`} action={action} explorer={explorer} chain={chain} onClose={onClose} time={time} />}>
+    <BottomSheet open={!!action} onClose={onClose} title={t(action?.satoshis === 0 ? 'activity_details_title' : 'activity_menu_details')} actions={action && <DetailsActions key={`${action.txid}-${action.status}`} action={action} explorer={explorer} chain={chain} onClose={onClose} time={time} />}>
       {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} time={time} onClose={onClose} />}
     </BottomSheet>
   )
@@ -67,7 +67,9 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   const known = knownDescriptionKey(action.description)
   const description = known ? t(known) : action.description || t(fallbackTitleKey(action))
   const directionWord = t(directionKey)
-  const subtitle = [description.toLowerCase().includes(directionWord.toLowerCase()) ? '' : directionWord, whoName(who)].filter(Boolean).join(' · ')
+  // Nothing moved (a collectible arriving, a contact saved): what happened is the headline, not "0 sats".
+  const nothingMoved = action.satoshis === 0 && direction === 'neutral'
+  const subtitle = [nothingMoved || description.toLowerCase().includes(directionWord.toLowerCase()) ? '' : directionWord, whoName(who)].filter(Boolean).join(' · ')
   const StateIcon = state === 'confirmed' ? CheckmarkCircleOutlineIcon : state === 'failed' ? AlertCircleOutlineIcon : SyncOutlineIcon
   const technicalRows: [string, string][] = [
     [t('activity_v2_tech_status'), action.status],
@@ -83,11 +85,13 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
       <Stack alignItems="center" gap={1.5} sx={{ textAlign: 'center' }}>
         <TxFace action={action} who={who} size={56} />
         <Box>
-          <Typography variant="h2" component="p"><ActivityAmount action={action} masked={masked} /></Typography>
+          {nothingMoved
+            ? <Typography variant="h3" component="p" sx={{ maxWidth: '32ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>
+            : <Typography variant="h2" component="p"><ActivityAmount action={action} masked={masked} /></Typography>}
           {/* Direction and who, without repeating the description ("Received" over "Received BSV at address"). */}
           {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{subtitle}</Typography>}
         </Box>
-        <Typography sx={{ maxWidth: '40ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>
+        {!nothingMoved && <Typography sx={{ maxWidth: '40ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>}
       </Stack>
 
       <Stack direction="row" gap={1.5} alignItems="center" sx={{

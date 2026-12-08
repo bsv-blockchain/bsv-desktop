@@ -45,8 +45,10 @@ const arrive = (name: ReturnType<typeof keyframes>, delay: number) => ({
 
 const page = 2 * REVEAL_STEP_MS
 const sections = Object.fromEntries(Array.from({ length: STAGGERED }, (_, i) =>
-  // The app never renders on the server, so Emotion's warning about :nth-child doesn't apply.
-  [`& [data-reveal-stagger] > :nth-child(${i + 1}) /* emotion-disable-server-rendering-unsafe-selector-warning-please-do-not-use-this-the-warning-exists-for-a-reason */`, arrive(fromBelow, page + i * REVEAL_STEP_MS)]))
+  // The i-th rule matches every section from the (i+1)-th on; rules have equal weight, so the
+  // last that matches wins: section k gets beat min(k, STAGGERED - 1). Sibling selectors rather
+  // than :nth-child, which Emotion warns about on every render.
+  [`& [data-reveal-stagger] > ${'* + '.repeat(i)}*`, arrive(fromBelow, page + i * REVEAL_STEP_MS)]))
 
 /** `sx` for the dashboard's outermost box while it reveals */
 export const shellRevealSx = {

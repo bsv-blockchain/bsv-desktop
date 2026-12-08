@@ -219,8 +219,9 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
           onDelete={canRevoke ? onCloseClick : undefined}
           deleteIcon={canRevoke ? <CloseIcon titleAccess={t('a11y_chip_revoke', { name: protocolID })} /> : undefined}
         />
+        {/* At least 220px beside the chip; in a narrow card (Access at a glance) it goes under it. */}
         <Box sx={{
-          flex: 1,
+          flex: '1 1 220px',
           minWidth: 0,
           px: 1
         }}>

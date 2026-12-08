@@ -187,7 +187,7 @@ const CounterpartyChip: React.FC<CounterpartyChipProps> = ({
         {expires && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{expires}</Typography>}
         {canRevoke && onCloseClick && <Button size="small" color="error" onClick={onCloseClick} aria-label={t('a11y_chip_revoke', { name: identity.name })}
           sx={{ textTransform: 'none', borderRadius: 999, px: 1.75, py: 0.5, fontWeight: 600, flexShrink: 0,
-            bgcolor: theme => alpha(theme.palette.error.main, 0.1), '&:hover': { bgcolor: theme => alpha(theme.palette.error.main, 0.16) } }}>
+            bgcolor: theme => alpha(theme.palette.error.main, 0.1), color: theme => theme.palette.mode === 'light' ? theme.palette.error.dark : theme.palette.error.main, '&:hover': { bgcolor: theme => alpha(theme.palette.error.main, 0.16) } }}>
           {t('cert_access_list_revoke')}
         </Button>}
       </Stack>

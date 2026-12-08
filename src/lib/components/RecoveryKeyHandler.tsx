@@ -186,6 +186,7 @@ const RecoveryKeyHandler: FC = () => {
               my: 0.5,
               textAlign: 'center',
               bgcolor: theme => alpha(theme.palette.error.main, 0.1),
+              color: theme => theme.palette.mode === 'light' ? theme.palette.error.dark : theme.palette.error.main,
               p: 2,
               borderRadius: 1
             }}

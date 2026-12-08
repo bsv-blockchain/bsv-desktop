@@ -19,7 +19,7 @@ import { formatSatoshis } from './AmountDisplay/amountFormatHelpers'
 import { validAmount } from '../pages/Dashboard/Payments/paymentProtocol'
 import { receivedNotice } from '../pages/Dashboard/Payments/directReceipts'
 import { playPaymentSound } from '../sounds/playPaymentSound'
-import { readNotificationsEnabled } from '../utils/notificationSettings'
+import { notificationsMuted, readNotificationsEnabled } from '../utils/notificationSettings'
 import { shouldNotify, windowInFront } from '../utils/osNotifications'
 
 /** How long a toast waits for the sender's name (cached after the first lookup) before using the short key. */
@@ -58,7 +58,7 @@ export default function PaymentToasts() {
       if (live && detail.status !== undefined && detail.status !== 'accepted') { toast.warning(receivedNotice(detail).text); return }
       if (!validAmount(detail.amount)) return
       // BSV Browser's receive tone, once for a burst; in the background the system notification sounds instead (utils/paymentSounds.ts).
-      playPaymentSound('receive', { systemNotice: shouldNotify({ enabled: readNotificationsEnabled(), inFront: windowInFront(typeof document === 'undefined' ? undefined : document), supported: typeof Notification === 'function' }) })
+      playPaymentSound('receive', { systemNotice: shouldNotify({ enabled: readNotificationsEnabled() && !notificationsMuted(), inFront: windowInFront(typeof document === 'undefined' ? undefined : document), supported: typeof Notification === 'function' }) })
       const amount = detail.amount
       const sender = typeof detail.sender === 'string' ? detail.sender : ''
       const { wallet, adminOriginator: originator } = latest.current

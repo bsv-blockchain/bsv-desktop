@@ -9,6 +9,7 @@
  */
 import sendUrl from './payment-send.wav'
 import receiveUrl from './payment-receive.wav'
+import { notificationsMuted } from '../utils/notificationSettings'
 import { readPaymentSoundsEnabled, shouldPlayPaymentSound, type PaymentSound } from '../utils/paymentSounds'
 
 /** Moderate: a receipt, not an alarm. */
@@ -21,7 +22,7 @@ const lastPlayed: Record<PaymentSound, number> = { send: 0, receive: 0 }
 export function playPaymentSound(sound: PaymentSound, { systemNotice = false }: { systemNotice?: boolean } = {}): void {
   try {
     const now = Date.now()
-    if (!shouldPlayPaymentSound({ sound, enabled: readPaymentSoundsEnabled(), muted: false, systemNotice, now, lastPlayedAt: lastPlayed[sound] })) return
+    if (!shouldPlayPaymentSound({ sound, enabled: readPaymentSoundsEnabled(), muted: notificationsMuted(), systemNotice, now, lastPlayedAt: lastPlayed[sound] })) return
     if (typeof Audio !== 'function') return
     lastPlayed[sound] = now
     let player = players[sound]

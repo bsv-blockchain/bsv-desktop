@@ -4,7 +4,9 @@
  * MessageBoxAutoReceiver). The first arrival shows at once; arrivals within 3 s fold into that
  * toast as a summary (see paymentToastQueue.ts). A
  * direct payment only kept on this device, not yet in the wallet, gets its own warning instead,
- * never a plain success (final review D6).
+ * never a plain success (final review D6). A payment that arrived also plays BSV Browser's receive
+ * tone (Settings → Payment sounds); the toast stays, so the tone is never the only signal, and
+ * nothing covers an open approval or a payment in progress.
  */
 import { useContext, useEffect, useMemo, useRef } from 'react'
 import { toast, type Id } from '../utils/toast'
@@ -16,6 +18,9 @@ import { identityLabel } from '../utils/identityNames'
 import { formatSatoshis } from './AmountDisplay/amountFormatHelpers'
 import { validAmount } from '../pages/Dashboard/Payments/paymentProtocol'
 import { receivedNotice } from '../pages/Dashboard/Payments/directReceipts'
+import { playPaymentSound } from '../sounds/playPaymentSound'
+import { readNotificationsEnabled } from '../utils/notificationSettings'
+import { shouldNotify, windowInFront } from '../utils/osNotifications'
 
 /** How long a toast waits for the sender's name (cached after the first lookup) before using the short key. */
 let measureCtx: CanvasRenderingContext2D | null | undefined
@@ -52,6 +57,8 @@ export default function PaymentToasts() {
       const detail = ((event as CustomEvent).detail ?? {}) as { amount?: unknown; sender?: unknown; status?: unknown }
       if (live && detail.status !== undefined && detail.status !== 'accepted') { toast.warning(receivedNotice(detail).text); return }
       if (!validAmount(detail.amount)) return
+      // BSV Browser's receive tone, once for a burst; in the background the system notification sounds instead (utils/paymentSounds.ts).
+      playPaymentSound('receive', { systemNotice: shouldNotify({ enabled: readNotificationsEnabled(), inFront: windowInFront(typeof document === 'undefined' ? undefined : document), supported: typeof Notification === 'function' }) })
       const amount = detail.amount
       const sender = typeof detail.sender === 'string' ? detail.sender : ''
       const { wallet, adminOriginator: originator } = latest.current

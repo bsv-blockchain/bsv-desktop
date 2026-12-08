@@ -20,7 +20,7 @@ describe('whether a wallet payment can be delivered', () => {
 
   it('needs a connected message box for message box delivery only', () => {
     expect(deliveryProblem('messagebox', { messageBoxAvailable: true, directPay: { client: null, via: null, error: '', notice: '' } })).toBe('')
-    expect(deliveryProblem('messagebox', { messageBoxAvailable: false, directPay: ready })).toMatch(/connect your message box in Settings/)
+    expect(deliveryProblem('messagebox', { messageBoxAvailable: false, directPay: ready })).toMatch(/set it up in Wallet settings/)
     expect(deliveryProblem('direct', { messageBoxAvailable: false, directPay: ready })).toBe('')
   })
 

@@ -45,7 +45,7 @@ describe('which payments get which button', () => {
     expect(stuckPaymentActions({ isOutgoing: true, txid }, now)).toEqual({ resend: false, cancel: false })
   })
 
-  it('agrees with Wallet diagnosis', () => {
+  it('agrees with Troubleshooting', () => {
     expect(PROBLEM_STATUSES).toEqual(['failed', 'unsigned', 'unprocessed', 'nosend'])
     expect(canCancelStatus('nosend')).toBe(true)
     expect(canCancelStatus('failed')).toBe(false)

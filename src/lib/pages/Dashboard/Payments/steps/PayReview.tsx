@@ -7,6 +7,7 @@ import { AlertCircleOutlineIcon } from '../../../../components/icons'
 import { sameRecipient, type KeyCheck } from '../../Contacts/contactsModel'
 import { tonal } from '../groupStyles'
 import LookAlikeAlert from '../LookAlikeAlert'
+import type { RecipientLookalike } from '../recipientCheck'
 import { networkLabel, type PaymentTarget } from '../paymentProtocol'
 import { fallbackPrompt, type FallbackReason } from '../payFlow'
 import StepHeader from './StepHeader'
@@ -28,7 +29,7 @@ function Line({ term, children, strong = false }: { term: string; children: Reac
  * named button. While a live attempt is reaching them, Back becomes Cancel; when it could not reach
  * them, the review asks before using their message box.
  */
-export default function PayReview({ headingRef, review, photo, preview, note, chain, busy, reaching, cancelling, switchingNetwork, fallback, shortOfFunds, error, savedSats, reviewLookAlike, keyCheck, payLabel, send, closeReview, onBack, cancelReaching, payNewKey, step, total }: {
+export default function PayReview({ headingRef, review, photo, preview, note, chain, busy, reaching, cancelling, switchingNetwork, fallback, shortOfFunds, error, savedSats, reviewLookAlike, reviewFirstTime = false, keyCheck, payLabel: plainPayLabel, send, closeReview, onBack, cancelReaching, payNewKey, step, total }: {
   headingRef: Ref<HTMLHeadingElement>
   review: { target: PaymentTarget; amount: number; name: string; request?: unknown }
   photo?: string
@@ -46,7 +47,10 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
   error: string
   /** a saved, undelivered payment to the same wallet (its amount, said in sats) */
   savedSats?: string
-  reviewLookAlike: string | null
+  /** who this recipient imitates (recipientCheck.ts): a red warning, and Pay becomes "Pay anyway" */
+  reviewLookAlike: RecipientLookalike | null
+  /** nobody this wallet paid or saved: a quiet note */
+  reviewFirstTime?: boolean
   keyCheck: (KeyCheck & { recipient: string }) | null
   payLabel: string
   send: (viaMessageBox?: boolean) => Promise<void>
@@ -58,6 +62,8 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
   total: number
 }) {
   const { t } = useTranslation()
+  // A look-alike recipient: paying is a deliberate "Pay anyway" (as BSV Browser).
+  const payLabel = reviewLookAlike ? t('pay_anyway') : plainPayLabel
   const fee = preview && !preview.over ? preview.fee : null
   return <Stack spacing={2.5}>
     <StepHeader ref={headingRef} id="paystep-review-title" title={t('payy_review_title')} step={step} total={total} onBack={busy ? undefined : onBack} />
@@ -86,6 +92,7 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
     {review && reviewLookAlike && <LookAlikeAlert address={review.target.recipient} known={reviewLookAlike} />}
     {/* What to check, said once: payments are final. Off mainnet, which network it is, plainly. */}
     {chain !== 'main' && <Alert severity="info">{t('pay_review_test_network', { network: networkLabel(chain) })}</Alert>}
+    {reviewFirstTime && <Typography variant="body2" color="text.secondary" role="status">{t('pay_recipient_first_time')}</Typography>}
     <Stack direction="row" gap={1} alignItems="flex-start" sx={{ color: 'text.secondary' }}><AlertCircleOutlineIcon aria-hidden="true" sx={{ fontSize: 18, mt: '1px', flexShrink: 0 }} /><Typography variant="body2">{t('pay_review_final')}</Typography></Stack>
     {savedSats && <Alert severity="warning">{t('payy_saved_exists', { sats: savedSats })}</Alert>}
     {review && keyCheck?.result === 'changed' && sameRecipient(keyCheck.recipient, review.target.recipient) && <Alert severity="warning" action={<Button color="inherit" size="small" disabled={busy} onClick={() => payNewKey(keyCheck.newKey)}>{t('contacts_key_use_new')}</Button>}>{t('contacts_key_changed', { name: review.name, certified: keyCheck.newName })}</Alert>}
@@ -94,7 +101,7 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
     {error && <Alert severity="error">{error}</Alert>}
     <Box sx={{ display: 'flex', gap: 1.5 }}>{fallback
       ? <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy} onClick={closeReview}>{t('msgbox_cancel')}</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send(true)}>{busy ? t('payy_sending') : t('payy_send_to_box')}</Button></>
-      : <>{reaching && <Button size="large" sx={[{ flex: 1 }, tonal]} disabled={cancelling} onClick={cancelReaching}>{cancelling ? t('payy_cancelling') : t('msgbox_cancel')}</Button>}<Button size="large" sx={{ flex: 2 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send()}>{busy ? reaching ? t('payy_reaching', { name: review?.name }) : t('payy_sending') : payLabel}</Button></>}
+      : <>{reaching && <Button size="large" sx={[{ flex: 1 }, tonal]} disabled={cancelling} onClick={cancelReaching}>{cancelling ? t('payy_cancelling') : t('msgbox_cancel')}</Button>}<Button size="large" sx={{ flex: 2 }} variant="contained" color={reviewLookAlike ? 'error' : 'primary'} disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send()}>{busy ? reaching ? t('payy_reaching', { name: review?.name }) : t('payy_sending') : payLabel}</Button></>}
     </Box>
   </Stack>
 }

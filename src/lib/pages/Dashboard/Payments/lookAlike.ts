@@ -9,28 +9,13 @@
  * them but shares the first 4 and last 4 characters with one of them is called out, with the
  * differing middle of both marked. Base58 is case-sensitive, so the comparison is too.
  */
-import { addressFromLabel } from '../../../components/sigil/sigilModel'
+import { addressesFromLabels, checkRecipient, LOOKALIKE_EDGE } from './recipientCheck'
+
+export { addressesFromLabels }
 
 /** How many characters at each end must match for two addresses to look alike. */
-export const LOOK_ALIKE_EDGE = 4
+export const LOOK_ALIKE_EDGE = LOOKALIKE_EDGE
 const ADDRESS = /^[1mn][1-9A-HJ-NP-Za-km-z]{24,40}$/
-/** Labels carrying an address as hex (version byte + hash160). Older ones hold a lower-cased address, useless here. */
-const HEX_ADDRESS_LABEL = /^(to|from)-address:[0-9a-f]{42}$/i
-
-/**
- * The addresses in a wallet action's labels, decoded back to base58 (see toAddressLabel).
- * Lower-cased legacy labels are skipped: base58 can't be recovered from them.
- */
-export function addressesFromLabels(actions: ReadonlyArray<{ labels?: string[] }>): string[] {
-  const found: string[] = []
-  for (const action of actions) {
-    for (const label of action.labels ?? []) {
-      if (!HEX_ADDRESS_LABEL.test(label)) continue
-      try { const address = addressFromLabel(label.toLowerCase()); if (address && ADDRESS.test(address)) found.push(address) } catch { /* not an address */ }
-    }
-  }
-  return found
-}
 
 /** Every distinct, well-formed address from the given sources, in order. */
 export function knownAddresses(...sources: ReadonlyArray<ReadonlyArray<string | null | undefined>>): string[] {
@@ -52,10 +37,11 @@ export function knownAddresses(...sources: ReadonlyArray<ReadonlyArray<string | 
 export function findLookAlike(address: string, known: Iterable<string>, trusted: Iterable<string> = known): string | null {
   const value = address.trim()
   if (!ADDRESS.test(value)) return null
-  const list = [...known]
-  if ([...trusted].includes(value)) return null
-  const head = value.slice(0, LOOK_ALIKE_EDGE), tail = value.slice(-LOOK_ALIKE_EDGE)
-  return list.find(other => other !== value && ADDRESS.test(other) && other.slice(0, LOOK_ALIKE_EDGE) === head && other.slice(-LOOK_ALIKE_EDGE) === tail) ?? null
+  const trustedSet = new Set(trusted)
+  const list = [...new Set([...known, ...trustedSet])].filter(other => ADDRESS.test(other))
+  // One rule for every recipient kind (recipientCheck.ts); here, addresses only.
+  const check = checkRecipient({ kind: 'address', value }, list.map(other => ({ kind: 'address' as const, value: other, trusted: trustedSet.has(other) })))
+  return check.lookalikeOf?.value ?? null
 }
 
 /** An address split for display: the shared start and end, and the middle that differs. */

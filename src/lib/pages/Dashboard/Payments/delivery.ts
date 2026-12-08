@@ -14,7 +14,7 @@ export type Delivery = 'messagebox' | 'direct'
  * can. Direct sending needs a client with a signaler (`via`), but not receiving.
  */
 export function deliveryProblem(delivery: Delivery, o: { messageBoxAvailable: boolean; directPay: Pick<DirectPaySnapshot, 'via' | 'error' | 'notice'> & { client: unknown } }): string {
-  if (delivery === 'messagebox') return o.messageBoxAvailable ? '' : 'To pay a wallet identity, connect your message box in Settings. You can still pay a BSV address.'
+  if (delivery === 'messagebox') return o.messageBoxAvailable ? '' : 'To pay someone by name, set it up in Wallet settings first. You can still pay a BSV address.'
   const { client, via, error, notice } = o.directPay
   if (!client) return error || notice || 'Direct payments are not ready yet. Try again in a moment.'
   if (via === null) return error || notice || 'Direct payments are not set up. Check Direct payments in Settings.'

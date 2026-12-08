@@ -145,7 +145,7 @@ export async function deliverDirect(o: {
     let payment = o.existing
     if (payment) {
       const refusal = whyNotDeliverable(peer, payment.token)
-      if (refusal) throw new NotSentError(`${refusal.reason} Your saved payment is unchanged; ${refusal.retry ? 'retry later or deliver it' : 'deliver it'} through the message box.`)
+      if (refusal) throw new NotSentError(`${refusal.reason} Your saved payment is unchanged; ${refusal.retry ? 'try again later, or send it for later' : 'send it for later'}.`)
     } else {
       const prepared = await prepareMessageBoxPayment(o.wallet, recipient, o.amount, o.originator, o.host, row => {
         // A throw here releases the prepared transaction (prepareMessageBoxPayment aborts it).
@@ -165,7 +165,7 @@ export async function deliverDirect(o: {
     try {
       ack = await (o.note ? o.client.sendPayment(peer, payment.token, { note: o.note }) : o.client.sendPayment(peer, payment.token))
     } catch {
-      throw new Error("The recipient's wallet did not confirm the payment before the connection ended. Retry delivery directly or through the message box; it reuses the same transaction.")
+      throw new Error("The recipient's wallet did not confirm the payment before the connection ended. Try again directly or send it for later; it reuses the same payment.")
     }
     if (ack.status === 'rejected') throw new Error(`The recipient rejected this payment: ${ack.reason || 'no reason was given'}`)
     o.markDelivered(payment.txid)
@@ -188,7 +188,7 @@ async function connect(client: DirectPayClient, recipient: string, saved: boolea
     // bound to this wallet's chain): redialing cannot help until both are on one network.
     if (failure === 'wrong_network') {
       throw new NotSentError(saved
-        ? "The recipient's wallet is on a different network. Your saved payment is unchanged; deliver it when you are both on the same network, or through the message box."
+        ? "The recipient's wallet is on a different network. Your saved payment is unchanged; deliver it when you are both on the same network, or send it for later."
         : "The recipient's wallet is on a different network. Nothing was spent.", '', failure)
     }
     // The signal could not be posted at all: this side's network or the message box host.
@@ -199,8 +199,8 @@ async function connect(client: DirectPayClient, recipient: string, saved: boolea
     }
     const why = failure === 'not_receiving' ? "The recipient's wallet is not taking direct payments right now." : "The recipient's wallet could not be reached directly."
     throw new NotSentError(saved
-      ? `${why} Your saved payment is unchanged; retry later or deliver it through the message box.`
-      : `${why} Nothing was spent. Send it through the message box instead.`, '', failure)
+      ? `${why} Your saved payment is unchanged; try again later, or send it for later.`
+      : `${why} Nothing was spent. Send it for later instead.`, '', failure)
   }
 }
 

@@ -1,14 +1,16 @@
-import { useContext, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext.js'
 import { UserContext } from '../../UserContext.js'
 import PermissionSheet, { AmountBlock, PermissionActions, PermissionNote, SpendContextBlock } from '../permissions/PermissionSheet'
 import { useAmountFormat, useBlockApp, useMoreRequestCount, useSpendContext } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { scopeFor } from '../permissions/queueChoice'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, PaymentOutcome, useSiteHistory } from '../permissions/ApprovalInsights'
 import WhereItGoes from './WhereItGoes'
+import { usePaymentAuth } from '../paymentAuth/usePaymentAuth'
 
 type Scope = 'once' | 'monthly'
 
@@ -34,8 +36,14 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const moreCount = useMoreRequestCount()
   const amounts = useAmountFormat()
   const blockApp = useBlockApp()
+  // Touch ID for payments: approving at or over the chosen amount asks first; cancel keeps the prompt.
+  const payAuth = usePaymentAuth()
+  const queue = useRef(spendingRequests)
+  queue.current = spendingRequests
 
   const currentPerm = spendingRequests[0]
+  // The site's address imitates a known one: "Pay X anyway", and only by a click.
+  const lookalikeOf = useSiteLookalike(spendingAuthorizationModalOpen ? currentPerm?.originator : undefined)
   const isSpendingLimitIncrease = currentPerm?.description === 'Increase spending limit'
   const isCreateSpendingLimit = currentPerm?.description === 'Create a spending limit'
   const isPayment = !!currentPerm && !isSpendingLimitIncrease && !isCreateSpendingLimit
@@ -96,11 +104,18 @@ const SpendingAuthorizationHandler: React.FC = () => {
 
   const primaryLabel = isSpendingLimitIncrease ? t('spending_approve_increase_button')
     : isCreateSpendingLimit ? t('spending_set_limit_button')
-      : insecure ? t('perm_pay_anyway', { amount: amountText }) : t('perm_pay', { amount: amountText })
+      : insecure || lookalikeOf ? t('perm_pay_anyway', { amount: amountText }) : t('perm_pay', { amount: amountText })
 
-  const onPrimary = limitRequest || scope === 'monthly'
+  const grant = limitRequest || scope === 'monthly'
     ? () => handleGrant({ singular: false, amount: currentPerm.authorizationAmount })
     : () => handleGrant({ singular: true })
+  const onPrimary = async () => {
+    const requestID = currentPerm.requestID
+    if (!(await payAuth.confirm({ satoshis: currentPerm.authorizationAmount, originator: currentPerm.originator }))) return
+    // Answered (or replaced) while the check was open: nothing more to do.
+    if (queue.current[0]?.requestID !== requestID) return
+    await grant()
+  }
 
   return (
     <PermissionSheet<Scope>
@@ -135,6 +150,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
           onPrimary={onPrimary}
           requestKey={currentPerm.requestID}
           denyAutoFocus
+          deliberate={!!lookalikeOf}
           onBlock={() => void blockApp(currentPerm.originator)}
           site={site}
         />
@@ -155,6 +171,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
       {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_note')}</PermissionNote>}
       {isPayment && currentPerm.description && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
       {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
+      {payAuth.sheet}
     </PermissionSheet>
   )
 }

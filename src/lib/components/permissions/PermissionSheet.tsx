@@ -36,6 +36,7 @@ import { usePrimaryGuard } from './primaryGuard'
 import KeyCap from '../shell/KeyCap'
 import { ariaKeyShortcuts, isMacPlatform, isSubmitShortcut, isTypingTarget } from '../shell/shortcuts'
 import { AppTrustWarning, VerifiedBadge, useAppTrust } from './AppTrustBadge'
+import { LookalikeSiteWarning, useSiteLookalike } from './LookalikeSiteWarning'
 
 const SheetContext = createContext<{ questionId: string }>({ questionId: '' })
 
@@ -87,7 +88,10 @@ export default function PermissionSheet<K extends string> ({
   const questionId = `${baseId}-question`
   const originId = `${baseId}-origin`
   const warningId = `${baseId}-warning`
+  const lookalikeId = `${baseId}-lookalike`
   const insecure = isInsecureOrigin(originator)
+  // The site's address imitates one approved before or one in the app directory (lookalikeSite.ts).
+  const lookalikeOf = useSiteLookalike(open ? originator : undefined)
 
   return (
     <BottomSheet
@@ -101,11 +105,11 @@ export default function PermissionSheet<K extends string> ({
       DialogProps={{
         ...DialogProps,
         ...(escapeOnly ? { onClose: (_event: unknown, reason: string) => { if (reason === 'escapeKeyDown' && !busy) onClose() } } : {}),
-        'aria-describedby': [originId, insecure ? warningId : '', summaryId, describedBy].filter(Boolean).join(' '),
+        'aria-describedby': [originId, lookalikeOf ? lookalikeId : '', insecure ? warningId : '', summaryId, describedBy].filter(Boolean).join(' '),
       }}
     >
       <SheetContext.Provider value={{ questionId }}>
-        <OriginatorRow id={originId} originator={originator} moreCount={moreCount} clearClose={!hideClose} />
+        <OriginatorRow id={originId} originator={originator} moreCount={moreCount} clearClose={!hideClose} lookalikeOf={lookalikeOf} lookalikeId={lookalikeId} />
         {insecure && <NotSecureWarning id={warningId} />}
         <Typography id={questionId} component="h2" variant="h4" sx={{ fontWeight: 700, mb: 1.5, overflowWrap: 'anywhere' }}>
           {question}
@@ -125,7 +129,7 @@ export const usePermissionSheet = () => useContext(SheetContext)
 // Who is asking
 // ---------------------------------------------------------------------------
 
-function OriginatorRow ({ id, originator, moreCount, clearClose }: { id: string; originator: string; moreCount: number; clearClose: boolean }) {
+function OriginatorRow ({ id, originator, moreCount, clearClose, lookalikeOf, lookalikeId }: { id: string; originator: string; moreCount: number; clearClose: boolean; lookalikeOf: string; lookalikeId: string }) {
   const { t } = useTranslation()
   const site = siteLabel(originator)
   const { parsedLabel, appIconImageUrl, hasFavicon, imageError, setImageError } = useAppIdentity(originator || 'unknown')
@@ -168,7 +172,10 @@ function OriginatorRow ({ id, originator, moreCount, clearClose }: { id: string;
         </Typography>
       )}
     </Box>
-    <AppTrustWarning mismatch={trust.nameMismatch ?? null} sx={{ mb: 2 }} />
+    {/* One card, not two: a look-alike address carries the name claim with it. */}
+    {lookalikeOf
+      ? <LookalikeSiteWarning id={lookalikeId} lookalikeOf={lookalikeOf} mismatch={trust.nameMismatch ?? null} />
+      : <AppTrustWarning mismatch={trust.nameMismatch ?? null} sx={{ mb: 2 }} />}
   </>)
 }
 
@@ -440,12 +447,19 @@ export interface PermissionActionsProps {
    * request (see primaryGuard.ts). "Don't allow" stays usable.
    */
   requestKey?: string
+  /**
+   * A warning above (a look-alike site address) asks for a deliberate answer: no ⌘↵ shortcut,
+   * and focus starts on "Don't allow", so approving takes a click on the "… anyway" button.
+   */
+  deliberate?: boolean
 }
 
 export function PermissionActions ({
   denyLabel, onDeny, primaryLabel, onPrimary, disabled = false, primaryBusy = false, busyLabel,
-  blockedReason, allowAll, denyAutoFocus = false, primaryAutoFocus = false, onBlock, site, requestKey,
+  blockedReason, allowAll, denyAutoFocus: denyFocus = false, primaryAutoFocus: primaryFocus = false, onBlock, site, requestKey, deliberate = false,
 }: PermissionActionsProps) {
+  const denyAutoFocus = denyFocus || deliberate
+  const primaryAutoFocus = primaryFocus && !deliberate
   const { t } = useTranslation()
   const baseId = useId()
   const blockedId = `${baseId}-blocked`
@@ -460,7 +474,7 @@ export function PermissionActions ({
   // ⌘↵ / Ctrl+↵ approves, as a click on the approve button would: never while it is disabled or
   // held back (primaryGuard), never from a text field, never on a key repeat, and only from
   // inside this sheet, so a shortcut meant for something else can't approve it.
-  const canApprove = !disabled && !blockedReason
+  const canApprove = !disabled && !blockedReason && !deliberate
   const approve = useRef<() => void>(() => {})
   approve.current = guard(onPrimary)
   useEffect(() => {
@@ -518,7 +532,7 @@ export function PermissionActions ({
           onClick={guard(onPrimary)}
           disabled={disabled || !!blockedReason}
           autoFocus={primaryAutoFocus && !denyAutoFocus}
-          aria-keyshortcuts={ariaKeyShortcuts('mod+enter', mac)}
+          aria-keyshortcuts={deliberate ? undefined : ariaKeyShortcuts('mod+enter', mac)}
           aria-disabled={guarded || undefined}
           aria-busy={primaryBusy || undefined}
           aria-describedby={primaryDescribedBy}
@@ -535,7 +549,7 @@ export function PermissionActions ({
             ...(guarded ? { ...disabledLook, cursor: 'default', '&:hover': disabledLook } : {}),
           }}
         >
-          {primaryBusy && busyLabel ? busyLabel : <>{primaryLabel}<KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap></>}
+          {primaryBusy && busyLabel ? busyLabel : <>{primaryLabel}{!deliberate && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
         </Button>
       </Box>
       {guarded && <Box component="span" id={guardId} sx={visuallyHidden}>{t('perm_primary_guard_reason')}</Box>}

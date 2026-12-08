@@ -32,6 +32,12 @@ const walletId = (wallet: object) => {
   return walletIds.get(wallet)!
 }
 
+/** The app directory (metanet-apps) for a network, loaded once per session (see cachedAppListings). */
+export function directoryListings (network: 'mainnet' | 'testnet'): Promise<AppListing[]> {
+  return cachedAppListings(network, async () => (await new AppCatalog({ networkPreset: network }).findApps())
+    .map(({ metadata }) => ({ domain: metadata.domain, url: metadata.httpURL, publisher: metadata.publisher })))
+}
+
 /**
  * Whether an app is verified, and whether its name claims another site. `listing` is optional:
  * the Apps page passes the directory entry it has (or `null` for an app it knows isn't listed);
@@ -54,8 +60,7 @@ export function useAppTrust(originator: string, manifestName?: string, listing?:
     const lookups: AppTrustLookups = {
       scope: `${walletId(wallet)}:${chain}`,
       trustedCertifiers,
-      findListings: () => cachedAppListings(network, async () => (await new AppCatalog({ networkPreset: network }).findApps())
-        .map(({ metadata }) => ({ domain: metadata.domain, url: metadata.httpURL, publisher: metadata.publisher }))),
+      findListings: () => directoryListings(network),
       discover: async identityKey => {
         const found = await wallet.discoverByIdentityKey({ identityKey, seekPermission: false }, adminOriginator)
         return (found?.certificates ?? []) as IdentityCertificate[]

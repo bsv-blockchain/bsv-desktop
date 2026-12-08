@@ -45,7 +45,7 @@ describe('payIdentity', () => {
 
   it('fails, offering nothing, when the recipient is offline and there is no message box', async () => {
     const outcome = await payIdentity({ direct: dialFails('offline'), name: 'Alice' })
-    expect(outcome).toEqual({ kind: 'failed', message: "Alice isn't online right now. Nothing was spent. Connect a message box in Settings to pay people who are offline." })
+    expect(outcome).toEqual({ kind: 'failed', message: "Alice isn't online right now. Nothing was spent. To pay people who are offline, set it up in Wallet settings." })
   })
 
   it('never offers the fallback once the payment was made (one payment, one transaction)', async () => {
@@ -64,14 +64,14 @@ describe('payIdentity', () => {
 
   it('reports a message box failure, and asks for a message box when there is neither route', async () => {
     await expect(payIdentity({ messageBox: async () => { throw new Error('host down') } })).resolves.toEqual({ kind: 'failed', message: 'host down' })
-    await expect(payIdentity({})).resolves.toEqual({ kind: 'failed', message: 'To pay a wallet identity, connect your message box in Settings. You can still pay a BSV address.' })
+    await expect(payIdentity({})).resolves.toEqual({ kind: 'failed', message: 'To pay someone by name, set it up in Wallet settings first. You can still pay a BSV address.' })
   })
 })
 
 describe('fallbackPrompt', () => {
   it('words the offline and link failure prompts', () => {
-    expect(fallbackPrompt('offline', 'Alice')).toBe("Alice isn't online right now. Send it to their message box? They'll get it next time they open their wallet.")
-    expect(fallbackPrompt('link_failed', 'Alice')).toBe("Couldn't connect to Alice directly. Send it to their message box instead?")
-    expect(fallbackPrompt('too_large', 'Alice')).toBe("This payment is too large to send live (over 1 MB). Send it to Alice's message box instead? Nothing has been spent yet.")
+    expect(fallbackPrompt('offline', 'Alice')).toBe("Alice isn't online right now. Send it for later? They'll get it next time they open their wallet.")
+    expect(fallbackPrompt('link_failed', 'Alice')).toBe("Couldn't connect to Alice directly. Send it for later instead? They'll get it next time they open their wallet.")
+    expect(fallbackPrompt('too_large', 'Alice')).toBe("This payment is too large to send live (over 1 MB). Send it for later instead? Alice gets it next time they open their wallet. Nothing has been spent yet.")
   })
 })

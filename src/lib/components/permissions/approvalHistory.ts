@@ -130,6 +130,17 @@ export function getSiteHistory (storage: HistoryStorage, scope: string, originat
   return { ...(load(storage, scope, now).sites[site] ?? empty()) }
 }
 
+/**
+ * The sites this profile has approved something for (or had among its apps when counting
+ * began). A site that has only asked is not here: the look-alike check (lookalikeSite.ts)
+ * compares a new site against these, and an ask proves nothing.
+ */
+export function approvedSites (storage: HistoryStorage, scope: string, now = Date.now()): string[] {
+  return Object.entries(load(storage, scope, now).sites)
+    .filter(([, h]) => h.approvals > 0 || h.knownBefore)
+    .map(([site]) => site)
+}
+
 function update (storage: HistoryStorage, scope: string, originator: string | undefined, now: number, change: (h: SiteHistory) => void): SiteHistory {
   const site = normalizeOrigin(originator)
   if (!site) return empty()

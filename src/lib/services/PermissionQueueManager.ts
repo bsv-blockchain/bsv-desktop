@@ -47,6 +47,7 @@ import { blockHost, currentBlockScope } from '../components/permissions/blockedA
 import { sessionGrants, sessionKey, type SessionKind } from '../components/permissions/sessionGrants'
 import { draftFromRequest, grantOutcome, type AnswerMethod, type RequestDraft, type RequestOutcome } from '../components/permissions/requestLog'
 import { recordRequestNow, setRequestLogScope } from '../components/permissions/requestLogStore'
+import { tryAutoPay } from './autoPay/autoPayStore'
 
 // ---- Internal types (mirrors WalletContext private types) ----
 
@@ -713,6 +714,24 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
   }
 
   /**
+   * Auto-pay (services/autoPay): a small payment that passes every check goes out without a
+   * prompt, granted exactly as "Just this payment" is (ephemeral, so no monthly limit is set or
+   * raised). Logged as auto-paid. True when it was answered here and must not be queued.
+   */
+  private _autoPay(args: PermissionRequest & { requestID: string }): boolean {
+    const pm = this._permissionsManager as any
+    if (!pm) return false
+    const { requestID, spending } = args
+    const satoshis = Number((spending as any)?.satoshis)
+    if (!tryAutoPay(args as any).pay) return false
+    this._logAs(requestID, 'autopaid')
+    Promise.resolve()
+      .then(() => pm.grantPermission({ requestID, ephemeral: true, amount: satoshis }))
+      .catch((error: unknown) => console.warn('[PermissionQueue] auto-pay grant failed:', error))
+    return true
+  }
+
+  /**
    * Request log: how a request still waiting will read once it is answered, whatever the answer
    * call says (`skip`: not logged, e.g. a repeat dismissed during a cooldown).
    */
@@ -1021,6 +1040,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       return
     }
     if (!this._gate('spending', args)) return
+    if (this._autoPay(args)) return
 
     let { satoshis, lineItems } = spending as any
     if (!lineItems) lineItems = []

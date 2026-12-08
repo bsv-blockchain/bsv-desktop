@@ -5,6 +5,7 @@ import { UserContext } from '../../UserContext'
 import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature } from '../permissions/PermissionSheet'
 import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
@@ -20,6 +21,7 @@ const BasketAccessHandler = () => {
     const { basketAccessModalOpen } = useContext(UserContext)
     const moreCount = useMoreRequestCount()
     const blockApp = useBlockApp()
+    const lookalikeOf = useSiteLookalike(basketAccessModalOpen ? basketRequests[0]?.originator : undefined)
     const duration = usePromptDuration('basket', basketRequests[0]?.requestID, !!basketRequests[0])
 
     // "Allow all": the same site's other basket requests, each granted as Allow grants one.
@@ -93,9 +95,10 @@ const BasketAccessHandler = () => {
                 <PermissionActions
                     denyLabel={t('dont_allow')}
                     onDeny={handleDeny}
-                    primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+                    primaryLabel={insecure || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
                     onPrimary={handleGrant}
                     requestKey={requestID}
+                    deliberate={!!lookalikeOf}
                     primaryAutoFocus
                     onBlock={() => void blockApp(originator)}
                     site={site}

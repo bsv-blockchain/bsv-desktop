@@ -1,33 +1,22 @@
-import React, { type Ref } from 'react'
+import React, { useEffect, useState, type Ref } from 'react'
 import { Box, Button, Stack, Typography } from '@mui/material'
-import { alpha } from '@mui/material/styles'
 import { keyframes } from '@emotion/react'
 import { Link as RouterLink } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AmountDisplay from '../../../../components/AmountDisplay'
-import Celebration from '../../../../components/Celebration'
+import Celebration, { CELEBRATION_DONE_MS, CELEBRATION_EASE } from '../../../../components/Celebration'
 import SigilFace from '../../../../components/sigil/SigilFace'
-import { PersonAddOutlineIcon } from '../../../../components/icons'
-import { tonal } from '../groupStyles'
+import { playPaymentSound } from '../../../../sounds/playPaymentSound'
 
-const pop = keyframes`
-  0% { transform: scale(0.7); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
+/** Beat two: the tone, just behind the mark (mobile's TONE_DELAY_MS). Sequencing, not animation. */
+const TONE_DELAY_MS = 120
+
+const settle = keyframes`
+  0% { transform: translateY(8px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
 `
-const draw = keyframes`from { stroke-dashoffset: 48; } to { stroke-dashoffset: 0; }`
-
-/** A quiet check for every payment (the first one ever gets the Celebration instead). Still under reduced motion. */
-function SentCheck() {
-  return <Box aria-hidden="true" sx={theme => ({
-    width: 64, height: 64, borderRadius: '50%', display: 'grid', placeItems: 'center',
-    bgcolor: alpha(theme.palette.success.main, 0.14), color: 'success.main',
-    animation: `${pop} 260ms cubic-bezier(0.22, 1, 0.36, 1) both`,
-    '& path': { strokeDasharray: 48, animation: `${draw} 300ms ease-out 100ms both` },
-    '@media (prefers-reduced-motion: reduce)': { animation: 'none', '& path': { animation: 'none', strokeDasharray: 'none' } },
-  })}>
-    <svg width={30} height={30} viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" /></svg>
-  </Box>
-}
+const fade = keyframes`from { opacity: 0; } to { opacity: 1; }`
+const reducedMotion = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export interface SentPayment {
   recipient: string
@@ -42,9 +31,12 @@ export interface SentPayment {
 }
 
 /**
- * Step 4, Sent: a check (the celebration for a wallet's first payment), the amount and who it
- * went to, what the wallet said about delivering it, then Done, View in Activity, Pay again and,
- * for someone not saved yet, Save as contact.
+ * Step 4, Sent: BSV Browser's payment moment, inside the pay card. The drawn check (Celebration,
+ * 88px), "Payment sent" (the first payment ever says so), the amount as the focal figure, who it
+ * went to with Save as a contact for someone not saved yet, what the wallet said about delivering
+ * it, then Done, the one accent control, once the mark has landed. Pay again and View in Activity
+ * stay as quiet text buttons. The send tone plays just behind the mark (Settings → Payment sounds);
+ * the words say the same thing, and the page moves focus to the title and announces the step.
  */
 export default function PaySent({ headingRef, sent, first, onDone, onPayAgain, onSave }: {
   headingRef: Ref<HTMLHeadingElement>
@@ -55,24 +47,39 @@ export default function PaySent({ headingRef, sent, first, onDone, onPayAgain, o
   onSave: () => void
 }) {
   const { t } = useTranslation()
-  return <Stack spacing={2.5} alignItems="center" sx={{ textAlign: 'center', pt: 1 }}>
-    {first ? <Celebration size={64} /> : <SentCheck />}
-    <Box>
-      <Typography ref={headingRef} id="paystep-sent-title" variant="h4" component="h2" tabIndex={-1} sx={{ outline: 'none' }}>{first ? t('pay_first_sent_title') : t('paystep_sent_title')}</Typography>
-      <Typography variant="display" component="p" sx={{ mt: 1, fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{sent.amount}</AmountDisplay></Typography>
-      <Stack direction="row" gap={1} alignItems="center" justifyContent="center" sx={{ mt: 1 }}>
-        <SigilFace recipient={sent.recipient} kind={sent.kind} photo={sent.photo} size={24} />
-        <Typography variant="body1" title={sent.recipient}>{t('paystep_sent_to', { name: sent.name })}</Typography>
+  // Done appears once the mark has landed (straight away under reduced motion): a button already
+  // there while the check draws invites a click through the moment. It keeps its space meanwhile.
+  const [ready, setReady] = useState(reducedMotion)
+  useEffect(() => {
+    const tone = setTimeout(() => playPaymentSound('send'), TONE_DELAY_MS)
+    const landed = ready ? undefined : setTimeout(() => setReady(true), CELEBRATION_DONE_MS)
+    return () => { clearTimeout(tone); if (landed) clearTimeout(landed) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <Stack alignItems="center" justifyContent="center" sx={{ textAlign: 'center', minHeight: 420, py: 3 }}>
+    <Celebration size={88} />
+    <Typography ref={headingRef} id="paystep-sent-title" variant="h4" component="h2" tabIndex={-1} sx={{ mt: 4, fontWeight: 700, outline: 'none', textWrap: 'balance' }}>{first ? t('pay_first_sent_title') : t('paysent_title')}</Typography>
+    {/* The focal figure. Everything else on this screen is a label. */}
+    <Typography component="p" sx={{
+      mt: 1, mb: 1, fontSize: 44, lineHeight: '52px', fontWeight: 700, fontVariantNumeric: 'tabular-nums', maxWidth: '100%', overflowWrap: 'anywhere',
+      animation: `${settle} 320ms ${CELEBRATION_EASE} both`, '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    }}><AmountDisplay>{sent.amount}</AmountDisplay></Typography>
+    <Stack direction="row" gap={1} alignItems="center" justifyContent="center" sx={{ maxWidth: '100%' }}>
+      <SigilFace recipient={sent.recipient} kind={sent.kind} photo={sent.photo} size={24} />
+      <Typography variant="body1" color="text.secondary" title={sent.recipient} noWrap>{t('paystep_sent_to', { name: sent.name })}</Typography>
+    </Stack>
+    {/* A text button under the name, not a second filled control: Done stays the one accent control. */}
+    {sent.saveAs && <Button onClick={onSave} sx={{ mt: 0.5, minHeight: 44, px: 2, fontWeight: 600 }}>{t('pay_save_as_contact')}</Button>}
+    {sent.message && <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, maxWidth: 420, mx: 'auto', textWrap: 'balance' }}>{sent.message}</Typography>}
+    <Stack spacing={0.5} alignItems="center" sx={{
+      mt: 4, width: '100%', maxWidth: 360, visibility: ready ? 'visible' : 'hidden',
+      animation: ready ? `${fade} 200ms ${CELEBRATION_EASE} both` : 'none', '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    }}>
+      <Button variant="contained" size="large" fullWidth onClick={onDone} sx={{ borderRadius: '12px', py: 1.5, fontWeight: 600 }}>{t('paystep_done')}</Button>
+      <Stack direction="row" gap={1} justifyContent="center" flexWrap="wrap">
+        <Button onClick={onPayAgain}>{t('payments_v2_recent_title')}</Button>
+        <Button component={RouterLink} to="/dashboard/activity">{t('paystep_view_activity')}</Button>
       </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, maxWidth: 420, mx: 'auto', textWrap: 'balance' }}>{sent.message}</Typography>
-    </Box>
-    <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 360 }}>
-      <Button variant="contained" size="large" onClick={onDone}>{t('paystep_done')}</Button>
-      <Stack direction="row" gap={1.25}>
-        <Button size="large" sx={[{ flex: 1 }, tonal]} onClick={onPayAgain}>{t('payments_v2_recent_title')}</Button>
-        <Button size="large" sx={[{ flex: 1 }, tonal]} component={RouterLink} to="/dashboard/activity">{t('paystep_view_activity')}</Button>
-      </Stack>
-      {sent.saveAs && <Button startIcon={<PersonAddOutlineIcon />} onClick={onSave}>{t('contacts_save_to')}</Button>}
     </Stack>
   </Stack>
 }

@@ -21,6 +21,7 @@ import { EmptyState } from '../../../components/art/EmptyState'
 import { openFirstRun } from '../../../components/firstRun/firstRunStore'
 import LockOnSleepSwitch, { LOCK_ON_SLEEP_HINT_KEY, LOCK_ON_SLEEP_TITLE_KEY } from '../../../components/shell/LockOnSleepSwitch'
 import { useNotificationsEnabled } from '../../../components/shell/NotificationsSwitch'
+import { usePaymentSoundsEnabled } from '../../../components/shell/PaymentSoundsSwitch'
 import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_LABEL_KEYS, AUTO_LOCK_OPTIONS, LOCK_WALLET_EVENT, readAutoLockMinutes, writeAutoLockMinutes } from '../../../components/shell/autoLock'
 import { CashOutlineIcon, ChevronForwardIcon, DesktopOutlineIcon, GlobeOutlineIcon, LockClosedOutlineIcon, MoonOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
@@ -40,6 +41,7 @@ import { useAppAccess } from '../Apps/useAppAccess'
 import { focusRing, rowHover, rowPressed, SettingsSection, tonal, TONAL_BUTTON_SX, type RowSpec, type SectionSpec } from './settingsRows'
 import BlockedAppsSheet, { useBlockedApps } from '../../../components/permissions/BlockedAppsSheet'
 import SettingsSearchResults, { useSettingsSearch } from './SettingsSearchResults'
+import { usePaymentSecurityRows } from './PaymentSecurityRows'
 
 const networks = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
 const CURRENCIES = ['BSV', 'SATS', 'USD', 'EUR', 'GBP'] as const
@@ -77,6 +79,7 @@ export default function Settings() {
   // Settings → Lock automatically: kept on this device; the dashboard's idle timer (useAutoLock) reads it.
   const [autoLock, setAutoLock] = useState(() => readAutoLockMinutes())
   const [notificationsOn, setNotificationsOn] = useNotificationsEnabled()
+  const [paymentSoundsOn, setPaymentSoundsOn] = usePaymentSoundsEnabled()
   const chooseAutoLock = (minutes: number) => { writeAutoLockMinutes(minutes); setAutoLock(readAutoLockMinutes()) }
   useEffect(() => {
     const sync = () => setAutoLock(readAutoLockMinutes())
@@ -84,7 +87,7 @@ export default function Settings() {
     return () => window.removeEventListener(AUTO_LOCK_CHANGED_EVENT, sync)
   }, [])
 
-  // The security check-up (after 1Password's Watchtower): backup, its yearly check, locking,
+  // The security checkup (after 1Password's Watchtower): backup, its yearly check, locking,
   // biometrics and the apps worth a look. Backing up happens on another page, so it is read again
   // whenever a backup is recorded.
   const [backedUpAt, setBackedUpAt] = useState<string | null>(() => activeProfile?.id?.length ? getWalletBackupTime(activeProfile.id) : null)
@@ -126,6 +129,8 @@ export default function Settings() {
   }
   const biometricsSwitch = ({ titleId, hintId }: { titleId: string; hintId: string }) =>
     <Switch checked={!!biometrics?.on} disabled={bioBusy || bioSheetOpen} onChange={event => void changeBiometrics(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} />
+  // Auto-pay and Touch ID for payments, for the open wallet (PaymentSecurityRows.tsx).
+  const paymentSecurity = usePaymentSecurityRows({ controlWidth: CONTROL_WIDTH, biometricsOn: !!biometrics?.on })
   const connected = useMemo(() => connectedCards((recentApps || []) as RecentApp[]), [recentApps])
   const { access, loaded: accessLoaded } = useAppAccess(connected, connected.length > 0)
   // Apps are judged once each one's access is known; with none connected there is nothing to review.
@@ -216,6 +221,9 @@ export default function Settings() {
         </Select> },
       { kind: 'control', id: 'notifications', title: t('notify_setting_label'), description: t('notify_setting_description'), text: ['notifications alerts notify payment request approval background'], render: ({ titleId, hintId }) =>
         <Switch checked={notificationsOn} onChange={event => setNotificationsOn(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },
+      // Payment sounds (utils/paymentSounds.ts): BSV Browser's tones when a payment goes out or arrives; the tray's mute silences them too.
+      { kind: 'control', id: 'payment-sounds', title: t('settings_payment_sounds_title'), description: t('settings_payment_sounds_hint'), text: ['payment sounds sound audio tone chime beep volume quiet silent mute notifications received sent'], render: ({ titleId, hintId }) =>
+        <Switch checked={paymentSoundsOn} onChange={event => setPaymentSoundsOn(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },
     ] },
     { id: 'security', title: t('settings_section_security'), rows: [
       { kind: 'control', id: 'auto-lock', title: t('settings_auto_lock_title'), description: t('settings_auto_lock_hint'), text: ['auto-lock lock idle inactivity timeout away security'], render: ({ titleId, hintId }) =>
@@ -225,6 +233,7 @@ export default function Settings() {
       { kind: 'control', id: 'lock-on-sleep', title: t(LOCK_ON_SLEEP_TITLE_KEY), description: t(LOCK_ON_SLEEP_HINT_KEY), text: ['lock sleep screen lock lid suspend security'], render: ({ titleId, hintId }) =>
         <LockOnSleepSwitch titleId={titleId} hintId={hintId} /> },
       ...(biometrics?.available ? [{ kind: 'control' as const, id: 'biometrics', title: bioName, description: biometrics.on ? t('sec_item_bio_on') : t('reauth_bio_row_off'), text: ['touch id windows hello fingerprint face biometrics unlock security'], render: biometricsSwitch }] : []),
+      ...paymentSecurity.rows,
       { kind: 'control', id: 'lock-now', title: t('cmd_lock'), description: t('settings_v2_lock_now_hint'), text: ['lock now sign out log out close security'], render: ({ titleId, hintId }) =>
         <ShortcutTooltip shortcut="mod+L"><Button onClick={lockNow} aria-describedby={`${titleId} ${hintId}`} startIcon={<LockClosedOutlineIcon />} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('settings_v2_lock_now_button')}</Button></ShortcutTooltip> },
       { kind: 'link', id: 'app-permissions', to: PERMISSIONS_PATH, title: t('prompts_all_permissions_title'), description: t('prompts_all_permissions_hint'), text: ['app permissions access apps sites revoke connected allowed grants security'] },
@@ -280,6 +289,7 @@ export default function Settings() {
     </Box>
 
     <BlockedAppsSheet open={blockedOpen} onClose={() => setBlockedOpen(false)} />
+    {paymentSecurity.sheet}
     <ReauthSheet open={bioSheetOpen} onClose={() => setBioSheetOpen(false)} onConfirmed={biometricsOn}
       title={t('reauth_bio_on_title', { name: bioName })} description={t('reauth_bio_on_body', { name: bioName })}
       submit={password => window.electronAPI.vault.enableBiometrics(password)} submitLabel={t('sec_value_turn_on')}
@@ -287,7 +297,7 @@ export default function Settings() {
   </Box>
 }
 
-/** One row of the check-up: its words, and where its fix is (a page, or a change made here). */
+/** One row of the checkup: its words, and where its fix is (a page, or a change made here). */
 function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Record<string, unknown>) => string; age: string; autoLock: number; onTurnOnAutoLock: () => void; onShowAutoLock: () => void; biometricsSwitch: BiometricsSwitch }): RowSpec {
   const { t, age } = ctx
   const warn = (ok: boolean) => ok ? 'default' as const : 'warning' as const
@@ -316,7 +326,7 @@ function checkupRow(check: SecurityCheck, ctx: { t: (key: string, options?: Reco
 }
 
 /**
- * The security check-up at the top of Settings: how many items are done, the one thing to do
+ * The security checkup at the top of Settings: how many items are done, the one thing to do
  * next in a sentence, then each item as a row with its status on the right and its fix one press
  * away.
  */

@@ -41,7 +41,7 @@ const UNREACHABLE_ERROR = /network ?error|failed to fetch|fetch failed|load fail
 /**
  * The advanced settings, in two parts. `device`: what holds for every wallet on this device
  * (transaction fees, direct payments), under Settings. `wallet`: the open wallet's own (message
- * box, backup storage, app permission defaults, wallet diagnosis), under Wallet settings.
+ * box, backup storage, app permission defaults, troubleshooting), under Wallet settings.
  * A link may name a section in its hash (#fee-settings-heading, #message-box…): the page opens there.
  */
 export type AdvancedSettingsPart = 'device' | 'wallet'

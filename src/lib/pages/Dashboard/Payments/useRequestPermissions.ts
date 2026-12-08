@@ -59,7 +59,7 @@ export function useRequestPermissions() {
 
   /** Allow or block someone; throws (and puts the list back) if the message box refuses. */
   const set = useCallback(async (identityKey: string, allowed: boolean) => {
-    if (!peerPayClient || !available) throw new Error('Connect a message box to manage payment requests.')
+    if (!peerPayClient || !available) throw new Error('To manage payment requests, set up paying by name in Wallet settings.')
     let current = stores.get(peerPayClient)
     if (!current) { current = { rows: [], loaded: true, error: '', anyone: false }; stores.set(peerPayClient, current) }
     const before = current.rows
@@ -74,7 +74,7 @@ export function useRequestPermissions() {
 
   /** Let anyone send requests (people blocked stay blocked), or only people allowed. */
   const setAnyone = useCallback(async (anyone: boolean) => {
-    if (!peerPayClient || !available) throw new Error('Connect a message box to manage payment requests.')
+    if (!peerPayClient || !available) throw new Error('To manage payment requests, set up paying by name in Wallet settings.')
     const current = stores.get(peerPayClient)
     if (!current) return
     const before = current.anyone

@@ -66,7 +66,7 @@ import { forgetRecipient, forgottenStorageKey, readForgotten, readRecents, recen
 import { ShortcutKeys } from '../../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform } from '../../../components/shell/shortcuts'
 import { plainWalletError } from '../../../utils/walletErrors'
-import { addressesFromLabels, findLookAlike, knownAddresses } from './lookAlike'
+import { checkRecipient, knownRecipients, recipientRefs } from './recipientCheck'
 import LookAlikeAlert from './LookAlikeAlert'
 import { requestExpiry } from './requestExpiry'
 import { afterChoosing, clampStep, landingFromParams, parsePayStep, paymentsSearch, previousStep, quickAmounts, stepNumber, whoLists, PAY_STEPS, type PayStep, type WhoRow } from './payStepsModel'
@@ -74,6 +74,7 @@ import StepHeader from './steps/StepHeader'
 import PayWho from './steps/PayWho'
 import PayAmount from './steps/PayAmount'
 import PayReview from './steps/PayReview'
+import { usePaymentAuth } from '../../../components/paymentAuth/usePaymentAuth'
 import PaySent, { type SentPayment } from './steps/PaySent'
 import GetPaidAmount from './steps/GetPaidAmount'
 
@@ -221,7 +222,7 @@ export default function Payments() {
   // Max's answer and message belong to the wallet and network they were worked out for.
   useEffect(() => { setMaxFound(null); setMaxProblem('') }, [wallet, chain])
   // The address book: suggested in the recipient field, named in the form and the review.
-  const { contacts, save: saveContact } = useContacts()
+  const { contacts, loaded: contactsLoaded, save: saveContact } = useContacts()
   // Who may send payment requests (allowed or blocked), shared with Contacts.
   const { rows: requestPermissions, set: setRequestPermission } = useRequestPermissions()
   const allowedCount = requestPermissions.filter(row => row.allowed).length
@@ -425,6 +426,7 @@ export default function Payments() {
       window.dispatchEvent(new CustomEvent('balance-changed'))
     } finally { release() }
   }
+  const payAuth = usePaymentAuth()
   /**
    * Pays the reviewed payment. A wallet identity is paid live first (when this wallet can dial)
    * and through the message box otherwise; when the live attempt could not reach them, nothing
@@ -433,6 +435,10 @@ export default function Payments() {
    */
   const send = async (viaMessageBox = false) => {
     if (!review || !wallet || mutationLock.current || switchingNetwork) return
+    // Touch ID for payments: at or over the chosen amount, ask first. Cancel pays nothing and
+    // keeps the review. Send to message box continues the payment already confirmed.
+    if (!viaMessageBox && !(await payAuth.confirm({ satoshis: review.amount }))) return
+    if (mutationLock.current) return
     // A failed fallback keeps its prompt, so Send to message box can be tried again.
     mutationLock.current = true; setBusy(true); setError(''); setNotice(''); if (!viaMessageBox) setFallback(null)
     // Read before this payment can show up in the activity.
@@ -596,11 +602,13 @@ export default function Payments() {
   // This wallet itself can't be paid: whatever the link or address asked, it stays on step 1 with the warning.
   const step = clampStep(payStep, { target: !!target && !ownIdentity, review: !!review, sent: !!paid })
   const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : t('paystep_sent_title')
-  /** Whether a value chosen on step 1 needs its warning read first: an address never paid before (a look-alike or just new), or this wallet itself. */
+  /** Whether a value chosen on step 1 needs its warning read first: a look-alike of someone known, an address never paid before, or this wallet itself. */
   const needsWarning = (value: string) => {
     try {
       const parsed = parsePaymentTarget(value, chain)
-      return parsed.kind === 'address' ? !trustedAddresses.includes(parsed.recipient) : !!identity && parsed.recipient === identity
+      if (parsed.kind === 'identity' && !!identity && parsed.recipient === identity) return true
+      const check = checkRecipient(recipientRefs(parsed), knownPayees)
+      return !!check.lookalikeOf || (parsed.kind === 'address' && check.firstTime)
     } catch { return true }
   }
   /** After a scanned or pasted value: on to the amount, or to the review when it carries one; a warning keeps step 1 open. */
@@ -690,14 +698,17 @@ export default function Payments() {
   ], [t, receiveLink, location.pathname, recents, messageBoxAvailable, refresh])
   const pending = outgoing.filter(row => !row.delivered)
   /**
-   * Look-alike addresses (see lookAlike.ts). Trusted: addresses paid before (recents, to-address
-   * labels) and saved address contacts; an address that only ever paid this wallet (from-address)
+   * First-time and look-alike recipients (recipientCheck.ts), for keys, addresses and the name a
+   * person was picked by. Known: contacts (and their names), people paid from here, and the keys
+   * and addresses this wallet sent to; an address that only ever paid this wallet (from-address)
    * is compared against but never trusted, since that is how poisoned addresses get into a history.
    */
-  const trustedAddresses = useMemo(() => knownAddresses(recents.filter(row => row.kind === 'address').map(row => row.recipient), contacts.filter(contact => contact.kind === 'address').map(contact => contact.recipient), addressesFromLabels(overview.actions.filter(action => action.satoshis < 0))), [recents, contacts, overview.actions])
-  const seenAddresses = useMemo(() => knownAddresses(trustedAddresses, addressesFromLabels(overview.actions)), [trustedAddresses, overview.actions])
-  const lookAlike = target?.kind === 'address' ? findLookAlike(target.recipient, seenAddresses, trustedAddresses) : null
-  const reviewLookAlike = review?.target.kind === 'address' ? findLookAlike(review.target.recipient, seenAddresses, trustedAddresses) : null
+  const knownPayees = useMemo(() => knownRecipients({ contacts, recents, actions: overview.actions }), [contacts, recents, overview.actions])
+  const targetCheck = useMemo(() => target && !ownIdentity ? checkRecipient(recipientRefs(target, recipientLabel), knownPayees) : null, [target, ownIdentity, recipientLabel, knownPayees])
+  const lookAlike = targetCheck?.lookalikeOf ?? null
+  const reviewCheck = useMemo(() => review ? checkRecipient(recipientRefs(review.target, review.name), knownPayees) : null, [review, knownPayees])
+  /** The review's Pay becomes "Pay anyway" while this shows. */
+  const reviewLookAlike = reviewCheck?.lookalikeOf ?? null
   /** The amount alone is more than the balance (the fee comes on top), so Pay could only fail. */
   const shortOfFunds = !!review && !busy && overview.balance !== null && review.amount > overview.balance
   /** The review names the fee too (the same estimate, or Max's exact fee). */
@@ -707,8 +718,8 @@ export default function Payments() {
   const overBalance = !review && validAmount(sendAmount) && overview.balance !== null && (sendAmount! > overview.balance || (sendAmount === settledAmount && !!preview?.over))
   /** What this person was paid last time (a quick amount on step 2). */
   const lastPaidTarget = target ? recents.find(row => sameRecipient(row.recipient, target.recipient))?.lastAmount ?? null : null
-  /** An address this wallet never paid (and that imitates none): step 1 says so before going on. */
-  const newAddress = target?.kind === 'address' && !lookAlike && !trustedAddresses.includes(target.recipient)
+  /** Someone this wallet never paid (and who imitates no one): step 1 says so, quietly. */
+  const firstTimeTarget = contactsLoaded && !!targetCheck?.firstTime && !lookAlike
   /** Why this recipient can't be paid from here (said on steps 1 and 2). */
   const issueAlerts = <>{ownIdentity && <Alert severity="warning">{t('payy_own_wallet')}</Alert>}{target?.kind === 'identity' && identityIssue && <Alert severity="warning">{identityIssue}</Alert>}</>
   /** The key check found this saved person's certified name on another key (said on steps 1 and 2, and in the review). */
@@ -768,7 +779,7 @@ export default function Payments() {
               </Box>
               {target?.note && <Typography variant="body2" sx={{ ...row, py: 1.25, overflowWrap: 'anywhere' }}>{t('payy_for', { note: target.note })}</Typography>}
               {lookAlike && target && <LookAlikeAlert address={target.recipient} known={lookAlike} />}
-              {newAddress && <Alert severity="info">{t('paystep_new_address')}</Alert>}
+              {firstTimeTarget && <Alert severity="info" role="status">{t(target.kind === 'address' ? 'paystep_new_address' : 'pay_recipient_first_time')}</Alert>}
               {issueAlerts}
               {keyChangedAlert}
             </Stack> : null} />}
@@ -781,7 +792,7 @@ export default function Payments() {
             linkNote={target.note} note={payNote} onNote={setPayNote} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} noteAllowed={target.kind === 'identity'} onEnter={openReview}
             alerts={<>{maxProblem && <Alert severity="warning">{maxProblem}</Alert>}{issueAlerts}{keyChangedAlert}{overBalance && <Alert severity="warning" action={fixedAmount === undefined && preview?.over && preview.max > 0 ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{preview?.over && preview.max > 0 ? t('payx_over_max', { max: formatAmount(preview.max) }) : preview?.over ? t('payx_nothing_to_send') : t('pay_insufficient_funds')}</Alert>}</>}
             next={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>{t('paystep_next')}</Button><SubmitHint /></Box>} />}
-          {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
+          {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
           {step === 'sent' && paid && <PaySent headingRef={headings.sent} sent={paid} first={celebrate} onDone={startOver} onPayAgain={payAgain} onSave={saveSent} />}
         </Box>}
         <Box sx={visuallyHidden} role="status" aria-live="polite">{stepNews}</Box>
@@ -850,6 +861,7 @@ export default function Payments() {
     </Box>
     <QrScanner open={scan} onClose={closeScan} onRead={readCode} />
     <RequestPermissionsSheet open={permissionsOpen} onClose={() => setPermissionsOpen(false)} />
+    {payAuth.sheet}
   </Box>
 }
 

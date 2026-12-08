@@ -41,6 +41,7 @@ import AppDetailsSheet from './Apps/AppDetailsSheet'
 import DisconnectSheet from './Apps/DisconnectSheet'
 import { disconnectApps, originatorOf, type PermissionsRevoker } from './Apps/disconnectApps'
 import { useAppAccess } from './Apps/useAppAccess'
+import { useAutoPaidLast24h } from '../../components/autoPay/AutoPaySiteControl'
 import KeyHints from './Apps/KeyHints'
 import AppTrustBadge from '../../components/permissions/AppTrustBadge'
 import { primeAppListings } from '../../components/permissions/appTrust'
@@ -343,6 +344,8 @@ export default function AppsHub() {
 
   /** Connected: a calm row per app, Open first, Manage access beside it, pin on hover */
   const numbers = new Intl.NumberFormat(i18n.language)
+  // Auto-pay: what each app was paid without a prompt in the last 24 hours (when anything).
+  const autoPaidOf = useAutoPaidLast24h()
   /**
    * How much of its monthly limit an app has used: "1,200 of 10,000 sats this month" over a slim
    * meter, with "Almost at its limit" from 80% and "Limit reached — the app will ask again" at
@@ -364,6 +367,7 @@ export default function AppsHub() {
     const granted = access[bare(app.domain)]
     const usage = spendUsage(granted)
     const usageId = `app-row-${index}-usage`
+    const autoPaid = autoPaidOf(app.domain)
     return <Box key={app.domain} {...menu.rowProps(app)} {...roving.itemProps(index)} onKeyDown={cardKeyDown(app)} role="group" aria-labelledby={nameId} aria-describedby={usage ? `app-row-${index}-meta ${usageId}` : `app-row-${index}-meta`} aria-keyshortcuts={cardShortcuts(app)} sx={ROW_SX}>
       <AppTile name={app.name || app.domain} icon={app.icon} domain={app.domain} size={40} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -373,7 +377,7 @@ export default function AppsHub() {
           {(catalog.length > 0 || !loading) && <AppTrustBadge originator={app.domain} manifestName={app.name} />}
         </Stack>
         {/* With the month's spending known, the meter says the limit; otherwise the line does. */}
-        <Typography id={`app-row-${index}-meta`} variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{[app.domain, when ? t('apps_v2_last_used', { when }) : (isStale(app) ? t('apps_not_used_lately') : ''), granted?.spend && !usage ? t('apps_can_spend', { amount: numbers.format(granted.spend) }) : '', granted?.identity ? t('apps_sees_identity') : ''].filter(Boolean).join(' · ')}</Typography>
+        <Typography id={`app-row-${index}-meta`} variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{[app.domain, when ? t('apps_v2_last_used', { when }) : (isStale(app) ? t('apps_not_used_lately') : ''), granted?.spend && !usage ? t('apps_can_spend', { amount: numbers.format(granted.spend) }) : '', granted?.identity ? t('apps_sees_identity') : '', autoPaid > 0 ? t('autopay_paid_24h', { amount: t('autopay_sats', { amount: numbers.format(autoPaid) }) }) : ''].filter(Boolean).join(' · ')}</Typography>
         {usage && usageLine(usage, usageId)}
       </Box>
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ ml: 'auto', flexShrink: 0 }}>

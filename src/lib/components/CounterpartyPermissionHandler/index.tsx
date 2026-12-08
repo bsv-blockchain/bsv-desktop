@@ -9,6 +9,7 @@ import PermissionSheet, { GroupList, PermissionActions, PermissionNote } from '.
 import { useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { expiryFor } from '../permissions/promptDuration'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { KeyOutlineIcon } from '../icons'
 import { ResolvedDetails, ResolvedProtocolIcon, ResolvedProtocolName } from '../permissions/registry'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
@@ -33,6 +34,7 @@ const CounterpartyPermissionHandler = () => {
 
   const currentRequest = counterpartyPermissionRequests[0]
   const blockApp = useBlockApp()
+  const lookalikeOf = useSiteLookalike(counterpartyPermissionModalOpen ? currentRequest?.originator : undefined)
   const duration = usePromptDuration('counterparty', currentRequest?.requestID, !!currentRequest)
 
   // Whether this site has asked or been approved before (counted only while actually shown).
@@ -132,9 +134,10 @@ const CounterpartyPermissionHandler = () => {
         <PermissionActions
           denyLabel={t('dont_allow')}
           onDeny={handleDeny}
-          primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+          primaryLabel={insecure || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
           onPrimary={handleGrant}
           requestKey={currentRequest.requestID}
+          deliberate={!!lookalikeOf}
           primaryAutoFocus
           onBlock={() => void blockApp(currentRequest.originator)}
           site={site}

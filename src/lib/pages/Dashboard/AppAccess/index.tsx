@@ -20,6 +20,7 @@ import CopyButton from '../../../components/CopyButton';
 import AccessPageSkeleton from '../AccessPageSkeleton';
 import { useBackCommand } from '../useBackCommand';
 import LoadFailed from '../LoadFailed';
+import AutoPaySiteControl from '../../../components/autoPay/AutoPaySiteControl';
 
 // Placeholder type for App Data - adjust based on actual SDK response
 interface AppData {
@@ -184,6 +185,8 @@ const AppAccess: React.FC = () => {
 
       {tabValue === '1' && (
         <Box sx={{ p: { xs: 1, sm: 4 } }} role='tabpanel' id='app-access-tabpanel-1' aria-labelledby='app-access-tab-1'>
+          {/* Pay automatically: this app's own auto-pay choice, above its monthly limit. */}
+          <AutoPaySiteControl originator={appData.domain} />
           <SpendingAuthorizationList
             app={appData.domain}
           />

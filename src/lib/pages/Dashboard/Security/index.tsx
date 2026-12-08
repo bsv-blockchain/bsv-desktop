@@ -59,7 +59,7 @@ export default function Security() {
     window.addEventListener(WALLET_BACKED_UP_EVENT, read)
     return () => window.removeEventListener(WALLET_BACKED_UP_EVENT, read)
   }, [activeProfile?.id])
-  // ?check=phrase (from Settings' security check-up) opens the check straight away.
+  // ?check=phrase (from Settings' security checkup) opens the check straight away.
   const [initialCheck] = useState(() => requestedCheck(location.search))
   // ?focus=backup-reveal (from Settings search): land on that control.
   useFocusTarget()

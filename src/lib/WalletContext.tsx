@@ -43,9 +43,12 @@ import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
 import { isBlockedNow, setBlockedAppsScope } from './components/permissions/blockedApps'
 import { ensureSessionGrantClearing } from './components/permissions/sessionGrants'
+import { setAutoPayProfile } from './services/autoPay/autoPayStore'
 
 // Blocked apps are kept per profile: checks read the open profile's identity key when they run.
 setBlockedAppsScope(() => getWalletService().activeProfile?.identityKey)
+// Auto-pay and its ledger are kept per profile too (services/autoPay/autoPayStore.ts).
+setAutoPayProfile(() => getWalletService().activeProfile)
 
 // -----
 // Permission Configuration Types (preserved for backward compatibility)

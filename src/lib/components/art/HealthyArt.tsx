@@ -1,5 +1,5 @@
 /**
- * Wallet diagnosis, with nothing wrong: a glass wallet card wearing a shield with a check.
+ * Troubleshooting, with nothing wrong: a glass wallet card wearing a shield with a check.
  * A scan line sweeps down over its rows and, once it has passed, a "Healthy" chip lands.
  * Resting frame: the card and its shield, no scan line, the chip showing.
  */

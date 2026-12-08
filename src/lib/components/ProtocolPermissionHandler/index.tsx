@@ -7,6 +7,7 @@ import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, 
 import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { describeProtocolPrompt } from '../permissions/protocolPrompt'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
@@ -23,6 +24,7 @@ const ProtocolPermissionHandler = () => {
   const { protocolAccessModalOpen } = useContext(UserContext)
   const moreCount = useMoreRequestCount()
   const blockApp = useBlockApp()
+  const lookalikeOf = useSiteLookalike(protocolAccessModalOpen ? protocolRequests[0]?.originator : undefined)
   const front = protocolRequests[0]
   const duration = usePromptDuration('protocol', front?.requestID, !!front && !front.colorLinkage)
 
@@ -160,9 +162,10 @@ const ProtocolPermissionHandler = () => {
         <PermissionActions
           denyLabel={t('dont_allow')}
           onDeny={handleDeny}
-          primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+          primaryLabel={insecure || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
           onPrimary={handleGrant}
           requestKey={currentPerm.requestID}
+          deliberate={!!lookalikeOf}
           denyAutoFocus={risky}
           primaryAutoFocus={!risky}
           onBlock={() => void blockApp(currentPerm.originator)}

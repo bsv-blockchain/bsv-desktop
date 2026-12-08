@@ -1,7 +1,7 @@
 /**
  * What can be done about a payment that hasn't gone through, from the payment itself (as Phantom
  * and Rabby do): send it to the network again, or cancel it. Pure, so Activity's details sheet and
- * Settings → Wallet diagnosis agree on which payments get which button (test/stuckPayment.test.ts).
+ * Settings → Troubleshooting agree on which payments get which button (test/stuckPayment.test.ts).
  *
  * The wallet's statuses (wallet-toolbox), and what each allows:
  *   unsigned     made but never signed                       → Cancel
@@ -34,7 +34,7 @@ export const RESEND_AFTER_MS: Readonly<Record<string, number>> = {
   unproven: 30 * 60_000,
 }
 
-/** The statuses Settings → Wallet diagnosis lists as needing attention. */
+/** The statuses Settings → Troubleshooting lists as needing attention. */
 export const PROBLEM_STATUSES: readonly string[] = ['failed', 'unsigned', 'unprocessed', 'nosend']
 
 /** Whether abortAction would take a payment in this status. */

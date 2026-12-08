@@ -5,6 +5,7 @@ import { UserContext } from '../../UserContext'
 import PermissionSheet, { FieldChips, PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
 import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
@@ -33,6 +34,7 @@ const CertificateAccessHandler = () => {
   const { certificateAccessModalOpen } = useContext(UserContext)
   const moreCount = useMoreRequestCount()
   const blockApp = useBlockApp()
+  const lookalikeOf = useSiteLookalike(certificateAccessModalOpen ? certificateRequests[0]?.originator : undefined)
   const duration = usePromptDuration('certificate', certificateRequests[0]?.requestID, !!certificateRequests[0])
 
   const [granting, setGranting] = useState(false)
@@ -135,9 +137,10 @@ const CertificateAccessHandler = () => {
         <PermissionActions
           denyLabel={t('dont_allow')}
           onDeny={handleDeny}
-          primaryLabel={insecure ? t('perm_allow_anyway') : t('allow')}
+          primaryLabel={insecure || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
           onPrimary={handleGrant}
           requestKey={requestID}
+          deliberate={!!lookalikeOf}
           denyAutoFocus
           onBlock={() => void blockApp(originator)}
           site={site}

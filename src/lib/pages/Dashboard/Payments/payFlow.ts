@@ -68,7 +68,7 @@ export async function payIdentity(o: {
         case 'offline':
         case 'not_receiving':
           if (o.messageBox) return { kind: 'ask_fallback', reason: 'offline' }
-          return { kind: 'failed', message: `${o.name || 'The recipient'} isn't online right now. Nothing was spent. Connect a message box in Settings to pay people who are offline.` }
+          return { kind: 'failed', message: `${o.name || 'The recipient'} isn't online right now. Nothing was spent. To pay people who are offline, set it up in Wallet settings.` }
         case 'link_failed':
           if (o.messageBox) return { kind: 'ask_fallback', reason: 'link_failed' }
           return { kind: 'failed', message: `Couldn't connect to ${o.name || 'the recipient'} directly. Nothing was spent.` }
@@ -82,7 +82,7 @@ export async function payIdentity(o: {
       }
     }
   }
-  if (!o.messageBox) return { kind: 'failed', message: 'To pay a wallet identity, connect your message box in Settings. You can still pay a BSV address.' }
+  if (!o.messageBox) return { kind: 'failed', message: 'To pay someone by name, set it up in Wallet settings first. You can still pay a BSV address.' }
   try {
     await o.messageBox()
     return { kind: 'paid_messagebox' }
@@ -94,8 +94,8 @@ export async function payIdentity(o: {
 /** The fallback prompt for `reason`, naming the recipient. */
 export function fallbackPrompt(reason: FallbackReason, name: string): string {
   switch (reason) {
-    case 'offline': return `${name} isn't online right now. Send it to their message box? They'll get it next time they open their wallet.`
-    case 'too_large': return `This payment is too large to send live (over 1 MB). Send it to ${name}'s message box instead? Nothing has been spent yet.`
-    default: return `Couldn't connect to ${name} directly. Send it to their message box instead?`
+    case 'offline': return `${name} isn't online right now. Send it for later? They'll get it next time they open their wallet.`
+    case 'too_large': return `This payment is too large to send live (over 1 MB). Send it for later instead? ${name} gets it next time they open their wallet. Nothing has been spent yet.`
+    default: return `Couldn't connect to ${name} directly. Send it for later instead? They'll get it next time they open their wallet.`
   }
 }

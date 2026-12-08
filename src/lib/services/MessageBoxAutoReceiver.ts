@@ -145,7 +145,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     }
     if (payment) return this._take(payment, run.generation)
     const existing = this._find(messageId)
-    if (existing?.status === 'failed') this._record(run, { ...existing, error: problem || 'This payment is no longer in your message box.' })
+    if (existing?.status === 'failed') this._record(run, { ...existing, error: problem || 'This payment is no longer waiting for you.' })
   }
 
   private _halt() {

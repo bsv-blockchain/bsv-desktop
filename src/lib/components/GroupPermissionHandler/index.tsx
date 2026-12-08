@@ -8,6 +8,7 @@ import PermissionSheet, { GroupList, PermissionActions, PermissionNote, type Gro
 import { useAmountFormat, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { expiryFor } from '../permissions/promptDuration'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { ResolvedLabel, type RegistryKind } from '../permissions/registry'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
 import { CardOutlineIcon, FileTrayOutlineIcon, KeyOutlineIcon, PersonCircleOutlineIcon } from '../icons'
@@ -79,6 +80,7 @@ const GroupPermissionHandler = () => {
   const moreCount = useMoreRequestCount()
   const amounts = useAmountFormat()
   const blockApp = useBlockApp()
+  const lookalikeOf = useSiteLookalike(groupPermissionModalOpen ? (originator || groupPermissionRequests[0]?.originator) : undefined)
   // "How long?": For 30 days or Always (the default, no expiry, as before). The toolbox stores a
   // spending limit in the group without expiry whatever is picked (a monthly limit).
   const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0)
@@ -370,11 +372,12 @@ const GroupPermissionHandler = () => {
         <PermissionActions
           denyLabel={t('dont_allow')}
           onDeny={handleCancel}
-          primaryLabel={insecure ? t('perm_allow_anyway') : t('perm_connect')}
+          primaryLabel={insecure || lookalikeOf ? t('perm_allow_anyway') : t('perm_connect')}
           onPrimary={handleGrant}
           requestKey={requestID ?? undefined}
           denyAutoFocus={risky}
           primaryAutoFocus={!risky}
+          deliberate={!!lookalikeOf}
           onBlock={() => void blockApp(originator || groupPermissionRequests[0]?.originator)}
           site={site}
           disabled={isGranting}

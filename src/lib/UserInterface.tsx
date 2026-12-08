@@ -23,6 +23,7 @@ import SpendingAuthorizationHandler from './components/SpendingAuthorizationHand
 import AuthRedirector from './navigation/AuthRedirector'
 import Toasts from './components/Toasts'
 import PaymentToasts from './components/PaymentToasts'
+import AutoPayToasts from './components/autoPay/AutoPayToasts'
 import SystemNotifications from './components/shell/SystemNotifications'
 import { WalletInterface } from '@bsv/sdk'
 import { AppThemeProvider } from './components/Theme'
@@ -82,6 +83,7 @@ const UserInterface: React.FC<UserInterfaceProps> = ({ onWalletReady, nativeHand
                 <SpendingAuthorizationHandler />
                 <Toasts />
                 <PaymentToasts />
+                <AutoPayToasts />
                 <SystemNotifications />
                 <GroupPermissionHandler />
                 <CounterpartyPermissionHandler />

@@ -25,8 +25,8 @@ export function identityKey(value: string): string {
 
 export function validateHost(value: string): string {
   const url = new URL(value)
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error(say('payproto_host_https', "The message box URL must use HTTPS."))
-  if (url.username || url.password || url.hash || url.search) throw new Error(say('payproto_host_parts', "The message box URL cannot contain credentials, a query, or a fragment."))
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error(say('payproto_host_https', "This payment link's server must use HTTPS."))
+  if (url.username || url.password || url.hash || url.search) throw new Error(say('payproto_host_parts', "This payment link's server address can't contain a password, a query or a fragment."))
   return url.toString().replace(/\/+$/, '')
 }
 

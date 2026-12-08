@@ -24,6 +24,7 @@ import { createAppTheme } from '../../components/Theme'
 import { fontMono } from '../../components/themeTypography'
 import PermissionSheet, { PermissionActions, PermissionNote } from '../../components/permissions/PermissionSheet'
 import { isInsecureOrigin, siteLabel } from '../../components/permissions/site'
+import { useSiteLookalike } from '../../components/permissions/LookalikeSiteWarning'
 
 type PendingPrompt = { app: string; view: ColorConsentView; resolve: (allowed: boolean) => void }
 
@@ -287,6 +288,8 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
     return () => onUnregister?.(id)
   }, [id, onRegister, onUnregister, promptHandler])
 
+  // The app's address imitates a known site: "Allow anyway", and only by a click.
+  const lookalikeOf = useSiteLookalike(active?.app || undefined)
   if (!active) return null
   const { view } = active
   const site = siteLabel(active.app || 'Unknown app')
@@ -313,8 +316,9 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
             denyLabel={t('dont_allow')}
             onDeny={() => decide(false)}
             denyAutoFocus
-            primaryLabel={isInsecureOrigin(active.app) ? t('perm_allow_anyway') : t('allow')}
+            primaryLabel={isInsecureOrigin(active.app) || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
             onPrimary={() => decide(true)}
+            deliberate={!!lookalikeOf}
           />
         }
       >

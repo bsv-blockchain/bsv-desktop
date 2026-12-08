@@ -31,11 +31,12 @@ export type RequestKind = 'spend' | 'protocol' | 'basket' | 'certificate' | 'cou
  * - `remembered`: allowed and kept (`duration` says for how long)
  * - `session`: allowed "Until I lock"
  * - `auto`: allowed without a prompt, by an earlier "Until I lock" answer (or a rule the wallet keeps)
+ * - `autopaid`: a small payment paid without a prompt, by auto-pay (services/autoPay)
  * - `denied`: the person said no
  * - `blocked`: refused without a prompt, because the app is blocked
  * - `cancelled`: the app stopped waiting before it was answered
  */
-export type RequestOutcome = 'approved' | 'remembered' | 'session' | 'auto' | 'denied' | 'blocked' | 'cancelled'
+export type RequestOutcome = 'approved' | 'remembered' | 'session' | 'auto' | 'autopaid' | 'denied' | 'blocked' | 'cancelled'
 
 /** How long a remembered approval lasts. */
 export type RememberedFor = 'days30' | 'always'
@@ -74,7 +75,7 @@ export const MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000
 const MAX_TEXT = 200
 
 export const KINDS: readonly RequestKind[] = ['spend', 'protocol', 'basket', 'certificate', 'counterparty', 'group']
-export const OUTCOMES: readonly RequestOutcome[] = ['approved', 'remembered', 'session', 'auto', 'denied', 'blocked', 'cancelled']
+export const OUTCOMES: readonly RequestOutcome[] = ['approved', 'remembered', 'session', 'auto', 'autopaid', 'denied', 'blocked', 'cancelled']
 
 export interface LogScope { identityKey: string; chain: string }
 
@@ -188,7 +189,7 @@ export const LOG_FILTERS: readonly LogFilter[] = ['all', 'approved', 'denied']
 
 /** Approved covers every way a request went ahead; denied every way it didn't (cancelled is neither). */
 export function outcomeGroup (outcome: RequestOutcome): 'approved' | 'denied' | 'other' {
-  if (outcome === 'approved' || outcome === 'remembered' || outcome === 'session' || outcome === 'auto') return 'approved'
+  if (outcome === 'approved' || outcome === 'remembered' || outcome === 'session' || outcome === 'auto' || outcome === 'autopaid') return 'approved'
   if (outcome === 'denied' || outcome === 'blocked') return 'denied'
   return 'other'
 }
@@ -215,6 +216,7 @@ export function kindLabelKey (entry: Pick<RequestLogEntry, 'kind' | 'sats'>): st
 /** The translation key of how it was answered (`reqlog_outcome_*`). */
 export function outcomeLabelKey (entry: Pick<RequestLogEntry, 'outcome' | 'duration'>): string {
   if (entry.outcome === 'remembered') return entry.duration === 'days30' ? 'reqlog_outcome_remembered_30_days' : 'reqlog_outcome_remembered_always'
+  if (entry.outcome === 'autopaid') return 'autopay_reqlog_outcome'
   return `reqlog_outcome_${entry.outcome}`
 }
 

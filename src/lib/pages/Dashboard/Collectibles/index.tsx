@@ -16,7 +16,7 @@ import { alpha, type Theme } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../../WalletContext'
-import { toast } from '../../../utils/toast'
+import { toast, toastCopied } from '../../../utils/toast'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { CollectiblesArt } from '../../../components/art/CollectiblesArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
@@ -82,7 +82,7 @@ export default function Collectibles() {
   const { collectionId } = useParams<{ collectionId?: string }>()
   const history = useHistory()
   const location = useLocation()
-  const { useRemoteStorage } = useContext(WalletContext)
+  const { useRemoteStorage, activeProfile } = useContext(WalletContext)
   const data = useCollectibles()
   const chain = data.chain as Chain
   const locale = i18n.language
@@ -272,7 +272,13 @@ export default function Collectibles() {
   let body
   if (firstLoad) body = <SkeletonRegion label={t('collect_loading')}><GridSkeleton items={!!collectionId} /></SkeletonRegion>
   else if (!data.loaded && data.error) body = <Paper sx={{ borderRadius: 4 }}><LoadFailed headingComponent="h2" title={t('collect_load_failed')} body={t('collect_load_failed_body')} onRetry={() => void data.reload()} /></Paper>
-  else if (!data.items.length) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<CollectiblesArt />} headingComponent="h2" title={t('collect_empty_title')} body={t('collect_empty_body')} /></Paper>
+  // None yet: the one thing to do is share your identifier (collectibles sent to it arrive here). Without
+  // deliveries set up, nothing can arrive that way: the way to set them up instead.
+  else if (!data.items.length) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<CollectiblesArt />} headingComponent="h2" title={t('collect_empty_title')}
+    body={data.inbox ? t('collect_empty_body_share') : t('collect_empty_body_no_inbox')}
+    action={data.inbox
+      ? (activeProfile?.identityKey ? { label: t('collect_empty_copy_identifier'), onClick: () => { navigator.clipboard.writeText(activeProfile.identityKey!).then(() => toastCopied(true, t), () => toastCopied(false, t)) } } : undefined)
+      : { label: t('wallet_settings_title'), to: '/dashboard/wallet-settings' }} /></Paper>
   else if (collectionId && !collection) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_collection_gone')} body={t('collect_collection_gone_body')} action={{ label: t('collect_all_collections'), to: '/dashboard/collectibles' }} /></Paper>
   else if (!count) body = <Paper sx={{ borderRadius: 4 }}><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('collect_no_match')} body={t('collect_no_match_body')} action={{ label: t('collect_clear_search'), onClick: () => setSearch('') }} /></Paper>
   else body = <Box component="ul" {...roving.containerProps} aria-label={collection ? t('collect_items_list', { name: collection.name }) : t('collect_collections_list')}

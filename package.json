@@ -147,7 +147,28 @@
       "artifactName": "BSV-Browser-${version}-${arch}-mac.${ext}"
     },
     "dmg": {
-      "writeUpdateInfo": true
+      "title": "BSV Browser",
+      "writeUpdateInfo": true,
+      "background": "build/dmg-background.png",
+      "window": {
+        "width": 360,
+        "height": 540
+      },
+      "iconSize": 100,
+      "iconTextSize": 13,
+      "contents": [
+        {
+          "x": 180,
+          "y": 125,
+          "type": "file"
+        },
+        {
+          "x": 180,
+          "y": 396,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     },
     "win": {
       "target": [
@@ -179,7 +200,10 @@
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
       "shortcutName": "BSV Browser",
-      "uninstallDisplayName": "BSV Browser"
+      "uninstallDisplayName": "BSV Browser",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp"
     },
     "appImage": {
       "artifactName": "BSV-Browser-${version}-${arch}.${ext}"

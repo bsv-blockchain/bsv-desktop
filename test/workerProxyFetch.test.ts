@@ -93,9 +93,11 @@ describe('workerProxyFetch', () => {
     await import('../electron/workerProxyFetch')
 
     await globalThis.fetch('http://127.0.0.1:9000/health')
+    await globalThis.fetch('http://127.0.0.2:9000/health')
+    await globalThis.fetch('http://chaintracks:8080/v1/headers')
     await globalThis.fetch('http://chaintracks.local/v1/headers')
 
-    expect(original).toHaveBeenCalledTimes(2)
+    expect(original).toHaveBeenCalledTimes(4)
     expect(state.fetch).not.toHaveBeenCalled()
   })
 

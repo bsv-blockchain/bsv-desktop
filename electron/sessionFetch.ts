@@ -59,10 +59,15 @@ export function installSessionFetch(): void {
     }
 
     // Keep wallet traffic out of the default session's cookie jar and HTTP
-    // cache. Callers that set either option explicitly keep their value.
+    // cache. Honor explicit init values and non-default Request options.
     const nextInit = { ...(init ?? {}) } as RequestInit & { cache?: string };
-    if (nextInit.credentials === undefined) nextInit.credentials = 'omit';
-    if (nextInit.cache === undefined) nextInit.cache = 'no-store';
+    const request = input instanceof Request ? input : null;
+    if (nextInit.credentials === undefined) {
+      nextInit.credentials = request?.credentials === 'include' ? 'include' : 'omit';
+    }
+    if (nextInit.cache === undefined) {
+      nextInit.cache = request && request.cache !== 'default' ? request.cache : 'no-store';
+    }
 
     return sessionFetch(input as any, nextInit as any) as unknown as Promise<Response>;
   }) as typeof fetch;

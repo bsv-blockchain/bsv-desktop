@@ -32,8 +32,12 @@ function inputUrl(input: Parameters<typeof fetch>[0]): string {
   return input.url;
 }
 
-function isLoopback(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+function isLocalHost(hostname: string): boolean {
+  // Chromium's <local> bypass also covers single-label names such as
+  // chaintracks. URL normalizes IPv4 literals before this check.
+  return hostname === '[::1]' || hostname === '::1' ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname) ||
+    (!hostname.includes('.') && !hostname.includes(':'));
 }
 
 /**
@@ -51,7 +55,7 @@ function shouldBypass(url: string): boolean {
   }
 
   const hostname = parsed.hostname.toLowerCase();
-  if (isLoopback(hostname)) return true;
+  if (isLocalHost(hostname)) return true;
 
   const entries = (process.env.NO_PROXY || process.env.no_proxy || '')
     .split(',')

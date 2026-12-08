@@ -63,6 +63,25 @@ describe('sessionFetch', () => {
     )
   })
 
+  it('preserves non-default credentials and cache options on Request input', async () => {
+    vi.stubGlobal('fetch', vi.fn())
+    state.fetch.mockResolvedValue({ ok: true })
+
+    const { installSessionFetch } = await import('../electron/sessionFetch')
+    installSessionFetch()
+
+    const request = new Request('https://arcade.example/tx', {
+      credentials: 'include',
+      cache: 'reload'
+    })
+    await globalThis.fetch(request)
+
+    expect(state.fetch).toHaveBeenCalledWith(
+      request,
+      expect.objectContaining({ credentials: 'include', cache: 'reload' })
+    )
+  })
+
   it('leaves non-HTTP schemes on Node fetch', async () => {
     const original = vi.fn().mockResolvedValue('raw')
     vi.stubGlobal('fetch', original)

@@ -10,10 +10,12 @@ const panelUrl = new URL('/epic-local/panel.js?v=' + Date.now(), window.location
 /** The opt-in development bundle uses this account's existing signer and storage. */
 export default function LocalEpicInvoice({
   wallet,
-  originator
+  originator,
+  role
 }: {
   wallet: WalletInterface
   originator: string
+  role: 'issuer' | 'payer'
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
@@ -28,7 +30,7 @@ export default function LocalEpicInvoice({
         const stop = await module.mount(root, {
           wallet,
           originator,
-          role: 'payer',
+          role,
           beginOperation,
           isCurrent: () => active
         })
@@ -43,7 +45,7 @@ export default function LocalEpicInvoice({
       active = false
       dispose?.()
     }
-  }, [wallet, originator])
+  }, [wallet, originator, role])
   return (
     <Box
       component="section"

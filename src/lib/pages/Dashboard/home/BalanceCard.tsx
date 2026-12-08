@@ -19,6 +19,7 @@ import CopyButton from '../../../components/CopyButton'
 import TryOutChip from '../../../components/tryout/TryOutChip'
 import { HIDE_BALANCE_CHANGED_EVENT, readHideBalance, writeHideBalance } from './homeState'
 import BalanceHistoryChart from './BalanceHistoryChart'
+import { useTotalSpent } from './useTotalSpent'
 import type { WalletAction } from '@bsv/sdk'
 
 const chainNames: Record<string, string> = { test: 'Testnet', ttn: 'TeraTestNet', tstn: 'TSTN' }
@@ -94,8 +95,15 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
   /** the newest actions already loaded (useWalletOverview), for the 30-day chart; none: no chart */
   actions?: WalletAction[]; totalActions?: number
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [hidden, setHidden] = useHideBalance()
+  // Tapping the figure swaps it for everything spent since the wallet started, and back.
+  const [showSpent, setShowSpent] = useState(false)
+  const total = useTotalSpent(showSpent)
+  const heading = !showSpent ? t('home_available_balance')
+    : total?.since ? t('home_total_spent_since', { date: new Date(total.since).toLocaleDateString(i18n.language, { dateStyle: 'medium' }) })
+      : t('home_total_spent')
+  const figure = showSpent ? (total ? total.spent : null) : balance
   const profileColor = useProfileColor(identityKey, profileName)
   const { useMessageBox, messageBoxUrl } = useContext(WalletContext)
   const copyPaymentLink = async () => {
@@ -123,7 +131,7 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
     <Box sx={{ position: 'relative', minWidth: 0 }}>
       {/* Header strip: what this is (and the eye), and which wallet; a hairline across the card below it. */}
       <Stack direction="row" alignItems="center" gap={0.5} sx={{ minHeight: 40, pb: { xs: 1.5, md: 2 }, mb: { xs: 2.5, md: 3 }, mx: { xs: -3, md: -4 }, px: { xs: 3, md: 4 }, borderBottom: theme => `1px solid ${theme.tokens.hairline}` }}>
-        <Typography id="home-balance-label" variant="body2" color="text.secondary" component="h2">{t('home_available_balance')}</Typography>
+        <Typography id="home-balance-label" variant="body2" color="text.secondary" component="h2" aria-live="polite">{heading}</Typography>
         <Tooltip title={hidden ? t('home_show_balance') : t('home_hide_balance')}>
           <IconButton size="small" aria-label={t('home_hide_balance')} aria-pressed={hidden} onClick={() => setHidden(!hidden)} sx={{ color: 'text.secondary' }}>{hidden ? <EyeOffOutlineIcon sx={{ fontSize: 18 }} /> : <EyeOutlineIcon sx={{ fontSize: 18 }} />}</IconButton>
         </Tooltip>
@@ -151,17 +159,29 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
       <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ xs: 'flex-start', sm: 'center' }} columnGap={3} rowGap={2}>
         <Box sx={{ minWidth: 0 }}>
           {/* First load: the figure's shape in its place; a refresh keeps the last balance showing. */}
-          {balance === null && loading
+          {!showSpent && balance === null && loading
             ? <SkeletonRegion label={t('home_loading_balance')} sx={{ mb: 0.75, height: 56, display: 'flex', alignItems: 'center' }}><SkeletonBlock width={220} height={44} radius={10} /></SkeletonRegion>
-            : <Typography variant="display" component="p" sx={{ mb: 0.75, color: 'text.primary', fontVariantNumeric: 'tabular-nums', lineHeight: 1.05 }}>
-              {balance === null
-                ? <Box component="span" sx={{ typography: 'h3', color: 'text.secondary' }}>{t('home_balance_unavailable')}</Box>
-                : hidden
-                  ? <Box component="span" role="img" aria-label={t('home_balance_hidden')} sx={{ letterSpacing: '0.08em' }}>••••••</Box>
-                  : <AmountDisplay>{balance}</AmountDisplay>}
-            </Typography>}
+            : <Tooltip title={showSpent ? t('home_show_available_balance') : t('home_show_total_spent')} placement="bottom-start" disableInteractive>
+              <ButtonBase onClick={() => setShowSpent(value => !value)} aria-describedby="home-balance-label"
+                sx={{ display: 'block', textAlign: 'start', mb: 0.75, mx: -1, px: 1, borderRadius: 2, transition: 'background-color 120ms',
+                  '&:hover': { bgcolor: theme => theme.tokens.fillTertiary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing } }}>
+                <Typography variant="display" component="span" sx={{ display: 'block', color: 'text.primary', fontVariantNumeric: 'tabular-nums', lineHeight: 1.05 }}>
+                  {/* The total being added up: its shape, inside the button so focus stays on it. */}
+                  {showSpent && total === null
+                    ? <Box component="span" role="status" aria-label={t('home_loading_balance')} sx={{ display: 'flex', alignItems: 'center', height: '1.05em' }}><SkeletonBlock width={180} height={44} radius={10} /></Box>
+                    : figure === null || figure === undefined
+                    ? <Box component="span" sx={{ typography: 'h3', color: 'text.secondary' }}>{showSpent ? t('home_total_spent_unavailable') : t('home_balance_unavailable')}</Box>
+                    : hidden
+                      ? <Box component="span" role="img" aria-label={t('home_balance_hidden')} sx={{ letterSpacing: '0.08em' }}>••••••</Box>
+                      : <AmountDisplay>{figure}</AmountDisplay>}
+                </Typography>
+                {/* What tapping does, for screen readers (the tooltip says it on hover). */}
+                <Box component="span" sx={visuallyHidden}>{showSpent ? t('home_show_available_balance') : t('home_show_total_spent')}</Box>
+              </ButtonBase>
+            </Tooltip>}
           {/* Its money value (or sats, when amounts are in money), on mainnet; then what is still on its way. */}
-          {!hidden && balance !== null && (chain === 'main' || pendingIn > 0 || pendingOut > 0) && <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={1.5} rowGap={0.25} sx={{ typography: 'body2', color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+          {showSpent && !hidden && chain === 'main' && typeof figure === 'number' && <Box sx={{ typography: 'body2', color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>≈ <AmountDisplay counterpart>{figure}</AmountDisplay></Box>}
+          {!showSpent && !hidden && balance !== null && (chain === 'main' || pendingIn > 0 || pendingOut > 0) && <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={1.5} rowGap={0.25} sx={{ typography: 'body2', color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
             {chain === 'main' && <Box component="span">≈ <AmountDisplay counterpart>{balance}</AmountDisplay></Box>}
             {(pendingIn > 0 || pendingOut > 0) && <Box component={RouterLink} to="/dashboard/activity?filter=pending"
               sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: theme => theme.tokens.warning, textDecoration: 'none', borderRadius: 1, '&:hover': { textDecoration: 'underline' } }}>

@@ -2,7 +2,7 @@ import { useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
-import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature } from '../permissions/PermissionSheet'
+import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote } from '../permissions/PermissionSheet'
 import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
@@ -110,7 +110,6 @@ const BasketAccessHandler = () => {
             <ApprovalNotes history={history} />
             {reason && <PermissionNote>{t('perm_reason', { reason })}</PermissionNote>}
             {renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
-            <VisualSignature seed={JSON.stringify(basketRequests[0])} label={t('basket_access_visual_signature_tooltip')} />
         </PermissionSheet>
     )
 }

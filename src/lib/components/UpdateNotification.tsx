@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Dialog,
@@ -356,12 +356,45 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
  * AA contrast (WCAG 1.4.3).
  */
 /** GitHub's mark (octicon mark-github), as a mask for release-note links. */
+const CHEVRON_DOWN = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="black" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>')}`
 const GITHUB_MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>')}`
 
 export const ReleaseNotes: React.FC<{ html: string; labelledBy: string; maxHeight?: number; plain?: boolean }> = ({ html, labelledBy, maxHeight = 300, plain = false }) => {
   const theme = useTheme();
   const { tokens } = theme;
   const linkColor = tokens.info;
+  const { t } = useTranslation();
+  const notesRef = useRef<HTMLDivElement | null>(null);
+
+  // A shortened change gets a chevron after its credit; it opens the full text in place. Shown
+  // only where the text is actually cut short, checked again when the sheet changes size.
+  const label = useCallback((button: Element, open: boolean) => {
+    button.setAttribute('aria-expanded', String(open));
+    button.setAttribute('aria-label', t(open ? 'notes_show_less' : 'notes_show_full'));
+  }, [t]);
+  useEffect(() => {
+    const root = notesRef.current;
+    if (!root) return;
+    const check = () => {
+      root.querySelectorAll('li.notes-credited').forEach(item => {
+        const what = item.querySelector('.notes-what') as HTMLElement | null;
+        const more = item.querySelector('.notes-more') as HTMLButtonElement | null;
+        if (!what || !more) return;
+        if (!item.classList.contains('notes-open')) more.hidden = what.scrollWidth <= what.clientWidth + 1;
+        label(more, item.classList.contains('notes-open'));
+      });
+    };
+    check();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check);
+    observer?.observe(root);
+    return () => observer?.disconnect();
+  }, [html, label]);
+  const onNotesClick = (event: React.MouseEvent) => {
+    const more = (event.target as Element).closest?.('.notes-more');
+    const item = more?.closest('li');
+    if (!more || !item) return;
+    label(more, item.classList.toggle('notes-open'));
+  };
   /**
    * Plain: the notes read straight on the sheet (it scrolls them), each list item with a small
    * check, section headings with room above. Otherwise a sunken panel that scrolls on its own.
@@ -407,6 +440,23 @@ export const ReleaseNotes: React.FC<{ html: string; labelledBy: string; maxHeigh
         '& p': { my: 1.5 },
         '& ul, & ol': { my: 1.5, pl: 2.5 },
         '& li': { mb: 0.5 },
+        // An entry with its credit stays on one line: the change is shortened (its full text on
+        // hover), the name and GitHub mark never are (formatReleaseNotes splitCredits).
+        '& li.notes-credited': { display: 'flex', alignItems: 'baseline', gap: '0.35em', minWidth: 0 },
+        '& .notes-what': { flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+        '& .notes-by': { flexShrink: 0, whiteSpace: 'nowrap', color: tokens.textSecondary },
+        '& .notes-more': {
+          display: 'inline-grid', placeItems: 'center', width: 22, height: 22, ml: 0.5, p: 0, verticalAlign: '-5px', border: 0, borderRadius: '6px',
+          cursor: 'pointer', color: tokens.textSecondary, backgroundColor: tokens.fillTertiary, transition: 'background-color 120ms, color 120ms',
+          '&::before': { content: '""', width: 14, height: 14, backgroundColor: 'currentColor', mask: `url("${CHEVRON_DOWN}") center / contain no-repeat`, WebkitMask: `url("${CHEVRON_DOWN}") center / contain no-repeat`, transition: 'transform 200ms' },
+          '&:hover': { color: tokens.textPrimary, backgroundColor: tokens.fillSecondary },
+          '&:focus-visible': { outline: `2px solid ${tokens.focusRing}`, outlineOffset: 2 },
+          '&[hidden]': { display: 'none' },
+        },
+        // Open: the whole change, wrapping, with its credit after it.
+        '& li.notes-credited.notes-open': { display: 'block' },
+        '& li.notes-open .notes-what': { whiteSpace: 'normal', overflow: 'visible' },
+        '& li.notes-open .notes-more::before': { transform: 'rotate(180deg)' },
         '& li::marker': { color: alpha(linkColor, 0.7) },
         '& a': {
           color: `${linkColor} !important`,
@@ -461,6 +511,8 @@ export const ReleaseNotes: React.FC<{ html: string; labelledBy: string; maxHeigh
         },
         ...plainStyle
       }}
+      ref={notesRef}
+      onClick={onNotesClick}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

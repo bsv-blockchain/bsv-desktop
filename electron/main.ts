@@ -24,7 +24,8 @@ import { arcadeUrl } from './endpoints.js';
 import { getBootConfig } from './bootConfig.js';
 import { checkAndRepairCertTrust, registerCertTrustUi } from './sslCert.js';
 import { applyUserDataOverride } from './userDataOverride.js';
-import { hideLocalAddressesFromWebRtc, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
+import { hideLocalAddressesFromWebRtc, limitMediaToCamera, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
+import { registerSystemSettingsIpc } from './systemSettings.js';
 import { isDevMode } from './rendererSource.js';
 import { validateManifestUrl } from './manifestSecurity.js';
 import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
@@ -620,6 +621,8 @@ ipcMain.handle('proxy-fetch-manifest', async (event, inputUrl: string) => {
 ipcMain.handle('cert:check-and-repair', async () => checkAndRepairCertTrust(mainWindow));
 // The certificate trust prompt's in-app sheet (CertTrustSheet): explained in the app, then macOS asks.
 registerCertTrustUi(ipcMain);
+// The device's permission settings (Local Network, firewall, camera, notifications), from where one is missing.
+registerSystemSettingsIpc(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
 
 // Process exits in this handler; the invoke Promise is not observed by the renderer.
 ipcMain.handle('app:restart', async () => {
@@ -916,6 +919,7 @@ app.whenReady().then(async () => {
 
   // Before any page loads: WebRTC (direct payments) must not see raw local addresses.
   hideLocalAddressesFromWebRtc(session.defaultSession);
+  limitMediaToCamera(session.defaultSession as unknown as Parameters<typeof limitMediaToCamera>[0]);
 
   buildApplicationMenu({ getMainWindow: () => mainWindow });
   createWindow();

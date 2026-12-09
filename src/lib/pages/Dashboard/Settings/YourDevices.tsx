@@ -34,6 +34,7 @@ import { MnemonicProfileWalletManager } from '../../../services/MnemonicProfileW
 import { WALLET_PROFILES_CHANGED_EVENT } from '../../../navigation/useProfileCount'
 import CopyFromPhone from '../../Greeter/CopyFromPhone'
 import CopyHelpSheet from '../../../components/walletCopy/CopyHelpSheet'
+import OsPromptHint from '../../../components/walletCopy/OsPromptHint'
 import CopyProgress from '../../../components/walletCopy/CopyProgress'
 import { COPY_FILE_NAME, fileCode, makeCopyFile, type MadeCopyFile } from '../../../services/walletCopy/desktopFile'
 
@@ -293,6 +294,7 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
         <Box sx={{ listStyle: 'none', ml: -2.5 }}><Button size="small" variant="text" onClick={() => setHelp(true)} sx={{ p: 0, minWidth: 0, fontWeight: 600 }}>{t('copy_help_cta')}</Button></Box>
       </Stack>
     </Stack>
+    body = <Stack gap={2.5}>{body}<OsPromptHint /></Stack>
     const late = showingSince != null && now - showingSince >= OFFER_FILE_AFTER_MS
     actions = <Stack gap={1.5} sx={{ width: '100%' }} alignItems="center">
       {!state.protected && <Alert severity="warning" sx={{ width: '100%' }}>{t('copy_no_screen_protection')}</Alert>}

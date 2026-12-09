@@ -44,6 +44,7 @@ import {
 import type { PaletteMode } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { keyframes } from '@emotion/react'
+import packageJson from '../../../package.json'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import WalletAvatar from './WalletAvatar'
@@ -124,6 +125,9 @@ function readProfileName(): string {
 function isWindowActive(): boolean {
   try { return document.visibilityState === 'visible' && document.hasFocus() } catch { return false }
 }
+
+/** the app version that last unlocked here: a different one means the app was updated */
+const LAST_UNLOCKED_VERSION_KEY = 'bsv-last-unlocked-version'
 
 const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser' }) => {
   const { t } = useTranslation()
@@ -253,6 +257,20 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   const [profileMenu, setProfileMenu] = useState<HTMLElement | null>(null)
   const chooseOtherProfile = (next: boolean) => { setOtherProfile(next); askProfilesAfterUnlock(next); setProfileMenu(null) }
   const isUnlock = gateMode === 'unlock'
+  /**
+   * After an update on a Mac, macOS may ask whether BSV Browser can use its saved key (the
+   * keychain's "Safe Storage" item). Said before it happens, on the unlock screen, only then.
+   */
+  const [updatedSinceUnlock] = useState(() => {
+    try {
+      const last = localStorage.getItem(LAST_UNLOCKED_VERSION_KEY)
+      return /Mac/i.test(navigator.platform) && !!last && last !== packageJson.version
+    } catch { return false }
+  })
+  useEffect(() => {
+    if (gateMode !== 'ready') return
+    try { localStorage.setItem(LAST_UNLOCKED_VERSION_KEY, packageJson.version) } catch { /* the note may show again; harmless */ }
+  }, [gateMode])
   const showGate = isEnroll || isUnlock || gateMode === 'loading'
   const showBioUnlock =
     isUnlock &&
@@ -776,6 +794,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
             </Typography>
 
             {form}
+            {isUnlock && updatedSinceUnlock && <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 2, maxWidth: '44ch', mx: { xs: 'auto', md: 0 }, textWrap: 'pretty' }}>{t('vault_gate_keychain_note')}</Typography>}
             {/* More than one profile: the name above offers to choose which to open, in the Profiles sheet,
                 straight after unlocking. Nothing about the profiles is shown before then. */}
             </Box>

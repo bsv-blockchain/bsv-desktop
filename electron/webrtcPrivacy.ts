@@ -39,6 +39,24 @@ export function hideLocalAddressesFromWebRtc(session: PermissionCheckTarget): vo
   session.setPermissionCheckHandler((_webContents, permission) => permission !== 'media');
 }
 
+/** The part of Electron's `Session` that answers permission requests. */
+export interface PermissionRequestTarget {
+  setPermissionRequestHandler(handler: (webContents: unknown, permission: string, callback: (granted: boolean) => void, details: { mediaTypes?: string[] }) => void): void;
+}
+
+/**
+ * The page may use the camera (the QR scanner) and nothing else of the kind: a request that
+ * includes audio (the microphone) is refused, so the app never asks macOS or Windows for it.
+ * Other permissions keep Electron's default (allowed).
+ */
+export function limitMediaToCamera(session: PermissionRequestTarget): void {
+  session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    if (permission !== 'media') { callback(true); return; }
+    const types = details?.mediaTypes ?? [];
+    callback(types.length > 0 && types.every(type => type === 'video'));
+  });
+}
+
 /**
  * Offers the default-route LAN and IPv6 addresses (`share`) or only mDNS names. Applies to
  * connections the page creates afterwards. Anything but a boolean leaves the policy as it is.

@@ -129,6 +129,11 @@ export interface ElectronAPI {
     getSettings: () => Promise<TraySettings>;
     setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
   };
+  /** The device's own permission settings (electron/systemSettings.ts). */
+  system?: {
+    openSettings(pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean>
+    cameraAccess(): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'>
+  }
   /** Trusting the local HTTPS bridge's certificate: the in-app explanation (electron/sslCert.ts). */
   certTrust?: {
     ready(): Promise<boolean>

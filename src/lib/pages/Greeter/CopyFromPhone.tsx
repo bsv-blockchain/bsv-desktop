@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import { CopyArt, type CopyArtMode } from '../../components/art/CopyArt'
 import WalletAvatar from '../../components/WalletAvatar'
 import CopyHelpSheet from '../../components/walletCopy/CopyHelpSheet'
+import OsPromptHint from '../../components/walletCopy/OsPromptHint'
 import CopyProgress from '../../components/walletCopy/CopyProgress'
 import { startCopyFromPhone, type CopyFromPhoneControl, type CopyFromPhoneState, type ReceivedWallet } from '../../services/walletCopy/desktopReceiver'
 import { keepTogether } from '../../services/walletCopy/devices'
@@ -102,6 +103,7 @@ export default function CopyFromPhone ({ onReceived, expect, onClose, showIntro 
           <Typography variant="caption" color="text.secondary" sx={{ listStyle: 'none', ml: -2.5 }} aria-live="polite">{t('copy_qr_renews', { seconds })}</Typography>
         </Stack>
       </Stack>
+      <OsPromptHint />
       <Box>
         <Typography variant="body2" color="text.secondary">{t('cfp_same_wifi')}</Typography>
         <Button size="small" variant="text" onClick={() => setHelp(true)} sx={{ p: 0, mt: 0.5, minWidth: 0, fontWeight: 600 }}>{t('copy_help_cta')}</Button>

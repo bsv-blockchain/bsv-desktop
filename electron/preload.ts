@@ -90,6 +90,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
+  // The device's own permission settings, opened from where a permission is missing (electron/systemSettings.ts).
+  system: {
+    openSettings: (pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean> => ipcRenderer.invoke('system:open-settings', pane),
+    cameraAccess: (): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'> => ipcRenderer.invoke('system:camera-access'),
+  },
+
   // Trusting the local HTTPS bridge's certificate (electron/sslCert.ts): the page explains it in a
   // sheet (CertTrustSheet), then macOS asks for the password.
   certTrust: {

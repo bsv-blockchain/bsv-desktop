@@ -46,6 +46,7 @@ const pageLoaders = {
   AdvancedSettings: () => import('./Settings/AdvancedSettings'),
   WalletSettings: () => import('./WalletSettings'),
   Security: () => import('./Security'),
+  YourDevices: () => import('./Settings/YourDevices'),
   MyIdentity: () => import('./MyIdentity'),
   Trust: () => import('./Trust'),
   AppAccess: () => import('./AppAccess'),
@@ -63,6 +64,7 @@ const Settings = lazy(pageLoaders.Settings)
 const AdvancedSettings = lazy(pageLoaders.AdvancedSettings)
 const WalletSettings = lazy(pageLoaders.WalletSettings)
 const Security = lazy(pageLoaders.Security)
+const YourDevices = lazy(pageLoaders.YourDevices)
 const MyIdentity = lazy(pageLoaders.MyIdentity)
 const Trust = lazy(pageLoaders.Trust)
 const AppAccess = lazy(pageLoaders.AppAccess)
@@ -201,6 +203,7 @@ export default function Dashboard() {
           <Route path="/dashboard/contacts" component={Contacts} />
           <Route path="/dashboard/activity" component={Activity} />
           <Route path="/dashboard/settings/backup" component={Security} />
+          <Route path="/dashboard/settings/devices" component={YourDevices} />
           <Route path="/dashboard/settings/advanced" render={() => <AdvancedSettings part="device" />} />
           <Route path="/dashboard/settings/identity" component={MyIdentity} />
           <Route path="/dashboard/settings/trust" component={Trust} />

@@ -166,6 +166,11 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
     await this.openProfile(keys)
   }
 
+  /** The profiles' indices, names and identity keys (wallet copy offers them by index). */
+  profileRecords(): Array<{ index: number, name: string, identityKey: string, active: boolean }> {
+    return this._profiles.profiles.map(record => ({ index: record.index, name: record.name, identityKey: this.identityKeyOf(record), active: record.index === this._profiles.active }))
+  }
+
   listProfiles(): WalletProfile[] {
     return this._profiles.profiles.map(record => {
       const identityKey = this.identityKeyOf(record)

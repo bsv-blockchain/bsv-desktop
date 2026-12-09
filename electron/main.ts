@@ -7,6 +7,7 @@ import { createRequire } from 'module';
 import fs from 'fs';
 import { startHttpServer, PortInUseError } from './httpServer.js';
 import { registerBridgeControlIpc } from './bridgeControl.js';
+import { registerWalletCopyIpc } from './walletCopy/listener.js';
 import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
 import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
 import * as trayModule from './tray.js';
@@ -770,6 +771,8 @@ ipcMain.handle('vault:destroy', async () => {
 
 // Pause apps (bridgeControl.ts): Settings and the dashboard's announcement read and change it.
 registerBridgeControlIpc({ ipcMain, getMainWindow: () => mainWindow });
+// Copy to phone (docs/copy-to-phone.md): a local listener while a copy screen is open.
+registerWalletCopyIpc({ ipcMain, getMainWindow: () => mainWindow, log: message => console.log(message) });
 
 // Touch ID from the tray (trayUnlock.ts), and the shortcut that opens the tray menu from any
 // app (globalHotkey.ts, off by default). After ready: globalShortcut needs it.

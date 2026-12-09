@@ -170,6 +170,8 @@ export const StarIcon = ion('StarIcon', "<path d=\"M394 480a16 16 0 01-9.39-3L25
 export const StarOutlineIcon = ion('StarOutlineIcon', "<path d=\"M480 208H308L256 48l-52 160H32l140 96-54 160 138-100 138 100-54-160z\" fill=\"none\" stroke=\"currentColor\" stroke-linejoin=\"round\" stroke-width=\"32\"/>")
 /** ion-icon "arrow-up-circle-outline" */
 export const ArrowUpCircleOutlineIcon = ion('ArrowUpCircleOutlineIcon', "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"32\" d=\"M176 249.38L256 170l80 79.38M256 181.03V342\"/><path d=\"M448 256c0-106-86-192-192-192S64 150 64 256s86 192 192 192 192-86 192-192z\" fill=\"none\" stroke=\"currentColor\" stroke-miterlimit=\"10\" stroke-width=\"32\"/>")
+/** ion-icon "phone-portrait-outline" */
+export const PhonePortraitOutlineIcon = ion('PhonePortraitOutlineIcon', "<rect x=\"128\" y=\"16\" width=\"256\" height=\"480\" rx=\"48\" ry=\"48\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"32\"/><path d=\"M176 16h24a8 8 0 018 8h0a16 16 0 0016 16h64a16 16 0 0016-16h0a8 8 0 018-8h24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"32\"/>")
 /** ion-icon "pin-outline" */
 export const PinOutlineIcon = ion('PinOutlineIcon', "<circle cx=\"256\" cy=\"96\" r=\"64\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"32\"/><path d=\"M272 164a9 9 0 00-9-9h-14a9 9 0 00-9 9v293.56a32.09 32.09 0 002.49 12.38l10.07 24a3.92 3.92 0 006.88 0l10.07-24a32.09 32.09 0 002.49-12.38z\"/><circle cx=\"280\" cy=\"72\" r=\"24\"/>")
 /** ion-icon "person-circle-outline" */

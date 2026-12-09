@@ -129,6 +129,18 @@ export interface ElectronAPI {
     getSettings: () => Promise<TraySettings>;
     setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
   };
+  /** Copy to phone: a pipe for encrypted frames on the local network (electron/walletCopy/listener.ts). */
+  walletCopy?: {
+    start(instance: string): Promise<{ ok: true, port: number } | { ok: false, error: 'no-network' | 'announce' }>
+    send(conn: number, data: Uint8Array): Promise<boolean>
+    accepted(conn: number): Promise<boolean>
+    reject(conn: number): Promise<void>
+    stop(): Promise<void>
+    /** hide the window from screenshots and screen sharing; false where the OS can't (Linux) */
+    protect(on: boolean): Promise<boolean>
+    deviceName(): Promise<string>
+    on(channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void): () => void
+  }
   /** Pause apps: while paused the local bridge refuses every app (see electron/bridgeControl.ts). */
   bridge?: {
     getPaused: () => Promise<boolean>;

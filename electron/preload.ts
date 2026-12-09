@@ -90,6 +90,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
+  // Copy to phone (electron/walletCopy/listener.ts): a pipe for encrypted frames; the page runs the protocol.
+  walletCopy: {
+    start: (instance: string) => ipcRenderer.invoke('walletCopy:start', { instance }),
+    send: (conn: number, data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('walletCopy:send', { conn, data }),
+    accepted: (conn: number): Promise<boolean> => ipcRenderer.invoke('walletCopy:accepted', conn),
+    reject: (conn: number): Promise<void> => ipcRenderer.invoke('walletCopy:reject', conn),
+    stop: (): Promise<void> => ipcRenderer.invoke('walletCopy:stop'),
+    protect: (on: boolean): Promise<boolean> => ipcRenderer.invoke('walletCopy:protect', on),
+    deviceName: (): Promise<string> => ipcRenderer.invoke('walletCopy:device-name'),
+    on: (channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void) => {
+      const name = `walletCopy:${channel}`
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+      ipcRenderer.on(name, listener);
+      return () => { ipcRenderer.removeListener(name, listener); };
+    },
+  },
+
   // The shortcut that opens the tray menu from any app (electron/globalHotkey.ts).
   hotkey: {
     get: () => ipcRenderer.invoke('hotkey:get'),

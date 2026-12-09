@@ -30,7 +30,7 @@ export const ICONS = [
   'download-outline', 'ellipse-outline', 'ellipsis-horizontal', 'eye-off-outline', 'eye-outline', 'file-tray-outline', 'finger-print-outline', 'flame-outline', 'flask-outline', 'game-controller-outline',
   'globe-outline', 'grid-outline', 'hardware-chip-outline', 'help-circle-outline', 'id-card-outline', 'image-outline', 'information-circle-outline',
   'key-outline', 'laptop-outline', 'layers-outline', 'link-outline', 'lock-closed-outline', 'log-out-outline', 'menu-outline', 'moon-outline', 'musical-notes-outline',
-  'open-outline', 'options-outline', 'paper-plane-outline', 'pencil-outline', 'people-outline', 'person', 'person-add-outline', 'medkit-outline', 'compass-outline', 'time-outline', 'clipboard-outline', 'star', 'star-outline', 'arrow-up-circle-outline', 'pin-outline', 'person-circle-outline', 'power-outline', 'qr-code-outline', 'receipt-outline',
+  'open-outline', 'options-outline', 'paper-plane-outline', 'pencil-outline', 'people-outline', 'person', 'person-add-outline', 'medkit-outline', 'compass-outline', 'time-outline', 'clipboard-outline', 'star', 'star-outline', 'arrow-up-circle-outline', 'pin-outline', 'person-circle-outline', 'phone-portrait-outline', 'power-outline', 'qr-code-outline', 'receipt-outline',
   'refresh', 'remove-circle-outline', 'ribbon-outline', 'scan-outline', 'search', 'settings-outline', 'shield-checkmark-outline',
   'speedometer-outline', 'sunny-outline', 'swap-horizontal-outline', 'sync-outline', 'trash-outline', 'wallet-outline', 'warning-outline',
 ]

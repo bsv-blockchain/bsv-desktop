@@ -25,15 +25,56 @@ const HANDSHAKE_MS = 10_000
 const MAX_FAILURES = 5
 const MAX_FRAME = 65535
 
-export function isLocalPeer (address: string | undefined): boolean {
-  if (!address) return false
-  const a = address.toLowerCase().replace(/^::ffff:/, '').split('%')[0]
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(a)
-  if (v4) {
-    const [p, q] = [Number(v4[1]), Number(v4[2])]
-    return p === 10 || (p === 172 && q >= 16 && q <= 31) || (p === 192 && q === 168) || (p === 169 && q === 254)
+/** An address as bytes (4 for IPv4, 16 for IPv6), or null. Handles ::ffff:a.b.c.d and zone ids. */
+export function addressBytes (address: string): Uint8Array | null {
+  const a = address.trim().toLowerCase().split('%')[0].replace(/^::ffff:(?=\d+\.)/, '')
+  if (net.isIPv4(a)) return Uint8Array.from(a.split('.').map(Number))
+  if (!net.isIPv6(a)) return null
+  const halves = a.split('::')
+  if (halves.length > 2) return null
+  const parse = (part: string): number[] | null => {
+    if (!part) return []
+    const groups = part.split(':').map(g => /^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN)
+    return groups.some(Number.isNaN) ? null : groups
   }
-  return /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a)
+  const left = parse(halves[0]), right = halves.length === 2 ? parse(halves[1]) : []
+  if (!left || !right) return null
+  const groups = halves.length === 2 ? [...left, ...new Array(8 - left.length - right.length).fill(0), ...right] : left
+  if (groups.length !== 8) return null
+  return Uint8Array.from(groups.flatMap(g => [g >> 8, g & 255]))
+}
+
+const samePrefix = (x: Uint8Array, y: Uint8Array, bits: number): boolean => {
+  if (x.length !== y.length) return false
+  for (let i = 0; i < bits; i++) {
+    const mask = 0x80 >> (i % 8)
+    if ((x[i >> 3] & mask) !== (y[i >> 3] & mask)) return false
+  }
+  return true
+}
+
+/**
+ * "In the room": the peer is on the same link as one of this computer's network interfaces (its
+ * address falls inside one of our subnets, IPv4 or IPv6), or it's a link-local address (AWDL
+ * peers are). Not "any private address": a home network's devices often have global IPv6
+ * addresses, and a private address across a router isn't in the room.
+ */
+export function isLocalPeer (address: string | undefined, interfaces = os.networkInterfaces()): boolean {
+  if (!address) return false
+  const peer = addressBytes(address)
+  if (!peer) return false
+  if (peer.length === 4 && peer[0] === 169 && peer[1] === 254) return true
+  if (peer.length === 16 && peer[0] === 0xfe && (peer[1] & 0xc0) === 0x80) return true
+  for (const entries of Object.values(interfaces)) {
+    for (const e of entries ?? []) {
+      if (e.internal || !e.cidr) continue
+      const mine = addressBytes(e.address)
+      const bits = Number(e.cidr.split('/')[1])
+      // a /32 or /128 is a point-to-point link (a VPN tunnel), not a shared one
+      if (mine && Number.isInteger(bits) && bits > 0 && bits < mine.length * 8 && samePrefix(peer, mine, bits)) return true
+    }
+  }
+  return false
 }
 
 /**

@@ -9,9 +9,10 @@
 //        {"t":"closed","id":N} {"t":"error","message":"…"}
 //   in:  {"t":"send","id":N,"d":"<base64>"} {"t":"close","id":N} {"t":"stop-listening"} {"t":"stop"}
 //
-// It never sees plaintext (the frames are Noise messages), refuses peers that aren't on a
-// private, link-local or AWDL address, and exits when stdin closes (Electron went away).
+// It never sees plaintext (the frames are Noise messages), refuses peers that aren't on the same
+// link (one of this Mac's subnets, or link-local / AWDL), and exits when stdin closes (Electron went away).
 // Usage: bsv-copy-helper <instance>
+import Darwin
 import Foundation
 import Network
 
@@ -30,18 +31,47 @@ func emit(_ object: [String: Any]) {
 
 func isLocal(_ endpoint: NWEndpoint) -> Bool {
   guard case let .hostPort(host, _) = endpoint else { return false }
-  switch host {
-  case .ipv4(let v4):
-    let b = [UInt8](v4.rawValue)
-    if allowLoopback && b[0] == 127 { return true }
-    return b[0] == 10 || (b[0] == 172 && (16...31).contains(b[1])) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
-  case .ipv6(let v6):
-    let b = [UInt8](v6.rawValue)
-    if allowLoopback && v6 == .loopback { return true }
-    return (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || (b[0] & 0xfe) == 0xfc
-  default:
-    return false
+  if allowLoopback {
+    if case .ipv4(let v4) = host, [UInt8](v4.rawValue)[0] == 127 { return true }
+    if case .ipv6(let v6) = host, v6 == .loopback { return true }
   }
+  return isOnLink(host)
+}
+
+/// "In the room": the address is on the same link as one of this device's network interfaces
+/// (inside one of our subnets, IPv4 or IPv6; not loopback, not a point-to-point VPN tunnel), or
+/// link-local (AWDL peers are). A home network's devices often have global IPv6 addresses, so
+/// "private" isn't the test; being on the same link is.
+func isOnLink(_ host: NWEndpoint.Host) -> Bool {
+  let peer: [UInt8]
+  switch host {
+  case .ipv4(let a): peer = [UInt8](a.rawValue)
+  case .ipv6(let a): peer = [UInt8](a.rawValue)
+  default: return false
+  }
+  if peer.count == 4 && peer[0] == 169 && peer[1] == 254 { return true }
+  if peer.count == 16 && peer[0] == 0xfe && (peer[1] & 0xc0) == 0x80 { return true }
+  var list: UnsafeMutablePointer<ifaddrs>?
+  guard getifaddrs(&list) == 0, let first = list else { return false }
+  defer { freeifaddrs(list) }
+  var cursor: UnsafeMutablePointer<ifaddrs>? = first
+  while let entry = cursor {
+    cursor = entry.pointee.ifa_next
+    let flags = Int32(entry.pointee.ifa_flags)
+    if flags & IFF_LOOPBACK != 0 || flags & IFF_POINTOPOINT != 0 || flags & IFF_UP == 0 { continue }
+    guard let addr = entry.pointee.ifa_addr, let mask = entry.pointee.ifa_netmask else { continue }
+    var mine: [UInt8] = [], bits: [UInt8] = []
+    if Int32(addr.pointee.sa_family) == AF_INET && peer.count == 4 {
+      addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { p in mine = withUnsafeBytes(of: p.pointee.sin_addr) { Array($0) } }
+      mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { p in bits = withUnsafeBytes(of: p.pointee.sin_addr) { Array($0) } }
+    } else if Int32(addr.pointee.sa_family) == AF_INET6 && peer.count == 16 {
+      addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p in mine = withUnsafeBytes(of: p.pointee.sin6_addr) { Array($0) } }
+      mask.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p in bits = withUnsafeBytes(of: p.pointee.sin6_addr) { Array($0) } }
+    } else { continue }
+    if bits.count != peer.count || bits.allSatisfy({ $0 == 0xff }) || bits.allSatisfy({ $0 == 0 }) { continue }
+    if (0..<peer.count).allSatisfy({ (peer[$0] & bits[$0]) == (mine[$0] & bits[$0]) }) { return true }
+  }
+  return false
 }
 
 func readFrame(_ id: Int, _ conn: NWConnection) {

@@ -37,11 +37,6 @@ function socketPipe (socket: net.Socket): FramePipe {
 }
 
 describe('wallet copy over the local network', () => {
-  it('peers: private and link-local only', () => {
-    expect(isLocalPeer('::ffff:192.168.1.9')).toBe(true)
-    expect(isLocalPeer('127.0.0.1')).toBe(false)
-    expect(isLocalPeer('8.8.8.8')).toBe(false)
-  })
 
   async function copiesOverTheNetwork (helperBin: string | null, host: string) {
     const h = harness(helperBin)
@@ -111,4 +106,27 @@ describe('wallet copy over the local network', () => {
     process.env.BSV_WALLET_COPY_ALLOW_LOOPBACK = '1'
     try { await copiesOverTheNetwork(helper, '127.0.0.1') } finally { delete process.env.BSV_WALLET_COPY_ALLOW_LOOPBACK }
   }, 30_000)
+})
+
+import { addressBytes } from '../electron/walletCopy/listener'
+
+describe('wallet copy: who counts as in the room', () => {
+  const ifaces = {
+    en0: [
+      { address: '192.168.1.6', netmask: '255.255.255.0', family: 'IPv4', mac: '', internal: false, cidr: '192.168.1.6/24' },
+      { address: '2a02:a46f:1:0:1c2b:3c4d:5e6f:7a8b', netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6', mac: '', internal: false, cidr: '2a02:a46f:1:0:1c2b:3c4d:5e6f:7a8b/64', scopeid: 0 },
+    ],
+    utun7: [{ address: '10.2.0.2', netmask: '255.255.255.255', family: 'IPv4', mac: '', internal: false, cidr: '10.2.0.2/32' }],
+    lo0: [{ address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac: '', internal: true, cidr: '127.0.0.1/8' }],
+  } as any
+  it('the same Wi-Fi (IPv4 and global IPv6), link-local and AWDL; not across a router, a VPN or loopback', () => {
+    for (const ok of ['192.168.1.42', '::ffff:192.168.1.42', '2a02:a46f:1:0:aaaa:bbbb:cccc:dddd', 'fe80::1%awdl0', '169.254.10.20']) expect([ok, isLocalPeer(ok, ifaces)]).toEqual([ok, true])
+    for (const no of ['192.168.2.5', '10.2.0.9', '10.0.0.5', '2a02:a46f:2::1', '8.8.8.8', '127.0.0.1', '::1', 'nonsense']) expect([no, isLocalPeer(no, ifaces)]).toEqual([no, false])
+  })
+  it('reads addresses', () => {
+    expect([...addressBytes('fe80::1')!].slice(0, 2)).toEqual([0xfe, 0x80])
+    expect(addressBytes('::')!.length).toBe(16)
+    expect(addressBytes('1:2:3')).toBeNull()
+    expect(addressBytes('1::2::3')).toBeNull()
+  })
 })

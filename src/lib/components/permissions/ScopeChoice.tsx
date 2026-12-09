@@ -80,17 +80,17 @@ export default function ScopeChoice<K extends string> ({ options, value, onChang
                   display: 'inline-flex', alignItems: 'center', gap: 0.5,
                   minHeight: 32, px: 1.5, borderRadius: 999,
                   cursor: disabled ? 'default' : 'pointer', userSelect: 'none',
-                  // The chosen pill: info fill and rim, a check and semibold text (WCAG 1.4.1, 1.4.11).
-                  border: '1.5px solid',
-                  borderColor: theme => selected ? theme.palette.info.main : 'transparent',
-                  bgcolor: theme => selected ? alpha(theme.palette.info.main, 0.14) : theme.tokens.fillTertiary,
-                  '&:hover': disabled ? undefined : { bgcolor: theme => selected ? alpha(theme.palette.info.main, 0.2) : theme.tokens.fillSecondary },
+                  // The chosen pill is filled in the page's ink (white on dark, black on light), with a
+                  // check and semibold text in the page colour (WCAG 1.4.1, 1.4.11).
+                  border: '1.5px solid transparent',
+                  bgcolor: theme => selected ? theme.palette.text.primary : theme.tokens.fillTertiary,
+                  '&:hover': disabled ? undefined : { bgcolor: theme => selected ? theme.palette.text.primary : theme.tokens.fillSecondary },
                   '&:focus-visible': { outline: theme => `3px solid ${theme.tokens.focusRing}`, outlineOffset: 2 },
                   opacity: disabled ? 0.6 : 1,
                 }}
               >
-                {selected && <CheckmarkIcon aria-hidden="true" sx={{ fontSize: 14, color: 'info.main', ml: -0.25 }} />}
-                <Typography component="span" variant="body2" sx={{ color: 'text.primary', fontWeight: selected ? 600 : 400, whiteSpace: 'nowrap' }}>
+                {selected && <CheckmarkIcon aria-hidden="true" sx={{ fontSize: 14, color: 'background.default', ml: -0.25 }} />}
+                <Typography component="span" variant="body2" sx={{ color: selected ? 'background.default' : 'text.primary', fontWeight: selected ? 600 : 400, whiteSpace: 'nowrap' }}>
                   {option.label}
                 </Typography>
               </Box>

@@ -72,8 +72,9 @@ export default function WhatsNew() {
       labelledBy="whats-new-title"
       hero={<WhatsNewArt version={appVersion} />}
       actions={<>
-        <Button component="a" href={`${RELEASE_PAGE}${encodeURIComponent(tag)}`} target="_blank" rel="noreferrer" endIcon={<OpenOutlineIcon sx={{ fontSize: 16 }} />} sx={{ color: 'text.secondary' }}>{t('whats_new_all_notes')}</Button>
-        <Button variant="contained" onClick={() => setOpen(false)} sx={{ minWidth: 120 }}>{t('whats_new_got_it')}</Button>
+        {/* Two equal halves, as on the app's other two-button sheets. */}
+        <Button component="a" variant="outlined" size="large" href={`${RELEASE_PAGE}${encodeURIComponent(tag)}`} target="_blank" rel="noreferrer" endIcon={<OpenOutlineIcon sx={{ fontSize: 16 }} />} sx={{ flex: '1 1 0', minWidth: 0 }}>{t('whats_new_all_notes')}</Button>
+        <Button variant="contained" size="large" onClick={() => setOpen(false)} sx={{ flex: '1 1 0', minWidth: 0 }}>{t('whats_new_got_it')}</Button>
       </>}
     >
       <Box sx={{ textAlign: 'center', pt: 1, pb: 3 }}>

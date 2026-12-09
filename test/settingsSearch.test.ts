@@ -216,7 +216,8 @@ describe('landing on a setting', () => {
   it('opens the network sheet at a field', () => {
     const dialog = read('components/NetworkSettingsDialog.tsx')
     expect(dialog).toMatch(/window\.addEventListener\(OPEN_NETWORK_SETTINGS_EVENT, openSettings\)/)
-    expect(dialog).toMatch(/setServicesOpen\(chain === 'tstn' \|\| \(!!focus && !isProxyField\(focus\)\)\)/)
+    // services and the proxy share one "Advanced" section, opened for any field
+    expect(dialog).toMatch(/setServicesOpen\(chain === 'tstn' \|\| !!focus\)/)
   })
 })
 

@@ -13,6 +13,8 @@
  */
 import type { PermissionToken } from '@bsv/wallet-toolbox-client'
 import { forgetDeviceGrantsFor } from '../../../components/permissions/deviceGrants'
+import { sessionGrants } from '../../../components/permissions/sessionGrants'
+import { blockHost, currentBlockScope } from '../../../components/permissions/blockedApps'
 
 /** The parts of WalletPermissionsManager this uses (a fake in tests). */
 export interface PermissionsRevoker {
@@ -23,6 +25,8 @@ export interface PermissionsRevoker {
   revokePermission(token: PermissionToken): Promise<void>
   /** batched, best effort: returns the tokens it revoked */
   revokePermissions?(tokens: PermissionToken[]): Promise<PermissionToken[]>
+  /** ends the toolbox's session grants ("Until I lock" groups, data masking) for an app */
+  revokeSessionPermissions?(originator?: string): void
 }
 
 export interface DisconnectResult {
@@ -59,8 +63,11 @@ export async function appPermissionTokens(manager: PermissionsRevoker, domain: s
 
 /** Revokes everything one app holds. Never throws: a failure shows as `done: false`. */
 export async function disconnectApp(manager: PermissionsRevoker, domain: string): Promise<DisconnectResult> {
-  // approvals kept on this computer (when their token couldn't be saved) go too
+  // approvals kept on this computer (when their token couldn't be saved) go too, and so do
+  // "Until I lock" approvals, ours and the toolbox's
   forgetDeviceGrantsFor(domain)
+  sessionGrants.forgetApp(blockHost(originatorOf(domain)), currentBlockScope())
+  try { manager.revokeSessionPermissions?.(originatorOf(domain)) } catch { /* nothing held */ }
   let tokens: PermissionToken[]
   try { tokens = await appPermissionTokens(manager, domain) }
   catch (problem) {

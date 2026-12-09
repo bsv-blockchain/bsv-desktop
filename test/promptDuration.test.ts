@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  DAYS_30_SECONDS, DEFAULT_DURATION, durationKey, durationsFor, expiryFor, grantArgs, readDuration, writeDuration,
+  DAYS_30_SECONDS, DEFAULT_DURATION, durationKey, durationsFor, expiryFor, grantArgs, groupGrantArgs, readDuration, SESSION_GRANT_MS, writeDuration,
 } from '../src/lib/components/permissions/promptDuration'
 
 const memory = (seed: Record<string, string> = {}) => {
@@ -35,13 +35,28 @@ describe('choices per prompt kind', () => {
       expect(durationsFor(kind)).toEqual(['once', 'session', 'days30', 'always'])
     }
   })
-  it('counterparty and grouped prompts have no one-time grant, so only 30 days and Always', () => {
+  it('counterparty prompts have no one-time grant, so only 30 days and Always', () => {
     expect(durationsFor('counterparty')).toEqual(['days30', 'always'])
-    expect(durationsFor('group')).toEqual(['days30', 'always'])
+  })
+
+  it('grouped prompts offer Until I lock (a toolbox session), except with a spending limit', () => {
+    expect(durationsFor('group')).toEqual(['session', 'days30', 'always'])
+    expect(durationsFor('group', true)).toEqual(['days30', 'always'])
+    expect(groupGrantArgs('session')).toEqual({ sessionDurationMs: SESSION_GRANT_MS })
+    expect(SESSION_GRANT_MS).toBe(30 * 60 * 1000)
+    expect(groupGrantArgs('always')).toEqual({ expiry: 0 })
+    expect(groupGrantArgs('days30', 1_000_000)).toEqual({ expiry: 1000 + 30 * 24 * 60 * 60 })
   })
 })
 
 describe('the remembered choice', () => {
+  it('grouped prompts always start on Until I lock and remember nothing', () => {
+    const store = memory({ [durationKey('group')]: 'always' })
+    expect(readDuration(store, 'group')).toBe('session')
+    writeDuration(store, 'group', 'days30')
+    expect(store.data[durationKey('group')]).toBe('always')
+  })
+
   it('defaults to Always and remembers the last choice per kind', () => {
     const store = memory()
     expect(readDuration(store, 'protocol')).toBe('always')
@@ -54,11 +69,11 @@ describe('the remembered choice', () => {
     expect(readDuration(store, 'certificate')).toBe('always')
   })
   it('ignores a choice the kind does not offer, and unknown or unreadable values', () => {
-    const store = memory({ [durationKey('group')]: 'once', [durationKey('protocol')]: 'forever' })
-    expect(readDuration(store, 'group')).toBe('always')
+    const store = memory({ [durationKey('counterparty')]: 'once', [durationKey('protocol')]: 'forever' })
+    expect(readDuration(store, 'counterparty')).toBe('always')
     expect(readDuration(store, 'protocol')).toBe('always')
     writeDuration(store, 'counterparty', 'session')
-    expect(store.data[durationKey('counterparty')]).toBeUndefined()
+    expect(store.data[durationKey('counterparty')]).toBe('once')
     const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('quota') } }
     expect(readDuration(broken, 'basket')).toBe('always')
     expect(() => writeDuration(broken, 'basket', 'once')).not.toThrow()

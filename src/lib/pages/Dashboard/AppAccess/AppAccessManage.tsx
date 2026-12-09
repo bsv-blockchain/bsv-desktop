@@ -8,6 +8,7 @@
  *   wallet transaction each, as Apps → Disconnect unused does), what's saved here is forgotten,
  *   and the app leaves your apps. It asks again for anything it wants next time.
  */
+import SessionAccessList from '../../../components/SessionAccessList'
 import { useCallback, useEffect, useState } from 'react'
 import { Box, Button, Stack, Typography } from '@mui/material'
 import { useHistory } from 'react-router-dom'
@@ -48,6 +49,9 @@ export default function AppAccessManage ({ domain, name }: { domain: string, nam
 
   return (
     <Stack gap={3} sx={{ mt: 4 }}>
+      {/* Approvals that hold until the wallet locks, with nothing saved (shown only when there are some). */}
+      <SessionAccessList originator={domain} />
+
       {grants.length > 0 && <Box component="section" aria-labelledby="device-grants-title">
         <Typography id="device-grants-title" variant="h3" component="h2" sx={{ mb: 0.5 }}>{t('devgrant_title')}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: '64ch' }}>{t('devgrant_body')}</Typography>

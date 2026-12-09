@@ -14,7 +14,7 @@ import { spendingProgress } from '../../utils/spendingProgress'
 import { allowAllTargets, forgetUnqueued } from './queueChoice'
 import { scopeFor } from './queueChoice'
 import { blockAppNow, currentBlockScope, unblockAppNow } from './blockedApps'
-import { DURATION_LABEL_KEYS, durationsFor, grantArgs, readDuration, writeDuration, type Duration, type PromptKind } from './promptDuration'
+import { DURATION_LABEL_KEYS, durationsFor, grantArgs, isEphemeral, readDuration, writeDuration, type Duration, type PromptKind } from './promptDuration'
 import { sessionGrants } from './sessionGrants'
 import { siteLabel } from './site'
 
@@ -190,12 +190,15 @@ const localStore = () => { try { return typeof localStorage === 'undefined' ? nu
  * `argsFor(requestID)` gives the grant arguments for a request and, when it is granted, remembers
  * the choice (and an "Until I lock" approval); call it once per request actually granted.
  */
-export function usePromptDuration (kind: PromptKind, requestID: string | undefined, enabled = true) {
+export function usePromptDuration (kind: PromptKind, requestID: string | undefined, enabled = true, withSpending = false) {
   const { t } = useTranslation()
   const [last, setLast] = useState<Duration>(() => readDuration(localStore(), kind))
   const [chosen, setChosen] = useState<{ requestID?: string; scope: Duration }>({ scope: last })
-  const duration = scopeFor(chosen, requestID, last)
-  const options = durationsFor(kind).map(key => ({ key, label: t(DURATION_LABEL_KEYS[key]) }))
+  const offered = durationsFor(kind, withSpending)
+  const picked = scopeFor(chosen, requestID, last)
+  // A choice the prompt no longer offers (a group's spending limit ticked) falls back to "Always".
+  const duration: Duration = offered.includes(picked) ? picked : offered[offered.length - 1]
+  const options = offered.map(key => ({ key, label: t(DURATION_LABEL_KEYS[key]) }))
 
   const argsFor = useCallback((id: string) => {
     const args = grantArgs(duration)
@@ -217,7 +220,15 @@ export function usePromptDuration (kind: PromptKind, requestID: string | undefin
     argsFor,
     commit,
     scope: enabled
-      ? { options, value: duration, onChange: (next: Duration) => setChosen({ requestID, scope: next }), variant: 'pills' as const, label: t('prompts_duration_label') }
+      ? {
+          options,
+          value: duration,
+          onChange: (next: Duration) => setChosen({ requestID, scope: next }),
+          variant: 'pills' as const,
+          label: t('prompts_duration_label'),
+          // A stored approval is a permission token: a small transaction, which may cost a fee.
+          hint: isEphemeral(duration) ? undefined : t('perm_fee_note'),
+        }
       : null,
   }
 }

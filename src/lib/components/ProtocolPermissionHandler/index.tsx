@@ -11,12 +11,16 @@ import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { RegistryDescription, RegistryLabel, useRegistryInfo } from '../permissions/registry'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
+import { specialProtocol, specialProtocolName, specialProtocolNote } from '../permissions/protocolKinds'
+import useManifestProtocolDescription from '../../hooks/useManifestProtocolDescription'
 
 /**
  * Protocol access: "Let example.com use your wallet keys?" (a BRC-29 payment key gets its own
  * wording). "How long?" offers Just this time, Until I lock, For 30 days and Always (the default,
  * what Allow did before; promptDuration.ts). A Mandala token sending prompt keeps its own grant,
- * so it has no choice. Escape, the close button and dragging the sheet down all count as "deny".
+ * so it has no choice. Transaction labels and data masking (ECPM) get their own question and
+ * note (protocolKinds.ts); a protected key is flagged; with no reason from the app, the purpose
+ * its manifest gives for the protocol is shown. Escape, the close button and dragging the sheet down all count as "deny".
  */
 const ProtocolPermissionHandler = () => {
   const { t } = useTranslation()
@@ -66,6 +70,11 @@ const ProtocolPermissionHandler = () => {
 
   // What the registry says about the protocol on screen: its name, icon and description.
   const registry = useRegistryInfo('protocol', protocolRequests[0]?.protocolID, protocolRequests[0]?.protocolSecurityLevel)
+  // With no reason from the app, the purpose its manifest gives for this protocol.
+  const manifestReason = useManifestProtocolDescription(
+    protocolAccessModalOpen ? front?.originator : undefined,
+    front && !front.description && !front.colorLinkage ? String(front.protocolID ?? '') : undefined
+  )
 
   // Whether this site has asked or been approved before (counted only while actually shown).
   const { history, approve } = useSiteHistory(
@@ -123,16 +132,26 @@ const ProtocolPermissionHandler = () => {
   // A payment key signature or identity lookup starts on "Don't allow"; other key use on Allow.
   const risky = !!prompt.askEveryTime || type === 'identity'
 
+  const level = currentPerm.protocolSecurityLevel
+  const special = currentPerm.actionLabel
+    ? { kind: 'label' as const, operation: currentPerm.actionLabel.operation, label: currentPerm.actionLabel.label }
+    : specialProtocol(currentPerm.protocolID, level)
+  const specialNote = special?.kind === 'label'
+    ? t(`perm_label_${special.operation}_note`, { label: special.label })
+    : specialProtocolNote(t, currentPerm.protocolID, level)
+
   const question = currentPerm.colorLinkage
     ? t('perm_q_tokens', { site })
-    : prompt.askEveryTime ? t('perm_q_sign', { site }) : t('perm_q_protocol', { site })
+    : special?.kind === 'ecpm' ? t('perm_q_ecpm', { site })
+      : special?.kind === 'label' ? t(special.operation === 'list' ? 'perm_q_label_list' : 'perm_q_label_apply', { site })
+        : prompt.askEveryTime ? t('perm_q_sign', { site }) : t('perm_q_protocol', { site })
 
   // What the wallet itself says about the request.
-  const walletNote = prompt.description
+  const walletNote = specialNote ?? (prompt.description
     ? `${site} ${prompt.description}`
     : type === 'identity' ? t('protocol_access_identity_description')
       : type === 'basket' ? t('protocol_access_basket_description')
-        : undefined
+        : undefined)
 
   const scopeText = (level: number) =>
     level === 2 ? t('proto_chip_scope_app_and_counterparty')
@@ -141,7 +160,7 @@ const ProtocolPermissionHandler = () => {
           : t('proto_chip_scope_unknown')
 
   const details: DetailRow[] = [
-    { label: t('proto_chip_protocol'), value: <RegistryLabel info={registry} id={String(currentPerm.protocolID ?? '')} fallbackName={prompt.protocolLabel} /> },
+    { label: t('proto_chip_protocol'), value: <RegistryLabel info={registry} id={String(currentPerm.protocolID ?? '')} fallbackName={specialProtocolName(t, currentPerm.protocolID, level) ?? prompt.protocolLabel} /> },
     { label: t('proto_chip_scope'), value: scopeText(currentPerm.protocolSecurityLevel) },
   ]
   if (currentPerm.counterparty) {
@@ -175,6 +194,7 @@ const ProtocolPermissionHandler = () => {
       }
     >
       {currentPerm.colorLinkage && <PermissionNote strong>Mandala token sending</PermissionNote>}
+      {currentPerm.privileged && <PermissionNote strong>{t('perm_privileged_note')}</PermissionNote>}
       <RegistryDescription info={registry} />
       {walletNote && <PermissionNote>{walletNote}</PermissionNote>}
       <ApprovalNotes history={history} />
@@ -182,6 +202,7 @@ const ProtocolPermissionHandler = () => {
       {currentPerm.description && (currentPerm.colorLinkage
         ? <PermissionNote>{currentPerm.description}</PermissionNote>
         : <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>)}
+      {!currentPerm.description && manifestReason && <PermissionNote>{t('perm_reason', { reason: manifestReason })}</PermissionNote>}
       {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
       <VisualSignature seed={JSON.stringify(currentPerm)} label={t('protocol_access_visual_signature_tooltip')} />
     </PermissionSheet>

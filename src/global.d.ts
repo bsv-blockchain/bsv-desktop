@@ -129,6 +129,12 @@ export interface ElectronAPI {
     getSettings: () => Promise<TraySettings>;
     setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
   };
+  /** Trusting the local HTTPS bridge's certificate: the in-app explanation (electron/sslCert.ts). */
+  certTrust?: {
+    ready(): Promise<boolean>
+    answer(id: number, yes: boolean): Promise<boolean>
+    onAsk(callback: (ask: { id: number; kind: 'account' | 'admin' }) => void): () => void
+  }
   /** Copy to phone: a pipe for encrypted frames on the local network (electron/walletCopy/listener.ts). */
   walletCopy?: {
     start(instance: string): Promise<{ ok: true, port: number } | { ok: false, error: 'no-network' | 'announce' }>

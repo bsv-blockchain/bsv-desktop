@@ -5,8 +5,22 @@ import os from 'os';
 import forge from 'node-forge';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { createRequire } from 'module';
 
 const execFileAsync = promisify(execFile);
+const requireCjs = createRequire(import.meta.url);
+
+/** Certificate trust steps go to the app's log file too (main.log), so a failure can be explained later. */
+function certLog(message: string): void {
+  console.log(message);
+  try { (requireCjs('electron-log') as { info: (m: string) => void }).info(message); } catch { /* tests, or no log */ }
+}
+
+/** What a failed `security`/`osascript` run said (stderr first: that's where they explain). */
+function runError(error: unknown): string {
+  const e = error as { stderr?: unknown; message?: unknown };
+  return [typeof e?.stderr === 'string' ? e.stderr.trim() : '', typeof e?.message === 'string' ? e.message : String(error)].filter(Boolean).join(' | ').slice(0, 500);
+}
 
 /** Path of the cert last returned by generateSelfSignedCert (for Troubleshoot). */
 let lastCertPath: string | null = null;
@@ -606,12 +620,10 @@ async function installCertificate(
   let instructions = '';
   let canAutoInstall = false;
 
-  if (platform === 'darwin') {
-    canAutoInstall = true;
-    instructions = `BSV Browser adds its certificate to your system keychain so apps can connect to your wallet securely. macOS will ask for your computer password.
+  // macOS: explained in the app first, for this account, and only with consent for the whole Mac.
+  if (platform === 'darwin') return await installOnMac(certPath, parentWindow);
 
-Certificate location: ${certPath}`;
-  } else if (platform === 'win32') {
+  if (platform === 'win32') {
     canAutoInstall = true;
     instructions = `BSV Browser adds its certificate to your Trusted Root Certification Authorities store so apps can connect to your wallet securely. Windows will ask you to confirm.
 
@@ -633,7 +645,7 @@ Certificate location: ${certPath}`;
 
   // Linux without pkexec/certutil: offer a Copy Command button, because the
   // detail text in a GTK message box is not selectable.
-  const manualLinuxFallback = platform !== 'darwin' && platform !== 'win32' && !canAutoInstall;
+  const manualLinuxFallback = platform !== 'win32' && !canAutoInstall;
 
   const buttons = canAutoInstall
     ? ['Trust certificate', 'Not now']
@@ -669,31 +681,7 @@ Certificate location: ${certPath}`;
   }
 
   try {
-    if (platform === 'darwin') {
-      // User trust domain first. `-d` writes admin trust settings and needs an
-      // authorization prompt that a child process cannot present, so pairing it
-      // with the login keychain usually fails and forced the System-keychain
-      // fallback even for unprivileged users.
-      const loginKeychain = path.join(os.homedir(), 'Library/Keychains/login.keychain-db');
-      try {
-        await execFileAsync('security', [
-          'add-trusted-cert', '-r', 'trustRoot', '-p', 'ssl', '-k', loginKeychain, certPath
-        ]);
-      } catch (firstErr) {
-        console.log('Direct trust failed, trying with osascript admin prompt...');
-        // Use osascript to prompt for admin password. The inner shell script runs
-        // `security` with administrator privileges; build it from a JSON-quoted
-        // path so shell metacharacters in certPath cannot break out of the string.
-        const innerCmd =
-          'security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain '
-          + JSON.stringify(certPath);
-        await execFileAsync('osascript', [
-          '-e', `do shell script ${JSON.stringify(innerCmd)} with administrator privileges`
-        ]);
-      }
-
-      return 'installed';
-    } else if (platform === 'win32') {
+    if (platform === 'win32') {
       // Windows: Import to Trusted Root store.
       try {
         await execFileAsync('certutil', ['-addstore', '-user', 'Root', certPath]);
@@ -738,7 +726,7 @@ Certificate location: ${certPath}`;
   } catch (error) {
     console.error('Failed to install certificate:', error);
 
-    const isLinux = platform !== 'darwin' && platform !== 'win32';
+    const isLinux = platform !== 'win32';
     const manualCommand = linuxManualCommand(certPath);
 
     const failure = await showDialog(parentWindow, {
@@ -759,6 +747,153 @@ Certificate location: ${certPath}`;
 
     return 'failed';
   }
+}
+
+// ---------------------------------------------------------------------------
+// macOS: trust for this account first; the whole Mac only after an explanation
+// ---------------------------------------------------------------------------
+
+type Run = (file: string, args: string[]) => Promise<unknown>;
+const run: Run = (file, args) => execFileAsync(file, args);
+
+export type StepOutcome = { outcome: 'trusted' | 'cancelled' | 'failed'; detail?: string };
+
+/** macOS says this when the person dismisses its password prompt (or osascript's). */
+const CANCELLED = /cancel|\(-128\)|-128\b/i;
+
+/**
+ * Trust the certificate for this macOS account only (the user trust domain): no administrator
+ * needed; macOS may ask for the account's own password. Steps, each forgiving what it can:
+ *  1. put the certificate in the login keychain (no password); one already there is fine;
+ *  2. mark it trusted for TLS in this account's trust settings;
+ *  3. whatever step 2 said, ask the trust store: an earlier run (or this one, before an error)
+ *     may already have done it.
+ * A dismissed password prompt is "cancelled": the person said no, which must never escalate to
+ * asking for an administrator.
+ */
+export async function trustForThisUser (certPath: string, deps: { run?: Run; isTrusted?: (p: string) => Promise<boolean>; log?: (m: string) => void } = {}): Promise<StepOutcome> {
+  const exec = deps.run ?? run;
+  const trusted = deps.isTrusted ?? isCertTrusted;
+  const log = deps.log ?? certLog;
+  const login = path.join(os.homedir(), 'Library/Keychains/login.keychain-db');
+  try {
+    await exec('security', ['add-certificates', '-k', login, certPath]);
+  } catch (error) {
+    const detail = runError(error);
+    if (!/already in|already exists|duplicate|-25299/i.test(detail)) log(`[cert] adding to the login keychain failed: ${detail}`);
+  }
+  try {
+    await exec('security', ['add-trusted-cert', '-r', 'trustRoot', '-p', 'ssl', '-k', login, certPath]);
+    log('[cert] trusted for this account');
+    return { outcome: 'trusted' };
+  } catch (error) {
+    const detail = runError(error);
+    if (CANCELLED.test(detail)) { log(`[cert] trusting for this account: the person cancelled (${detail})`); return { outcome: 'cancelled', detail }; }
+    if (await trusted(certPath)) { log(`[cert] trusting for this account reported an error, but it is trusted: ${detail}`); return { outcome: 'trusted' }; }
+    log(`[cert] trusting for this account failed: ${detail}`);
+    return { outcome: 'failed', detail };
+  }
+}
+
+/** Trust the certificate for every account on this Mac (System keychain): macOS asks for an administrator. */
+export async function trustForThisMac (certPath: string, deps: { run?: Run; log?: (m: string) => void } = {}): Promise<StepOutcome> {
+  const exec = deps.run ?? run;
+  const log = deps.log ?? certLog;
+  // Built from a JSON-quoted path so shell metacharacters in certPath cannot break out of the string.
+  const innerCmd = 'security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain ' + JSON.stringify(certPath);
+  try {
+    await exec('osascript', ['-e', `do shell script ${JSON.stringify(innerCmd)} with administrator privileges`]);
+    log('[cert] trusted for this Mac (administrator)');
+    return { outcome: 'trusted' };
+  } catch (error) {
+    const detail = runError(error);
+    if (CANCELLED.test(detail)) { log(`[cert] trusting for this Mac: the person cancelled (${detail})`); return { outcome: 'cancelled', detail }; }
+    log(`[cert] trusting for this Mac failed: ${detail}`);
+    return { outcome: 'failed', detail };
+  }
+}
+
+/** What the explanatory sheet is for: the first ask (this account), or the administrator step. */
+export type CertAskKind = 'account' | 'admin';
+
+/**
+ * The in-app sheet (CertTrustSheet in the page), when the page has one mounted: it explains
+ * first, and its button leads to macOS's own prompt. The page registers on 'cert-ui:ready';
+ * until it does (still opening, or locked) we wait a while, then fall back to a native dialog
+ * with the same words.
+ */
+let certUi: { sender: Electron.WebContents } | null = null;
+/** whether the app wires the sheet at all (tests and early failures don't): only then is it worth waiting for */
+let certUiWired = false;
+const certAnswers = new Map<number, (yes: boolean) => void>();
+let certAskId = 0;
+const UI_WAIT_MS = 120_000;
+
+export function registerCertTrustUi (ipcMain: Pick<Electron.IpcMain, 'handle'>): void {
+  certUiWired = true;
+  ipcMain.handle('cert-ui:ready', (event) => { certUi = { sender: event.sender }; return true; });
+  ipcMain.handle('cert-ui:answer', (event, args: unknown) => {
+    const { id, yes } = (args ?? {}) as { id?: unknown; yes?: unknown };
+    if (!certUi || event.sender !== certUi.sender || typeof id !== 'number') return false;
+    const resolve = certAnswers.get(id);
+    certAnswers.delete(id);
+    resolve?.(yes === true);
+    return true;
+  });
+}
+
+async function askCertUi (kind: CertAskKind): Promise<boolean | null> {
+  const started = Date.now();
+  while (certUiWired && (!certUi || certUi.sender.isDestroyed()) && Date.now() - started < UI_WAIT_MS) await new Promise(r => setTimeout(r, 500));
+  if (!certUi || certUi.sender.isDestroyed()) return null;
+  const id = ++certAskId;
+  return await new Promise<boolean>(resolve => {
+    certAnswers.set(id, resolve);
+    certUi!.sender.send('cert-ui:ask', { id, kind });
+  });
+}
+
+const MAC_TEXT: Record<CertAskKind, { message: string; detail: string; yes: string }> = {
+  account: {
+    message: 'Allow secure connections',
+    detail: 'Some apps need a secure link to your wallet on this Mac.\n\n'
+      + '✓ Only works on this computer\n✓ Can\'t be used for any website\n✓ Remove it anytime in Keychain Access\n\n'
+      + 'macOS will ask for your password.',
+    yes: 'Allow',
+  },
+  admin: {
+    message: 'Allow for this Mac',
+    detail: 'Your account couldn\'t allow it on its own, so this needs an administrator.\n\n'
+      + '✓ Only works on this computer\n✓ Can\'t be used for any website\n✓ Your password goes to macOS, never to BSV Browser\n\n'
+      + 'macOS will ask for an administrator password.',
+    yes: 'Continue',
+  },
+};
+
+async function askMac (kind: CertAskKind, parentWindow?: BrowserWindow | null): Promise<boolean> {
+  const inApp = await askCertUi(kind);
+  if (inApp !== null) return inApp;
+  const text = MAC_TEXT[kind];
+  const { response } = await showDialog(parentWindow, { type: 'info', title: 'Trust certificate', message: text.message, detail: text.detail, buttons: [text.yes, 'Not now'], defaultId: 0, cancelId: 1 });
+  return response === 0;
+}
+
+export async function installOnMac (certPath: string, parentWindow?: BrowserWindow | null): Promise<InstallOutcome> {
+  if (!(await askMac('account', parentWindow))) return 'declined';
+  const user = await trustForThisUser(certPath);
+  if (user.outcome === 'trusted') return 'installed';
+  if (user.outcome === 'cancelled') return 'declined';
+  // This account couldn't: explain, and only on the person's say-so ask for an administrator.
+  if (!(await askMac('admin', parentWindow))) return 'declined';
+  const mac = await trustForThisMac(certPath);
+  if (mac.outcome === 'trusted') return 'installed';
+  if (mac.outcome === 'cancelled') return 'declined';
+  await showDialog(parentWindow, {
+    type: 'error', title: 'Certificate not installed', message: "BSV Browser couldn't install its certificate.",
+    detail: `Trust the certificate yourself in Keychain Access. It's saved at:\n${certPath}\n\nError: ${mac.detail ?? ''}`,
+    buttons: ['Close'],
+  });
+  return 'failed';
 }
 
 /**

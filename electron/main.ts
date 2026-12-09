@@ -22,7 +22,7 @@ import { ColorStoreService, MANDALA_STORE_CHANNELS, MANDALA_STORE_KEY_PREFIX, de
 import { COLOR_GUARD_CHANNELS, createColorHeldSweeper, registerColorGuardIpc, sharedColorGuardJournal, sweepColorGuard } from './colorBroadcastGuard.js';
 import { arcadeUrl } from './endpoints.js';
 import { getBootConfig } from './bootConfig.js';
-import { checkAndRepairCertTrust } from './sslCert.js';
+import { checkAndRepairCertTrust, registerCertTrustUi } from './sslCert.js';
 import { applyUserDataOverride } from './userDataOverride.js';
 import { hideLocalAddressesFromWebRtc, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
 import { isDevMode } from './rendererSource.js';
@@ -618,6 +618,8 @@ ipcMain.handle('proxy-fetch-manifest', async (event, inputUrl: string) => {
 });
 
 ipcMain.handle('cert:check-and-repair', async () => checkAndRepairCertTrust(mainWindow));
+// The certificate trust prompt's in-app sheet (CertTrustSheet): explained in the app, then macOS asks.
+registerCertTrustUi(ipcMain);
 
 // Process exits in this handler; the invoke Promise is not observed by the renderer.
 ipcMain.handle('app:restart', async () => {

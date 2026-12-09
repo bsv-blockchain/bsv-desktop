@@ -90,6 +90,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
+  // Trusting the local HTTPS bridge's certificate (electron/sslCert.ts): the page explains it in a
+  // sheet (CertTrustSheet), then macOS asks for the password.
+  certTrust: {
+    ready: (): Promise<boolean> => ipcRenderer.invoke('cert-ui:ready'),
+    answer: (id: number, yes: boolean): Promise<boolean> => ipcRenderer.invoke('cert-ui:answer', { id, yes }),
+    onAsk: (callback: (ask: { id: number; kind: 'account' | 'admin' }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ask: { id: number; kind: 'account' | 'admin' }) => callback(ask);
+      ipcRenderer.on('cert-ui:ask', listener);
+      return () => { ipcRenderer.removeListener('cert-ui:ask', listener); };
+    },
+  },
+
   // Copy to phone (electron/walletCopy/listener.ts): a pipe for encrypted frames; the page runs the protocol.
   walletCopy: {
     start: (instance: string) => ipcRenderer.invoke('walletCopy:start', { instance }),

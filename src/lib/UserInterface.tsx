@@ -46,6 +46,7 @@ import { UpdateNotification } from './components/UpdateNotification'
 import PrivacyPolicy from './pages/Policies/privacy'
 import UsagePolicy from './pages/Policies/usage'
 import NetworkSettingsDialog from './components/NetworkSettingsDialog'
+import CertTrustSheet from './components/CertTrustSheet'
 
 interface UserInterfaceProps {
   onWalletReady: (wallet: WalletInterface) => Promise<(() => void) | undefined>;
@@ -91,6 +92,7 @@ const UserInterface: React.FC<UserInterfaceProps> = ({ onWalletReady, nativeHand
                 <CounterpartyPermissionHandler />
                 <UpdateNotificationWrapper />
                 <NetworkSettingsDialog />
+                <CertTrustSheet />
                 <Switch>
                   <Route exact path='/' component={Greeter} />
                   <Route path='/dashboard' component={Dashboard} />

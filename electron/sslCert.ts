@@ -186,7 +186,8 @@ export async function generateSelfSignedCert(): Promise<CertificateKeyPair> {
 
   // Save to disk
   fs.writeFileSync(certPath, certPem);
-  fs.writeFileSync(keyPath, keyPem);
+  // The bridge's private key: readable by this user only.
+  fs.writeFileSync(keyPath, keyPem, { mode: 0o600 });
 
   console.log('SSL certificate generated and saved');
 

@@ -60,7 +60,23 @@ export function sessionKey (kind: SessionKind, request: SessionRequest, scope: s
 export function createSessionGrants () {
   const pending = new Map<string, string>()
   const granted = new Set<string>()
+  /** lasting approvals ("For 30 days", "Always") on their way to being saved: key and expiry */
+  const lasting = new Map<string, { key: string, expiry: number }>()
   return {
+    /** A lasting approval is being saved as a token: keep its key, in case saving fails (deviceGrants.ts). */
+    holdLasting (requestID: string, expiry: number) {
+      const key = pending.get(requestID)
+      pending.delete(requestID)
+      if (key) lasting.set(requestID, { key, expiry })
+      if (lasting.size > MAX_PENDING) lasting.delete(lasting.keys().next().value as string)
+    },
+    /** The token's save finished: hand back what was held (to keep on this computer if it failed). */
+    takeLasting (requestID: string | undefined): { key: string, expiry: number } | undefined {
+      if (!requestID) return undefined
+      const held = lasting.get(requestID)
+      lasting.delete(requestID)
+      return held
+    },
     /** A request was queued for a prompt: keep its key, in case it is approved "Until I lock". */
     note (requestID: string, key: string | null) {
       if (!requestID || !key) return
@@ -79,7 +95,7 @@ export function createSessionGrants () {
     /** The request was answered another way. */
     forget (requestID: string) { pending.delete(requestID) },
     has (key: string | null): boolean { return !!key && granted.has(key) },
-    clear () { granted.clear(); pending.clear() },
+    clear () { granted.clear(); pending.clear(); lasting.clear() },
     get size () { return granted.size },
   }
 }

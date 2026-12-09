@@ -23,6 +23,7 @@ import AccessPageSkeleton from '../AccessPageSkeleton';
 import { useBackCommand } from '../useBackCommand';
 import LoadFailed from '../LoadFailed';
 import AutoPaySiteControl from '../../../components/autoPay/AutoPaySiteControl';
+import AppAccessManage from './AppAccessManage';
 
 // Placeholder type for App Data - adjust based on actual SDK response
 interface AppData {
@@ -232,6 +233,9 @@ const AppAccess: React.FC = () => {
           </Box>
         )
       }
+
+      {/* approvals saved only on this computer, and Disconnect */}
+      <AppAccessManage domain={appData.domain} name={known?.name || appData.name} />
     </Box >
   );
 };

@@ -153,3 +153,20 @@ describe('wallet copy: a whole copy', () => {
     await expect(responder).rejects.toThrow()
   })
 })
+
+import { decodeMessage, encodeMessage } from '../src/lib/services/walletCopy/protocol'
+
+describe('wallet copy: the wire format of binary fields', () => {
+  it('carries byte lists as base64 and brings them back as the same numbers, in under half the room', () => {
+    const rawTx = Array.from({ length: 600 }, (_, i) => (i * 37) % 256)
+    const message = { t: 'chunk', profile: 0, chunk: { transactions: [{ txid: 'ab', rawTx, satoshis: 1000, small: [1, 2, 3] }], bytes: Uint8Array.from([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6]) } }
+    const compact = encodeMessage(message)
+    const plain = new TextEncoder().encode(JSON.stringify({ ...message, chunk: { ...message.chunk, bytes: Array.from(message.chunk.bytes) } }))
+    expect(compact.length).toBeLessThan(plain.length / 2)
+    const back = decodeMessage<any>(compact)
+    expect(back.chunk.transactions[0].rawTx).toEqual(rawTx)
+    expect(back.chunk.transactions[0].small).toEqual([1, 2, 3]) // short lists stay as they are
+    expect(back.chunk.bytes).toEqual(Array.from(message.chunk.bytes))
+    expect(back.chunk.transactions[0].satoshis).toBe(1000)
+  })
+})

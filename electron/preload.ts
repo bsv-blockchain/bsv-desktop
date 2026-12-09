@@ -99,6 +99,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     stop: (): Promise<void> => ipcRenderer.invoke('walletCopy:stop'),
     protect: (on: boolean): Promise<boolean> => ipcRenderer.invoke('walletCopy:protect', on),
     deviceName: (): Promise<string> => ipcRenderer.invoke('walletCopy:device-name'),
+    saveFile: (name: string, data: Uint8Array): Promise<{ ok: true, fileName: string } | { ok: false, error: string }> => ipcRenderer.invoke('walletCopy:save-file', { name, data }),
+    revealFile: (): Promise<boolean> => ipcRenderer.invoke('walletCopy:reveal-file'),
+    deleteFile: (): Promise<boolean> => ipcRenderer.invoke('walletCopy:delete-file'),
     on: (channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void) => {
       const name = `walletCopy:${channel}`
       const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);

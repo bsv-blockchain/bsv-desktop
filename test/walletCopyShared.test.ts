@@ -9,9 +9,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const SHARED_FILES: Record<string, string> = {
+  'copyFile.ts': 'ed21f1b7c5c5bc5cb376167dda401f1480e481d592fe0aa8a701dc09b4c38e15',
   'noise.ts': '78beca4d76c7db0cc4eff12866f93acf3d58b3cbaeed5775f7ab4f27650f51d9',
-  'protocol.ts': '64c205ed77db662cfb9e2dc55d0080b61c4892f098389e182a967e740ea44ffe',
-  'session.ts': '94e3df2480735d5e08b5589a48c1de05af6b6d061da67c2af689938385c6c9ed',
+  'protocol.ts': 'b6887fd26c60441e8afd0a748395302795a117db831ca275e9b7f60324d280f5',
+  'session.ts': '6ebf3f2c75b014205ad35d556c7cd58110c20eca175e23f383fc703a9204b207',
   'suite.ts': 'a7f3eb35db3bbc71584509f234d64bca4b02da259c47f1d0493b448e8548aed0',
 }
 

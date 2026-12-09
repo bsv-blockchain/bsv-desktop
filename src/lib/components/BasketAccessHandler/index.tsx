@@ -55,7 +55,7 @@ const BasketAccessHandler = () => {
             void catchPermissionSave(managers.permissionsManager?.grantPermission({
                 requestID: basketRequests[0].requestID,
                 ...duration.argsFor(basketRequests[0].requestID)
-            }), 'basket grant')
+            }), 'basket grant', basketRequests[0].requestID)
             duration.commit()
         }
         advanceBasketQueue(basketRequests[0]?.requestID)
@@ -66,11 +66,8 @@ const BasketAccessHandler = () => {
         markGranted(others.map(r => r.requestID))
         for (const r of others) {
             approve(r.originator)
-            managers.permissionsManager?.grantPermission({ requestID: r.requestID, ...duration.argsFor(r.requestID) })
-                ?.catch(error => {
-                    console.error('Error granting basket access:', error)
-                    unmark(r.requestID)
-                })
+            // the app is answered either way; a lasting choice that can't be saved is kept on this computer
+            void catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID: r.requestID, ...duration.argsFor(r.requestID) }), 'basket grant', r.requestID)
         }
         void handleGrant()
     }

@@ -13,7 +13,7 @@
  */
 import net from 'node:net'
 import os from 'node:os'
-import { app, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import { app, dialog, powerSaveBlocker, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -158,12 +158,25 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
     await session.stopListening().catch(() => {})
   }
 
+  /**
+   * The computer stays awake while a copy is set up or running (a big wallet takes minutes, and
+   * sleep would cut the connection). Released when the session ends. (Absent in plain-Node tests.)
+   */
+  let awake: number | null = null
+  const stayAwake = (on: boolean) => {
+    try {
+      if (on && awake === null) awake = powerSaveBlocker?.start('prevent-app-suspension') ?? null
+      if (!on && awake !== null) { powerSaveBlocker?.stop(awake); awake = null }
+    } catch { /* not in Electron */ }
+  }
+
   const stop = async () => {
     if (!session) return
     const s = session
     session = null
     clearTimeout(s.window)
     await s.shutdown().catch(() => {})
+    stayAwake(false)
   }
 
   /** A connection arrived: give it an id, a deadline to prove itself, and tell the page. */
@@ -184,7 +197,10 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
 
   /** macOS: the Network.framework helper (local network and AWDL). */
   const startHelper = async (s: Session, instance: string, bin: string): Promise<{ ok: true, port: number } | null> => {
-    const child = spawn(bin, [instance], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } })
+    // The helper's loopback allowance is for development only: an installed app never passes it on.
+    const env = { ...process.env }
+    if (app.isPackaged) delete env.BSV_WALLET_COPY_ALLOW_LOOPBACK
+    const child = spawn(bin, [instance], { stdio: ['pipe', 'pipe', 'pipe'], env })
     const ours = new Map<number, number>() // helper id → our id
     const send = (cmd: object) => { try { child.stdin.write(JSON.stringify(cmd) + '\n') } catch { /* gone */ } }
     let buffer = ''
@@ -286,6 +302,7 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
       stopListening: async () => {}, shutdown: async () => {},
     }
     session = s
+    stayAwake(true)
     const bin = options.helperBin !== undefined ? options.helperBin : helperPath()
     if (bin) {
       const started = await startHelper(s, instance, bin)
@@ -336,6 +353,42 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
   ipcMain.handle('walletCopy:device-name', (event) => {
     trusted(event)
     return deviceName()
+  })
+
+  // Copy with a file (docs §5.3): the page seals it; here it's saved where the person chooses,
+  // readable by them only. Its key is never here: it's in the QR the page shows afterwards.
+  let savedPath = ''
+  ipcMain.handle('walletCopy:save-file', async (event, args: unknown) => {
+    trusted(event)
+    const { name, data } = (args ?? {}) as { name?: unknown, data?: unknown }
+    if (!(data instanceof Uint8Array) || data.length === 0) return { ok: false, error: 'invalid' }
+    const win = getMainWindow()
+    const fileName = (typeof name === 'string' && /^[\w .()-]{1,64}\.bsvcopy$/.test(name) ? name : 'BSV wallet copy.bsvcopy')
+    const options = { defaultPath: path.join(app.getPath('downloads'), fileName), filters: [{ name: 'Wallet copy', extensions: ['bsvcopy'] }] }
+    // Development builds only: save without the dialog (automated tests can't click it)
+    const testDir = !app.isPackaged ? process.env.BSV_WALLET_COPY_SAVE_DIR : undefined
+    const chosen = testDir ? { canceled: false, filePath: path.join(testDir, fileName) } : win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    if (chosen.canceled || !chosen.filePath) return { ok: false, error: 'canceled' }
+    try {
+      fs.writeFileSync(chosen.filePath, data, { mode: 0o600 })
+      savedPath = chosen.filePath
+      return { ok: true, fileName: path.basename(chosen.filePath) }
+    } catch (error) {
+      log(`[walletCopy] save failed: ${(error as Error).message}`)
+      return { ok: false, error: 'write' }
+    }
+  })
+  // Show the saved file in Finder / Explorer (to AirDrop it, or drag it to a drive)
+  ipcMain.handle('walletCopy:reveal-file', (event) => {
+    trusted(event)
+    if (savedPath && fs.existsSync(savedPath)) shell.showItemInFolder(savedPath)
+    return !!savedPath
+  })
+  // After the copy: delete the file we saved (it holds the wallet's records, sealed)
+  ipcMain.handle('walletCopy:delete-file', (event) => {
+    trusted(event)
+    if (!savedPath) return false
+    try { fs.rmSync(savedPath, { force: true }); savedPath = ''; return true } catch { return false }
   })
 
   return () => { void stop() }

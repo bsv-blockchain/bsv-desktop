@@ -139,6 +139,10 @@ export interface ElectronAPI {
     /** hide the window from screenshots and screen sharing; false where the OS can't (Linux) */
     protect(on: boolean): Promise<boolean>
     deviceName(): Promise<string>
+    /** save a sealed copy file (Save dialog, .bsvcopy), then show it in the folder or delete it */
+    saveFile(name: string, data: Uint8Array): Promise<{ ok: true, fileName: string } | { ok: false, error: string }>
+    revealFile(): Promise<boolean>
+    deleteFile(): Promise<boolean>
     on(channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void): () => void
   }
   /** Pause apps: while paused the local bridge refuses every app (see electron/bridgeControl.ts). */

@@ -824,16 +824,18 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     </Stack>
   )
 
-  // Fully unlocked: don't wrap the app in our theme — AppThemeProvider owns that.
-  if (gateMode === 'ready' && !showGate) {
-    return <>{children}</>
-  }
+  // The app's tree sits in the same place whether or not a gate shows over it: the enroll overlay
+  // (the first secret write asks for a password) must not remount the app beneath it, or a flow in
+  // progress (opening a wallet, a copy from a phone) starts over. Our theme wraps only the gate;
+  // the app's own AppThemeProvider owns the app's.
+  const appTree = gateMode === 'ready' || isEnroll ? children : null
+  if (!showGate) return <>{appTree}</>
 
   return (
-    <ThemeProvider theme={theme}>
+    <>
+      {appTree}
+      <ThemeProvider theme={theme}>
       <CssBaseline />
-      {/* Keep wallet tree mounted under enroll overlay so subscriptions survive. */}
-      {isEnroll && children}
       {showGate && (
         <Box
           sx={{
@@ -851,7 +853,8 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           <Box sx={{ position: 'relative', zIndex: 1, minHeight: '100%', display: 'flex', flexDirection: 'column', '& > *': { flex: 1 } }}>{gatePanel}</Box>
         </Box>
       )}
-    </ThemeProvider>
+      </ThemeProvider>
+    </>
   )
 }
 

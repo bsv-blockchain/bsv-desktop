@@ -10,6 +10,7 @@
 import { secp256k1Suite, webCryptoAead } from './suite'
 import { acceptAsResponder, encodeInvite, makeInvite, QR_LIFETIME_MS, type CopyInvite, type DeviceInfo, type FramePipe, type ProfileOffer } from './protocol'
 import { CopyError, runSender, type CopyErrorCode, type SenderResult } from './session'
+import { COPY_PAGE_ITEMS } from './copyFile'
 import type { NoiseKeyPair } from './noise'
 
 export type CopyToPhoneState =
@@ -17,7 +18,7 @@ export type CopyToPhoneState =
   | { phase: 'showing', qr: string, expiresAt: number, protected: boolean }
   | { phase: 'approve', code: string, peer: DeviceInfo }
   | { phase: 'confirming', peer: DeviceInfo }
-  | { phase: 'copying', peer: DeviceInfo, profile?: number, chunks: number }
+  | { phase: 'copying', peer: DeviceInfo, profile?: number, chunks: number, records: number, total?: number }
   | { phase: 'done', peer: DeviceInfo, result: SenderResult }
   | { phase: 'error', code: CopyErrorCode | 'no-network' | 'no-bridge' | 'window-closed' }
 
@@ -40,10 +41,10 @@ export interface CopyToPhoneControl {
 }
 
 const suite = secp256k1Suite(webCryptoAead)
-const PLATFORM = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform) ? 'windows' : typeof navigator !== 'undefined' && /Linux/i.test(navigator.platform) ? 'linux' : 'macos'
+export const PLATFORM = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform) ? 'windows' : typeof navigator !== 'undefined' && /Linux/i.test(navigator.platform) ? 'linux' : 'macos'
 
 /** One TCP connection, as a FramePipe fed by the Electron events. */
-function connectionPipe (api: NonNullable<Window['electronAPI']['walletCopy']>, conn: number): FramePipe & { push(frame: Uint8Array): void, end(): void } {
+export function connectionPipe (api: NonNullable<Window['electronAPI']['walletCopy']>, conn: number): FramePipe & { push(frame: Uint8Array): void, end(): void } {
   const queue: Uint8Array[] = []
   const waiters: Array<{ resolve: (f: Uint8Array) => void, reject: (e: Error) => void }> = []
   let closed = false
@@ -62,10 +63,18 @@ function connectionPipe (api: NonNullable<Window['electronAPI']['walletCopy']>, 
 }
 
 /** The session that owns the listener: starting another one ends it first (one copy at a time). */
-let active: CopyToPhoneControl | null = null
+let active: { cancel(): Promise<void> } | null = null
+
+/** End whichever copy (to or from a phone) is running, and make `next` the one running. */
+export async function takeOverCopy (next: { cancel(): Promise<void> } | null): Promise<void> {
+  const previous = active
+  active = next
+  if (previous && previous !== next) await previous.cancel()
+}
+export const isActiveCopy = (control: { cancel(): Promise<void> }): boolean => active === control
 
 export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyToPhoneControl> {
-  await active?.cancel()
+  await takeOverCopy(null)
   const api = window.electronAPI?.walletCopy
   const storage = window.electronAPI?.storage
   let answerMatch: ((match: boolean) => void) | null = null
@@ -121,6 +130,7 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
     if (rotate) clearTimeout(rotate)
     await api.accepted(conn)
     const peer = channel.peer
+    const counted = new Set<number>()
     try {
       const result = await runSender(channel, {
         approve: async code => {
@@ -143,12 +153,18 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
           return phrase
         },
         syncChunk: async (profile, args) => {
-          const reply = await storage.callMethod(profile.identityKey, opts.chain, 'getSyncChunk', [args])
+          // the first page of each profile also counts what's coming, for the progress bar
+          const first = !counted.has(profile.index)
+          counted.add(profile.index)
+          // big pages: the toolbox pages by offset, so fewer, larger pages read a big wallet ~2× faster
+          // (its 10 MB size cap still bounds each one)
+          const page = { ...(args as { maxItems?: number }), maxItems: Math.max((args as { maxItems?: number })?.maxItems ?? 0, COPY_PAGE_ITEMS) }
+          const reply = await storage.callMethod(profile.identityKey, opts.chain, 'getSyncChunk', [first ? { ...page, includeTotals: true } : page])
           if (!reply.success) throw new CopyError('storage', reply.error)
           return reply.result
         },
         localBundle: async () => opts.localBundle(),
-        onStage: (stage, detail) => { if (stage === 'sending') opts.onState({ phase: 'copying', peer, profile: detail?.profile, chunks: detail?.chunks ?? 0 }) },
+        onStage: (stage, detail) => { if (stage === 'sending') opts.onState({ phase: 'copying', peer, profile: detail?.profile, chunks: detail?.chunks ?? 0, records: detail?.records ?? 0, total: detail?.total }) },
       })
       channel.close()
       await finish({ phase: 'done', peer, result })
@@ -174,7 +190,7 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
 
   const control: CopyToPhoneControl = {
     answer (match) { const resolve = answerMatch; answerMatch = null; resolve?.(match) },
-    async cancel () { answerMatch?.(false); await finish(); if (active === control) active = null },
+    async cancel () { answerMatch?.(false); await finish(); if (isActiveCopy(control)) active = null },
   }
   active = control
   opts.onState({ phase: 'starting' })

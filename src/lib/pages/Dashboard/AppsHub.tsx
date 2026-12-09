@@ -25,7 +25,7 @@ import { NoMatchArt } from '../../components/art/NoMatchArt'
 import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
 import { SkeletonBlock, SkeletonRegion } from '../../components/Skeleton'
-import { AppsOutlineIcon, ChevronDownIcon, CopyOutlineIcon, EllipsisHorizontalIcon, GridOutlineIcon, OpenOutlineIcon, PinOutlineIcon, SearchIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../components/icons'
+import { AppsOutlineIcon, ChevronDownIcon, CopyOutlineIcon, EllipsisHorizontalIcon, GridOutlineIcon, OpenOutlineIcon, PinOutlineIcon, SearchIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, UnlinkOutlineIcon } from '../../components/icons'
 import { usePageCommands, type Command } from '../../components/shell/commands'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
 import { ROVING_ATTR, ROVING_LIST_SX, useRovingList } from './useRovingList'
@@ -39,6 +39,7 @@ import { removeRecentApps, setRecentAppPinned, type RecentApp } from './Apps/get
 import CategoryFilter from './Apps/CategoryFilter'
 import AppDetailsSheet from './Apps/AppDetailsSheet'
 import DisconnectSheet from './Apps/DisconnectSheet'
+import DisconnectAppSheet from './Apps/DisconnectAppSheet'
 import { disconnectApps, originatorOf, type PermissionsRevoker } from './Apps/disconnectApps'
 import { useAppAccess } from './Apps/useAppAccess'
 import { useAutoPaidLast24h } from '../../components/autoPay/AutoPaySiteControl'
@@ -205,6 +206,8 @@ export default function AppsHub() {
    */
   const unused = useMemo(() => disconnectCandidates(connectedAll), [connectedAll])
   const [disconnecting, setDisconnecting] = useState(false)
+  /** one app's Disconnect…, from its ⋯ menu */
+  const [disconnectOne, setDisconnectOne] = useState<{ domain: string, name: string } | null>(null)
   const disconnectButton = useRef<HTMLButtonElement>(null)
   const runDisconnect = async (domains: string[], onProgress: (finished: number, total: number) => void) => {
     const revoker = managers.permissionsManager as unknown as PermissionsRevoker | undefined
@@ -477,7 +480,10 @@ export default function AppsHub() {
         { label: recentApps.find(entry => bare(entry.domain) === bare(app.domain))?.isPinned ? t('apps_v2_unpin') : t('apps_v2_pin'), icon: <PinOutlineIcon fontSize="small" />, onClick: () => void togglePin(app) },
       ] : []),
       { label: t('apps_menu_copy_address'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => appAddress(app) },
+      // last, set apart and red: it asks first (DisconnectAppSheet)
+      ...(isConnected(app) ? [{ label: t('apps_menu_disconnect'), icon: <UnlinkOutlineIcon fontSize="small" />, danger: true, onClick: () => setDisconnectOne({ domain: app.domain, name: app.name || app.domain }) }] : []),
     ]} />
+    <DisconnectAppSheet app={disconnectOne} onClose={() => setDisconnectOne(null)} onDone={reloadAccess} />
   </Box>
 }
 

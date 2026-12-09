@@ -23,7 +23,7 @@ import { getWalletService } from '../../hooks/useWalletService'
 import QrScanner from '../Dashboard/Payments/QrScanner'
 import { recoveryOptionsFor } from '../Recovery/recoveryOptions'
 import { derivePresentationKeyFromMnemonic } from '../../utils/keyMaterial'
-import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CodeSlashOutlineIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, PeopleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon } from '../../components/icons'
+import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CodeSlashOutlineIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, PeopleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon, PhonePortraitOutlineIcon } from '../../components/icons'
 import OfflineBanner from '../../components/shell/OfflineBanner'
 import { markFirstRunSeen, markWalletCreated } from '../../components/firstRun/firstRunStore'
 import { toast } from '../../utils/toast'
@@ -33,6 +33,10 @@ import { markWalletBackedUp } from '../../services/walletCheck/backupMarker'
 import { markTryOutWallet } from '../../services/walletCheck/tryOutMarker'
 import { readSkipBackupCheck } from '../../utils/devSettings'
 import PhraseCheck from './PhraseCheck'
+import CopyFromPhone from './CopyFromPhone'
+import type { ReceivedWallet } from '../../services/walletCopy/desktopReceiver'
+import { applyPhoneBundle } from '../../services/walletCopy/phoneBundle'
+import { rememberDevice } from '../../services/walletCopy/devices'
 import { makePhraseCheck, phraseCheckPassed } from './phraseCheckModel'
 import { KeyTurnArt } from '../../components/art/KeyTurnArt'
 import { BrowserSignArt } from '../../components/art/BrowserSignArt'
@@ -45,7 +49,7 @@ import { hasOpenOverlay, isMacPlatform } from '../../components/shell/shortcuts'
 import { ExplainerPanel, ProgressSteps, TwoColumn, type ExplainerItem } from './GreeterLayout'
 import { plainWalletError } from '../../utils/walletErrors'
 
-type EntryMode = 'welcome' | 'create' | 'import'
+type EntryMode = 'welcome' | 'create' | 'import' | 'phone'
 
 /** New wallets use BSV Wallet's mnemonic scheme. Saved legacy identities keep their own unlock flow. */
 export default function Greeter({ history, initialMode = 'welcome' }: { history: any; initialMode?: EntryMode }) {
@@ -312,6 +316,40 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     finally { setBusy(false) }
   }
 
+  /**
+   * Copy from phone (CopyFromPhone): the phrase, the profiles and the phone's settings arrived, and
+   * each profile's records are already in this computer's storage. Open it as importing the
+   * phrase does, with the phone's profiles (same indices, same names) and its network.
+   */
+  const openCopiedWallet = async (copied: ReceivedWallet) => {
+    const network = copied.chain as WalletChain
+    configure('mnemonic', network)
+    // Switching network rebuilds the manager: wait for the one on this network, not the one it replaces.
+    const svc = getWalletService()
+    const manager: any = await new Promise((resolve, reject) => {
+      const ready = (s: ReturnType<typeof svc.getSnapshot>) => s.loginType === 'mnemonic' && s.selectedNetwork === network && !['unconfigured', 'configured', 'initializing'].includes(s.lifecycle) ? s.managers.walletManager : undefined
+      const finish = (m?: any, error?: Error) => { clearTimeout(timer); svc.off('stateChanged', check); if (m) resolve(m); else reject(error) }
+      const check = (s: ReturnType<typeof svc.getSnapshot>) => { const m = ready(s); if (m) finish(m); else if (s.lifecycle === 'error') finish(undefined, new Error(svc.startupError || t('greeter_error_prepare_wallet'))) }
+      const timer = setTimeout(() => finish(undefined, new Error(t('greeter_error_still_getting_ready'))), 30_000)
+      svc.on('stateChanged', check)
+      check(svc.getSnapshot())
+    })
+    if (!(manager instanceof MnemonicProfileWalletManager)) throw new Error(t('greeter_error_still_getting_ready'))
+    manager.adoptProfiles(copied.offer.profiles.map(p => ({ index: p.index, name: p.name })))
+    const material = deriveMnemonicWallet(copied.mnemonic)
+    secrets.setKeyHex(material.keyHex)
+    secrets.setMnemonic(material.mnemonic)
+    if (manager.authenticated) manager.destroy()
+    await manager.unlockActiveProfile(material)
+    if (!manager.authenticated || !(manager as any).underlying) throw new Error(t('greeter_error_open_wallet_retry'))
+    secrets.setSnapshot(saveEnhancedSnapshot())
+    try { applyPhoneBundle(copied.bundle, copied.offer.profiles, copied.chain) } catch { /* settings are a convenience; the wallet is open */ }
+    rememberDevice(copied.offer.identityKey, { name: copied.peer.name, platform: copied.peer.platform, lastCopiedAt: Date.now(), direction: 'from' })
+    // It came from the phone, where it was already set up: no first-run welcome over it.
+    try { (manager.listProfiles?.() ?? []).forEach((profile: any) => markFirstRunSeen(profile.id)) } catch { /* it shows once, which is harmless */ }
+    history.replace('/dashboard')
+  }
+
   /** Copies a secret (the words or a share), then clears it from the clipboard after a minute if it's still there. */
   const copySecret = async (copied: string, title = t('copy_copied')) => {
     try {
@@ -413,7 +451,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       : (creating || restoring) && !primaryDisabled ? runPrimary
       : opening && startupError ? () => getWalletService().retrySavedWallet()
       : undefined,
-    escape: (creating || restoring) && !isWorking ? goBack : undefined,
+    escape: (creating || restoring || mode === 'phone') && !isWorking ? goBack : undefined,
   }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -608,6 +646,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     <Box>
       <Typography variant="h2" component="h1" sx={{ mb: 1 }}>{t('greeter_restore_title')}</Typography>
       <Typography color="text.secondary" sx={{ maxWidth: '44ch', textWrap: 'pretty' }}>{t('greeter_restore_body')}</Typography>
+      {/* The wallet is on the phone already: copying it brings its history too, not only the keys. */}
+      {!hasSavedWallet && <Button size="small" startIcon={<PhonePortraitOutlineIcon />} onClick={() => { setError(''); setPhrase(''); setMode('phone') }} sx={{ mt: 1, ml: -1, fontWeight: 600 }}>{t('greeter_restore_from_phone')}</Button>}
     </Box>
     <Tabs value={importMethod} onChange={(_, value) => { setImportMethod(value); setError('') }} variant="fullWidth" sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch' })}><Tab label={t('recover_password_input_label_mnemonic')} value="phrase" id="import-tab-phrase" aria-controls="import-tabpanel" /><Tab label={t('greeter_backup_shares')} value="shares" id="import-tab-shares" aria-controls="import-tabpanel" /><Tab label={t('greeter_restore_tab_file')} value="file" id="import-tab-file" aria-controls="import-tabpanel" /></Tabs>
     <Stack spacing={2.5} role="tabpanel" id="import-tabpanel" aria-labelledby={`import-tab-${importMethod}`}>
@@ -701,6 +741,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
               <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 340, mx: { xs: 'auto', md: 0 } }}>
                 <Button fullWidth variant="contained" size="large" onClick={() => begin('create')} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut} aria-keyshortcuts="Enter">{t('greeter_create_wallet')}<KeyCap>↵</KeyCap></Button>
                 <Button fullWidth size="large" onClick={() => begin('import')} disabled={!!tryingOut} sx={TONAL}>{t('greeter_have_wallet')}</Button>
+                {/* Copy from phone (docs/copy-to-phone.md §3.2): the phone sends its wallet here, over the local network. */}
+                <Button fullWidth size="large" onClick={() => { setError(''); setMode('phone') }} disabled={!!tryingOut} sx={TONAL}>{t('greeter_from_phone')}</Button>
                 {/* Straight in with a new, empty wallet; backing it up can wait (Home keeps reminding). Test coins
                     are offered inside the wallet, on Home's try-out card. */}
                 <Button size="small" onClick={() => { setTryingOut('main'); begin('create') }} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut}
@@ -720,6 +762,13 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
               { icon: null, title: t('greeter_welcome_approve_title'), text: t('greeter_welcome_approve_text') },
               { icon: null, title: t('greeter_welcome_keys_title'), text: t('greeter_welcome_keys_text') },
             ] }]} />} />
+        ) : mode === 'phone' && !legacy ? (
+          <Box sx={{ maxWidth: 640, mx: 'auto', width: '100%' }}>
+            {backButton}
+            <Paper elevation={0} sx={{ p: { xs: 2.5, sm: 4.5 }, bgcolor: 'background.paper', borderRadius: 4, boxShadow: theme => `0 20px 70px ${alpha(theme.palette.common.black, 0.045)}` }}>
+              <CopyFromPhone onReceived={openCopiedWallet} />
+            </Paper>
+          </Box>
         ) : restoring ? (
           <TwoColumn main={restoreMain} aside={<ExplainerPanel live art={<RestoreArt source={importMethod} />} groups={[
             { heading: t('greeter_restore_what_you_can_use'), items: restoreFrom },

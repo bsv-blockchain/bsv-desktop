@@ -12,6 +12,7 @@
  * confirmation before it. The app asks again the next time it needs something.
  */
 import type { PermissionToken } from '@bsv/wallet-toolbox-client'
+import { forgetDeviceGrantsFor } from '../../../components/permissions/deviceGrants'
 
 /** The parts of WalletPermissionsManager this uses (a fake in tests). */
 export interface PermissionsRevoker {
@@ -58,6 +59,8 @@ export async function appPermissionTokens(manager: PermissionsRevoker, domain: s
 
 /** Revokes everything one app holds. Never throws: a failure shows as `done: false`. */
 export async function disconnectApp(manager: PermissionsRevoker, domain: string): Promise<DisconnectResult> {
+  // approvals kept on this computer (when their token couldn't be saved) go too
+  forgetDeviceGrantsFor(domain)
   let tokens: PermissionToken[]
   try { tokens = await appPermissionTokens(manager, domain) }
   catch (problem) {

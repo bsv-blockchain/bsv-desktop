@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Link as RouterLink, Switch, Route, Redirect, useLocation } from 'react-router-dom'
-import { alpha, Backdrop, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography, useMediaQuery } from '@mui/material'
+import { alpha, Backdrop, Box, Button, Chip, CircularProgress, IconButton, LinearProgress, Stack, Tooltip, Typography, useMediaQuery } from '@mui/material'
 
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
@@ -32,6 +32,8 @@ import { useTranslation } from 'react-i18next'
 import { RefreshIcon, SettingsOutlineIcon } from '../../components/icons'
 import NetworkIcon from '../../components/NetworkIcon'
 import { PageSkeleton } from '../../components/Skeleton'
+import { NetworkSwitchArt } from '../../components/art/NetworkSwitchArt'
+import { NETWORKS } from '../../networkConfig'
 /**
  * Each page's code loads on first visit; all of it is fetched in the background once the dashboard
  * is open (see preloadPages), so moving between pages shows the page itself, with only its values
@@ -84,7 +86,7 @@ const chainNames = { main: 'Mainnet', test: 'Testnet', ttn: 'TeraTestNet', tstn:
 
 export default function Dashboard() {
   const { pageLoaded } = useContext(UserContext)
-  const { activeProfile, chain, switchingNetwork, managers } = useContext(WalletContext)
+  const { activeProfile, chain, switchingNetwork, switchingFrom, switchingTo, managers } = useContext(WalletContext)
   const [menuOpen, setMenuOpen] = useState(false)
   const compact = useMediaQuery('(max-width:900px)')
   const wide = useMediaQuery('(min-width:1200px)')
@@ -168,7 +170,7 @@ export default function Dashboard() {
   return <TourProvider setMenuOpen={setMenuOpen} compact={compact}><Box sx={{ minHeight: '100vh', ...(revealing && shellRevealSx) }}>
     {/* The opening screen's drifting lights, fading out under the arriving app. */}
     {revealing && <Box aria-hidden="true" sx={{ position: 'fixed', inset: 0, zIndex: -1, pointerEvents: 'none', animation: `${fadeAway} 900ms ease-out forwards`, '@media (prefers-reduced-motion: reduce)': { animationDuration: '200ms' } }}><DriftBackground speed={3} /></Box>}
-    <Backdrop open={switchingNetwork} sx={{ zIndex: theme => theme.zIndex.drawer + 1, bgcolor: theme => theme.tokens.scrim, backdropFilter: 'blur(3px)' }}><PaperStatus busy={switchingNetwork} /></Backdrop>
+    <Backdrop open={switchingNetwork} sx={{ zIndex: theme => theme.zIndex.modal + 2, bgcolor: theme => theme.tokens.scrim, backdropFilter: 'blur(3px)' }}><NetworkSwitchStatus busy={switchingNetwork} from={switchingFrom} to={switchingTo ?? chain} /></Backdrop>
     <Menu menuOpen={menuOpen} setMenuOpen={setMenuOpen} layout={layout} expanded={expanded} onToggle={toggleSidebar} onPeekClose={() => setPeek(false)} toggleLabel={layout === 'drawer' ? t('sidebar_close') : sidebarLabel} />
     <FirstRunHost />
     <KeyboardShortcuts />
@@ -235,6 +237,28 @@ export default function Dashboard() {
   </Box></TourProvider>
 }
 
-// The closed Backdrop stays mounted, so the message is only there while a switch is under way:
-// once the wallet is open on the new network the status region is empty again.
-function PaperStatus({ busy }: { busy: boolean }) { return <Stack role="status" alignItems="center" gap={2} sx={{ bgcolor: 'background.paper', color: 'text.primary', p: 4, borderRadius: 4 }}><CircularProgress size={28} aria-hidden="true" />{busy && <Typography variant="body2">Opening your wallet on this network…</Typography>}</Stack> }
+/**
+ * While the wallet switches networks: where it's going (the network's icon and name), a picture
+ * of the wallet crossing over, and what changes and what doesn't. The closed Backdrop stays
+ * mounted, so the words are only there while a switch is under way: once the wallet is open on
+ * the new network the status region is empty again.
+ */
+function NetworkSwitchStatus({ busy, from, to }: { busy: boolean; from?: string; to: string }) {
+  const { t } = useTranslation()
+  const name = NETWORKS.find(network => network.id === to)?.label ?? to
+  const test = to !== 'main'
+  return (
+    <Stack role="status" aria-live="polite" alignItems="center" gap={2} sx={{ bgcolor: 'background.paper', color: 'text.primary', px: 4, pt: 3, pb: 3.5, borderRadius: 5, width: 'min(400px, calc(100vw - 32px))', textAlign: 'center', boxShadow: theme => `0 24px 80px ${alpha(theme.palette.common.black, 0.25)}` }}>
+      {busy && <>
+        <NetworkSwitchArt from={from} to={to} scale={0.9} />
+        <Typography variant="h3" component="p" sx={{ textWrap: 'balance' }}>{t('netswitch_title')}</Typography>
+        <Stack direction="row" alignItems="center" gap={1} sx={{ mt: -0.5, px: 1.75, py: 0.75, borderRadius: 999, bgcolor: theme => test ? alpha(theme.palette.warning.main, 0.12) : theme.tokens.fillTertiary, color: test ? 'warning.main' : 'text.primary' }}>
+          <NetworkIcon network={to} sx={{ fontSize: 18 }} aria-hidden />
+          <Typography variant="subtitle1" component="span" sx={{ fontWeight: 600, color: 'inherit' }}>{name}</Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ maxWidth: '36ch', textWrap: 'balance' }}>{t(test ? 'netswitch_body_test' : 'netswitch_body_main')}</Typography>
+        <LinearProgress sx={{ width: 200, borderRadius: 2, mt: 0.5 }} aria-hidden />
+      </>}
+    </Stack>
+  )
+}

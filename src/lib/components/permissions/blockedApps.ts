@@ -12,6 +12,7 @@
  * The storage functions are pure (they take the storage they work on) so they run in tests.
  */
 import { normalizeOrigin } from './approvalHistory'
+import { forgetDeviceGrantsFor } from './deviceGrants'
 
 export interface BlockStorage {
   getItem (key: string): string | null
@@ -139,6 +140,7 @@ export function blockAppNow (originator: string | undefined | null, protectedOri
   const scope = currentBlockScope()
   if (!storage || !scope || !blockHost(originator)) return false
   blockApp(storage, scope, originator, { protectedOrigins })
+  forgetDeviceGrantsFor(originator, scope)
   announce()
   return true
 }

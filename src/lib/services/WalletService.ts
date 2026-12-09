@@ -137,6 +137,9 @@ export type WalletServiceSnapshot = {
   selectedNetwork: WalletNetwork
   networkSettings: NetworkSettingsMap
   switchingNetwork: boolean
+  /** while switching networks: where from, and where to (for the "Opening your wallet on…" screen) */
+  switchingFrom?: WalletNetwork
+  switchingTo?: WalletNetwork
   selectedStorageUrl: string
   messageBoxUrl: string
   useRemoteStorage: boolean
@@ -195,6 +198,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
   private _selectedNetwork: WalletNetwork = DEFAULT_CHAIN
   private _networkSettings = defaultNetworkSettingsMap()
   private _switchingNetwork = false
+  private _switchingFrom: WalletNetwork | undefined
+  private _switchingTo: WalletNetwork | undefined
   private _selectedStorageUrl = ''
   private _messageBoxUrl = MESSAGEBOX_HOST
   private _useRemoteStorage = false
@@ -273,6 +278,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       selectedNetwork: this._selectedNetwork,
       networkSettings: this._networkSettings,
       switchingNetwork: this._switchingNetwork,
+      switchingFrom: this._switchingFrom,
+      switchingTo: this._switchingTo,
       selectedStorageUrl: this._selectedStorageUrl,
       messageBoxUrl: this._messageBoxUrl,
       useRemoteStorage: this._useRemoteStorage,
@@ -498,6 +505,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     const previousSnapshot = this.saveEnhancedSnapshot()
     const previousSettings = this._networkSettings
     this._switchingNetwork = true
+    this._switchingFrom = previousNetwork
+    this._switchingTo = network
     setHttpBridgePaused(true)
     this._emitState()
 
@@ -549,6 +558,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       throw error
     } finally {
       this._switchingNetwork = false
+      this._switchingFrom = undefined
+      this._switchingTo = undefined
       setHttpBridgePaused(false)
       this._emitState()
     }

@@ -27,15 +27,26 @@ const PHONE = { left: 206, top: 34, width: 52, height: 92 }
 /** where the line runs, and how far a chip travels along it */
 const LINE = { left: LAPTOP.left + LAPTOP.width + 6, top: 84, width: PHONE.left - (LAPTOP.left + LAPTOP.width) - 12 }
 const cross = travel(LINE.width - 22)
+const crossBack = travel(-(LINE.width - 22))
 
-export function CopyArt({ mode = 'intro', scale }: ArtProps & { mode?: CopyArtMode }) {
+/** `reverse`: the phone sends (Copy from phone): chips cross to the laptop, which gets the check. */
+export function CopyArt({ mode = 'intro', scale, reverse = false }: ArtProps & { mode?: CopyArtMode, reverse?: boolean }) {
   const c = useArtInk()
   const chip = (delay: number, Icon = WalletOutlineIcon, width = 30) => (
-    <Box key={delay} sx={{ position: 'absolute', left: LINE.left - 4, top: LINE.top - 12, opacity: 0, ...loop(cross, { duration: LOOP_MS, delay }),
-      '@media (prefers-reduced-motion: reduce)': { animation: 'none', opacity: delay === 0 ? 1 : 0, transform: `translateX(${(LINE.width - 22) / 2}px)` } }}>
+    <Box key={delay} sx={{ position: 'absolute', left: reverse ? LINE.left + LINE.width - 26 : LINE.left - 4, top: LINE.top - 12, opacity: 0, ...loop(reverse ? crossBack : cross, { duration: LOOP_MS, delay }),
+      '@media (prefers-reduced-motion: reduce)': { animation: 'none', opacity: delay === 0 ? 1 : 0, transform: `translateX(${(reverse ? -1 : 1) * (LINE.width - 22) / 2}px)` } }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width, height: 24, borderRadius: 12, bgcolor: c.ink, boxShadow: `0 6px 14px -4px ${c.shadow}` }}>
         <Icon sx={{ fontSize: 13, color: c.onInk }} />
       </Box>
+    </Box>
+  )
+
+  const arrived = mode === 'intro' || mode === 'copying' || mode === 'done'
+  const check = (
+    <Box sx={{ position: 'absolute', right: -9, top: -9, width: 22, height: 22, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: c.ink, boxShadow: `0 4px 10px -3px ${c.shadow}`,
+      ...(mode === 'done' ? {} : loop(chipConfirm, { duration: LOOP_MS, delay: mode === 'copying' ? 3600 : 0 })),
+      '@media (prefers-reduced-motion: reduce)': { animation: 'none', opacity: mode === 'done' ? 1 : 0 } }}>
+      <CheckmarkIcon sx={{ fontSize: 13, color: c.onInk }} />
     </Box>
   )
 
@@ -60,6 +71,7 @@ export function CopyArt({ mode = 'intro', scale }: ArtProps & { mode?: CopyArtMo
           </Box>
         </GlassCard>
         <Box sx={{ mx: '-8px', mt: '3px', height: 6, borderRadius: '0 0 6px 6px', bgcolor: c.glassFill, border: `0.5px solid ${c.glassRim}` }} />
+        {reverse && arrived && check}
         {/* searching: rings spread from the laptop's corner */}
         {mode === 'searching' && [0, 1200, 2400].map(delay => (
           <Box key={delay} aria-hidden sx={{ position: 'absolute', right: -26, top: LINE.top - LAPTOP.top - 26, width: 52, height: 52, borderRadius: '50%', border: `1.5px solid ${c.ink}`, opacity: 0,
@@ -102,13 +114,7 @@ export function CopyArt({ mode = 'intro', scale }: ArtProps & { mode?: CopyArtMo
               <Bar width={28} height={4} soft />
             </Box>
           </GlassCard>
-          {(mode === 'intro' || mode === 'copying' || mode === 'done') && (
-            <Box sx={{ position: 'absolute', right: -9, top: -9, width: 22, height: 22, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: c.ink, boxShadow: `0 4px 10px -3px ${c.shadow}`,
-              ...(mode === 'done' ? {} : loop(chipConfirm, { duration: LOOP_MS, delay: mode === 'copying' ? 3600 : 0 })),
-              '@media (prefers-reduced-motion: reduce)': { animation: 'none', opacity: mode === 'done' ? 1 : 0 } }}>
-              <CheckmarkIcon sx={{ fontSize: 13, color: c.onInk }} />
-            </Box>
-          )}
+          {!reverse && arrived && check}
         </Box>
       </Box>
     </ArtStage>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
+import { specialProtocolName, specialProtocolNote } from '../permissions/protocolKinds'
 import { Chip, Avatar, Stack, Typography, Divider, Box } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
@@ -81,6 +82,9 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
   }
 
   const { t } = useTranslation()
+  // Transaction labels and data masking read as what they do (protocolKinds.ts).
+  const specialName = specialProtocolName(t, protocolID, securityLevel)
+  const specialNote = specialProtocolNote(t, protocolID, securityLevel)
   const [protocolName, setProtocolName] = useState(protocolID)
   const [iconURL, setIconURL] = useState(deterministicImage(protocolID))
   const [description, setDescription] = useState(t('proto_chip_description_not_found'))
@@ -210,7 +214,7 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap'
               }}>
-                {protocolID}
+                {specialName ?? protocolID}
               </span>
             </div>
           }
@@ -229,7 +233,7 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
             variant="body2"
             sx={{ overflowWrap: 'anywhere' }}
           >
-            {description || t('proto_chip_description_not_found')}
+            {specialNote || description || t('proto_chip_description_not_found')}
           </Typography>
           {/* Its scope (and when it ends), one quiet line under what it is */}
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25 }}>

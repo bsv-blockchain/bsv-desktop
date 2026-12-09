@@ -44,7 +44,9 @@ import {
 import { gatePermissionRequest, type GateKind } from '../components/permissions/requestGate'
 import { normalizeOrigin } from '../components/permissions/approvalHistory'
 import { blockHost, currentBlockScope } from '../components/permissions/blockedApps'
+import { EcpmSession, type EcpmWallet } from '../ecpm/ecpmSession'
 import { sessionGrants, sessionKey, type SessionKind } from '../components/permissions/sessionGrants'
+import { SESSION_GRANT_MS } from '../components/permissions/promptDuration'
 import { draftFromRequest, grantOutcome, type AnswerMethod, type RequestDraft, type RequestOutcome } from '../components/permissions/requestLog'
 import { recordRequestNow, setRequestLogScope } from '../components/permissions/requestLogStore'
 import { tryAutoPay } from './autoPay/autoPayStore'
@@ -85,6 +87,9 @@ export type CertificateAccessRequest = {
 }
 
 export type ProtocolAccessRequest = {
+  usageType?: string
+  privileged?: boolean
+  actionLabel?: { label: string; operation: 'apply' | 'list' }
   requestID: string
   protocolSecurityLevel: number
   protocolID: string
@@ -176,6 +181,8 @@ export function dropAnswered<T extends { requestID: string }>(queue: T[], reques
 }
 
 export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents> {
+  readonly ecpmSession = new EcpmSession(() => this._permissionsManager)
+
   // ---- Queue state (previously useState) ----
   private _basketRequests: BasketAccessRequest[] = []
   private _certificateRequests: CertificateAccessRequest[] = []
@@ -247,6 +254,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
    * module whose dispose throws is logged and the rest are still disposed.
    */
   disposePermissionModules(): void {
+    this.ecpmSession.dispose()
     const instances = this._permissionModuleInstances
     this._permissionModuleInstances = []
     this._linkageGeneration++
@@ -698,7 +706,9 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       const pm = this._permissionsManager as any
       if (!pm) return true
       Promise.resolve()
-        .then(() => pm.grantPermission({ requestID: request.requestID, ephemeral: true }))
+        .then(() => kind === 'group'
+          ? pm.grantGroupedPermission({ requestID: request.requestID, granted: request.permissions, sessionDurationMs: SESSION_GRANT_MS })
+          : pm.grantPermission({ requestID: request.requestID, ephemeral: true }))
         .catch((error: unknown) => console.warn('[PermissionQueue] session grant failed:', error))
       return false
     }
@@ -1010,6 +1020,9 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       protocolID: protocolNameString,
       counterparty,
       originator,
+      usageType: args.usageType,
+      privileged: args.privileged,
+      actionLabel: args.actionLabel,
       description: reason,
       renewal,
       type: permissionType,
@@ -1253,7 +1266,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
       const configWithModules = {
         ...this.permissionsConfig,
-        permissionModules: permissionModulesMap,
+        permissionModules: { ...permissionModulesMap, ecpm: this.ecpmSession.replace(wallet as unknown as EcpmWallet) },
       }
 
       pm = new WalletPermissionsManager(wallet, this.adminOriginator, configWithModules as any)

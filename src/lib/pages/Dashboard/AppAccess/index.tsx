@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import SessionAccessList from '../../../components/SessionAccessList';
 import { Typography, Grid, Stack, Tab, Tabs, Box } from '@mui/material';
 import { useHistory, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -156,6 +157,8 @@ const AppAccess: React.FC = () => {
           <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
             {t('i18nfix_app_access_intro')}
           </Typography>
+          {/* Approvals that hold until the wallet locks, with nothing saved (shown only when there are some). */}
+          <SessionAccessList originator={appData.domain} sx={{ mx: 0 }} />
       </Stack>
 
       {/* The app's pill tabs, as elsewhere in the app; they scroll sideways when the window is narrow. */}

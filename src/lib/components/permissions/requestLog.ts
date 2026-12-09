@@ -285,6 +285,7 @@ export type AnswerMethod = 'grant' | 'deny' | 'grantGrouped' | 'denyGrouped' | '
 /**
  * How an answer to the permissions manager reads in the log.
  * - `grant` ({ ephemeral, expiry }): ephemeral is once (or "Until I lock" when `session`), else remembered.
+ *   A toolbox session grant (`sessionDurationMs`, grouped or single) is "Until I lock".
  * - grouped / counterparty grants with nothing granted are how those prompts say no.
  * - dismissing a grouped request is the counterparty prompt's no.
  */
@@ -296,11 +297,13 @@ export function grantOutcome (
   switch (method) {
     case 'grant':
       if (params?.ephemeral) return { outcome: opts.session ? 'session' : 'approved' }
+      if (params?.sessionDurationMs !== undefined) return { outcome: 'session' }
       return remembered(params?.expiry)
     case 'grantGrouped': {
       const g = params?.granted ?? {}
       const any = ['protocolPermissions', 'basketAccess', 'certificateAccess'].some(k => Array.isArray(g[k]) && g[k].length > 0) || !!g.spendingAuthorization
-      return any ? remembered(params?.expiry) : { outcome: 'denied' }
+      if (!any) return { outcome: 'denied' }
+      return params?.sessionDurationMs !== undefined ? { outcome: 'session' } : remembered(params?.expiry)
     }
     case 'grantCounterparty': {
       const protocols = params?.granted?.protocols

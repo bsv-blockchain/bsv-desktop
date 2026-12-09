@@ -151,6 +151,23 @@ function compactGithubLinks(html: string): string {
     .replace(/\s+in\s+(<a [^>]*class="notes-gh")/g, ' $1')
 }
 
+/**
+ * "fix(recovery): only link … (#88) by @codenlighten [mark]": the change and its credit in two
+ * spans, so the list can keep each entry on one line, shortening the change and never the name
+ * (ReleaseNotes' styles), with a chevron after the credit to read it in full. Only entries
+ * without a nested list, ending in "by @name".
+ */
+export function splitCredits(html: string): string {
+  return html.replace(/<li>((?:(?!<\/?li[\s>])[\s\S])*?)<\/li>/g, (whole, inner: string) => {
+    if (/<(ul|ol)[\s>]/i.test(inner)) return whole
+    const match = inner.match(/^([\s\S]*?\S)\s+(by\s+(?:<a [^>]*>)?@[\w-]+(?:<\/a>)?(?:\s*<a [^>]*class="notes-gh"[^>]*><\/a>)?\s*)$/)
+    if (!match) return whole
+    const title = match[1].replace(/<[^>]*>/g, '').replace(/"/g, '&quot;')
+    // The chevron is shown (and named) by ReleaseNotes, only when the change is cut short.
+    return `<li class="notes-credited"><span class="notes-what" title="${title}">${match[1]}</span> <span class="notes-by">${match[2].trim()}<button type="button" class="notes-more" aria-expanded="false" hidden></button></span></li>`
+  })
+}
+
 function addLinkTargets(html: string): string {
   return html.replace(/<a\s+/gi, '<a target="_blank" rel="noopener noreferrer" ')
 }
@@ -166,5 +183,5 @@ export function releaseNotesToHtml(raw: unknown): string {
       USE_PROFILES: { html: true },
       ADD_ATTR: ['target', 'rel']
     })
-  return addLinkTargets(compactGithubLinks(cleaned))
+  return addLinkTargets(splitCredits(compactGithubLinks(cleaned)))
 }

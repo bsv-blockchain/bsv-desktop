@@ -89,10 +89,6 @@ export function ProgressSteps({ steps, current, label }: { steps: string[]; curr
         </Typography>
       </Stack>
     </Box>
-    <Stack aria-hidden direction="row" gap={0.75}>
-      {steps.map((step, index) => <Box key={step} sx={{ height: 4, borderRadius: 2, transition: 'width 300ms ease, background-color 300ms ease',
-        width: index === now ? 18 : 6, bgcolor: index <= now ? 'text.primary' : 'divider' }} />)}
-    </Stack>
   </Stack>
 }
 

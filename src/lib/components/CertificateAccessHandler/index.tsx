@@ -2,7 +2,7 @@ import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
-import PermissionSheet, { FieldChips, PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
+import PermissionSheet, { FieldChips, PermissionActions, PermissionDetails, PermissionNote, type DetailRow } from '../permissions/PermissionSheet'
 import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
@@ -153,7 +153,6 @@ const CertificateAccessHandler = () => {
       <ApprovalNotes history={history} />
       {description && <PermissionNote>{t('perm_reason', { reason: description })}</PermissionNote>}
       {renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
-      <VisualSignature seed={JSON.stringify(certificateRequests[0])} label={t('certificate_access_visual_signature_tooltip')} />
     </PermissionSheet>
   )
 }

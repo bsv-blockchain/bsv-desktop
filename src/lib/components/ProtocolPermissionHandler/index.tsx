@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { getWalletService } from '../../hooks/useWalletService'
-import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, VisualSignature, type DetailRow } from '../permissions/PermissionSheet'
+import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote, PermissionSummary, type DetailRow } from '../permissions/PermissionSheet'
 import { useAllowAll, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { describeProtocolPrompt } from '../permissions/protocolPrompt'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
@@ -143,7 +143,7 @@ const ProtocolPermissionHandler = () => {
   const question = currentPerm.colorLinkage
     ? t('perm_q_tokens', { site })
     : special?.kind === 'ecpm' ? t('perm_q_ecpm', { site })
-      : special?.kind === 'label' ? t(special.operation === 'list' ? 'perm_q_label_list' : 'perm_q_label_apply', { site })
+      : special?.kind === 'label' ? t(special.operation === 'list' ? 'perm_q_label_list' : 'perm_q_label_apply', { site, label: special.label })
         : prompt.askEveryTime ? t('perm_q_sign', { site }) : t('perm_q_protocol', { site })
 
   // What the wallet itself says about the request.
@@ -196,15 +196,11 @@ const ProtocolPermissionHandler = () => {
       {currentPerm.colorLinkage && <PermissionNote strong>Mandala token sending</PermissionNote>}
       {currentPerm.privileged && <PermissionNote strong>{t('perm_privileged_note')}</PermissionNote>}
       <RegistryDescription info={registry} />
-      {walletNote && <PermissionNote>{walletNote}</PermissionNote>}
+      {/* What it does and the app's reason, in one card. A Mandala token sending prompt carries the wallet's own description instead. */}
+      <PermissionSummary reason={currentPerm.colorLinkage ? undefined : (currentPerm.description || manifestReason || undefined)}>{walletNote}</PermissionSummary>
+      {currentPerm.colorLinkage && currentPerm.description && <PermissionNote>{currentPerm.description}</PermissionNote>}
       <ApprovalNotes history={history} />
-      {/* A Mandala token sending prompt carries the wallet's own description of what it allows. */}
-      {currentPerm.description && (currentPerm.colorLinkage
-        ? <PermissionNote>{currentPerm.description}</PermissionNote>
-        : <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>)}
-      {!currentPerm.description && manifestReason && <PermissionNote>{t('perm_reason', { reason: manifestReason })}</PermissionNote>}
       {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
-      <VisualSignature seed={JSON.stringify(currentPerm)} label={t('protocol_access_visual_signature_tooltip')} />
     </PermissionSheet>
   )
 }

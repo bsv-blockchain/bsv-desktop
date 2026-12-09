@@ -61,7 +61,11 @@ function connectionPipe (api: NonNullable<Window['electronAPI']['walletCopy']>, 
   }
 }
 
+/** The session that owns the listener: starting another one ends it first (one copy at a time). */
+let active: CopyToPhoneControl | null = null
+
 export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyToPhoneControl> {
+  await active?.cancel()
   const api = window.electronAPI?.walletCopy
   const storage = window.electronAPI?.storage
   let answerMatch: ((match: boolean) => void) | null = null
@@ -107,8 +111,9 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
     let channel
     try {
       channel = await acceptAsResponder(suite, pipe, invite, staticKeyPair, me)
-    } catch {
+    } catch (error) {
       // not this QR (or not a copy at all): drop it and keep waiting for the real phone
+      console.warn('[walletCopy] handshake refused:', (error as Error)?.message)
       await api.reject(conn)
       return
     }
@@ -162,11 +167,17 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
   unsubscribes.push(api.on('closed', ({ conn }: { conn: number }) => { pipes.get(conn)?.end(); pipes.delete(conn) }))
   unsubscribes.push(api.on('window-closed', () => { if (!busy) void showFreshCode() }))
 
+  // the listener never outlives the page
+  const onUnload = () => { void finish() }
+  window.addEventListener('beforeunload', onUnload)
+  unsubscribes.push(() => window.removeEventListener('beforeunload', onUnload))
+
+  const control: CopyToPhoneControl = {
+    answer (match) { const resolve = answerMatch; answerMatch = null; resolve?.(match) },
+    async cancel () { answerMatch?.(false); await finish(); if (active === control) active = null },
+  }
+  active = control
   opts.onState({ phase: 'starting' })
   await showFreshCode()
-
-  return {
-    answer (match) { const resolve = answerMatch; answerMatch = null; resolve?.(match) },
-    async cancel () { answerMatch?.(false); await finish() },
-  }
+  return control
 }

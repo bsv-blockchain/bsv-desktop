@@ -13,7 +13,7 @@
  */
 import net from 'node:net'
 import os from 'node:os'
-import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
+import { app, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { spawn } from 'node:child_process'
 import { announce, type Announcer } from './mdns.js'
 
@@ -32,6 +32,15 @@ export function isLocalPeer (address: string | undefined): boolean {
     return p === 10 || (p === 172 && q >= 16 && q <= 31) || (p === 192 && q === 168) || (p === 169 && q === 254)
   }
   return /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a)
+}
+
+/**
+ * Testing on one computer: a connection from this machine to its own network address arrives
+ * from 127.0.0.1, which is refused. A dev build started with BSV_WALLET_COPY_ALLOW_LOOPBACK=1
+ * lets it through; a packaged build never does.
+ */
+function loopbackForTests (address: string | undefined): boolean {
+  return process.env.BSV_WALLET_COPY_ALLOW_LOOPBACK === '1' && !app.isPackaged && /^(::ffff:)?127\.0\.0\.1$/.test(address ?? '')
 }
 
 /** Length-prefixed frames out of a byte stream. */
@@ -111,7 +120,11 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
     session = s
 
     server.on('connection', socket => {
-      if (session !== s || s.accepted !== null || !isLocalPeer(socket.remoteAddress)) { socket.destroy(); return }
+      if (session !== s || s.accepted !== null || !(isLocalPeer(socket.remoteAddress) || loopbackForTests(socket.remoteAddress))) {
+        log(`walletCopy: refused a connection from ${socket.remoteAddress} (${session !== s ? 'stale' : s.accepted !== null ? 'busy' : 'not local'})`)
+        socket.destroy()
+        return
+      }
       const id = nextId++
       connections.set(id, socket)
       socket.setNoDelay(true)
@@ -121,7 +134,7 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
       socket.on('data', chunk => {
         try {
           for (const body of splitter.push(chunk)) emit('walletCopy:frame', { conn: id, data: new Uint8Array(body) })
-        } catch { socket.destroy() }
+        } catch { socket.destroy() } // not our framing (a port scanner, a browser): dropped
       })
       socket.on('close', () => {
         clearTimeout(handshake)

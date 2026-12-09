@@ -7,12 +7,13 @@
  *   the permissions manager with its requestID, so the app's call is rejected at once
  *   (ERR_PERMISSION_DENIED) and no prompt shows.
  * - `grant-session`: the same request was approved "Until I lock" (sessionGrants.ts). It is
- *   granted ephemerally with no prompt.
+ *   granted ephemerally with no prompt. A grouped request without a spending limit whose items
+ *   were all approved "Until I lock" is granted as a session again (its toolbox session ran out).
  * - `ask`: queued for a prompt as before. Protocol, basket and certificate requests are noted,
  *   so an "Until I lock" answer can be remembered.
  */
 import { currentBlockScope, isBlockedNow } from './blockedApps'
-import { sessionGrants as defaultSessions, sessionKey, type SessionGrants, type SessionKind, type SessionRequest } from './sessionGrants'
+import { groupSessionKeys, sessionGrants as defaultSessions, sessionKey, type SessionGrants, type SessionKind, type SessionRequest } from './sessionGrants'
 
 export type GateKind = SessionKind | 'spending' | 'group' | 'counterparty'
 export type GateDecision = 'deny' | 'grant-session' | 'ask'
@@ -27,7 +28,7 @@ const defaults: GateDeps = { isBlocked: isBlockedNow, scope: currentBlockScope, 
 
 export function gatePermissionRequest (
   kind: GateKind,
-  request: SessionRequest & { requestID: string; originator?: string; renewal?: boolean },
+  request: SessionRequest & { requestID: string; originator?: string; renewal?: boolean; permissions?: any },
   deps: GateDeps = defaults
 ): GateDecision {
   if (!request?.requestID) return 'ask'
@@ -36,6 +37,9 @@ export function gatePermissionRequest (
     const key = sessionKey(kind, request, deps.scope())
     if (key && deps.sessions.has(key)) return 'grant-session'
     deps.sessions.note(request.requestID, key)
+  }
+  if (kind === 'group' && request.permissions && !request.permissions.spendingAuthorization) {
+    if (deps.sessions.hasAll(groupSessionKeys(request.permissions, request.originator, deps.scope()))) return 'grant-session'
   }
   return 'ask'
 }

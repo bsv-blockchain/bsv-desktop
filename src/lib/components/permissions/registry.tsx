@@ -116,7 +116,7 @@ export function ResolvedDetails ({ kind, id, level, children }: { kind: Registry
 }
 
 /** One item's readable label (icon, name, raw ID), looked up per item. */
-export function ResolvedLabel ({ kind, id, level }: { kind: RegistryKind; id: string; level?: number }) {
+export function ResolvedLabel ({ kind, id, level, fallbackName }: { kind: RegistryKind; id: string; level?: number; fallbackName?: string }) {
   const info = useRegistryInfo(kind, id, level)
-  return <RegistryLabel info={info} id={id} align="left" />
+  return <RegistryLabel info={info} id={id} align="left" fallbackName={fallbackName} />
 }

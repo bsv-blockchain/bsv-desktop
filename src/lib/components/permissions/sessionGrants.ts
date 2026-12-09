@@ -57,10 +57,74 @@ export function sessionKey (kind: SessionKind, request: SessionRequest, scope: s
   return null
 }
 
+/**
+ * The keys of a grouped request's items, so an "Until I lock" group approval also answers the
+ * same items asked one at a time. Counterparties as the toolbox reads a grouped protocol item:
+ * none at level 1, else the one given or "self".
+ */
+export function groupSessionKeys (granted: {
+  protocolPermissions?: Array<{ protocolID: [number, string]; counterparty?: string }>
+  basketAccess?: Array<{ basket: string }>
+  certificateAccess?: Array<{ type: string; verifierPublicKey?: string; fields?: unknown }>
+} | null | undefined, originator: string | undefined, scope: string): string[] {
+  const keys = [
+    ...(granted?.protocolPermissions ?? []).map(p => sessionKey('protocol', { originator, protocolID: p.protocolID, counterparty: p.protocolID?.[0] === 1 ? '' : (p.counterparty ?? 'self') }, scope)),
+    ...(granted?.basketAccess ?? []).map(b => sessionKey('basket', { originator, basket: b.basket }, scope)),
+    ...(granted?.certificateAccess ?? []).map(c => sessionKey('certificate', { originator, certificate: { certType: c.type, verifier: c.verifierPublicKey, fields: c.fields } }, scope)),
+  ]
+  return keys.filter((key): key is string => !!key)
+}
+
+/** One remembered approval, for the list on the app's access page. */
+export type SessionEntry =
+  | { kind: 'protocol'; level: number; name: string; counterparty: string }
+  | { kind: 'basket'; name: string }
+  | { kind: 'certificate'; name: string }
+
+function entryOf (key: string, host: string, scope: string): SessionEntry | null {
+  try {
+    const parts = JSON.parse(key)
+    if (!Array.isArray(parts) || parts[0] !== scope || parts[2] !== host) return null
+    if (parts[1] === 'protocol') return { kind: 'protocol', level: Number(parts[4]), name: String(parts[5]), counterparty: String(parts[6] ?? '') }
+    if (parts[1] === 'basket') return { kind: 'basket', name: String(parts[3]) }
+    if (parts[1] === 'certificate') return { kind: 'certificate', name: String(parts[4]) }
+  } catch { /* not ours */ }
+  return null
+}
+
 export function createSessionGrants () {
   const pending = new Map<string, string>()
   const granted = new Set<string>()
+  const listeners = new Set<() => void>()
+  const changed = () => listeners.forEach(listener => { try { listener() } catch { /* a listener's own problem */ } })
   return {
+    /** Remembers keys directly: the items of a grouped request approved "Until I lock". */
+    add (keys: Array<string | null>) {
+      let added = false
+      for (const key of keys) if (key && !granted.has(key)) { granted.add(key); added = true }
+      if (added) changed()
+    },
+    /** Whether every key is remembered (a grouped request answered again without a prompt). */
+    hasAll (keys: Array<string | null>): boolean {
+      return keys.length > 0 && keys.every(key => !!key && granted.has(key))
+    },
+    /** One app's remembered approvals on this profile (`host` as blockHost gives it). */
+    entries (host: string, scope: string): SessionEntry[] {
+      const out: SessionEntry[] = []
+      for (const key of granted) { const entry = entryOf(key, host, scope); if (entry) out.push(entry) }
+      return out
+    },
+    /** Forgets one app's approvals on this profile. Returns how many there were. */
+    forgetApp (host: string, scope: string): number {
+      let removed = 0
+      for (const key of [...granted]) if (entryOf(key, host, scope)) { granted.delete(key); removed++ }
+      if (removed) changed()
+      return removed
+    },
+    subscribe (listener: () => void): () => void {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
     /** A request was queued for a prompt: keep its key, in case it is approved "Until I lock". */
     note (requestID: string, key: string | null) {
       if (!requestID || !key) return
@@ -74,12 +138,13 @@ export function createSessionGrants () {
       pending.delete(requestID)
       if (!key) return false
       granted.add(key)
+      changed()
       return true
     },
     /** The request was answered another way. */
     forget (requestID: string) { pending.delete(requestID) },
     has (key: string | null): boolean { return !!key && granted.has(key) },
-    clear () { granted.clear(); pending.clear() },
+    clear () { const had = granted.size > 0; granted.clear(); pending.clear(); if (had) changed() },
     get size () { return granted.size },
   }
 }

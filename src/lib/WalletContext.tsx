@@ -11,6 +11,7 @@
  * value, the provider component, and permission-module prompt rendering.
  */
 
+import { EcpmPrompt } from './ecpm/EcpmPrompt'
 import React, {
   createContext,
   useContext,
@@ -55,6 +56,8 @@ setAutoPayProfile(() => getWalletService().activeProfile)
 // -----
 
 export interface PermissionsConfig {
+  differentiateActionLabelOperations?: boolean
+  preferAppPermissionGroups?: boolean
   differentiatePrivilegedOperations: boolean;
   seekBasketInsertionPermissions: boolean;
   seekBasketListingPermissions: boolean;
@@ -90,8 +93,10 @@ export const DEFAULT_PERMISSIONS_CONFIG: PermissionsConfig = {
   seekPermissionsForIdentityResolution: false,
   seekPermissionsForKeyLinkageRevelation: false,
   seekPermissionsForPublicKeyRevelation: false,
-  seekPermissionWhenApplyingActionLabels: false,
-  seekPermissionWhenListingActionsByLabel: false,
+  differentiateActionLabelOperations: true,
+  preferAppPermissionGroups: true,
+  seekPermissionWhenApplyingActionLabels: true,
+  seekPermissionWhenListingActionsByLabel: true,
   seekProtocolPermissionsForEncrypting: false,
   seekProtocolPermissionsForHMAC: false,
   // Signatures can authorise actions outside the wallet, so apps must ask first.
@@ -462,6 +467,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
     <WalletContext.Provider value={contextValue}>
       {children}
       <PermissionPromptHost>
+        <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={onFocusRequested} />
         {permissionModuleRegistry.map(module => {
           if (!enabledPermissionModules.includes(module.id) || !module.Prompt) return null
           const Prompt = module.Prompt

@@ -153,7 +153,8 @@ describe('optional storage writer methods over IPC', () => {
 
   test('getCapabilities is answered by main-process storage', async () => {
     await expect(rendererStorageManager().getCapabilities()).resolves.toEqual({ brc177NoSendExpiry: { version: 1 } })
-    expect(main.getCapabilities).toHaveBeenCalledOnce()
+    // Toolbox 2.18 also reads capabilities when it makes the store available.
+    expect(main.getCapabilities).toHaveBeenCalled()
   })
 
   test.each(optionalWriterMethods)('%s reaches main-process storage as the active writer', async method => {

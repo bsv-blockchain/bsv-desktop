@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { specialProtocolName, specialProtocolNote } from '../../../components/permissions/protocolKinds';
 import {
   Typography,
   Grid,
@@ -142,7 +143,10 @@ const ProtocolAccess: React.FC = () => {
     return <Typography sx={{ p: 2 }}>Protocol details not found for ID: {protocolId}</Typography>;
   }
 
-  const { protocolName, iconURL, protocolID, description, documentationURL } = protocolDetails;
+  const { iconURL, protocolID, documentationURL } = protocolDetails;
+  // Transaction labels and data masking read as what they do (protocolKinds.ts).
+  const protocolName = specialProtocolName(t, protocolId, securityLevel) ?? protocolDetails.protocolName;
+  const description = specialProtocolNote(t, protocolId, securityLevel) ?? protocolDetails.description;
 
   return (
     <Grid container spacing={3} direction='column' sx={{ p: 2 }}> {/* Added padding */}

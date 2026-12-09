@@ -6,7 +6,10 @@ import { UserContext, UserContextValue } from '../../UserContext'
 import { GroupedPermissions } from '@bsv/wallet-toolbox-client'
 import PermissionSheet, { GroupList, PermissionActions, PermissionNote, type GroupRow } from '../permissions/PermissionSheet'
 import { useAmountFormat, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
-import { expiryFor } from '../permissions/promptDuration'
+import { groupGrantArgs } from '../permissions/promptDuration'
+import { groupSessionKeys, sessionGrants } from '../permissions/sessionGrants'
+import { currentBlockScope } from '../permissions/blockedApps'
+import { specialProtocolName, specialProtocolNote } from '../permissions/protocolKinds'
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { ResolvedLabel, type RegistryKind } from '../permissions/registry'
@@ -81,9 +84,10 @@ const GroupPermissionHandler = () => {
   const amounts = useAmountFormat()
   const blockApp = useBlockApp()
   const lookalikeOf = useSiteLookalike(groupPermissionModalOpen ? (originator || groupPermissionRequests[0]?.originator) : undefined)
-  // "How long?": For 30 days or Always (the default, no expiry, as before). The toolbox stores a
-  // spending limit in the group without expiry whatever is picked (a monthly limit).
-  const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0)
+  // "How long?": Until I lock (always the start: nothing on chain, no fee), For 30 days or Always.
+  // While the spending limit is ticked only the stored choices show: the toolbox keeps a spending
+  // limit as a stored monthly limit whatever is picked (promptDuration.ts).
+  const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0, !!spendingAuthorization?.enabled)
 
   // Whether this site has asked or been approved before (counted only while actually shown).
   const { history, approve } = useSiteHistory(
@@ -150,13 +154,20 @@ const GroupPermissionHandler = () => {
       if (requestID) {
         approve(originator || groupPermissionRequests[0]?.originator)
         try {
+          const site = originator || groupPermissionRequests[0]?.originator
           await managers?.permissionsManager.grantGroupedPermission({
             requestID,
-            granted: granted as GroupedPermissions, //? TODO: Confirm this is correct
-            expiry: expiryFor(duration.duration)
+            granted: granted as GroupedPermissions,
+            ...groupGrantArgs(duration.duration)
           })
+          // "Until I lock": the same items keep being answered after the toolbox's session ends.
+          if (duration.duration === 'session') sessionGrants.add(groupSessionKeys(granted as any, site, currentBlockScope()))
           duration.commit()
-          console.log('Granting group permission for requestID:', requestID, 'with granted:', granted)
+          const detail = { op: 'grant-group', originator: site }
+          if (granted.protocolPermissions.length) window.dispatchEvent(new CustomEvent('protocol-permissions-changed', { detail }))
+          if (granted.basketAccess.length) window.dispatchEvent(new CustomEvent('basket-access-changed', { detail }))
+          if (granted.certificateAccess.length) window.dispatchEvent(new CustomEvent('cert-access-changed', { detail }))
+          if (granted.spendingAuthorization) window.dispatchEvent(new CustomEvent('spending-authorization-changed', { detail }))
         } catch (error) {
           console.error('Error granting group permission:', error)
         }
@@ -283,17 +294,22 @@ const GroupPermissionHandler = () => {
   const risky = certificateAccess.length > 0 || !!spendingAuthorization
 
   /** One requested item: its checkbox, named by the item (registry name, icon, raw ID) and its reason (WCAG 1.3.1, 4.1.2). */
-  const item = (key: string, checked: boolean | undefined, onToggle: () => void, kind: RegistryKind, id: string, reasonLabel: string, reason?: string, level?: number) => (
+  const item = (key: string, checked: boolean | undefined, onToggle: () => void, kind: RegistryKind, id: string, reasonLabel: string, reason?: string, level?: number) => {
+    // Transaction labels and data masking read as what they do; the app's reason comes first.
+    const special = kind === 'protocol' ? specialProtocolNote(t, id, level) : undefined
+    return (
     <FormControlLabel
       key={key}
       sx={{ alignItems: 'flex-start', mx: 0, my: 0.25, '& .MuiFormControlLabel-label': { pt: 1, minWidth: 0 } }}
       control={<Checkbox checked={!!checked} onChange={onToggle} disabled={isGranting} />}
       label={<>
-        <Typography component='span' variant='body2' sx={{ display: 'block', fontWeight: 600 }}><ResolvedLabel kind={kind} id={id} level={level} /></Typography>
+        <Typography component='span' variant='body2' sx={{ display: 'block', fontWeight: 600 }}><ResolvedLabel kind={kind} id={id} level={level} fallbackName={kind === 'protocol' ? specialProtocolName(t, id, level) : undefined} /></Typography>
         {reason && <Typography component='span' variant='caption' color='text.secondary' sx={{ display: 'block', overflowWrap: 'anywhere' }}>{reasonLabel}{reason}</Typography>}
+        {special && <Typography component='span' variant='caption' color='text.secondary' sx={{ display: 'block', overflowWrap: 'anywhere' }}>{special}</Typography>}
       </>}
     />
-  )
+    )
+  }
 
   const certificateFields = [...new Set(certificateAccess.flatMap(x => x.fields ?? []))]
   const rows: GroupRow[] = []
@@ -389,6 +405,7 @@ const GroupPermissionHandler = () => {
       {/* Each row opens to the items it covers, each with its own checkbox, all selected to start. */}
       <GroupList key={requestID ?? ''} rows={rows} />
       <PermissionNote>{t('group_permission_intro_text')}</PermissionNote>
+      {!spendingAuthorization && <PermissionNote>{t('perm_no_payment')}</PermissionNote>}
       <ApprovalNotes history={history} />
     </PermissionSheet>
   )

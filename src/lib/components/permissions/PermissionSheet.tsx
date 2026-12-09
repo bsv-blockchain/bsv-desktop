@@ -67,7 +67,7 @@ export interface PermissionSheetProps<K extends string = string> {
   /** the summary block */
   children?: ReactNode
   /** "Just this time" / "Always for this site" style choice, when the request can be granted either way */
-  scope?: { options: ScopeOption<K>[]; value: K; onChange: (key: K) => void; variant?: 'rows' | 'pills'; label?: string } | null
+  scope?: { options: ScopeOption<K>[]; value: K; onChange: (key: K) => void; variant?: 'rows' | 'pills'; label?: string; hint?: ReactNode } | null
   /**
    * Only Escape answers the sheet (with `onClose`, the deny): the scrim, the handle and the
    * close button do nothing. For a payment, which is answered with its own buttons.
@@ -116,6 +116,7 @@ export default function PermissionSheet<K extends string> ({
         </Typography>
         <Box id={summaryId}>{children}</Box>
         {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={scope.variant} label={scope.label} />}
+        {scope?.hint && <Typography variant="caption" component="p" color="text.secondary" aria-live="polite" sx={{ mt: 0.75 }}>{scope.hint}</Typography>}
         {details}
       </SheetContext.Provider>
     </BottomSheet>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import SessionAccessList from '../../../components/SessionAccessList';
 import { Typography, Grid, Tab, Tabs, Box } from '@mui/material';
 import { useHistory, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -153,6 +154,8 @@ const AppAccess: React.FC = () => {
             {t('i18nfix_app_access_intro')}
           </Typography>
         </Grid>
+        {/* Approvals that hold until the wallet locks, with nothing saved (shown only when there are some). */}
+        <SessionAccessList originator={appData.domain} />
       </Grid>
 
       <Tabs

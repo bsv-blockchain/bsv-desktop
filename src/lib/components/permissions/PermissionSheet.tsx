@@ -20,7 +20,7 @@
  * Presentation only: each handler keeps its own grant and deny calls.
  */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Box, Button, CircularProgress, Collapse, Tooltip, Typography, type DialogProps } from '@mui/material'
+import { Box, Button, CircularProgress, Collapse, Typography, type DialogProps } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import { Img } from '@bsv/uhrp-react'
@@ -29,7 +29,7 @@ import BottomSheet from '../BottomSheet'
 import ScopeChoice, { type ScopeOption } from './ScopeChoice'
 import { useAppIdentity } from '../AppChip/useAppIdentity'
 import { ChevronDownIcon, ChevronUpIcon, WarningOutlineIcon } from '../icons'
-import deterministicColor from '../../utils/deterministicColor'
+import AppTile from '../AppTile'
 import { isInsecureOrigin, siteLabel } from './site'
 import type { AmountParts, SpendContext } from './hooks'
 import { usePrimaryGuard } from './primaryGuard'
@@ -111,8 +111,8 @@ export default function PermissionSheet<K extends string> ({
       <SheetContext.Provider value={{ questionId }}>
         <OriginatorRow id={originId} originator={originator} moreCount={moreCount} clearClose={!hideClose} lookalikeOf={lookalikeOf} lookalikeId={lookalikeId} />
         {insecure && <NotSecureWarning id={warningId} />}
-        <Typography id={questionId} component="h2" variant="h4" sx={{ fontWeight: 700, mb: 1.5, overflowWrap: 'anywhere' }}>
-          {question}
+        <Typography id={questionId} component="h2" variant="h4" sx={{ fontWeight: 400, mb: 1.5, overflowWrap: 'anywhere', textWrap: 'balance' }}>
+          <SiteInQuestion question={question} site={siteLabel(originator)} />
         </Typography>
         <Box id={summaryId}>{children}</Box>
         {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={scope.variant} label={scope.label} />}
@@ -121,6 +121,21 @@ export default function PermissionSheet<K extends string> ({
       </SheetContext.Provider>
     </BottomSheet>
   )
+}
+
+/**
+ * The question with the asking site set apart: the site in bold, the words around it regular,
+ * so the address is what stands out. Questions without the site show as they are.
+ */
+function SiteInQuestion ({ question, site }: { question: ReactNode; site: string }) {
+  if (typeof question !== 'string' || !site) return <>{question}</>
+  const at = question.indexOf(site)
+  if (at < 0) return <>{question}</>
+  return <>
+    {question.slice(0, at)}
+    <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{site}</Box>
+    {question.slice(at + site.length)}
+  </>
 }
 
 /** The id of the sheet's question, for controls that are named by it. */
@@ -140,17 +155,11 @@ function OriginatorRow ({ id, originator, moreCount, clearClose, lookalikeOf, lo
   const trust = useAppTrust(originator, parsedLabel || undefined)
   return (<>
     <Box id={id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2, pr: clearClose ? 5 : 0, minHeight: 40 }}>
-      {/* The favicon over the site's first letter, which shows until (or unless) it loads. */}
-      <Box aria-hidden="true" sx={{
-        position: 'relative', width: 40, height: 40, flexShrink: 0, borderRadius: '12px',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        bgcolor: theme => theme.tokens.surfaceSunken,
-      }}>
-        <Typography component="span" sx={{ fontSize: '1.0625rem', fontWeight: 700, color: 'text.secondary', lineHeight: 1 }}>
-          {(name[0] ?? '?').toUpperCase()}
-        </Typography>
+      {/* The app's own icon (its manifest) over the site's favicon, else the lettered tile, as elsewhere in the app. */}
+      <Box aria-hidden="true" sx={{ position: 'relative', width: 40, height: 40, flexShrink: 0, borderRadius: '10px', overflow: 'hidden' }}>
+        <AppTile name={name} domain={site} size={40} />
         {hasFavicon && !imageError && (
-          <Box sx={{ position: 'absolute', inset: 8, borderRadius: '4px', overflow: 'hidden' }}>
+          <Box sx={{ position: 'absolute', inset: 0, bgcolor: theme => theme.tokens.surfaceSunken }}>
             <Img src={appIconImageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={() => setImageError(true)} />
           </Box>
         )}
@@ -343,6 +352,21 @@ export function GroupList ({ rows }: { rows: GroupRow[] }) {
 }
 
 /** A footnote line in secondary ink: the wallet's description, the site's reason, the renewal note. */
+/**
+ * What the request does, in one card: the wallet's own sentence first, then the app's reason
+ * (its own words, quoted). Either may be missing.
+ */
+export function PermissionSummary ({ children, reason }: { children?: ReactNode; reason?: string }) {
+  const { t } = useTranslation()
+  if (!children && !reason) return null
+  return (
+    <Box sx={{ mb: 1, px: 2, py: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+      {children && <Typography component="p" variant="body2" sx={{ color: 'text.primary', overflowWrap: 'anywhere', textWrap: 'pretty' }}>{children}</Typography>}
+      {reason && <Typography component="p" variant="body2" color="text.secondary" sx={{ mt: children ? 0.5 : 0, overflowWrap: 'anywhere' }}>{t('perm_reason', { reason })}</Typography>}
+    </Box>
+  )
+}
+
 export function PermissionNote ({ children, strong = false }: { children: ReactNode; strong?: boolean }) {
   return (
     <Typography component="p" variant="caption" sx={{ mt: 0.5, color: strong ? 'text.primary' : 'text.secondary', fontWeight: strong ? 600 : 400, overflowWrap: 'anywhere' }}>
@@ -403,16 +427,6 @@ export function PermissionDetails ({ rows, children }: { rows: DetailRow[]; chil
         </Box>
       </Collapse>
     </Box>
-  )
-}
-
-/** A thin bar coloured from the request, so two requests are visibly different (kept from the earlier prompts). */
-export function VisualSignature ({ seed, label }: { seed: string; label: string }) {
-  return (
-    // Focusable so keyboard users reach its tooltip, named for screen readers (WCAG 2.1.1, 1.1.1).
-    <Tooltip title={label} placement="top">
-      <Box role="img" aria-label={label} tabIndex={0} sx={{ mt: 2, mb: 1, py: 0.5, borderRadius: 1, background: deterministicColor(seed), ...focusRing }} />
-    </Tooltip>
   )
 }
 

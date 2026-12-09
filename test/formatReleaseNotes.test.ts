@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeReleaseNotes, releaseNotesToHtml } from '../src/lib/utils/formatReleaseNotes'
+import { normalizeReleaseNotes, releaseNotesToHtml, splitCredits } from '../src/lib/utils/formatReleaseNotes'
 
 describe('normalizeReleaseNotes', () => {
   it('joins electron-updater note arrays into markdown', () => {
@@ -74,5 +74,15 @@ describe('GitHub links in release notes', () => {
     const html = releaseNotesToHtml('- See [the guide](https://github.com/bsv-blockchain/bsv-desktop/wiki)')
     expect(html).toContain('>the guide</a>')
     expect(html).not.toContain('notes-gh')
+  })
+})
+
+describe('one line per credited entry', () => {
+  it('splits the change from its credit, keeping the name and mark whole', () => {
+    const html = '<ul><li>fix(recovery): only link recovery flows (#88) by @codenlighten <a href="https://github.com/a/b/pull/88" class="notes-gh" aria-label="Pull request #88" title="Pull request #88"></a></li><li>Plain entry</li><li>Outer<ul><li>inner by @x</li></ul></li></ul>'
+    const out = splitCredits(html)
+    expect(out).toContain('<li class="notes-credited"><span class="notes-what" title="fix(recovery): only link recovery flows (#88)">fix(recovery): only link recovery flows (#88)</span> <span class="notes-by">by @codenlighten <a href="https://github.com/a/b/pull/88" class="notes-gh"')
+    expect(out).toContain('<li>Plain entry</li>')
+    expect(out).toContain('<li>Outer<ul><li class="notes-credited">')
   })
 })

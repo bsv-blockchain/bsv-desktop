@@ -7,15 +7,20 @@
  *   test coins   Get free test BSV (the faucet, with Get paid open for an address) · Create a real
  *                wallet · I already have a wallet
  *
+ * On real coins a quiet link under the choices offers free test coins instead: it switches this
+ * wallet to the test network and opens the faucet (the welcome screen has just one "Try it now").
+ *
  * Leaving goes through LeaveTryOutDialog, which never strands money.
  */
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { useHistory } from 'react-router-dom'
-import { Box, ButtonBase, Paper, Stack, Typography } from '@mui/material'
+import { Box, Button, ButtonBase, CircularProgress, Paper, Stack, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 
 import { openUrl } from '../../utils/openUrl'
+import { toast } from '../../utils/toast'
+import { WalletContext } from '../../WalletContext'
 import { AddCircleOutlineIcon, ArrowForwardIcon, DownloadOutlineIcon, KeyOutlineIcon, OpenOutlineIcon, ShieldCheckmarkOutlineIcon } from '../icons'
 import LeaveTryOutDialog, { type LeaveTarget } from '../LeaveTryOutDialog'
 import TryOutBackupSheet from './TryOutBackupSheet'
@@ -52,8 +57,21 @@ export default function TryOutCard() {
   const { tryOut, testCoins } = useTryOut()
   const [keepOpen, setKeepOpen] = useState(false)
   const [leaving, setLeaving] = useState<LeaveTarget | null>(null)
+  const { networkSettings, applyNetworkSettings, switchingNetwork } = useContext(WalletContext)
+  const [switching, setSwitching] = useState(false)
   if (!tryOut) return null
   const getTestCoins = () => { history.push('/dashboard/payments?tab=receive'); void openUrl(FAUCET_URL) }
+  // Real coins → the test network, then straight to the faucet with an address ready.
+  const tryTestCoins = async () => {
+    if (switching || switchingNetwork) return
+    setSwitching(true)
+    try {
+      await applyNetworkSettings('test', networkSettings.test)
+      getTestCoins()
+    } catch {
+      toast.error(t('tryout_card_try_test_failed'))
+    } finally { setSwitching(false) }
+  }
 
   return <Paper component="section" aria-labelledby="tryout-card-title" elevation={0} sx={{ p: { xs: 2.5, md: 3 }, borderRadius: 4, bgcolor: 'background.paper' }}>
     <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 0.5 }}>
@@ -70,6 +88,13 @@ export default function TryOutCard() {
       <li><Choice icon={<KeyOutlineIcon />} title={t('tryout_card_import')} hint={t('tryout_card_import_hint')} onClick={() => setLeaving('import')} /></li>
     </Box>
 
+    {!testCoins && <Box sx={{ mt: 1.5, textAlign: 'center' }}>
+      <Button size="small" onClick={() => void tryTestCoins()} disabled={switching || switchingNetwork} aria-describedby="tryout-test-hint"
+        sx={{ color: 'text.secondary', fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: '3px', textDecorationColor: theme => alpha(theme.palette.text.secondary, 0.4), '&:hover': { bgcolor: 'transparent', textDecorationColor: 'currentColor' } }}>
+        {switching ? <><CircularProgress size={14} color="inherit" aria-hidden="true" sx={{ mr: 1 }} />{t('tryout_card_try_test')}</> : t('tryout_card_try_test')}
+      </Button>
+      <Typography id="tryout-test-hint" variant="caption" color="text.secondary" sx={{ display: 'block' }}>{t('tryout_card_try_test_hint')}</Typography>
+    </Box>}
     <TryOutBackupSheet open={keepOpen} onClose={() => setKeepOpen(false)} />
     <LeaveTryOutDialog open={!!leaving} target={leaving ?? undefined} onClose={() => setLeaving(null)} onKeep={() => setKeepOpen(true)} />
   </Paper>

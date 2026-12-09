@@ -701,16 +701,13 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
               <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 340, mx: { xs: 'auto', md: 0 } }}>
                 <Button fullWidth variant="contained" size="large" onClick={() => begin('create')} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut} aria-keyshortcuts="Enter">{t('greeter_create_wallet')}<KeyCap>↵</KeyCap></Button>
                 <Button fullWidth size="large" onClick={() => begin('import')} disabled={!!tryingOut} sx={TONAL}>{t('greeter_have_wallet')}</Button>
-                {/* Straight in with a new, empty wallet; backing it up can wait (Home keeps reminding). */}
-                <Button fullWidth onClick={() => { setTryingOut('main'); begin('create') }} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut} sx={{ color: 'text.secondary' }}>
-                  {tryingOut === 'main' ? <><CircularProgress size={16} color="inherit" aria-hidden="true" sx={{ mr: 1.25 }} />{tryLabel}</> : t('greeter_try_out')}
+                {/* Straight in with a new, empty wallet; backing it up can wait (Home keeps reminding). Test coins
+                    are offered inside the wallet, on Home's try-out card. */}
+                <Button size="small" onClick={() => { setTryingOut('main'); begin('create') }} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut}
+                  sx={{ alignSelf: 'center', mt: 0.25, color: 'text.secondary', fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: '3px', textDecorationColor: theme => alpha(theme.palette.text.secondary, 0.4), '&:hover': { bgcolor: 'transparent', textDecorationColor: 'currentColor' } }}>
+                  {tryingOut ? <><CircularProgress size={14} color="inherit" aria-hidden="true" sx={{ mr: 1 }} />{tryLabel}</> : t('greeter_try_out')}
                 </Button>
-                {/* The same, on the test network: free coins from the faucet, nothing real at stake. */}
-                <Button size="small" onClick={() => { setTryingOut('test'); begin('create', 'test') }} onPointerEnter={() => prepareNewWallet('test')} onFocus={() => prepareNewWallet('test')} disabled={!!tryingOut}
-                  sx={{ alignSelf: 'center', mt: -0.5, color: 'text.secondary', fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: '3px', textDecorationColor: theme => alpha(theme.palette.text.secondary, 0.4), '&:hover': { bgcolor: 'transparent', textDecorationColor: 'currentColor' } }}>
-                  {tryingOut === 'test' ? <><CircularProgress size={14} color="inherit" aria-hidden="true" sx={{ mr: 1 }} />{t('greeter_try_test_progress')}</> : t('greeter_try_test_coins')}
-                </Button>
-                <Box role="status" sx={visuallyHidden}>{tryingOut === 'test' ? t('greeter_try_test_progress') : tryingOut ? tryLabel : ''}</Box>
+                <Box role="status" sx={visuallyHidden}>{tryingOut ? tryLabel : ''}</Box>
               </Stack>
               {/* The page's footer, at the bottom of the docked bar in one column. */}
               <Stack direction="row" spacing={2} justifyContent="center" sx={{ display: { xs: 'flex', md: 'none' }, mt: 1.5, color: 'text.secondary' }}>{footerLinks}</Stack>

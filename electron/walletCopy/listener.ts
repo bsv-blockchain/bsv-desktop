@@ -15,6 +15,8 @@ import net from 'node:net'
 import os from 'node:os'
 import { app, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import { announce, type Announcer } from './mdns.js'
 
 export const SERVICE_TYPE = '_bsvcopy._tcp'
@@ -67,16 +69,33 @@ export const frameOf = (body: Buffer): Buffer => {
   return Buffer.concat([head, body])
 }
 
+/** One incoming connection, whichever listener it came through. */
+interface Conn {
+  write(body: Buffer): Promise<boolean>
+  destroy(): void
+}
+
 interface Session {
-  server: net.Server
-  announcer: Announcer | null
-  connections: Map<number, net.Socket>
+  connections: Map<number, Conn>
   accepted: number | null
   failures: number
   window: NodeJS.Timeout
+  /** nobody new can find or reach us; open connections carry on */
+  stopListening(): Promise<void>
+  /** everything ends */
+  shutdown(): Promise<void>
 }
 
-export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle'>, getMainWindow: () => BrowserWindow | null, log?: (message: string) => void }): () => void {
+/** Where the macOS helper is: inside the app when packaged, build/bin in a dev checkout. */
+export function helperPath (): string | null {
+  if (process.platform !== 'darwin') return null
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, 'bin', 'bsv-copy-helper')]
+    : [path.join(app.getAppPath(), 'build', 'bin', 'bsv-copy-helper')]
+  return candidates.find(p => fs.existsSync(p)) ?? null
+}
+
+export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle'>, getMainWindow: () => BrowserWindow | null, log?: (message: string) => void, /** the macOS helper; null for none (tests), default: find it */ helperBin?: string | null }): () => void {
   const { ipcMain, getMainWindow } = options
   const log = options.log ?? (() => {})
   let session: Session | null = null
@@ -95,18 +114,124 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
   const stopAccepting = async () => {
     if (!session) return
     clearTimeout(session.window)
-    if (session.server.listening) session.server.close()
-    const announcer = session.announcer
-    session.announcer = null
-    await announcer?.stop().catch(() => {})
+    await session.stopListening().catch(() => {})
   }
 
   const stop = async () => {
     if (!session) return
     const s = session
-    await stopAccepting()
-    for (const socket of s.connections.values()) socket.destroy()
     session = null
+    clearTimeout(s.window)
+    await s.shutdown().catch(() => {})
+  }
+
+  /** A connection arrived: give it an id, a deadline to prove itself, and tell the page. */
+  const admit = (s: Session, conn: Conn): number | null => {
+    if (session !== s || s.accepted !== null) { conn.destroy(); return null }
+    const id = nextId++
+    s.connections.set(id, conn)
+    const deadline = setTimeout(() => { if (s.accepted !== id) conn.destroy() }, HANDSHAKE_MS)
+    deadlines.set(id, deadline)
+    emit('walletCopy:connection', { conn: id })
+    return id
+  }
+  const deadlines = new Map<number, NodeJS.Timeout>()
+  const gone = (s: Session, id: number) => {
+    clearTimeout(deadlines.get(id)); deadlines.delete(id)
+    if (s.connections.delete(id)) emit('walletCopy:closed', { conn: id })
+  }
+
+  /** macOS: the Network.framework helper (local network and AWDL). */
+  const startHelper = async (s: Session, instance: string, bin: string): Promise<{ ok: true, port: number } | null> => {
+    const child = spawn(bin, [instance], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } })
+    const ours = new Map<number, number>() // helper id → our id
+    const send = (cmd: object) => { try { child.stdin.write(JSON.stringify(cmd) + '\n') } catch { /* gone */ } }
+    let buffer = ''
+    const ready = new Promise<number | null>(resolve => {
+      const timer = setTimeout(() => resolve(null), 4000)
+      child.stdout.on('data', (chunk: Buffer) => {
+        buffer += chunk.toString('utf8')
+        let nl: number
+        while ((nl = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, nl); buffer = buffer.slice(nl + 1)
+          let msg: { t?: string, id?: number, d?: string, port?: number, message?: string }
+          try { msg = JSON.parse(line) } catch { continue }
+          if (msg.t === 'ready') { clearTimeout(timer); resolve(msg.port ?? 0) }
+          else if (msg.t === 'error') { log(`walletCopy helper: ${msg.message}`); clearTimeout(timer); resolve(null) }
+          else if (msg.t === 'conn' && typeof msg.id === 'number') {
+            const helperId = msg.id
+            const id = admit(s, {
+              write: async body => { send({ t: 'send', id: helperId, d: body.toString('base64') }); return true },
+              destroy: () => send({ t: 'close', id: helperId }),
+            })
+            if (id !== null) ours.set(helperId, id)
+          } else if (msg.t === 'frame' && typeof msg.id === 'number' && typeof msg.d === 'string') {
+            const id = ours.get(msg.id)
+            const body = Buffer.from(msg.d, 'base64')
+            if (id !== undefined && body.length > 0 && body.length <= MAX_FRAME) emit('walletCopy:frame', { conn: id, data: new Uint8Array(body) })
+          } else if (msg.t === 'closed' && typeof msg.id === 'number') {
+            const id = ours.get(msg.id)
+            ours.delete(msg.id)
+            if (id !== undefined) gone(s, id)
+          }
+        }
+      })
+      child.once('error', error => { log(`walletCopy helper: ${error.message}`); clearTimeout(timer); resolve(null) })
+      child.once('exit', () => { clearTimeout(timer); resolve(null); for (const id of [...ours.values()]) gone(s, id); ours.clear() })
+    })
+    child.stderr.on('data', (chunk: Buffer) => log(`walletCopy helper: ${chunk.toString().trim()}`))
+    s.stopListening = async () => send({ t: 'stop-listening' })
+    s.shutdown = async () => { send({ t: 'stop' }); setTimeout(() => child.kill(), 500) }
+    const port = await ready
+    if (port === null) { child.kill(); return null }
+    return { ok: true, port }
+  }
+
+  /** Windows, Linux (and a Mac without the helper): Node's net + Bonjour (mdns.ts, or dns-sd). */
+  const startNode = async (s: Session, instance: string) => {
+    const server = net.createServer({ pauseOnConnect: false })
+    let announcer: Announcer | null = null
+    s.stopListening = async () => {
+      if (server.listening) server.close()
+      const a = announcer; announcer = null
+      await a?.stop().catch(() => {})
+    }
+    s.shutdown = async () => {
+      await s.stopListening()
+      for (const conn of s.connections.values()) conn.destroy()
+    }
+    server.on('connection', socket => {
+      if (!(isLocalPeer(socket.remoteAddress) || loopbackForTests(socket.remoteAddress))) {
+        log(`walletCopy: refused a connection from ${socket.remoteAddress} (not local)`)
+        socket.destroy()
+        return
+      }
+      socket.setNoDelay(true)
+      const id = admit(s, {
+        write: async body => await new Promise<boolean>(resolve => socket.write(frameOf(body), error => resolve(!error))),
+        destroy: () => socket.destroy(),
+      })
+      if (id === null) return
+      const splitter = new FrameSplitter()
+      socket.on('data', chunk => {
+        try {
+          for (const body of splitter.push(chunk)) emit('walletCopy:frame', { conn: id, data: new Uint8Array(body) })
+        } catch { socket.destroy() } // not our framing (a port scanner, a browser): dropped
+      })
+      socket.on('close', () => gone(s, id))
+      socket.on('error', error => log(`walletCopy: ${error.message}`))
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '0.0.0.0', () => { server.off('error', reject); resolve() })
+    })
+    const port = (server.address() as net.AddressInfo).port
+    try {
+      announcer = await advertise(instance, port, log)
+    } catch (error) {
+      return { ok: false as const, error: (error as Error).message === 'no-network' ? 'no-network' as const : 'announce' as const }
+    }
+    return { ok: true as const, port }
   }
 
   ipcMain.handle('walletCopy:start', async (event, args: unknown) => {
@@ -114,64 +239,38 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
     const instance = (args as { instance?: unknown })?.instance
     if (typeof instance !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(instance)) throw new Error('walletCopy:start needs the instance name')
     await stop()
-    const server = net.createServer({ pauseOnConnect: false })
-    const connections = new Map<number, net.Socket>()
-    const s: Session = { server, announcer: null, connections, accepted: null, failures: 0, window: setTimeout(() => { void stopAccepting(); emit('walletCopy:window-closed', {}) }, ACCEPT_WINDOW_MS) }
-    session = s
-
-    server.on('connection', socket => {
-      if (session !== s || s.accepted !== null || !(isLocalPeer(socket.remoteAddress) || loopbackForTests(socket.remoteAddress))) {
-        log(`walletCopy: refused a connection from ${socket.remoteAddress} (${session !== s ? 'stale' : s.accepted !== null ? 'busy' : 'not local'})`)
-        socket.destroy()
-        return
-      }
-      const id = nextId++
-      connections.set(id, socket)
-      socket.setNoDelay(true)
-      const splitter = new FrameSplitter()
-      const handshake = setTimeout(() => { if (s.accepted !== id) socket.destroy() }, HANDSHAKE_MS)
-      emit('walletCopy:connection', { conn: id })
-      socket.on('data', chunk => {
-        try {
-          for (const body of splitter.push(chunk)) emit('walletCopy:frame', { conn: id, data: new Uint8Array(body) })
-        } catch { socket.destroy() } // not our framing (a port scanner, a browser): dropped
-      })
-      socket.on('close', () => {
-        clearTimeout(handshake)
-        connections.delete(id)
-        emit('walletCopy:closed', { conn: id })
-      })
-      socket.on('error', error => log(`walletCopy: ${error.message}`))
-    })
-
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '0.0.0.0', () => { server.off('error', reject); resolve() })
-    })
-    const port = (server.address() as net.AddressInfo).port
-    try {
-      s.announcer = await advertise(instance, port, log)
-    } catch (error) {
-      await stop()
-      return { ok: false as const, error: (error as Error).message === 'no-network' ? 'no-network' : 'announce' }
+    const s: Session = {
+      connections: new Map(), accepted: null, failures: 0,
+      window: setTimeout(() => { void stopAccepting(); emit('walletCopy:window-closed', {}) }, ACCEPT_WINDOW_MS),
+      stopListening: async () => {}, shutdown: async () => {},
     }
-    return { ok: true as const, port }
+    session = s
+    const bin = options.helperBin !== undefined ? options.helperBin : helperPath()
+    if (bin) {
+      const started = await startHelper(s, instance, bin)
+      if (started) return started
+      log('walletCopy: the helper did not start; using the Node listener')
+    }
+    const started = await startNode(s, instance)
+    if (!started.ok) await stop()
+    return started
   })
 
   ipcMain.handle('walletCopy:send', async (event, args: unknown) => {
     trusted(event)
     const { conn, data } = (args ?? {}) as { conn?: unknown, data?: unknown }
-    const socket = typeof conn === 'number' ? session?.connections.get(conn) : undefined
-    if (!socket || !(data instanceof Uint8Array)) return false
-    return await new Promise<boolean>(resolve => socket.write(frameOf(Buffer.from(data)), error => resolve(!error)))
+    const c = typeof conn === 'number' ? session?.connections.get(conn) : undefined
+    if (!c || !(data instanceof Uint8Array) || data.length === 0 || data.length > MAX_FRAME) return false
+    return await c.write(Buffer.from(data))
   })
 
   ipcMain.handle('walletCopy:accepted', async (event, conn: unknown) => {
     trusted(event)
     if (!session || typeof conn !== 'number' || !session.connections.has(conn)) return false
     session.accepted = conn
+    clearTimeout(deadlines.get(conn)); deadlines.delete(conn)
     // one copy at a time: everything else goes, and nobody new can find us
-    for (const [id, socket] of session.connections) if (id !== conn) socket.destroy()
+    for (const [id, c] of session.connections) if (id !== conn) c.destroy()
     await stopAccepting()
     return true
   })

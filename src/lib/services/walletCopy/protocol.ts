@@ -172,7 +172,7 @@ export function frame (body: Uint8Array): Uint8Array {
 
 /** Turns a TCP byte stream back into frames; throws on a length out of range. */
 export class FrameReader {
-  private buffer = new Uint8Array(0)
+  private buffer: Uint8Array = new Uint8Array(0)
   push (chunk: Uint8Array): Uint8Array[] {
     this.buffer = concat(this.buffer, chunk)
     const frames: Uint8Array[] = []

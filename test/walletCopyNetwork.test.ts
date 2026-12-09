@@ -8,6 +8,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import net from 'node:net'
+import fs from 'node:fs'
+import path from 'node:path'
 import { frameOf, FrameSplitter, isLocalPeer, registerWalletCopyIpc } from '../electron/walletCopy/listener'
 import { localIPv4s } from '../electron/walletCopy/mdns'
 import { secp256k1Suite, webCryptoAead } from '../src/lib/services/walletCopy/suite'
@@ -17,12 +19,12 @@ import { runReceiver, runSender } from '../src/lib/services/walletCopy/session'
 const suite = secp256k1Suite(webCryptoAead)
 const lan = localIPv4s().find(a => !a.address.startsWith('169.254'))?.address
 
-function harness () {
+function harness (helperBin: string | null = null) {
   const handlers = new Map<string, (event: any, ...args: any[]) => any>()
   const listeners = new Map<string, Array<(payload: any) => void>>()
   const webContents = { isDestroyed: () => false, send: (channel: string, payload: any) => (listeners.get(channel) ?? []).forEach(l => l(payload)) }
   const win = { isDestroyed: () => false, webContents, setContentProtection: () => {} }
-  const dispose = registerWalletCopyIpc({ ipcMain: { handle: (c: string, h: any) => { handlers.set(c, h) } } as any, getMainWindow: () => win as any })
+  const dispose = registerWalletCopyIpc({ ipcMain: { handle: (c: string, h: any) => { handlers.set(c, h) } } as any, getMainWindow: () => win as any, helperBin })
   const call = (channel: string, ...args: any[]) => handlers.get(channel)!({ sender: webContents }, ...args)
   const on = (channel: string, l: (p: any) => void) => listeners.set(channel, [...(listeners.get(channel) ?? []), l])
   return { call, on, dispose }
@@ -41,8 +43,8 @@ describe('wallet copy over the local network', () => {
     expect(isLocalPeer('8.8.8.8')).toBe(false)
   })
 
-  it.skipIf(!lan)('a phone with the QR copies the wallet; one without it is dropped', async () => {
-    const h = harness()
+  async function copiesOverTheNetwork (helperBin: string | null, host: string) {
+    const h = harness(helperBin)
     const { invite, staticKeyPair } = makeInvite(suite, 'pull', 'Test Mac')
     const started = await h.call('walletCopy:start', { instance: invite.instance })
     expect(started.ok).toBe(true)
@@ -72,13 +74,13 @@ describe('wallet copy over the local network', () => {
     h.on('walletCopy:frame', ({ conn, data }) => pipes.get(conn)?.push(data))
 
     // an intruder on the network without this QR
-    const intruder = net.connect(started.port, lan!)
+    const intruder = net.connect(started.port, host)
     const wrong = makeInvite(suite, 'pull', 'x').invite
     void connectAsInitiator(suite, socketPipe(intruder), { ...invite, psk: wrong.psk }, { name: 'x', platform: 'x' }).catch(() => {})
     await new Promise(r => setTimeout(r, 400))
 
     // the real phone
-    const phone = net.connect(started.port, lan!)
+    const phone = net.connect(started.port, host)
     await new Promise(r => phone.once('connect', r))
     const channel = await connectAsInitiator(suite, socketPipe(phone), invite, { name: 'iPhone', platform: 'ios' })
     let phrase = ''
@@ -96,5 +98,17 @@ describe('wallet copy over the local network', () => {
     phone.destroy()
     await h.call('walletCopy:stop')
     h.dispose()
+  }
+
+  it.skipIf(!lan)('Node listener: a phone with the QR copies the wallet; one without it is dropped', async () => {
+    await copiesOverTheNetwork(null, lan!)
+  }, 30_000)
+
+  // macOS: the Network.framework helper (scripts/build-copy-helper.sh). On one machine the phone
+  // reaches it over loopback, which the helper allows only with BSV_WALLET_COPY_ALLOW_LOOPBACK.
+  const helper = path.join(__dirname, '../build/bin/bsv-copy-helper')
+  it.skipIf(process.platform !== 'darwin' || !fs.existsSync(helper))('macOS helper: the same copy through Network.framework', async () => {
+    process.env.BSV_WALLET_COPY_ALLOW_LOOPBACK = '1'
+    try { await copiesOverTheNetwork(helper, '127.0.0.1') } finally { delete process.env.BSV_WALLET_COPY_ALLOW_LOOPBACK }
   }, 30_000)
 })

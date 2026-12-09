@@ -30,15 +30,18 @@ export function gcmNonce (n: number): Uint8Array {
 const bytes = (a: number[] | Uint8Array): Uint8Array => a instanceof Uint8Array ? a : Uint8Array.from(a)
 const toHex = (b: Uint8Array): string => Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
 
+/** bytes as WebCrypto takes them (newer TypeScript types a plain Uint8Array more narrowly) */
+const bs = (b: Uint8Array): BufferSource => b as unknown as BufferSource
+
 /** AES-GCM from WebCrypto (`globalThis.crypto.subtle`) */
 export const webCryptoAead: Aead = {
   async seal (key, nonce, ad, plaintext) {
-    const k = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt'])
-    return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: ad, tagLength: 128 }, k, plaintext))
+    const k = await crypto.subtle.importKey('raw', bs(key), 'AES-GCM', false, ['encrypt'])
+    return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: bs(nonce), additionalData: bs(ad), tagLength: 128 }, k, bs(plaintext)))
   },
   async open (key, nonce, ad, ciphertext) {
-    const k = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt'])
-    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: ad, tagLength: 128 }, k, ciphertext))
+    const k = await crypto.subtle.importKey('raw', bs(key), 'AES-GCM', false, ['decrypt'])
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bs(nonce), additionalData: bs(ad), tagLength: 128 }, k, bs(ciphertext)))
   },
 }
 

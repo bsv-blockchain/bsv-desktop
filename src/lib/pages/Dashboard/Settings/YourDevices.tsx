@@ -291,7 +291,7 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
         <Typography component="li">{t('copy_step_open')}</Typography>
         <Typography component="li">{t('copy_step_scan')}</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ listStyle: 'none', ml: -2.5 }} aria-live="polite">{t('copy_qr_renews', { seconds })}</Typography>
-        <Box sx={{ listStyle: 'none', ml: -2.5 }}><Button size="small" variant="text" onClick={() => setHelp(true)} sx={{ p: 0, minWidth: 0, fontWeight: 600 }}>{t('copy_help_cta')}</Button></Box>
+        <Box sx={{ listStyle: 'none', ml: -2.5, textAlign: 'center', mt: 1 }}><Button variant="outlined" onClick={() => setHelp(true)}>{t('copy_troubleshoot')}</Button></Box>
       </Stack>
     </Stack>
     body = <Stack gap={2.5}>{body}<OsPromptHint /></Stack>

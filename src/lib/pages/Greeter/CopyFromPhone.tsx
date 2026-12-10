@@ -106,7 +106,7 @@ export default function CopyFromPhone ({ onReceived, expect, onClose, showIntro 
       <OsPromptHint />
       <Box>
         <Typography variant="body2" color="text.secondary">{t('cfp_same_wifi')}</Typography>
-        <Button size="small" variant="text" onClick={() => setHelp(true)} sx={{ p: 0, mt: 0.5, minWidth: 0, fontWeight: 600 }}>{t('copy_help_cta')}</Button>
+        <Box sx={{ textAlign: 'center', mt: 2 }}><Button variant="outlined" onClick={() => setHelp(true)}>{t('copy_troubleshoot')}</Button></Box>
       </Box>
     </Stack>
   } else if (state.phase === 'code') {
@@ -175,7 +175,7 @@ export default function CopyFromPhone ({ onReceived, expect, onClose, showIntro 
       <Box sx={{ display: 'flex', justifyContent: 'center' }}><CopyArt mode={art} reverse scale={0.8} /></Box>
       {intro && <Box>
         <Typography variant="h2" component="h1" sx={{ textWrap: 'balance', mb: 1 }}>{t(expect ? 'cfp_title_again' : 'cfp_title')}</Typography>
-        <Typography color="text.secondary" sx={{ textWrap: 'balance', maxWidth: '52ch' }}>{t(expect ? 'cfp_body_again' : 'cfp_body')}</Typography>
+        <Typography color="text.secondary">{t(expect ? 'cfp_body_again' : 'cfp_body')}</Typography>
       </Box>}
       {body}
     </Stack>

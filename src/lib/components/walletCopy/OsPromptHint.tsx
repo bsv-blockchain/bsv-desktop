@@ -13,9 +13,10 @@ export default function OsPromptHint () {
   const { t } = useTranslation()
   if (OS === 'other') return null
   return (
-    <Stack direction="row" gap={1} alignItems="flex-start" sx={{ color: 'text.secondary' }}>
-      <InformationCircleOutlineIcon aria-hidden sx={{ fontSize: 18, mt: '1px', flexShrink: 0 }} />
-      <Typography variant="body2" color="inherit">{t(OS === 'mac' ? 'copy_os_prompt_mac' : 'copy_os_prompt_windows')}</Typography>
+    // The icon as tall as two lines of the text beside it.
+    <Stack direction="row" gap={1.25} alignItems="center" sx={{ color: 'text.secondary' }}>
+      <InformationCircleOutlineIcon aria-hidden sx={{ fontSize: 34, flexShrink: 0 }} />
+      <Typography variant="body2" color="inherit" sx={{ textWrap: 'balance' }}>{t(OS === 'mac' ? 'copy_os_prompt_mac' : 'copy_os_prompt_windows')}</Typography>
     </Stack>
   )
 }

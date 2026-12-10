@@ -22,6 +22,8 @@ export interface Command {
   /** a second, quieter line (an app's domain, the current value of a setting) */
   subtitle?: string
   icon?: SvgIconComponent
+  /** an app the command opens: its tile (icon or favicon) shows in place of `icon`, marked as opening outside */
+  app?: { name: string; domain: string; iconUrl?: string }
   /** 'page' = actions for the current screen (listed first); 'navigate', 'wallet', 'apps', 'help' */
   section: 'page' | 'navigate' | 'wallet' | 'apps' | 'help'
   /** extra words the search matches (synonyms, other languages' terms are not needed) */

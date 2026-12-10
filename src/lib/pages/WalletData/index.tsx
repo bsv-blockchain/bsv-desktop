@@ -58,7 +58,22 @@ export default function WalletData() {
   const exportReady = password.length >= 12 && password === confirmation
   // Say why export stays unavailable instead of only disabling it (WCAG 3.3.1).
   const mismatch = !!confirmation && password !== confirmation
-  const openFile = () => { const pass = openPass; void run(async () => { const job = await walletDataCall<FileRow | undefined>('import', { password: pass }); setStatus(job ? `Verified ${job.summary.totalRecords.toLocaleString()} records. Check the identity and network below.${job.hasSettings ? ` ${t('localdata_beside_found')}` : ''}` : 'No file selected.') }) }
+  // Open a file: pick it first; a locked file (BRC-39) then asks for its passphrase, a plain one opens straight away.
+  // A file kept from a wrong passphrase ("Check file again") is asked for again the same way.
+  const [picked, setPicked] = useState<{ token: string; fileName: string; encrypted: boolean; retryId?: string } | null>(null)
+  const verified = (job: FileRow | undefined) => setStatus(job ? `Verified ${job.summary.totalRecords.toLocaleString()} records. Check the identity and network below.${job.hasSettings ? ` ${t('localdata_beside_found')}` : ''}` : 'No file selected.')
+  const importPicked = async (pick: NonNullable<typeof picked>, pass: string) => {
+    if (pick.retryId) { await walletDataCall('retry', { id: pick.retryId, password: pass }); setStatus('File verified. Earlier attempts are still stored.') }
+    else verified(await walletDataCall<FileRow | undefined>('import', { token: pick.token, password: pass }))
+    setPicked(null)
+  }
+  const chooseFile = () => { void run(async () => {
+    const pick = await walletDataCall<{ token: string; fileName: string; encrypted: boolean } | undefined>('pick')
+    if (!pick) { setStatus(''); return }
+    if (pick.encrypted) { setPicked(pick); setStatus(''); window.setTimeout(() => passwordField.current?.focus(), 60); return }
+    await importPicked(pick, '')
+  }) }
+  const openFile = () => { if (!picked) { chooseFile(); return }; const pick = picked, pass = openPass; void run(() => importPicked(pick, pass)) }
   // The wallet file first; then, when asked, this computer's settings and notes beside it.
   const saveSettingsBeside = async (): Promise<string> => {
     const { scope, wallet, originator } = localData
@@ -123,11 +138,21 @@ export default function WalletData() {
       </Paper>}
       <Paper component="section" aria-labelledby="wallet-data-open" elevation={0} sx={card}>
         <Stack direction="row" alignItems="center" gap={1.25}><DocumentTextOutlineIcon aria-hidden="true" sx={{ color: 'text.secondary' }} /><Typography id="wallet-data-open" variant="h5" component="h2">Open a wallet file</Typography></Stack>
-        {/* The passphrase and the button on one line, the button on the right (stacked when narrow). */}
-        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ mt: 'auto' }}>
-          <TextField id="wallet-data-open-passphrase" fullWidth type="password" label="Passphrase, if the file has one" value={openPass} onChange={e => setOpenPass(e.target.value)} disabled={busy} autoComplete="off" inputRef={passwordField} />
-          <Button variant={session ? 'outlined' : 'contained'} size="large" disabled={busy} onClick={openFile} aria-keyshortcuts={submitKeyShortcuts()} sx={{ flexShrink: 0, minHeight: 56, whiteSpace: 'nowrap' }}>Choose file…<SubmitHint /></Button>
-        </Stack>
+        {/* First the file; a locked one then asks for its passphrase, with Open beside it (stacked when narrow). */}
+        {!picked
+          ? <Button variant={session ? 'outlined' : 'contained'} size="large" disabled={busy} onClick={chooseFile} sx={{ alignSelf: 'flex-start', mt: 'auto' }}>Choose file…</Button>
+          : <>
+              <Stack direction="row" alignItems="center" gap={1.25} sx={{ px: 1.5, py: 1, borderRadius: 2.5, bgcolor: theme => theme.tokens.fillTertiary }}>
+                <DocumentTextOutlineIcon aria-hidden="true" sx={{ fontSize: 20, color: 'text.secondary' }} />
+                <Typography variant="body2" noWrap title={picked.fileName} sx={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{picked.fileName}</Typography>
+                {!picked.retryId && <Button size="small" onClick={chooseFile} disabled={busy}>Change</Button>}
+                <Button size="small" onClick={() => { setPicked(null); setOpenPass('') }} disabled={busy} sx={{ color: 'text.secondary' }}>Cancel</Button>
+              </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ mt: 'auto' }}>
+                <TextField id="wallet-data-open-passphrase" fullWidth type="password" label="Passphrase for this file" value={openPass} onChange={e => setOpenPass(e.target.value)} disabled={busy} autoComplete="off" inputRef={passwordField} />
+                <Button variant="contained" size="large" disabled={busy || !openPass} onClick={openFile} aria-keyshortcuts={submitKeyShortcuts()} sx={{ flexShrink: 0, minHeight: 56, whiteSpace: 'nowrap' }}>Open file<SubmitHint /></Button>
+              </Stack>
+            </>}
       </Paper>
     </Box>
 
@@ -135,7 +160,7 @@ export default function WalletData() {
     {busy && <Paper elevation={0} role="status" sx={{ ...card, flexDirection: 'row', alignItems: 'center', gap: 2, mb: 2 }}>
       <CircularProgress size={20} aria-hidden="true" />
       <Typography variant="body2" sx={{ flex: 1 }}>{status || t('a11y_working')}</Typography>
-      <Button onClick={() => { session?.cancel(); void walletDataCall('cancel'); setStatus('Stopping after the current safe checkpoint…') }}>Stop safely</Button>
+      <Button onClick={() => { session?.cancel(); void walletDataCall('cancel'); setStatus('Stopping after the current safe checkpoint…') }}>Cancel</Button>
     </Paper>}
     {!!status && !busy && <Alert severity="info" role="status" sx={{ mb: 2 }}>{status}</Alert>}
 
@@ -168,7 +193,7 @@ export default function WalletData() {
       <Button disabled={busy} onClick={() => void run(async () => { const saved = await walletDataCall('saveOriginal', { id: job.id }); setStatus(saved ? 'Original wallet file saved.' : 'Save cancelled. The original file is still stored here.') })}>Save original file</Button>
       {job.summary && <Button disabled={busy || !exportReady} onClick={() => { const pass = password; void run(async () => { const saved = await walletDataCall('exportImport', { id: job.id, password: pass }); setStatus(saved ? 'Encrypted recovery file saved.' : 'Save cancelled. The recovery copy is still stored here.') }) }}>Save encrypted copy</Button>}
       {job.beforeId && <Button disabled={busy || !exportReady} onClick={() => { const pass = password; void run(async () => { const saved = await walletDataCall('exportBefore', { id: job.id, password: pass }); setStatus(saved ? 'Encrypted before-merge recovery point saved.' : 'Save cancelled. The recovery point is still stored here.') }) }}>Export before-merge recovery point</Button>}
-      {['preparing', 'interrupted'].includes(job.state) ? <Button disabled={busy} onClick={() => { const pass = openPass; void run(async () => { await walletDataCall('retry', { id: job.id, password: pass }); setStatus('File verified. Earlier attempts are still stored.') }) }}>Check file again</Button> : <>
+      {['preparing', 'interrupted'].includes(job.state) ? <Button disabled={busy} onClick={() => { setOpenPass(''); setPicked({ token: '', fileName: job.fileName, encrypted: true, retryId: job.id }); window.setTimeout(() => passwordField.current?.focus(), 60) }}>Check file again</Button> : <>
         <Button disabled={busy || ['merging', 'activating'].includes(job.state)} onClick={() => void run(async () => { await walletDataCall('restore', { id: job.id }); setStatus('Separate copy restored and verified. Your current wallet is unchanged.') })}>Restore a separate copy</Button>
         <Button disabled={busy || !session || !match(job) || !['ready', 'restored', 'merging', 'merged'].includes(job.state)} onClick={() => setConfirm({ title: 'Merge into your current wallet?', body: 'A full recovery point is saved first. Records are matched in a separate copy, and only verified records reach your current storage. If a merge is interrupted, you can resume it.', action: async () => { await session!.merge(job.id); setStatus('Merge complete. The original file and recovery point are still stored.') } })}>{job.state === 'merging' ? 'Resume merge' : 'Merge into current wallet'}</Button>
         <Button disabled={busy || !match(job) || job.state === 'merging'} onClick={() => setConfirm({ title: 'Use this device copy as your main wallet?', body: 'This switches storage for the file’s exact identity and network. Your earlier storage and keys are kept. The wallet restarts to close old sessions, then you sign in with the matching keys.', action: async () => { if (session) await session.activate(job.id); else await walletDataCall('activate', { id: job.id, chain: selectedNetwork }); setStatus('Device copy selected. Restarting the wallet…'); await window.electronAPI.app.restart() } })}>Use as main wallet</Button>

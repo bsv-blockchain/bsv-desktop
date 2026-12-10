@@ -4,7 +4,7 @@ import { Alert, Box, Button, Checkbox, CircularProgress, Container, FormControlL
 import { PrivateKey, Utils } from '@bsv/sdk'
 import { PrivilegedKeyManager } from '@bsv/wallet-toolbox-client'
 import { Link as RouterLink } from 'react-router-dom'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { WalletContext, createDisabledPrivilegedManager } from '../../WalletContext'
@@ -34,6 +34,7 @@ import { markTryOutWallet } from '../../services/walletCheck/tryOutMarker'
 import { readSkipBackupCheck } from '../../utils/devSettings'
 import PhraseCheck from './PhraseCheck'
 import CopyFromPhone from './CopyFromPhone'
+import BottomSheet from '../../components/BottomSheet'
 import type { ReceivedWallet } from '../../services/walletCopy/desktopReceiver'
 import { applyPhoneBundle } from '../../services/walletCopy/phoneBundle'
 import { rememberDevice } from '../../services/walletCopy/devices'
@@ -437,6 +438,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const runPrimary = () => { if (creating && createStep === 'show' && !skipCheck) { setPicks({}); setShareInputs(['', '', '']); setCreateStep('check') } else void enterWallet() }
   const mac = isMacPlatform()
   const modEnter = mac ? '⌘↵' : 'Ctrl ↵'
+  // "What is a recovery phrase?" (and shares, and data files) on Restore
+  const [whatOpen, setWhatOpen] = useState(false)
   const TONAL = { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }
 
   // Raycast-style keys: Enter does the screen's main thing, Escape goes back. Buttons, links,
@@ -494,16 +497,17 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       color: 'text.primary', bgcolor: theme.tokens.surfaceRaised, boxShadow: '0 4px 14px rgba(0, 0, 0, 0.14)', transition: 'transform 300ms ease, background-color 150ms',
       '&:hover': { bgcolor: theme.tokens.surfaceRaised, transform: 'translateX(-2px)' },
       '&.Mui-focusVisible': { outline: `2px solid ${theme.tokens.focusRing}`, outlineOffset: 2 } } as any)}><ArrowBackIcon /></IconButton>
-  const comesBack: ExplainerItem[] = [
+  type ImportMethod = typeof importMethod
+  const comesBackFor = (method: ImportMethod): ExplainerItem[] => [
     { icon: <PersonCircleOutlineIcon />, title: t('settings_v2_identity_title'), text: t('greeter_comes_back_identity_text') },
     { icon: <WalletOutlineIcon />, title: t('greeter_comes_back_money_title'), text: t('greeter_comes_back_money_text') },
-    ...(importMethod === 'phrase' ? [{ icon: <PeopleOutlineIcon />, title: t('greeter_comes_back_profiles_title'), text: t('greeter_profiles_same_order') }] : []),
-    ...(importMethod === 'file' ? [{ icon: <TimeOutlineIcon />, title: t('greeter_comes_back_history_title'), text: t('greeter_comes_back_history_text') }] : []),
+    ...(method === 'phrase' ? [{ icon: <PeopleOutlineIcon />, title: t('greeter_comes_back_profiles_title'), text: t('greeter_profiles_same_order') }] : []),
+    ...(method === 'file' ? [{ icon: <TimeOutlineIcon />, title: t('greeter_comes_back_history_title'), text: t('greeter_comes_back_history_text') }] : []),
   ]
-  const restoreFrom: ExplainerItem[] = importMethod === 'phrase' ? [
+  const restoreFromFor = (method: ImportMethod): ExplainerItem[] => method === 'phrase' ? [
     { icon: <MenuOutlineIcon />, title: t('greeter_restore_from_phrase_title'), text: t('greeter_restore_from_phrase_text') },
     { icon: <KeyOutlineIcon />, title: t('greeter_restore_from_key_title'), text: t('greeter_restore_from_key_text') },
-  ] : importMethod === 'shares' ? [
+  ] : method === 'shares' ? [
     { icon: <QrCodeOutlineIcon />, title: t('greeter_restore_from_shares_title'), text: t('greeter_restore_from_shares_text') },
     { icon: <LayersOutlineIcon />, title: t('greeter_restore_from_legacy_shares_title'), text: t('greeter_restore_from_legacy_shares_text') },
   ] : [
@@ -642,28 +646,53 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   ]} />
 
   const restoreMain = <Stack spacing={2.5}>
+    <BottomSheet open={whatOpen} onClose={() => setWhatOpen(false)} width="xs" title={t(`rw_${importMethod}_q`)} description={t(`rw_${importMethod}_body`)}
+      actions={<Button variant="contained" size="large" fullWidth onClick={() => setWhatOpen(false)}>{t('rw_got_it')}</Button>}>
+      <Stack component="ul" gap={1.25} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+        {[t(`rw_${importMethod}_p1`), t(`rw_${importMethod}_p2`)].map(point => (
+          <Stack component="li" key={point} direction="row" gap={1.25} alignItems="flex-start">
+            <Box aria-hidden sx={{ width: 6, height: 6, mt: '9px', flexShrink: 0, borderRadius: '50%', bgcolor: 'text.secondary' }} />
+            <Typography variant="body2" sx={{ textWrap: 'pretty' }}>{point}</Typography>
+          </Stack>
+        ))}
+      </Stack>
+    </BottomSheet>
     {backButton}
     <Box>
       <Typography variant="h2" component="h1" sx={{ mb: 1 }}>{t('greeter_restore_title')}</Typography>
-      <Typography color="text.secondary" sx={{ maxWidth: '44ch', textWrap: 'pretty' }}>{t('greeter_restore_body')}</Typography>
+      {/* The three ways in, the one on the tab below in the text colour and bold. */}
+      <Typography color="text.secondary" sx={{ maxWidth: '44ch', textWrap: 'balance' }}>
+        <Trans i18nKey="greeter_restore_body" components={{
+          phrase: <Box component="span" sx={importMethod === 'phrase' ? { color: 'text.primary', fontWeight: 600 } : undefined} />,
+          shares: <Box component="span" sx={importMethod === 'shares' ? { color: 'text.primary', fontWeight: 600 } : undefined} />,
+          file: <Box component="span" sx={importMethod === 'file' ? { color: 'text.primary', fontWeight: 600 } : undefined} />,
+        }} />
+      </Typography>
       {/* The wallet is on the phone already: copying it brings its history too, not only the keys. */}
       {!hasSavedWallet && <Button size="small" startIcon={<PhonePortraitOutlineIcon />} onClick={() => { setError(''); setPhrase(''); setMode('phone') }} sx={{ mt: 1, ml: -1, fontWeight: 600 }}>{t('greeter_restore_from_phone')}</Button>}
     </Box>
     <Tabs value={importMethod} onChange={(_, value) => { setImportMethod(value); setError('') }} variant="fullWidth" sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch', '& .MuiTab-root': { whiteSpace: 'nowrap', minWidth: 0, px: 1.5 } })}><Tab label={t('recover_password_input_label_mnemonic')} value="phrase" id="import-tab-phrase" aria-controls="import-tabpanel" /><Tab label={t('greeter_backup_shares')} value="shares" id="import-tab-shares" aria-controls="import-tabpanel" /><Tab label={t('greeter_restore_tab_file')} value="file" id="import-tab-file" aria-controls="import-tabpanel" /></Tabs>
-    <Stack spacing={2.5} role="tabpanel" id="import-tabpanel" aria-labelledby={`import-tab-${importMethod}`}>
-      {importMethod === 'file' ? (
+    {/* What the chosen way in is, in a few plain lines (a sheet). */}
+    <Button size="small" onClick={() => setWhatOpen(true)} sx={{ alignSelf: 'center', color: 'text.secondary', fontWeight: 600, mt: '12px !important', mb: '-8px !important' }}>{t(`rw_${importMethod}_q`)}</Button>
+    {/* All three panels share one spot; only the chosen one shows. The panel keeps the height of the
+        tallest, so switching tabs doesn't move anything on the page. */}
+    <Box role="tabpanel" id="import-tabpanel" aria-labelledby={`import-tab-${importMethod}`} sx={{ display: 'grid' }}>
+      {(['phrase', 'shares', 'file'] as const).map(m => <Stack key={m} spacing={2.5} aria-hidden={m !== importMethod || undefined} {...(m !== importMethod ? { inert: '' } as any : {})}
+        sx={{ gridArea: '1 / 1', alignSelf: 'start', visibility: m === importMethod ? 'visible' : 'hidden' }}>
+      {m === 'file' ? (
         <Stack alignItems="center" spacing={1.5} sx={{ py: 3, px: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, textAlign: 'center' }}>
           <DocumentTextOutlineIcon aria-hidden="true" sx={{ fontSize: 32, color: 'text.secondary' }} />
           <Typography variant="body2" color="text.secondary" sx={{ maxWidth: '42ch', textWrap: 'balance' }}>{t('greeter_restore_file_body')}</Typography>
           <Button variant="contained" component={RouterLink} to="/recovery/wallet-data" startIcon={<DocumentTextOutlineIcon />} sx={{ borderRadius: 999, px: 2.5 }}>{t('greeter_open_data_file')}</Button>
         </Stack>
-      ) : importMethod === 'phrase' ? <>
+      ) : m === 'phrase' ? <>
         <TextField label={t('greeter_restore_field_label')} value={phrase} onChange={e => setPhrase(e.target.value)} multiline={!hexEntry} minRows={hexEntry ? undefined : 3} fullWidth autoFocus placeholder={t('greeter_restore_field_placeholder')} autoComplete="off" inputProps={{ spellCheck: false, autoCapitalize: 'none', 'aria-describedby': 'import-check', 'aria-keyshortcuts': mac ? 'Meta+Enter' : 'Control+Enter' }}
-          InputProps={{ endAdornment: !phrase && <Button size="small" startIcon={<ClipboardOutlineIcon />} onClick={async () => { try { const text = await navigator.clipboard.readText(); if (text) setPhrase(text.trim()) } catch { /* the field still takes a paste */ } }} sx={{ alignSelf: 'flex-start', borderRadius: 999, px: 1.5, ...TONAL }}>{t('greeter_paste')}</Button> }} />
+          InputProps={{ endAdornment: !phrase && <Button size="small" startIcon={<ClipboardOutlineIcon />} onClick={async () => { try { const text = await navigator.clipboard.readText(); if (text) setPhrase(text.trim()) } catch { /* the field still takes a paste */ } }} sx={{ alignSelf: 'flex-start', borderRadius: 999, ...TONAL, px: 2.25 }}>{t('greeter_paste')}</Button> }} />
         {/* A live check as the words go in: how many so far, then whether they make a valid phrase or key. */}
         <Stack id="import-check" role="status" direction="row" alignItems="center" gap={1} sx={{ mt: -1.5, px: 1.75, minHeight: 20, typography: 'caption', color: check.tone === 'ok' ? 'success.main' : check.tone === 'bad' ? 'error.main' : 'text.secondary' }}>
           {check.tone === 'ok' && <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 16 }} />}
-          <span>{check.text}</span>
+          {/* Nothing until something is typed: the field's placeholder already says what goes in. */}
+          {phrase.trim() && <span>{check.text}</span>}
         </Stack>
         {!hasSavedWallet && !hexEntry && countWords(phrase) >= 12 && <Box>
           <FormControlLabel control={<Checkbox checked={desktopV2Selected} onChange={e => setDesktopV2(e.target.checked)} />} label={<Typography variant="body2">{t('greeter_desktop_v2_label')}</Typography>} />
@@ -677,12 +706,19 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
             <input type="file" hidden multiple accept=".txt,text/plain" onChange={event => { void openShareFiles(event.target.files); event.target.value = '' }} />
           </Button>
         </Stack>
+        {/* Or type or paste the shares in: a divider with its words in the middle, as on the unlock screen. */}
+        <Stack direction="row" alignItems="center" gap={1.5} role="separator" aria-label={t('greeter_or_paste')}>
+          <Box aria-hidden="true" sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+          <Typography aria-hidden="true" variant="caption" color="text.secondary">{t('greeter_or_paste')}</Typography>
+          <Box aria-hidden="true" sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+        </Stack>
         {shareInputs.map((share, index) => <TextField key={index} label={index === 2 ? t('greeter_backup_share_n_optional', { n: index + 1 }) : t('greeter_backup_share_n', { n: index + 1 })} value={share} onChange={e => setShareInputs(values => values.map((v, i) => i === index ? e.target.value : v))} multiline minRows={2} fullWidth autoComplete="off" inputProps={{ spellCheck: false }} />)}
         <Typography variant="caption" color="text.secondary">{t('greeter_restore_shares_hint')}</Typography>
       </>}
-    </Stack>
+      </Stack>)}
+    </Box>
     {error && <Alert severity="error">{error}</Alert>}
-    {importMethod !== 'file' && <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts={mac ? 'Meta+Enter Enter' : 'Control+Enter Enter'} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
+    {<Button variant="contained" fullWidth size="large" onClick={runPrimary} sx={{ visibility: importMethod === 'file' ? 'hidden' : 'visible' }} aria-hidden={importMethod === 'file' || undefined} tabIndex={importMethod === 'file' ? -1 : undefined} disabled={primaryDisabled} aria-keyshortcuts={mac ? 'Meta+Enter Enter' : 'Control+Enter Enter'} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
       {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{t('greeter_restore_button')}<KeyCap>{hexEntry || importMethod === 'shares' ? '↵' : modEnter}</KeyCap></>}
     </Button>}
   </Stack>
@@ -769,10 +805,16 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
             </Paper>
           </Box>
         ) : restoring ? (
-          <TwoColumn balanced main={restoreMain} aside={<ExplainerPanel live art={<RestoreArt source={importMethod} />} groups={[
-            { heading: t('greeter_restore_what_you_can_use'), items: restoreFrom },
-            { heading: t('greeter_restore_what_comes_back'), items: comesBack },
-          ]} />} />
+          <TwoColumn balanced asideTop={2.5} main={restoreMain} aside={
+            // The three explainers in one spot as well, so this column keeps its height too.
+            <Box sx={{ display: 'grid' }}>
+              {(['phrase', 'shares', 'file'] as const).map(m => <Box key={m} aria-hidden={m !== importMethod || undefined} sx={{ gridArea: '1 / 1', display: 'flex', flexDirection: 'column', '& > aside': { flex: 1 }, visibility: m === importMethod ? 'visible' : 'hidden' }}>
+                <ExplainerPanel live={m === importMethod} art={<RestoreArt source={m} />} groups={[
+                  { heading: t('greeter_restore_what_you_can_use'), items: restoreFromFor(m) },
+                  { heading: t('greeter_restore_what_comes_back'), items: comesBackFor(m) },
+                ]} />
+              </Box>)}
+            </Box>} />
         ) : <TwoColumn wideMain main={createCard} aside={backupAside} />}
       </Container>
       {/* On the one-column welcome this sits in the docked bar instead, at the very bottom. */}

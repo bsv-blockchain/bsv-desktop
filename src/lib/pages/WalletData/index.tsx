@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
+import InfoPopover from '../../components/InfoPopover'
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, Link as MuiLink, Paper, Stack, TextField, Typography, alpha } from '@mui/material'
 import { ArrowBackIcon, DocumentTextOutlineIcon, DownloadOutlineIcon } from '../../components/icons'
 import SigilFace from '../../components/sigil/SigilFace'
@@ -96,14 +97,16 @@ export default function WalletData() {
       <Typography variant="h1">Wallet data files</Typography>
       <Chip size="small" label={selectedNetwork === 'main' ? 'Mainnet' : selectedNetwork} sx={{ fontWeight: 600 }} />
     </Stack>
-    {/* What the file is, for someone who has never heard of BRCs; the formats are linked for the curious. */}
+    {/* The essentials in one line; what's in the file, other wallets' files and the open formats behind the (i). */}
     <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: '68ch', textWrap: 'pretty' }}>
-      A wallet data file is a copy of your wallet’s history: your transactions, coins and app records. Save one, locked with a passphrase, to keep a backup or to move to another computer. You can also open one that another wallet saved.
-    </Typography>
-    <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: '68ch', textWrap: 'pretty' }}>
-      It doesn’t hold your keys, so keep your recovery phrase too: you need it to use the wallet. The files follow two open standards that other BSV wallets read too,{' '}
-      <MuiLink component="button" type="button" onClick={() => void openUrl('https://brc.dev/38')} sx={{ verticalAlign: 'baseline', font: 'inherit' }}>BRC-38</MuiLink> for the data and{' '}
-      <MuiLink component="button" type="button" onClick={() => void openUrl('https://brc.dev/39')} sx={{ verticalAlign: 'baseline', font: 'inherit' }}>BRC-39</MuiLink> for the passphrase lock.
+      A passphrase-locked copy of your wallet’s history, to keep as a backup or to move to another computer. Your keys aren’t in it, so keep your recovery phrase too.
+      <InfoPopover label="About wallet data files" title="About wallet data files">
+        <p>In the file: your transactions, coins and app records. To use the wallet, you also need your recovery phrase.</p>
+        <p>Files saved by other BSV wallets open here too.</p>
+        <p>They follow two open standards:{' '}
+          <MuiLink component="button" type="button" onClick={() => void openUrl('https://brc.dev/38')} sx={{ verticalAlign: 'baseline', font: 'inherit' }}>BRC-38</MuiLink> for the data and{' '}
+          <MuiLink component="button" type="button" onClick={() => void openUrl('https://brc.dev/39')} sx={{ verticalAlign: 'baseline', font: 'inherit' }}>BRC-39</MuiLink> for the passphrase lock.</p>
+      </InfoPopover>
     </Typography>
     <Typography variant="body2" color="text.secondary" sx={{ mb: 3, maxWidth: '68ch' }}>{session ? (session.local ? 'Your wallet uses storage on this device.' : 'Saving first syncs your remote wallet to a separate copy on this device.') : 'You can check files and restore a separate copy before you sign in.'}</Typography>
 
@@ -120,9 +123,11 @@ export default function WalletData() {
       </Paper>}
       <Paper component="section" aria-labelledby="wallet-data-open" elevation={0} sx={card}>
         <Stack direction="row" alignItems="center" gap={1.25}><DocumentTextOutlineIcon aria-hidden="true" sx={{ color: 'text.secondary' }} /><Typography id="wallet-data-open" variant="h5" component="h2">Open a wallet file</Typography></Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>The file is checked first. Nothing changes in your wallet until you choose what to do with it.</Typography>
-        <TextField id="wallet-data-open-passphrase" fullWidth type="password" label="Passphrase, if the file has one" value={openPass} onChange={e => setOpenPass(e.target.value)} disabled={busy} autoComplete="off" inputRef={passwordField} helperText=" " />
-        <Button variant={session ? 'outlined' : 'contained'} disabled={busy} onClick={openFile} aria-keyshortcuts={submitKeyShortcuts()} sx={{ alignSelf: 'flex-start', mt: 'auto' }}>Choose file…<SubmitHint /></Button>
+        {/* The passphrase and the button on one line, the button on the right (stacked when narrow). */}
+        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ mt: 'auto' }}>
+          <TextField id="wallet-data-open-passphrase" fullWidth type="password" label="Passphrase, if the file has one" value={openPass} onChange={e => setOpenPass(e.target.value)} disabled={busy} autoComplete="off" inputRef={passwordField} />
+          <Button variant={session ? 'outlined' : 'contained'} size="large" disabled={busy} onClick={openFile} aria-keyshortcuts={submitKeyShortcuts()} sx={{ flexShrink: 0, minHeight: 56, whiteSpace: 'nowrap' }}>Choose file…<SubmitHint /></Button>
+        </Stack>
       </Paper>
     </Box>
 

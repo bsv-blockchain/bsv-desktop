@@ -274,13 +274,10 @@ describe('typed errors through the HTTP bridge (D22, contract §8.2)', () => {
     expect(src.match(/bridgeErrorBody\(/g)!.length).toBeGreaterThanOrEqual(20)
   })
 
-  // CG-DESK-ERR: sdk HTTPWalletJSON drops non-envelope error bodies.
-  // The vendored sdk 4.0.0 client turns any 400 body without `isError` into
-  // `Error('HTTPWalletJSON <call> failed with HTTP status 400')`, so `name`
-  // and `message` are lost on the client side. Once the sdk rebuilds the
-  // error from `{ message, name, code?, retryable?, transport? }`, this test
-  // passes and `test.fails` turns red: drop the marker then.
-  test.fails('the name reaches an HTTPWalletJSON client (CG-DESK-ERR)', async () => {
+  // CG-DESK-ERR: sdk >= 4.2 HTTPWalletJSON rebuilds the error from
+  // `{ message, name, code?, retryable?, transport? }`, so the name survives
+  // the client side (with 4.0.0 it was dropped and this was a `test.fails`).
+  test('the name reaches an HTTPWalletJSON client (CG-DESK-ERR)', async () => {
     const wallet = makeMockWallet({
       internalizeAction: vi.fn().mockRejectedValue(new AttestationEvidenceError('frontier'))
     })

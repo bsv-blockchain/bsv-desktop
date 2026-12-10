@@ -79,11 +79,12 @@ const storageIdentityKey = new PrivateKey(2).toPublicKey().toString()
 
 // Derived from the toolbox: every writer method WalletStorageManager refuses
 // when its active store lacks it. One added upstream is covered here before it
-// can silently fail behind the proxy. Only the `writer.<name> == null` guard is
-// recognised; the fixed six-name assertion below is the backstop.
+// can silently fail behind the proxy. Only the `<store>.<name> == null` guard is
+// recognised (the bundle is minified, so the store variable has no stable
+// name); the fixed six-name assertion below is the backstop.
 const optionalWriterMethods = Object.getOwnPropertyNames(WalletStorageManager.prototype).filter(name => {
   const member = Object.getOwnPropertyDescriptor(WalletStorageManager.prototype, name)?.value
-  return typeof member === 'function' && member.toString().includes(`writer.${name} == null`)
+  return typeof member === 'function' && new RegExp(`[\\w$]+\\.${name} == null`).test(member.toString())
 })
 
 // The manager awaits these without returning the store's result.
@@ -153,7 +154,9 @@ describe('optional storage writer methods over IPC', () => {
 
   test('getCapabilities is answered by main-process storage', async () => {
     await expect(rendererStorageManager().getCapabilities()).resolves.toEqual({ brc177NoSendExpiry: { version: 1 } })
-    expect(main.getCapabilities).toHaveBeenCalledOnce()
+    // toolbox >= 2.18 also probes the active store's capabilities itself (storage
+    // access scheduling), so one manager call can reach main more than once.
+    expect(main.getCapabilities).toHaveBeenCalled()
   })
 
   test.each(optionalWriterMethods)('%s reaches main-process storage as the active writer', async method => {

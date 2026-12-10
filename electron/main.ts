@@ -155,7 +155,8 @@ async function cleanupBeforeExit(): Promise<void> {
 let prevBundleId: string | null = null;
 
 // Development mode loads the Vite dev server; BSV_DESKTOP_LOAD_DIST=1 loads the build instead.
-const isDev = isDevMode(app.isPackaged);
+const isPackaged = app.isPackaged;
+const isDev = isDevMode(isPackaged);
 
 // Linux display server configuration
 // Add command-line switches for better Wayland/X11 compatibility
@@ -806,7 +807,7 @@ app.whenReady().then(async () => {
 
   // The paired development wallets sign directly in their own renderer.
   // Leave the public BRC-100 bridge with the user's installed wallet.
-  const localEpicWallet = !app.isPackaged && isDev && process.env.VITE_EPIC_LOCAL === '1';
+  const localEpicWallet = !isPackaged && isDev && process.env.VITE_EPIC_LOCAL === '1';
   if (mainWindow && !localEpicWallet) {
     try {
       httpServerCleanup = await startHttpServer(mainWindow);

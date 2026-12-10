@@ -37,9 +37,15 @@ describe('electron/main.ts wiring', () => {
 
   it('decides development mode only through isDevMode', () => {
     expect(main).toMatch(/^import \{ isDevMode \} from '\.\/rendererSource\.js';?$/m)
-    expect(main).toMatch(/^const isDev = isDevMode\(app\.isPackaged\);?$/m)
+    expect(main).toMatch(/^const isPackaged = app\.isPackaged;?$/m)
+    expect(main).toMatch(/^const isDev = isDevMode\(isPackaged\);?$/m)
     expect(main).not.toMatch(/NODE_ENV/)
     expect(main.match(/app\.isPackaged/g)).toHaveLength(1)
+  })
+
+  it('reserves bridge isolation for explicitly paired development wallets running from source', () => {
+    expect(main).toContain("const localEpicWallet = !isPackaged && isDev && process.env.VITE_EPIC_LOCAL === '1'")
+    expect(main).toMatch(/if \(mainWindow && !localEpicWallet\) \{\s*try \{\s*httpServerCleanup = await startHttpServer\(mainWindow\)/)
   })
 
   it('loads dist/index.html when not in development mode, and the dev server only in it', () => {

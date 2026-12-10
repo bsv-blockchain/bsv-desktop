@@ -125,6 +125,19 @@ function isWindowActive(): boolean {
   try { return document.visibilityState === 'visible' && document.hasFocus() } catch { return false }
 }
 
+/**
+ * The password fields' pill: text and label set in from the round ends, hidden characters as
+ * bigger dots a little apart (the same height either way), and the label fading out once
+ * something is typed (it stays the field's name for screen readers).
+ */
+const pillFieldSx = (filled: boolean) => ({
+  '& .MuiOutlinedInput-input': { height: 28, boxSizing: 'content-box' },
+  '& input[type="password"]:not(:placeholder-shown)': { fontSize: 22, letterSpacing: '0.18em', lineHeight: '28px' },
+  '& .MuiOutlinedInput-root': { borderRadius: 999, paddingLeft: '8px', paddingRight: '14px' },
+  '& .MuiOutlinedInput-notchedOutline': { borderRadius: 999 },
+  '& .MuiInputLabel-root': { left: 8, transition: 'opacity 150ms, transform 200ms', ...(filled && { opacity: 0 }) },
+}) as const
+
 const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser' }) => {
   const { t } = useTranslation()
   const prefersDark = useMediaQuery('(prefers-color-scheme: dark)')
@@ -608,14 +621,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           // label and shown text keep their usual size).
           // A pill, its text and label set in a little from the round ends. Once something is typed the
           // label fades out (it stays the field's name for screen readers).
-          sx={{
-            // One height whether the password is hidden (bigger dots) or shown, so the field doesn't jump.
-            '& .MuiOutlinedInput-input': { height: 28, boxSizing: 'content-box' },
-            '& input[type="password"]:not(:placeholder-shown)': { fontSize: 22, letterSpacing: '0.18em', lineHeight: '28px' },
-            '& .MuiOutlinedInput-root': { borderRadius: 999, paddingLeft: '8px', paddingRight: '14px' },
-            '& .MuiOutlinedInput-notchedOutline': { borderRadius: 999 },
-            '& .MuiInputLabel-root': { left: 8, transition: 'opacity 150ms, transform 200ms', ...(passphrase && { opacity: 0 }) },
-          }}
+          sx={pillFieldSx(!!passphrase)}
           // Link the error to the field and state the rule up front (WCAG 3.3.1, 3.3.2).
           error={!!error}
           inputProps={{ 'aria-describedby': describedBy }}
@@ -653,18 +659,17 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           onKeyDown={(e) => {
             if (e.key === 'Enter') void handleEnroll()
           }}
-          InputProps={{ endAdornment: visibilityToggle(showConfirm, () => setShowConfirm((v) => !v), t('a11y_toggle_confirm_password_visibility')) }}
+          // The same pill as the password field above.
+          sx={pillFieldSx(!!confirm)}
+          InputProps={{ notched: confirm ? false : undefined, endAdornment: visibilityToggle(showConfirm, () => setShowConfirm((v) => !v), t('a11y_toggle_confirm_password_visibility')) }}
         />
       )}
 
       {isEnroll && (
         <Stack spacing={1.5}>
-          <Box component="ul" aria-live="polite" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-            {check(lengthOk, t('vault_gate_check_length'))}
-            {check(matchOk, t('vault_gate_check_match'))}
-          </Box>
+          {/* How strong the password is, centred, above the rules it has to meet. */}
           {passphrase && (
-            <Stack direction="row" alignItems="center" gap={1.5}>
+            <Stack direction="row" alignItems="center" justifyContent="center" gap={1.5}>
               <Stack direction="row" gap={0.5} aria-hidden="true">
                 {[1, 2, 3].map((segment) => (
                   <Box key={segment} sx={{ width: 28, height: 6, borderRadius: 3, bgcolor: segment <= strengthLevel ? strengthColor : 'divider' }} />
@@ -676,6 +681,10 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
               </Typography>
             </Stack>
           )}
+          <Box component="ul" aria-live="polite" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            {check(lengthOk, t('vault_gate_check_length'))}
+            {check(matchOk, t('vault_gate_check_match'))}
+          </Box>
           {status?.biometricsAvailable && (
             <FormControlLabel
               control={<Checkbox checked={enableBio} onChange={(e) => setEnableBio(e.target.checked)} />}

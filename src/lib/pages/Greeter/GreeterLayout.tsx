@@ -13,12 +13,23 @@ import { keyframes } from '@emotion/react'
 import { visuallyHidden } from '@mui/utils'
 import { Box, Stack, Typography } from '@mui/material'
 
-export function TwoColumn({ main, aside, wideMain = false }: {
+export function TwoColumn({ main, aside, wideMain = false, balanced = false }: {
   main: ReactNode
   aside: ReactNode
   /** the doing side gets the room (7/5) and the explainer follows it in one column: for steps with a lot to work with, like backing up */
   wideMain?: boolean
+  /**
+   * As the unlock screen: the two sides at set widths, centred as a pair with a set gap, so the
+   * form never gets squeezed on a wide window or left hugging one edge. One column when narrow.
+   */
+  balanced?: boolean
 }) {
+  if (balanced) return <Box sx={{ width: '100%', maxWidth: { xs: 480, md: 1040 }, mx: 'auto', display: 'grid', alignItems: 'center',
+    gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 5fr) minmax(0, 6fr)' },
+    columnGap: { md: 6, lg: 10 }, rowGap: { xs: 4, sm: 5 } }}>
+    <Box sx={{ minWidth: 0 }}>{main}</Box>
+    <Box sx={{ order: { xs: -1, md: 0 }, minWidth: 0 }}>{aside}</Box>
+  </Box>
   return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: wideMain ? '7fr 5fr' : '5fr 7fr' }, gap: { xs: 4, md: wideMain ? 5 : 6 }, alignItems: wideMain ? 'start' : 'center' }}>
     <Box sx={{ minWidth: 0 }}>{main}</Box>
     <Box sx={{ order: { xs: wideMain ? 0 : -1, md: 0 }, minWidth: 0, ...(wideMain && { position: { md: 'sticky' }, top: { md: 24 } }) }}>{aside}</Box>
@@ -48,7 +59,8 @@ export function ExplainerPanel({ art, groups, columns = false, inline = false, l
   // A picture alone (the unlock screen): no list, so no room kept for one; it centres on its own.
   const hasItems = groups.some(group => group.items.length > 0)
   return <Box component="aside" aria-live={live ? 'polite' : undefined} sx={bare ? undefined : { borderRadius: 5, bgcolor: theme => theme.tokens.fillTertiary, backdropFilter: 'blur(12px)', px: { xs: 2, sm: 3 }, pt: art ? 3 : 2.5, pb: 2.5 }}>
-    {art && <Box sx={{ display: 'flex', justifyContent: 'center', overflow: 'hidden', mb: hasItems ? (bare ? 3 : 2.5) : 0, zoom: bare ? { xs: 0.8, sm: 1.05, lg: 1.3 } : { xs: 0.8, sm: 1, lg: 1.2 }, // One column in a short window: the picture goes, so the words and buttons fit.
+    {art && <Box sx={{ display: 'flex', justifyContent: 'center', overflow: 'hidden', mb: hasItems ? (bare ? 3 : 2.5) : 0, // Never wider than its column (a wider picture was cut off at the left).
+      zoom: bare ? { xs: 0.8, sm: 1.05, lg: 1.2 } : { xs: 0.8, sm: 1, lg: 1.2 }, // One column in a short window: the picture goes, so the words and buttons fit.
       '@media (max-height: 839px) and (max-width: 899px)': { display: 'none' } }}>{art}</Box>}
     {hasItems && <Stack spacing={2.5} sx={{ ...(bare ? { mx: 'auto', width: 'fit-content', maxWidth: '100%' } : {}), ...(listOnWide ? { display: { xs: 'none', md: 'flex' } } : {}) }}>
       {groups.map((group, index) => <Box key={group.heading || index}>

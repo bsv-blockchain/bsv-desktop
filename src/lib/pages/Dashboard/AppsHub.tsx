@@ -270,7 +270,7 @@ export default function AppsHub() {
     { id: 'apps.connected', title: t('cmd_apps_connected'), section: 'page', icon: SettingsOutlineIcon, keywords: ['manage', 'access', 'pinned'], perform: () => setTab('connected') },
     { id: 'apps.discover', title: t('cmd_apps_discover'), section: 'page', icon: AppsOutlineIcon, keywords: ['directory', 'catalog'], perform: () => setTab('discover') },
     ...(current ? [
-      { id: 'apps.open', title: t('cmd_open_app', { name: current.name }), subtitle: current.domain, section: 'page', icon: OpenOutlineIcon, shortcut: 'enter', perform: () => launch(current) },
+      { id: 'apps.open', title: t('cmd_open_app', { name: current.name }), subtitle: current.domain, section: 'page', icon: OpenOutlineIcon, app: { name: current.name, domain: current.domain, iconUrl: (current as any).iconImageUrl }, shortcut: 'enter', perform: () => launch(current) },
       ...(isConnected(current) ? [
         { id: 'apps.manage', title: t('apps_v2_cmd_manage', { name: current.name }), subtitle: current.domain, section: 'page', icon: ShieldCheckmarkOutlineIcon, shortcut: 'mod+enter', keywords: ['permissions', 'revoke', 'access'], perform: () => manage(current) },
         { id: 'apps.pin', title: t(recentApps.find(entry => bare(entry.domain) === bare(current.domain))?.isPinned ? 'apps_v2_cmd_unpin' : 'apps_v2_cmd_pin', { name: current.name }), section: 'page', icon: PinOutlineIcon, shortcut: 'mod+shift+P', keywords: ['favourite', 'favorite'], perform: () => void togglePin(current) },

@@ -736,7 +736,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     {error && <Alert severity="error" sx={{ alignSelf: 'stretch' }}>{error}</Alert>}
   </Stack>
 
-  const footerLinks = <><Typography variant="caption">v{appVersion}</Typography><Link component={RouterLink} to="/privacy" variant="caption" color="inherit">{t('greeter_footer_privacy')}</Link><Link component={RouterLink} to="/usage" variant="caption" color="inherit">{t('greeter_footer_terms')}</Link></>
+  // Only the version here: the terms are agreed to under the welcome buttons and kept in Settings → Help.
+  const footerLinks = <Typography variant="caption">v{appVersion}</Typography>
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', pb: 0 }}>
@@ -783,6 +784,13 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
                   {tryingOut === 'test' ? <><CircularProgress size={14} color="inherit" aria-hidden="true" sx={{ mr: 1 }} />{t('greeter_try_test_progress')}</> : t('greeter_try_test_coins')}
                 </Button>
                 <Box role="status" sx={visuallyHidden}>{tryingOut === 'test' ? t('greeter_try_test_progress') : tryingOut ? tryLabel : ''}</Box>
+                {/* Agreeing to the terms, by going on: one quiet line, the documents linked. */}
+                <Typography variant="caption" component="p" color="text.secondary" sx={{ pt: 1, textAlign: 'center', textWrap: 'balance' }}>
+                  <Trans i18nKey="greeter_terms_consent" components={{
+                    terms: <Link component={RouterLink} to="/usage" color="inherit" underline="always" />,
+                    privacy: <Link component={RouterLink} to="/privacy" color="inherit" underline="always" />,
+                  }} />
+                </Typography>
               </Stack>
               {/* The page's footer, at the bottom of the docked bar in one column. */}
               </Box>

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import InfoPopover from '../../components/InfoPopover'
 import { Alert, Box, Button, Checkbox, CircularProgress, Container, FormControlLabel, IconButton, Link, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
 
 import { PrivateKey, Utils } from '@bsv/sdk'
@@ -15,7 +16,7 @@ import { GREETER_START_KEY } from '../../components/LeaveTryOutDialog'
 import * as secrets from '../../services/secrets'
 import { deriveMnemonicWallet, findSharesInText, normalizeRecoveryPhrase, generateEntropyShares, generateRecoveryPhrase, parseShare, recoverSecretFromShares, verifyMnemonicWallet } from '../../utils/mnemonicRecovery'
 import { MnemonicProfileWalletManager } from '../../services/MnemonicProfileWalletManager'
-import { classifyImportInput, isDesktopV2ByDefault, keySecretFromBytes, looksLikeHexKey, countWords, type ImportSecret } from '../../utils/importSecret'
+import { classifyImportInput, keySecretFromBytes, looksLikeHexKey, countWords, type ImportSecret } from '../../utils/importSecret'
 import RecoveryPhrase from '../../components/RecoveryPhrase'
 import { dragRegion } from '../../components/shell/windowChrome'
 import AppLogo from '../../components/AppLogo'
@@ -56,7 +57,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const [mode, setMode] = useState<EntryMode>(initialMode)
   const [phraseCopied, setPhraseCopied] = useState(false)
   const [phrase, setPhrase] = useState('')
-  // null: decided by word count (see isDesktopV2ByDefault).
+  // null: not chosen yet, which means a new phrase (BSV Browser, BSV Wallet), not BSV Desktop 2.
   const [desktopV2, setDesktopV2] = useState<boolean | null>(null)
   const [saved, setSaved] = useState(false)
   // The new phrase starts blurred; one press shows it (then the same button copies it).
@@ -246,7 +247,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       let recoveryPhrase = phrase
       if (mode === 'import' && importMethod === 'phrase') {
         // A saved phrase wallet can only be repaired with its own BSV Wallet phrase.
-        const secret = classifyImportInput(phrase, hasSavedWallet ? false : desktopV2)
+        const secret = classifyImportInput(phrase, hasSavedWallet ? false : desktopV2Selected)
         if (secret.kind === 'key') {
           if (hasSavedWallet) throw new Error(t('greeter_error_key_other_wallet'))
           await openKeyWallet(secret)
@@ -375,7 +376,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     const words = countWords(text)
     if (!looksLikeHexKey(text) && !/^[0-9a-f]+$/i.test(text) && words < 12) return { tone: 'hint', text: words === 1 ? t('greeter_check_one_word_so_far') : t('greeter_check_words_so_far', { n: words }) }
     try {
-      const secret = classifyImportInput(text, desktopV2)
+      const secret = classifyImportInput(text, desktopV2 ?? false)
       return { tone: 'ok', text: secret.kind === 'phrase' ? t('greeter_check_valid_phrase', { n: words }) : (secret as any).source === 'desktop-v2-phrase' ? t('greeter_check_valid_desktop_v2_phrase', { n: words }) : t('greeter_check_valid_key') }
     } catch (problem) { return { tone: 'bad', text: (problem as Error).message } }
   }, [phrase, desktopV2, t])
@@ -383,7 +384,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   /** The saved wallet is opening (or failed to): it stands on the page, over the livelier drifting lights. */
   const opening = !legacy && hasSavedWallet && mode === 'welcome' && !tryingOut
   const hexEntry = looksLikeHexKey(phrase)
-  const desktopV2Selected = desktopV2 ?? isDesktopV2ByDefault(phrase)
+  // New phrases are assumed (BSV Browser, BSV Wallet); a BSV Desktop 2 phrase is opted into.
+  const desktopV2Selected = desktopV2 ?? false
   // ── Layout and keys ────────────────────────────────────────────────────────
   const restoring = mode === 'import' && !legacy
   const creating = mode === 'create' && !legacy && !tryingOut
@@ -400,6 +402,17 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const runPrimary = () => { if (creating && createStep === 'show' && !skipCheck) { setPicks({}); setShareInputs(['', '', '']); setCreateStep('check') } else void enterWallet() }
   const mac = isMacPlatform()
   const modEnter = mac ? '⌘↵' : 'Ctrl ↵'
+  /**
+   * The step's main button (and what went wrong), docked to the bottom of the window while the
+   * rest scrolls under it, over a fade of the surface it sits on. Where everything fits, it just
+   * sits under the content.
+   */
+  const dock = (surface: 'paper' | 'page', bleed: any = 0) => (theme: any) => {
+    const bg = surface === 'paper' ? theme.palette.background.paper : theme.palette.background.default
+    return { position: 'sticky', bottom: 0, zIndex: 2, display: 'flex', flexDirection: 'column', gap: 1.5,
+      mx: bleed, px: bleed === 0 ? 0 : { xs: 2.5, sm: 4 }, pt: 2.5, pb: { xs: 2, sm: 3 },
+      background: `linear-gradient(to top, ${bg} 78%, ${alpha(bg, 0)})` }
+  }
   // "What is a recovery phrase?" (and shares, and data files) on Restore
   const [whatOpen, setWhatOpen] = useState(false)
   const TONAL = { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }
@@ -565,12 +578,14 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
         </Stack>
       </Stack>
     )}
-    {error && <Alert severity="error" sx={{ mt: 2.5 }}>{error}</Alert>}
-    <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts="Enter" sx={{ mt: 3 }} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
+    <Box sx={theme => ({ ...dock('paper', { xs: -2.5, sm: -4 })(theme), mt: 1, mb: { xs: -2.5, sm: -4 }, borderRadius: '0 0 16px 16px' })}>
+    {error && <Alert severity="error">{error}</Alert>}
+    <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts="Enter" endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
       {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{createStep === 'check' || skipCheck ? t('greeter_open_my_wallet') : t('first_run_continue')}{(createStep === 'check' || (backupMethod === 'phrase' ? revealed : shares.length > 0)) && <KeyCap>↵</KeyCap>}</>}
     </Button>
     {/* Skipping is allowed; Home then keeps a "Back up your wallet" reminder until it's done. */}
-    {createStep === 'check' && <Button fullWidth onClick={() => void enterWallet()} disabled={isWorking} sx={{ mt: 1, color: 'text.secondary' }}>{t('greeter_skip_for_now')}</Button>}
+    {createStep === 'check' && <Button fullWidth onClick={() => void enterWallet()} disabled={isWorking} sx={{ mt: -0.5, color: 'text.secondary' }}>{t('greeter_skip_for_now')}</Button>}
+    </Box>
     {createStep === 'show' && skipCheck && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, textAlign: 'center' }}>{t('dev_skip_backup_check_note')}</Typography>}
   </Paper>
 
@@ -654,10 +669,11 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
           {/* Nothing until something is typed: the field's placeholder already says what goes in. */}
           {phrase.trim() && <span>{check.text}</span>}
         </Stack>
-        {!hasSavedWallet && !hexEntry && countWords(phrase) >= 12 && <Box>
-          <FormControlLabel control={<Checkbox checked={desktopV2Selected} onChange={e => setDesktopV2(e.target.checked)} />} label={<Typography variant="body2">{t('greeter_desktop_v2_label')}</Typography>} />
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 4 }}>{desktopV2Selected ? t('greeter_desktop_v2_on') : t('greeter_desktop_v2_off')}</Typography>
-        </Box>}
+        {/* Assumed to be a new phrase; an old BSV Desktop 2 phrase opens a different wallet, so it's an opt-in, explained behind the (i). */}
+        {!hasSavedWallet && !hexEntry && countWords(phrase) >= 12 && <Stack direction="row" alignItems="center" sx={{ mt: '4px !important' }}>
+          <FormControlLabel sx={{ mr: 0 }} control={<Checkbox checked={desktopV2Selected} onChange={e => setDesktopV2(e.target.checked)} />} label={<Typography variant="body2">{t('greeter_desktop_v2_label')}</Typography>} />
+          <InfoPopover label={t('greeter_desktop_v2_info_label')} title={t('greeter_desktop_v2_label')}><p>{t('greeter_desktop_v2_info')}</p></InfoPopover>
+        </Stack>}
       </> : <>
         {/* Two ways in besides pasting: scan the QR codes, or open the saved share files (any number at once). */}
         <Stack direction="row" gap={1} sx={{ '& > *': { flex: '1 1 0' } }}>
@@ -675,12 +691,16 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
         {shareInputs.map((share, index) => <TextField key={index} label={index === 2 ? t('greeter_backup_share_n_optional', { n: index + 1 }) : t('greeter_backup_share_n', { n: index + 1 })} value={share} onChange={e => setShareInputs(values => values.map((v, i) => i === index ? e.target.value : v))} multiline minRows={2} fullWidth autoComplete="off" inputProps={{ spellCheck: false }} />)}
         <Typography variant="caption" color="text.secondary">{t('greeter_restore_shares_hint')}</Typography>
       </>}
+        {/* What went wrong and Restore, right under this tab's own content (not at the foot of the tallest tab). */}
+        {m === 'file' && m === importMethod && error && <Alert severity="error">{error}</Alert>}
+        {m !== 'file' && <Box sx={dock('page')}>
+        {m === importMethod && error && <Alert severity="error">{error}</Alert>}
+        <Button variant="contained" fullWidth size="large" onClick={runPrimary} disabled={primaryDisabled} aria-keyshortcuts={mac ? 'Meta+Enter Enter' : 'Control+Enter Enter'} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
+          {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{t('greeter_restore_button')}<KeyCap>{hexEntry || importMethod === 'shares' ? '↵' : modEnter}</KeyCap></>}
+        </Button>
+        </Box>}
       </Stack>)}
     </Box>
-    {error && <Alert severity="error">{error}</Alert>}
-    {<Button variant="contained" fullWidth size="large" onClick={runPrimary} sx={{ visibility: importMethod === 'file' ? 'hidden' : 'visible' }} aria-hidden={importMethod === 'file' || undefined} tabIndex={importMethod === 'file' ? -1 : undefined} disabled={primaryDisabled} aria-keyshortcuts={mac ? 'Meta+Enter Enter' : 'Control+Enter Enter'} endIcon={isWorking ? undefined : <ArrowForwardIcon />}>
-      {isWorking ? <CircularProgress size={22} color="inherit" aria-label={t('a11y_working')} /> : <>{t('greeter_restore_button')}<KeyCap>{hexEntry || importMethod === 'shares' ? '↵' : modEnter}</KeyCap></>}
-    </Button>}
   </Stack>
 
   const openingMain = <Stack alignItems="flex-start" spacing={3}>

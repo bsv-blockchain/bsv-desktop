@@ -48,7 +48,7 @@ import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import WalletAvatar from './WalletAvatar'
 import { dragRegion } from './shell/windowChrome'
-import { LOCK_WALLET_EVENT, askProfilesAfterUnlock, type LockWalletDetail } from './shell/autoLock'
+import { LOCK_WALLET_EVENT, askProfilesAfterUnlock, readLockScreenHasProfiles, type LockWalletDetail } from './shell/autoLock'
 import { lockReasonFor, rememberLockReason, shouldAutoPromptBiometrics, takeLockReason, type LockReason, type LockRequest } from './shell/biometricAutoPrompt'
 
 import AppLogo from './AppLogo'
@@ -263,6 +263,8 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
 
   const isEnroll = gateMode === 'enroll'
   const [otherProfile, setOtherProfile] = useState(false)
+  // Whether this wallet has more than one profile (remembered by the profile menu when it was last open).
+  const [hasProfiles, setHasProfiles] = useState(() => readLockScreenHasProfiles())
   const [profileMenu, setProfileMenu] = useState<HTMLElement | null>(null)
   const chooseOtherProfile = (next: boolean) => { setOtherProfile(next); askProfilesAfterUnlock(next); setProfileMenu(null) }
   const isUnlock = gateMode === 'unlock'
@@ -276,6 +278,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   useEffect(() => {
     if (!isUnlock) return
     setProfileName(readProfileName())
+    setHasProfiles(readLockScreenHasProfiles())
     let live = true
     void Promise.resolve(window.electronAPI?.bootConfig?.get?.())
       .then((config) => { if (live) setBoot(config || null) })
@@ -758,7 +761,9 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
                     <WalletAvatar name={profileName} size={36} />
                     <Typography component="span" noWrap sx={{ maxWidth: 260, fontSize: 22, fontWeight: 700, lineHeight: 1.25, letterSpacing: '-0.01em' }}>{profileName}</Typography>
                   </>
-                  // The name opens a choice: this profile, or pick another (or add one) straight after unlocking.
+                  // One profile: just who it is, as on a Mac or Windows lock screen with one account.
+                  if (!hasProfiles) return <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, py: 0.5, minWidth: 0 }}>{who}</Box>
+                  // More than one: the name opens a choice, this profile or another one straight after unlocking.
                   return <ButtonBase onClick={event => setProfileMenu(event.currentTarget)} aria-haspopup="menu" aria-expanded={!!profileMenu}
                         aria-label={t('vault_gate_switch_profile', { name: profileName })}
                         sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, py: 0.5, pl: 0.5, pr: 1, mx: -0.5, borderRadius: 999,
@@ -769,7 +774,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
                 {networkName && <Chip size="small" variant="outlined" label={networkName} aria-label={t('vault_gate_network_label', { name: networkName })} />}
               </Stack>
             )}
-            {isUnlock && profileName && <>
+            {isUnlock && profileName && hasProfiles && <>
               <Menu anchorEl={profileMenu} open={!!profileMenu} onClose={() => setProfileMenu(null)}>
                 <MenuItem selected={!otherProfile} onClick={() => chooseOtherProfile(false)}>
                   <ListItemIcon>{!otherProfile ? <CheckmarkIcon fontSize="small" /> : <Box sx={{ width: 18 }} />}</ListItemIcon>{profileName}

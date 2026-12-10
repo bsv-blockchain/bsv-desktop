@@ -6,6 +6,7 @@ import forge from 'node-forge';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createRequire } from 'module';
+import { bridgePorts } from './bridgePorts.js';
 
 const execFileAsync = promisify(execFile);
 const requireCjs = createRequire(import.meta.url);
@@ -306,8 +307,8 @@ async function hasUserRootRestrictionPolicy(): Promise<boolean> {
  * listeners cannot drift apart: a probe pointed at a port nobody serves would
  * fail silently and look like a trust problem. httpServer imports these.
  */
-export const HTTPS_BRIDGE_PORT = 2121;
-export const HTTP_BRIDGE_PORT = 3321;
+export const [HTTPS_BRIDGE_PORT, HTTP_BRIDGE_PORT] = bridgePorts(process.env.BSV_DESKTOP_BRIDGE_PORTS, !!app?.isPackaged);
+
 
 /** Probed to verify trust for real. Any HTTP response means TLS was accepted. */
 const HTTPS_PROBE_URL = `https://127.0.0.1:${HTTPS_BRIDGE_PORT}/manifest.json`;

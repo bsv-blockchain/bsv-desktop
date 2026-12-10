@@ -34,6 +34,7 @@ import {
   ListItemIcon,
   Menu,
   MenuItem,
+  Modal,
   Stack,
   TextField,
   ThemeProvider,
@@ -788,7 +789,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
               </Stack>
             )}
             {isUnlock && profileName && <>
-              <Menu anchorEl={profileMenu} open={!!profileMenu} onClose={() => setProfileMenu(null)}>
+              <Menu data-vault-gate="1" anchorEl={profileMenu} open={!!profileMenu} onClose={() => setProfileMenu(null)}>
                 <MenuItem selected={!otherProfile} onClick={() => chooseOtherProfile(false)}>
                   <ListItemIcon>{!otherProfile ? <CheckmarkIcon fontSize="small" /> : <Box sx={{ width: 18 }} />}</ListItemIcon>{profileName}
                 </MenuItem>
@@ -818,7 +819,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
         busy={resetBusy}
         width="xs"
         // Above the gate's own overlay.
-        DialogProps={{ sx: { zIndex: (z) => z.zIndex.modal + 20 } }}
+        DialogProps={{ sx: { zIndex: (z) => z.zIndex.modal + 20 }, ...({ 'data-vault-gate': '1' } as object) }}
         actions={
           // Two equal buttons across the row, as on the app's other sheets: Cancel, then the reset.
           <Stack direction="row" gap={1} sx={{ width: '100%' }}>
@@ -858,6 +859,27 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   // the app's own AppThemeProvider owns the app's.
   const appTree = gateMode === 'ready' || isEnroll ? children : null
 
+  // Over the mounted app (enroll), a sheet the app opens beneath (What's new, a prompt) would be the
+  // newest modal, and its focus trap would pull focus back from these fields. Whenever one appears,
+  // the gate is opened again, so it is the top modal once more. The gate's own sheets and menus
+  // carry data-vault-gate and don't count.
+  const [raise, setRaise] = useState(0)
+  useEffect(() => {
+    if (!showGate || typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of Array.from(record.addedNodes)) {
+          if (node instanceof HTMLElement && node.classList.contains('MuiModal-root') && !node.hasAttribute('data-vault-gate')) {
+            setRaise(n => n + 1)
+            return
+          }
+        }
+      }
+    })
+    observer.observe(document.body, { childList: true })
+    return () => observer.disconnect()
+  }, [showGate])
+
   if (!showGate) return <>{appTree}</>
 
   return (
@@ -865,12 +887,15 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
       {appTree}
       <ThemeProvider theme={theme}>
       <CssBaseline />
+      {/* A modal, so it is the top one: a sheet left open in the app beneath (enroll keeps the app
+          mounted) can't pull focus back from these fields, and the app is hidden from screen readers. */}
       {showGate && (
+        <Modal key={raise} data-vault-gate="1" open hideBackdrop disableAutoFocus disableEscapeKeyDown disableRestoreFocus sx={{ zIndex: (z) => z.zIndex.modal + 10 }}>
         <Box
           sx={{
             position: 'fixed',
             inset: 0,
-            zIndex: (z) => z.zIndex.modal + 10,
+            outline: 'none',
             overflowY: 'auto',
             bgcolor: 'background.default',
             backgroundImage: `linear-gradient(180deg, ${theme.tokens.canvasTop} 0%, ${theme.tokens.canvasBase} 60%)`,
@@ -881,6 +906,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           {/* Full height, so the panel (and its unlock form) centres in the window. */}
           <Box sx={{ position: 'relative', zIndex: 1, minHeight: '100%', display: 'flex', flexDirection: 'column', '& > *': { flex: 1 } }}>{gatePanel}</Box>
         </Box>
+        </Modal>
       )}
       </ThemeProvider>
     </>

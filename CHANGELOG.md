@@ -4,8 +4,8 @@
 
 ### Breaking Changes
 
-- **1Color tokens (BRC-207) replace the `p mandala` permission module.** The desktop now hosts the upstream `@bsv/color-permission-module` 0.2.0, registered under the scheme id `color`, with the attested issuer profile and the Mandala issuer profile from `@bsv/mandala` 0.5.0. The old `p mandala` module, its prompts and its tests are deleted. Holdings in the `p mandala` basket and keys under `[2, 'p mandala token']` are not migrated.
-- Dependencies move to `@bsv/sdk` 4.0.0, `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.15.0, and `@bsv/templates` 2.2.0. `listOutputs` `totalOutputs` (number or decimal string in sdk 4.0) is read as an exact count.
+- **1Color tokens (BRC-207) replace the `p mandala` permission module.** The desktop now hosts the upstream `@bsv/color-permission-module` 0.2.2, registered under the scheme id `color`, with the attested issuer profile and the Mandala issuer profile from `@bsv/mandala` 0.5.0. The old `p mandala` module, its prompts and its tests are deleted. Holdings in the `p mandala` basket and keys under `[2, 'p mandala token']` are not migrated.
+- Dependencies move to `@bsv/sdk` 4.2.2, `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.18.2, `@bsv/templates` 2.3.0 and `@bsv/mandala` 0.5.x. All are npm releases; nothing is vendored. The `@bsv/auth-express-middleware` and `@bsv/payment-express-middleware` pins are dropped (toolbox 2.18 resolves 2.4.0 and 2.2.0). `listOutputs` `totalOutputs` (number or decimal string in sdk 4.0) is read as an exact count.
 
 ### Features
 
@@ -26,22 +26,10 @@
 - The guard holds any output shaped `<push> <push> OP_2DROP …`, even one that does not decode as 1Color (for example a 2-field PushDrop with `lockPosition: 'after'`). Such a transaction and its children are never broadcast by this wallet, and held txids are not shown in the UI yet.
 - A withhold that lands while a backup sync is running can still reach the backup at `sending`.
 
-### Publish prerequisites
-
-The six `@bsv` packages above are vendored as tarballs (`file:vendor/*.tgz`), with a `"$name"` override for each. Before release, publish them in this order:
-
-1. `@bsv/sdk` 4.0.0
-2. `@bsv/templates` 2.2.0
-3. `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.15.0
-4. `@bsv/color-permission-module` 0.2.0
-5. `@bsv/mandala` 0.5.0
-
-Then swap the `file:vendor/*` specs in `package.json` for registry ranges, remove the matching `$name` overrides, delete `vendor/*.tgz`, and regenerate `package-lock.json`. Toolbox 2.15.0 also asks for `@bsv/auth-express-middleware` ^2.2.10 and `@bsv/payment-express-middleware` ^2.1.10. These are not published yet, so they are pinned to 2.2.9 / 2.1.9 through overrides. Drop those pins once the two versions ship.
-
 ### Bug Fixes
 
+- Counterparty key linkage revelation asks for permission by default. Revealing it discloses the root shared secret with that counterparty, and every encryption key and HMAC for the pair can be derived from that secret. Settings → Advanced settings replaces the single key-linkage toggle with separate counterparty and specific toggles. Specific key linkage stays off. A permissions configuration that was already saved keeps every choice it stored; if it has no counterparty-linkage choice, permission is required. The installed wallet toolbox still applies one shared linkage switch, which now defaults to on, so counterparty linkage is gated immediately. The specific-linkage toggle says that it takes effect with the toolbox update that reads the two switches separately; that update leaves specific linkage permission-free without another settings change.
 - The Network proxy setting now applies to the wallet's HTTP traffic, not just Chromium. Arcade broadcasts, transaction status and proofs, ChainTracks, fee policy and the monitor worker's status stream previously used Node's global `fetch`, which ignores the app proxy. The main process now routes HTTP(S) through `session.defaultSession.fetch`; the monitor worker uses an undici `ProxyAgent` with the proxy URL the main process passes down. Direct mode is unchanged, and loopback/custom services stay off the proxy.
-
 - The receiving wallet now broadcasts an incoming payment while it takes it in. Wallet Toolbox's `internalizeAction` is meant to post an unproven transaction that is new to the wallet before crediting it, but up to 2.14.6 that step was gated on an `isNew` flag that storage never set, so it never ran: the payee only queued the transaction, and the payee's and payer's background monitors each sent it seconds later. `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` are now 2.14.9, where the payee posts the transaction before a live payment is acknowledged. If the network refuses it (a double spend or an invalid transaction), the payment is not credited and the payer is told it was rejected. If no broadcaster can be reached, the toolbox credits nothing either, so the live payment is kept on this device and acknowledged as received, like a payment that arrives while the network is down, and the wallet takes it on a later retry. The payer's own later post of the same transaction is accepted as a re-submission. Local wallet databases gain an `internalize_receipts` table the first time they open.
 
 ## [3.2.0] - 2026-10-20

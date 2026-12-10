@@ -7,7 +7,8 @@
 const SNAP = 'snap'
 const KEY = 'primaryKeyHex'
 const MN = 'mnemonic12'
-const NAMES = [SNAP, KEY, MN] as const
+const IMPORTED = 'importedKeys'
+const NAMES = [SNAP, KEY, MN, IMPORTED] as const
 
 const cache = new Map<string, string>()
 let hydrated = false
@@ -155,6 +156,38 @@ export const clearKeyHex = (): void => clear(KEY)
 export const getMnemonic = (): string | null => get(MN)
 export const setMnemonic = (v: string): void => set(MN, v)
 export const clearMnemonic = (): void => clear(MN)
+
+/**
+ * Private keys of wallets first opened with a key and kept beside the recovery phrase's profiles
+ * ("Add a recovery phrase"), by identity key. Never in the snapshot or on disk outside the vault.
+ */
+export function getImportedKeys(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(get(IMPORTED) || '{}')
+    const out: Record<string, string> = {}
+    if (parsed && typeof parsed === 'object') for (const [id, hex] of Object.entries(parsed)) {
+      if (/^0[23][0-9a-f]{64}$/.test(id) && typeof hex === 'string' && /^[0-9a-f]{64}$/.test(hex)) out[id] = hex
+    }
+    return out
+  } catch { return {} }
+}
+export const getImportedKey = (identityKey: string): string | null => getImportedKeys()[identityKey] ?? null
+/** Saved before anything depends on it: it is the only copy of that wallet's key on this device. */
+export const persistImportedKeys = async (keys: Record<string, string>): Promise<void> => {
+  const value = JSON.stringify(keys)
+  await window.electronAPI.secrets.set(IMPORTED, value)
+  cache.set(IMPORTED, value)
+}
+export const clearImportedKeys = (): void => clear(IMPORTED)
+/** Durable, for a change whose next step needs the phrase saved (adding one to a key wallet). */
+export const persistMnemonic = async (v: string): Promise<void> => {
+  await window.electronAPI.secrets.set(MN, v)
+  cache.set(MN, v)
+}
+export const persistKeyHex = async (v: string): Promise<void> => {
+  await window.electronAPI.secrets.set(KEY, v)
+  cache.set(KEY, v)
+}
 
 /** Clear in-memory cache (e.g. after vault destroy / logout). */
 export function clearCache(): void {

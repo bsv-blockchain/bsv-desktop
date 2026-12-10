@@ -16,6 +16,8 @@ import * as secrets from '../services/secrets'
 import { getWalletService } from '../hooks/useWalletService'
 import RemoveWalletDialog from '../components/RemoveWalletDialog'
 import DeleteProfileDialog from '../components/DeleteProfileDialog'
+import AddPhraseSheet from '../components/profiles/AddPhraseSheet'
+import { markWalletBackedUp } from '../services/walletCheck/backupMarker'
 import { arrangeProfiles, hideProfile, hideRefusal, isProfileHidden, moveProfile, pruneProfileLayout, readProfileLayout, saveProfileLayout, showProfile, visibleProfiles, type ProfileLayout } from '../services/profileOrder'
 import { forgetProfileOverrides, setActiveSettingsProfile } from '../utils/profileSettings'
 import TryOutChip from '../components/tryout/TryOutChip'
@@ -68,6 +70,8 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   const [removeOpen, setRemoveOpen] = useState(false)
   /** Add profile shows its name field in the sheet's foot. */
   const [adding, setAdding] = useState(false)
+  // "Add a recovery phrase" (a wallet opened with a private key)
+  const [addPhraseOpen, setAddPhraseOpen] = useState(false)
   const [renaming, setRenaming] = useState<{ key: string; id: number[]; name: string } | null>(null)
   /** Manage profiles: hide, show, reorder (and delete, where the wallet allows it), in the same sheet. */
   const [managing, setManaging] = useState(false)
@@ -191,6 +195,31 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       toast.error(error.message || "Couldn't switch profiles. Try again.")
     }
     finally { if (release) { if (bridgeReady) setHttpBridgePaused(false); release() }; setBusy(false) }
+  }
+  // A restored phrase found a wallet opened with a private key in its message box (keyBackup.ts).
+  useEffect(() => {
+    const restored = () => { toast.success(t('imported_keys_restored')); window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT)) }
+    window.addEventListener('imported-keys-restored', restored)
+    return () => window.removeEventListener('imported-keys-restored', restored)
+  }, [t])
+  /**
+   * A wallet opened with a private key gets a recovery phrase and stays open as the first profile.
+   * Apps pause while the wallet reopens under the phrase, as for a profile switch.
+   */
+  const addRecoveryPhrase = async (phrase: string) => {
+    let release: (() => void) | undefined
+    let bridgeReady = false
+    try {
+      assertIdle()
+      release = beginUserWalletOperation()
+      setHttpBridgePaused(true)
+      await getWalletService().upgradeToRecoveryPhrase(phrase)
+      // Backed up: the open wallet (its key now travels with the phrase) and the phrase's own.
+      try { for (const profile of getWalletService().getSnapshot().managers.walletManager?.listProfiles?.() ?? []) markWalletBackedUp(profile.id) } catch { /* a reminder at worst */ }
+      await refreshAppWallet()
+      bridgeReady = true
+      window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
+    } finally { if (release) { if (bridgeReady || getWalletService().getSnapshot().lifecycle === 'ready') setHttpBridgePaused(false); release() } }
   }
   const createProfile = async () => {
     if (!name.trim() || busy) return
@@ -532,9 +561,13 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
           <Trans i18nKey="profiles_single_key_note" components={{ backup: <Box component={RouterLink} to="/dashboard/settings/backup" onClick={() => { setProfileOpen(false); setMenuOpen(false) }}
             sx={{ color: 'text.primary', fontWeight: 600, textDecoration: 'underline', textDecorationColor: theme => theme.tokens.separator, textUnderlineOffset: 3, borderRadius: 0.5, '&:hover': { textDecorationColor: 'currentColor' }, '&:focus-visible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }} /> }} />
         </Typography>}
+        {/* A wallet opened with a private key can add a phrase: it stays, and profiles come from the phrase. */}
+        {!supportsProfiles && loginType === 'direct-key' && <Button variant="contained" onClick={() => setAddPhraseOpen(true)} disabled={busy} sx={{ display: 'flex', mx: 'auto', mt: 1.5, borderRadius: 999, px: 2.5 }}>{t('addphrase_button')}</Button>}
         {supportsProfiles && loginType === 'mnemonic' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, px: 0.5, textAlign: 'center', textWrap: 'balance' }}>{t('profiles_phrase_note')}</Typography>}
         </>}
     </BottomSheet>
+    <AddPhraseSheet open={addPhraseOpen} onClose={() => setAddPhraseOpen(false)} onConfirm={addRecoveryPhrase}
+      onAddProfile={() => { setAddPhraseOpen(false); setManaging(false); setRenaming(null); setAdding(true); setProfileOpen(true) }} />
     <RemoveWalletDialog open={removeOpen} onClose={() => setRemoveOpen(false)} />
     {canDeleteProfiles && <DeleteProfileDialog open={deleteOpen} name={activeProfile?.name || ''} onClose={() => setDeleteOpen(false)} onDelete={deleteOpenProfile} />}
   </>

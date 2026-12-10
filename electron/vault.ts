@@ -22,7 +22,9 @@ import {
 import * as biometric from './biometric.js'
 import { BootConfig, UnlockMethod, updateBootConfig, getBootConfig, clearBootConfig } from './bootConfig.js'
 
-export const ALLOWED: ReadonlySet<string> = new Set(['snap', 'primaryKeyHex', 'mnemonic12'])
+// importedKeys: wallets first opened with a private key and kept beside a recovery phrase's
+// profiles (identity key → private key hex, JSON).
+export const ALLOWED: ReadonlySet<string> = new Set(['snap', 'primaryKeyHex', 'mnemonic12', 'importedKeys'])
 
 export type SecretMap = Record<string, string>
 

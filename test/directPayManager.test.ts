@@ -808,7 +808,7 @@ describe('DirectPayManager.start', () => {
   it('Lock and profile changes ask the background retry to stop, and say so when it alone holds the wallet', () => {
     const menu = fs.readFileSync(path.resolve(__dirname, '../src/lib/navigation/Menu.tsx'), 'utf8')
     expect(menu).toMatch(/const blocker = walletChangeBlocker\('Finish your current payment or app request before changing or locking the wallet\.', switchingNetwork \|\| \[basketRequests, protocolRequests, certificateRequests, spendingRequests, groupPermissionRequests, counterpartyPermissionRequests\]\.some\(queue => queue\.length > 0\)\)\s+if \(blocker\) throw new Error\(blocker\)/)
-    expect(menu.match(/assertIdle\(\)/g)).toHaveLength(4) // switch, create, delete profile, lock
+    expect(menu.match(/assertIdle\(\)/g)).toHaveLength(5) // switch, create, delete profile, add a recovery phrase, lock
   })
 
   it('skips a retry while the wallet is paused or busy, and tries again a second after it is free', async () => {

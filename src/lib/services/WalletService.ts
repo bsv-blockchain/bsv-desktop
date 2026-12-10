@@ -75,6 +75,7 @@ import { clearWalletForHttpRoute } from '../../onWalletReady'
 import { readWalletLabel } from './walletLabels'
 import { SKIP_BACKUP_CHECK_KEY } from '../utils/devSettings'
 import { trayWork } from './trayActivity'
+import { backupKeysToInbox, restoreKeysFromInbox, type BackedUpKey } from './keyBackup'
 
 // Device-local payment state a logout must not drop: the MessageBox and nearby outboxes,
 // the direct-pay settings plus its retry and idempotency lists, and the record of message
@@ -662,7 +663,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           this._adminOriginator,
           this._buildWallet.bind(this),
           () => secrets.getMnemonic(),
-          this._mnemonicProfiles
+          this._mnemonicProfiles,
+          identityKey => secrets.getImportedKey(identityKey)
         )
       } else if (directKeyMode) {
         walletManager = new SimpleWalletManager(
@@ -701,13 +703,18 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
             throw new Error("The saved recovery phrase doesn't match this wallet. Your saved wallet is unchanged.")
           }
           const profiles = walletManager as MnemonicProfileWalletManager
-          const material = profiles.activeProfileIndex === 0 ? anchor : profiles.deriveProfile(profiles.activeProfileIndex)
-          // The snapshot holds the key of the profile that was open when it was saved.
-          if (walletManager.primaryKey) {
-            verifyMnemonicWallet(material.mnemonic, Utils.toHex(walletManager.primaryKey), undefined, material.profileIndex)
-          }
           if (!storedHex) secrets.setKeyHex(anchor.keyHex)
-          await profiles.unlockActiveProfile(material)
+          if (profiles.openImportedKey) {
+            // A wallet first opened with a private key: its own key, checked against its identity.
+            await profiles.unlockActiveProfile()
+          } else {
+            const material = profiles.activeProfileIndex === 0 ? anchor : profiles.deriveProfile(profiles.activeProfileIndex)
+            // The snapshot holds the key of the profile that was open when it was saved.
+            if (walletManager.primaryKey) {
+              verifyMnemonicWallet(material.mnemonic, Utils.toHex(walletManager.primaryKey), undefined, material.profileIndex)
+            }
+            await profiles.unlockActiveProfile(material)
+          }
         } catch (err: any) {
           // A failed service build has already reported its own error.
           if ((this._lifecycle as WalletLifecycle) !== 'error') {
@@ -753,6 +760,112 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._emitState()
     } finally {
       this._initInFlight = false
+    }
+  }
+
+  /**
+   * "Add a recovery phrase": a wallet opened with a private key gets a phrase and stays open as
+   * the first of its profiles (MnemonicProfileWalletManager's imported profile), with the same
+   * identity, money, apps and history. New profiles come from the phrase. The key stays in the
+   * vault; its sealed copy goes to the phrase's message box (and the emergency kit), so the
+   * phrase alone restores it. Call with the phrase the person has saved and checked.
+   */
+  async upgradeToRecoveryPhrase(mnemonic: string): Promise<void> {
+    if (this._loginType !== 'direct-key') throw new Error('This wallet already has a recovery phrase.')
+    const pending = this._pendingWalletWork('adding a recovery phrase')
+    if (pending) throw new Error(pending)
+    const oldManager = this._managers.walletManager
+    const keyHex = secrets.getKeyHex()?.trim().toLowerCase()
+    if (!oldManager || !this._wallet || !keyHex) throw new Error('Open your wallet first.')
+    const identityKey = new PrivateKey(Utils.toArray(keyHex, 'hex')).toPublicKey().toString()
+    const anchor = deriveMnemonicWallet(mnemonic, 0)
+    if (anchor.keyHex === keyHex) throw new Error('Use a new recovery phrase.')
+    const name = this._activeProfile?.name || readWalletLabel(identityKey) || 'Default'
+    const previous = { mnemonic: secrets.getMnemonic(), imported: secrets.getImportedKeys(), profiles: this._mnemonicProfiles }
+
+    // Saved first, so nothing below can leave the wallet without its key or the phrase.
+    await secrets.persistImportedKeys({ ...previous.imported, [identityKey]: keyHex })
+    await secrets.persistMnemonic(mnemonic.trim())
+    const profiles: MnemonicProfilesState = {
+      active: 0,
+      profiles: [{ index: 0, name: 'Default', identityKey: anchor.identityKey }],
+      imported: [{ identityKey, name }],
+      openImported: identityKey,
+      firstUnused: true,
+    }
+    const manager = new MnemonicProfileWalletManager(this._adminOriginator, this._buildWallet.bind(this), () => secrets.getMnemonic(), profiles, id => secrets.getImportedKey(id))
+    this._managers = { ...this._managers, walletManager: manager }
+    ;(window as any).walletManager = manager
+    this._loginType = 'mnemonic'
+    this._mnemonicProfiles = profiles
+    try {
+      // Reopens the same wallet (same key, same data), now under the phrase's manager.
+      await manager.unlockActiveProfile()
+      if (!this._wallet) throw new Error("Your wallet couldn't reopen. Nothing was changed.")
+      // The saved key now anchors the phrase (profile 0), as for every phrase wallet.
+      await secrets.persistKeyHex(anchor.keyHex)
+      await secrets.persistSnapshot(this.saveEnhancedSnapshot())
+    } catch (error) {
+      // Back to the wallet as it was: its key, no phrase.
+      this._loginType = 'direct-key'
+      this._mnemonicProfiles = previous.profiles
+      this._managers = { ...this._managers, walletManager: oldManager }
+      ;(window as any).walletManager = oldManager
+      await secrets.persistKeyHex(keyHex).catch(() => {})
+      if (previous.mnemonic) await secrets.persistMnemonic(previous.mnemonic).catch(() => {})
+      else secrets.clearMnemonic()
+      await secrets.persistImportedKeys(previous.imported).catch(() => {})
+      try { await (oldManager as any).providePrimaryKey(Utils.toArray(keyHex, 'hex')); await (oldManager as any).providePrivilegedKeyManager(this._createDisabledPrivilegedManager()) } catch { /* the error below is what matters */ }
+      this._emitState()
+      throw error
+    }
+    this._keyBackupChecked = false
+    this._emitState()
+  }
+
+  /** Once per session: the imported keys' sealed copy is sent, or (none here) looked for. */
+  private _keyBackupChecked = false
+  private _keyBackupRunning = false
+
+  /**
+   * A phrase wallet's imported keys and its message box, kept in step (keyBackup.ts):
+   *  - keys here not yet sent: sealed and left in the phrase's message box;
+   *  - none here (a phrase restored on this device): any found there are kept in the vault and
+   *    added as profiles, and the person is told.
+   * Never blocks the wallet; a box that can't be reached is tried again next time it opens.
+   */
+  async syncImportedKeyBackup(): Promise<void> {
+    if (this._keyBackupChecked || this._keyBackupRunning) return
+    const manager = this._managers.walletManager
+    const mnemonic = secrets.getMnemonic()?.trim()
+    if (this._loginType !== 'mnemonic' || !(manager instanceof MnemonicProfileWalletManager) || !mnemonic || !this._useMessageBox) return
+    this._keyBackupRunning = true
+    const options = { host: this._messageBoxUrl, network: this._selectedNetwork }
+    const anchorId = deriveMnemonicWallet(mnemonic, 0).identityKey
+    const sentKey = `imported-keys-sent-v1:${anchorId}`
+    try {
+      const here = secrets.getImportedKeys()
+      const names = new Map((manager.profileState.imported ?? []).map(p => [p.identityKey, p.name]))
+      const keys: BackedUpKey[] = Object.entries(here).map(([identityKey, keyHex]) => ({ identityKey, keyHex, name: names.get(identityKey) || '' }))
+      const sent = (localStorage.getItem(sentKey) || '').split(',').filter(Boolean)
+      if (keys.length && keys.some(k => !sent.includes(k.identityKey))) {
+        await backupKeysToInbox(mnemonic, keys, options)
+        localStorage.setItem(sentKey, keys.map(k => k.identityKey).join(','))
+      } else if (!keys.length) {
+        const found = await restoreKeysFromInbox(mnemonic, options)
+        if (found.length) {
+          await secrets.persistImportedKeys(Object.fromEntries(found.map(k => [k.identityKey, k.keyHex])))
+          for (const key of found) manager.addImportedProfile(key.identityKey, key.name)
+          localStorage.setItem(sentKey, found.map(k => k.identityKey).join(','))
+          await secrets.persistSnapshot(this.saveEnhancedSnapshot())
+          window.dispatchEvent(new CustomEvent('imported-keys-restored', { detail: { count: found.length } }))
+        }
+      }
+      this._keyBackupChecked = true
+    } catch (error) {
+      console.warn('[WalletService] Imported key backup not in step yet:', error)
+    } finally {
+      this._keyBackupRunning = false
     }
   }
 
@@ -954,6 +1067,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._snapshotLoaded = !!secrets.getSnapshot() && !!this._managers.walletManager
 
       this._emitState()
+      // Not awaited: keeps a phrase wallet's imported keys in its message box (keyBackup.ts).
+      void this.syncImportedKeyBackup()
       return permissionsManager
     } catch (error: any) {
       await candidate?.close().catch(() => {})

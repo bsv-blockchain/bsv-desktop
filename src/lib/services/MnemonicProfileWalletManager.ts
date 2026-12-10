@@ -17,9 +17,16 @@
  * path. On a new device, adding profiles in the same order brings back the same
  * identities. So a profile is never deleted, only hidden (`hidden`), and the
  * order it is listed in (`order`) is display only (services/profileOrder.ts).
+ *
+ * A wallet first opened with a private key keeps that wallet when it gets a recovery phrase
+ * ("Add a recovery phrase"): it becomes an imported profile (`imported`), listed first, opened with
+ * its own key (kept in the vault, `getImportedKey`), never derived from the phrase. While one is
+ * open, `openImported` names it and `active` keeps the last phrase profile. Until a phrase profile
+ * is added, profile 0 is held back (`firstUnused`): the phrase anchors the wallet, and the first
+ * "Add profile" brings profile 0 in under the name given.
  */
 import { SimpleWalletManager, PrivilegedKeyManager } from '@bsv/wallet-toolbox-client'
-import { Utils } from '@bsv/sdk'
+import { PrivateKey, Utils } from '@bsv/sdk'
 import { deriveMnemonicWallet } from '../utils/mnemonicRecovery'
 import type { WalletProfile } from '../types/WalletProfile'
 import type { ProfileLayout } from './profileOrder'
@@ -31,9 +38,21 @@ export type MnemonicProfileRecord = {
   identityKey?: string
 }
 
+/** A wallet opened with its own private key, kept beside the phrase's profiles. */
+export type ImportedProfileRecord = {
+  identityKey: string
+  name: string
+}
+
 export type MnemonicProfilesState = {
   active: number
   profiles: MnemonicProfileRecord[]
+  /** Wallets opened with their own key (never derived), by identity key. Optional. */
+  imported?: ImportedProfileRecord[]
+  /** The imported wallet that is open, if one is. Optional. */
+  openImported?: string
+  /** Profile 0 not brought in yet (a wallet upgraded from a private key). Optional. */
+  firstUnused?: true
   /** Display order, by index; profiles not in it follow by index. Optional (older snapshots have none). */
   order?: number[]
   /** Hidden profiles, by index: left out of the switcher, never the open one. Optional. */
@@ -75,7 +94,26 @@ export function parseMnemonicProfiles(raw: unknown): MnemonicProfilesState {
   for (let i = 0; byIndex.has(i); i++) profiles.push(byIndex.get(i)!)
   if (profiles.length === 0) return defaultMnemonicProfiles()
   const active = Number.isInteger(obj.active) && obj.active! >= 0 && obj.active! < profiles.length ? obj.active! : 0
-  return withLayout({ active, profiles }, indexList(obj.order, profiles.length), indexList(obj.hidden, profiles.length))
+  const imported = parseImported(obj.imported)
+  const openImported = typeof obj.openImported === 'string' && imported.some(p => p.identityKey === obj.openImported) ? obj.openImported : undefined
+  return withLayout({
+    active, profiles,
+    ...(imported.length ? { imported } : {}),
+    ...(openImported ? { openImported } : {}),
+    ...(obj.firstUnused === true && imported.length ? { firstUnused: true as const } : {}),
+  }, indexList(obj.order, profiles.length), indexList(obj.hidden, profiles.length))
+}
+
+function parseImported(raw: unknown): ImportedProfileRecord[] {
+  if (!Array.isArray(raw)) return []
+  const out: ImportedProfileRecord[] = []
+  for (const entry of raw) {
+    const r = entry as Partial<ImportedProfileRecord> | null
+    if (!r || typeof r.identityKey !== 'string' || !/^0[23][0-9a-f]{64}$/.test(r.identityKey) || out.some(p => p.identityKey === r.identityKey)) continue
+    const name = typeof r.name === 'string' ? r.name.trim().slice(0, MAX_PROFILE_NAME_LENGTH) : ''
+    out.push({ identityKey: r.identityKey, name: name || DEFAULT_PROFILE_NAME })
+  }
+  return out
 }
 
 /** Distinct whole numbers below `count`, in the order given; anything else is dropped. */
@@ -89,7 +127,7 @@ function indexList(raw: unknown, count: number): number[] {
 /** The state with `order` and `hidden` set (left out when empty). The open profile is never hidden. */
 function withLayout(state: MnemonicProfilesState, order: number[], hidden: number[]): MnemonicProfilesState {
   const { order: _o, hidden: _h, ...base } = state
-  const shown = hidden.filter(index => index !== state.active)
+  const shown = hidden.filter(index => state.openImported || index !== state.active)
   return { ...base, ...(order.length ? { order } : {}), ...(shown.length ? { hidden: shown } : {}) }
 }
 
@@ -100,19 +138,24 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
     adminOriginator: string,
     walletBuilder: (primaryKey: number[], privilegedKeyManager: PrivilegedKeyManager) => Promise<any>,
     private readonly getMnemonic: () => string | null | undefined,
-    profiles: MnemonicProfilesState = defaultMnemonicProfiles()
+    profiles: MnemonicProfilesState = defaultMnemonicProfiles(),
+    /** An imported wallet's private key (hex), from the vault. */
+    private readonly getImportedKey: (identityKey: string) => string | null | undefined = () => null
   ) {
     super(adminOriginator, walletBuilder as any)
     this._profiles = parseMnemonicProfiles(profiles)
   }
 
   get profileState(): MnemonicProfilesState {
-    const { order, hidden } = this._profiles
+    const { order, hidden, imported, openImported, firstUnused } = this._profiles
     return {
       active: this._profiles.active,
       profiles: this._profiles.profiles.map(p => ({ ...p })),
       ...(order?.length ? { order: [...order] } : {}),
       ...(hidden?.length ? { hidden: [...hidden] } : {}),
+      ...(imported?.length ? { imported: imported.map(p => ({ ...p })) } : {}),
+      ...(openImported ? { openImported } : {}),
+      ...(firstUnused ? { firstUnused } : {}),
     }
   }
 
@@ -148,8 +191,30 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
     return this._profiles.active
   }
 
+  /** The identity key of the imported wallet that is open, if one is. */
+  get openImportedKey(): string | undefined {
+    return this._profiles.openImported
+  }
+
+  /** The open profile's name and identity key (an imported wallet's index is -1). */
   get activeProfileRecord(): MnemonicProfileRecord {
+    const imported = this.openImportedRecord
+    if (imported) return { index: -1, name: imported.name, identityKey: imported.identityKey }
     return { ...this._profiles.profiles[this._profiles.active] }
+  }
+
+  private get openImportedRecord(): ImportedProfileRecord | undefined {
+    const key = this._profiles.openImported
+    return key ? this._profiles.imported?.find(p => p.identityKey === key) : undefined
+  }
+
+  /** Keep a wallet opened with its own key beside the phrase's profiles (its key is in the vault). */
+  addImportedProfile(identityKey: string, name: string): void {
+    if (this._profiles.imported?.some(p => p.identityKey === identityKey)) return
+    const trimmed = (name || '').trim().slice(0, MAX_PROFILE_NAME_LENGTH) || DEFAULT_PROFILE_NAME
+    let unique = trimmed
+    for (let n = 2; this.nameTaken(unique); n++) unique = `${trimmed.slice(0, MAX_PROFILE_NAME_LENGTH - 5)} (${n})`
+    this._profiles = { ...this._profiles, imported: [...(this._profiles.imported ?? []), { identityKey, name: unique }] }
   }
 
   /** Keys of profile `index` from the saved phrase. */
@@ -161,6 +226,8 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
 
   /** Open the active profile, from already-derived material when the caller has it. */
   async unlockActiveProfile(material?: MnemonicProfileMaterial): Promise<void> {
+    const imported = this.openImportedRecord
+    if (imported) return this.openImported(imported)
     const keys = material ?? this.deriveProfile(this._profiles.active)
     if (keys.profileIndex !== this._profiles.active) throw new Error('These keys belong to a different profile.')
     await this.openProfile(keys)
@@ -172,16 +239,26 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
   }
 
   listProfiles(): WalletProfile[] {
-    return this._profiles.profiles.map(record => {
+    const open = this._profiles.openImported
+    const imported: WalletProfile[] = (this._profiles.imported ?? []).map(record => ({
+      id: Utils.toArray(record.identityKey, 'hex'),
+      name: record.name,
+      createdAt: null,
+      active: record.identityKey === open,
+      identityKey: record.identityKey,
+    }))
+    // Profile 0 is held back until the first phrase profile is added.
+    const derived = this._profiles.profiles.filter(record => !(this._profiles.firstUnused && record.index === 0)).map(record => {
       const identityKey = this.identityKeyOf(record)
       return {
         id: Utils.toArray(identityKey, 'hex'),
         name: record.name,
         createdAt: null,
-        active: record.index === this._profiles.active,
+        active: !open && record.index === this._profiles.active,
         identityKey,
       }
     })
+    return [...imported, ...derived]
   }
 
   /**
@@ -204,12 +281,25 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
       taken.add(name.toLowerCase())
       profiles.push({ index, name, ...(existing?.identityKey ? { identityKey: existing.identityKey } : {}) })
     }
-    this._profiles = withLayout({ active: keepActive ? this._profiles.active : 0, profiles }, this._profiles.order ?? [], this._profiles.hidden ?? [])
+    // Imported wallets stay. Copied profiles bring profile 0 in, and open unless keepActive.
+    const { imported, openImported } = this._profiles
+    this._profiles = withLayout({
+      active: keepActive ? this._profiles.active : 0, profiles,
+      ...(imported?.length ? { imported } : {}),
+      ...(keepActive && openImported ? { openImported } : {}),
+    }, this._profiles.order ?? [], this._profiles.hidden ?? [])
   }
 
   /** Append the next profile. Does not switch to it, like CWIStyleWalletManager. */
   async addProfile(name: string): Promise<number[]> {
     const trimmed = this.checkName(name)
+    // An upgraded wallet's first phrase profile is profile 0, held back until now.
+    if (this._profiles.firstUnused) {
+      const { identityKey } = this.deriveProfile(0)
+      const { firstUnused: _f, ...rest } = this._profiles
+      this._profiles = { ...rest, profiles: this._profiles.profiles.map(p => p.index === 0 ? { ...p, name: trimmed, identityKey } : p) }
+      return Utils.toArray(identityKey, 'hex')
+    }
     const index = this._profiles.profiles.length
     if (index >= MAX_MNEMONIC_PROFILES) throw new Error("You've reached the maximum number of profiles.")
     const { identityKey } = this.deriveProfile(index)
@@ -220,6 +310,12 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
   /** Names are display only; the index (derivation path) is what identifies a profile. */
   async renameProfile(profileId: number[], name: string): Promise<void> {
     const targetKey = Utils.toHex(profileId)
+    const imported = this._profiles.imported?.find(p => p.identityKey === targetKey)
+    if (imported) {
+      const trimmed = this.checkName(name, undefined, targetKey)
+      this._profiles = { ...this._profiles, imported: this._profiles.imported!.map(p => p.identityKey === targetKey ? { ...p, name: trimmed } : p) }
+      return
+    }
     const target = this._profiles.profiles.find(record => this.identityKeyOf(record) === targetKey)
     if (!target) throw new Error('Profile not found.')
     const trimmed = this.checkName(name, target.index)
@@ -229,35 +325,64 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
   /** Rebuild the wallet with another profile's keys. A failure reopens the previous profile. */
   async switchProfile(profileId: number[]): Promise<void> {
     const targetKey = Utils.toHex(profileId)
-    const target = this._profiles.profiles.find(record => this.identityKeyOf(record) === targetKey)
+    const before = this._profiles
+    const reopenPrevious = async () => {
+      this._profiles = before
+      try { await this.unlockActiveProfile() } catch (restoreError) {
+        console.error('[MnemonicProfileWalletManager] Previous profile could not reopen:', restoreError)
+      }
+    }
+    const imported = before.imported?.find(p => p.identityKey === targetKey)
+    if (imported) {
+      if (before.openImported === targetKey && this.authenticated && this.hasWallet) return
+      this._profiles = { ...before, openImported: targetKey }
+      try { await this.openImported(imported) } catch (error) { await reopenPrevious(); throw error }
+      return
+    }
+    const target = before.profiles.find(record => this.identityKeyOf(record) === targetKey)
     if (!target) throw new Error('Profile not found.')
-    const previous = this._profiles.active
-    if (target.index === previous && this.authenticated && this.hasWallet) return
+    if (!before.openImported && target.index === before.active && this.authenticated && this.hasWallet) return
     const material = this.deriveProfile(target.index)
     // Active before the build, so the wallet builder already sees the new profile.
     // (Opening a hidden profile shows it again: the open profile is never hidden.)
-    const before = this._profiles
-    this._profiles = withLayout({ ...before, active: target.index }, before.order ?? [], before.hidden ?? [])
+    const { openImported: _open, ...rest } = before
+    this._profiles = withLayout({ ...rest, active: target.index }, before.order ?? [], before.hidden ?? [])
     try {
       await this.openProfile(material)
     } catch (error) {
-      this._profiles = before
-      try {
-        await this.openProfile(this.deriveProfile(previous))
-      } catch (restoreError) {
-        console.error('[MnemonicProfileWalletManager] Previous profile could not reopen:', restoreError)
-      }
+      await reopenPrevious()
       throw error
     }
   }
 
-  private checkName(name: string, exceptIndex?: number): string {
+  private nameTaken(name: string, exceptIndex?: number, exceptKey?: string): boolean {
+    const lower = name.toLowerCase()
+    return this._profiles.profiles.some(p => p.index !== exceptIndex && !(this._profiles.firstUnused && p.index === 0) && p.name.toLowerCase() === lower) ||
+      (this._profiles.imported ?? []).some(p => p.identityKey !== exceptKey && p.name.toLowerCase() === lower)
+  }
+
+  private checkName(name: string, exceptIndex?: number, exceptKey?: string): string {
     const trimmed = (name || '').trim().slice(0, MAX_PROFILE_NAME_LENGTH)
     if (!trimmed) throw new Error('Enter a profile name.')
-    if (this._profiles.profiles.some(p => p.index !== exceptIndex && p.name.toLowerCase() === trimmed.toLowerCase())) {
+    if (this.nameTaken(trimmed, exceptIndex, exceptKey)) {
       throw new Error(`Profile name "${trimmed}" is already in use.`)
     }
     return trimmed
+  }
+
+  /** Open an imported wallet with its own key. It has no privileged key, as before its upgrade. */
+  private async openImported(record: ImportedProfileRecord): Promise<void> {
+    const keyHex = this.getImportedKey(record.identityKey)?.trim().toLowerCase()
+    if (!keyHex) throw new Error("This wallet's private key isn't saved on this device.")
+    const keyBytes = Utils.toArray(keyHex, 'hex')
+    if (new PrivateKey(keyBytes).toPublicKey().toString() !== record.identityKey) throw new Error("The saved key doesn't match this wallet.")
+    if (this.authenticated) this.destroy()
+    await this.providePrimaryKey(keyBytes)
+    await this.providePrivilegedKeyManager(new PrivilegedKeyManager(async () => { throw new Error('Privileged operations are not available for a wallet opened with a private key') }))
+    if (!this.hasWallet) {
+      this.destroy()
+      throw new Error("This profile couldn't be opened. Try again.")
+    }
   }
 
   private identityKeyOf(record: MnemonicProfileRecord): string {

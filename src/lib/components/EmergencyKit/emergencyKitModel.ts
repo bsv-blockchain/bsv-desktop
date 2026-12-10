@@ -9,8 +9,11 @@
  * here keeps, logs or sends the secret.
  */
 
+/** A wallet first opened with a private key, kept beside the phrase's profiles. */
+export type KitImportedKey = { name: string; identityKey: string; keyHex: string }
+
 export type KitSecret =
-  | { kind: 'phrase'; phrase: string }
+  | { kind: 'phrase'; phrase: string; importedKeys?: KitImportedKey[] }
   | { kind: 'share'; share: string; index: number; total: number; qrSvg: string }
 
 /** Every visible word on the page, in the reader's language. */
@@ -32,6 +35,9 @@ export interface KitLabels {
   whereTips: string[]
   storeTitle: string
   storeBody: string
+  /** heading and hint over wallets opened with a private key (phrase kits that have any) */
+  importedHeading?: string
+  importedHint?: string
 }
 
 export interface KitInput {
@@ -112,6 +118,16 @@ export function emergencyKitHtml(input: KitInput): string {
   const { labels, secret } = input
   const e = escapeHtml
   const identityQr = safeSvg(input.identityQrSvg)
+  // Wallets opened with a private key: each private key, in full, under its name.
+  const imported = secret.kind === 'phrase' ? secret.importedKeys ?? [] : []
+  const importedBlock = imported.length
+    ? `<section>
+  <h2>${e(labels.importedHeading ?? '')}</h2>
+  <p class="hint">${e(labels.importedHint ?? '')}</p>
+  ${imported.map(k => `<p><strong>${e(k.name)}</strong> <span class="mono">${e(shortIdentityKey(k.identityKey))}</span></p><p class="code mono" lang="en">${e(k.keyHex)}</p>`).join('')}
+</section>
+`
+    : ''
   const secretBlock = secret.kind === 'phrase'
     ? `<ol class="words" lang="en">${phraseBoxes(secret.phrase).map(({ n, word }) => `<li><span class="n">${n}</span><span class="word mono">${e(word)}</span></li>`).join('')}</ol>`
     : `<div class="share"><p class="code mono" lang="en">${e(secret.share.trim())}</p>${safeSvg(secret.qrSvg) ? `<div class="qr">${safeSvg(secret.qrSvg)}${labels.shareQr ? `<div>${e(labels.shareQr)}</div>` : ''}</div>` : ''}</div>`
@@ -143,7 +159,7 @@ export function emergencyKitHtml(input: KitInput): string {
   <p class="hint">${e(labels.secretHint)}</p>
   ${secretBlock}
 </section>
-<section>
+${importedBlock}<section>
   <h2>${e(labels.restoreHeading)}</h2>
   <p>${e(labels.restoreBody)}</p>
 </section>

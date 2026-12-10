@@ -12,7 +12,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 
-import { emergencyKitHtml, type KitLabels } from './emergencyKitModel'
+import { emergencyKitHtml, type KitImportedKey, type KitLabels } from './emergencyKitModel'
+import * as secrets from '../../services/secrets'
+import { getWalletService } from '../../hooks/useWalletService'
 
 /** How long an unanswered print window may keep the kit in the page before it is cleared anyway. */
 const FALLBACK_CLEAR_MS = 5 * 60_000
@@ -67,6 +69,17 @@ export type KitRequest =
   | { kind: 'phrase'; phrase: string }
   | { kind: 'share'; share: string; index: number; total: number }
 
+/**
+ * Wallets first opened with a private key and kept beside this phrase's profiles: their keys go
+ * on the phrase's kit too, the offline copy beside the one in the phrase's message box.
+ */
+function importedKeysForKit(): KitImportedKey[] {
+  const keys = secrets.getImportedKeys()
+  const manager = getWalletService().getSnapshot().managers?.walletManager as any
+  const names = new Map<string, string>((manager?.profileState?.imported ?? []).map((p: any) => [p.identityKey, p.name]))
+  return Object.entries(keys).map(([identityKey, keyHex]) => ({ identityKey, keyHex, name: names.get(identityKey) || '' }))
+}
+
 /** The kit's labels in the reader's language. */
 function useKitLabels() {
   const { t, i18n } = useTranslation()
@@ -92,6 +105,8 @@ function useKitLabels() {
       whereTips: share ? [t('sec_kit_where_share'), t('sec_kit_where_safe'), t('sec_kit_where_digital')] : [t('sec_kit_where_safe'), t('sec_kit_where_trusted'), t('sec_kit_where_digital')],
       storeTitle: t('sec_kit_store_title'),
       storeBody: share ? t('sec_kit_store_body_share') : t('sec_kit_store_body_phrase'),
+      importedHeading: t('sec_kit_imported_heading'),
+      importedHint: t('sec_kit_imported_hint'),
     }
   }, [t, i18n.language]) // eslint-disable-line react-hooks/exhaustive-deps
 }
@@ -125,7 +140,7 @@ export function useEmergencyKit({ walletName, identityKey }: { walletName: strin
         identityKey,
         identityQrSvg: identityKey ? qrSvgMarkup(identityKey, 192) : '',
         secret: request.kind === 'phrase'
-          ? { kind: 'phrase', phrase: request.phrase }
+          ? { kind: 'phrase', phrase: request.phrase, importedKeys: importedKeysForKit() }
           : { kind: 'share', share: request.share, index: request.index, total: request.total, qrSvg: qrSvgMarkup(request.share) },
       })
       await printInHiddenFrame(html)

@@ -177,6 +177,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     secrets.setKeyHex(secret.keyHex)
     if (secret.mnemonic) secrets.setMnemonic(secret.mnemonic)
     else secrets.clearMnemonic()
+    // Another wallet's kept keys never carry over (a restored phrase finds its own in its message box).
+    secrets.clearImportedKeys()
     await keyManager.providePrimaryKey(secret.keyBytes)
     await keyManager.providePrivilegedKeyManager(createDisabledPrivilegedManager())
     if (!keyManager.authenticated || !keyManager.underlying) throw new Error(t('greeter_error_open_this_wallet'))

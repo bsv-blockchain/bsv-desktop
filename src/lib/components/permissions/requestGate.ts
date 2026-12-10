@@ -36,10 +36,13 @@ const defaults: GateDeps = { isBlocked: isBlockedNow, scope: currentBlockScope, 
 
 /**
  * Whether "All from this site" answers this request: what an app asks to use (keys, saved data,
- * certificates, a grouped request without a spending limit), never a payment or a protected key.
+ * certificates, a grouped request without a spending limit), never a payment, a protected key or
+ * a key linkage.
  */
-export function trustCovers (kind: GateKind, request: { privileged?: boolean; permissions?: any }): boolean {
-  if (kind === 'protocol' || kind === 'basket' || kind === 'certificate') return !request.privileged
+export function trustCovers (kind: GateKind, request: { privileged?: boolean; permissions?: any; usageType?: string }): boolean {
+  // Revealing a key linkage exposes the secret shared with another party: it always asks.
+  if (kind === 'protocol') return !request.privileged && request.usageType !== 'linkageRevelation'
+  if (kind === 'basket' || kind === 'certificate') return !request.privileged
   if (kind === 'group') {
     const p = request.permissions
     if (!p || p.spendingAuthorization) return false

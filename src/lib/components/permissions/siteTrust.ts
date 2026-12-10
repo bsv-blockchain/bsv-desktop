@@ -7,8 +7,8 @@
  * - "Once" offers no checkbox: there would be nothing to remember.
  *
  * Covers what an app asks to use: its keys (protocols), its saved data (baskets), certificates,
- * and grouped requests without a spending limit. Never payments, never a protected key
- * (privileged), and never a site that is blocked: those still ask (or are refused).
+ * and grouped requests without a spending limit. Never payments, a protected key (privileged) or
+ * revealing a key linkage, and never a site that is blocked: those still ask (or are refused).
  *
  * Kept per profile (the scope blockedApps.ts uses) and per host. Lasting entries live in
  * localStorage under `site-trust-v1`.

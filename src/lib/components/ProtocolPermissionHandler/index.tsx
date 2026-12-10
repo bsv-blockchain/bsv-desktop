@@ -148,6 +148,7 @@ const ProtocolPermissionHandler = () => {
           // What the key is for, when the wallet says: signing or encrypting; else the general question.
           : currentPerm.usageType === 'signing' ? t('perm_q_protocol_sign', { site })
             : currentPerm.usageType === 'encrypting' ? t('perm_q_protocol_encrypt', { site })
+              : currentPerm.usageType === 'linkageRevelation' ? t('perm_q_protocol_linkage', { site })
               : t('perm_q_protocol', { site })
 
   // What the wallet itself says about the request.

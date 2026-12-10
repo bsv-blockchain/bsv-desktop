@@ -68,6 +68,8 @@ describe('the gate', () => {
     expect(trustCovers('group', { permissions: { protocolPermissions: [{ privileged: true }] } })).toBe(false)
     expect(trustCovers('group', { permissions: { protocolPermissions: [{}], basketAccess: [] } })).toBe(true)
     expect(trustCovers('counterparty', {})).toBe(false)
+    expect(trustCovers('protocol', { usageType: 'linkageRevelation' })).toBe(false)
+    expect(trustCovers('protocol', { usageType: 'signing' })).toBe(true)
     expect(gatePermissionRequest('protocol', { requestID: '3', originator: 'https://a.example', protocolID: [1, 'x'] }, deps(true, true))).toBe('deny')
   })
 })

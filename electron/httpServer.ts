@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
-import { BrowserWindow } from 'electron';
+import { app as electronApp, BrowserWindow } from 'electron';
 import { Server } from 'https';
 import https from 'https';
 import { generateSelfSignedCert, ensureCertTrusted, HTTPS_BRIDGE_PORT, HTTP_BRIDGE_PORT } from './sslCert.js';
@@ -365,7 +365,11 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
   // must not block on a dialog the user may leave sitting there. Trusting the
   // certificate affects whether clients accept the HTTPS endpoint, not whether
   // it comes up.
-  void ensureCertTrusted(certPath, mainWindow).catch((error) => {
+  // Dev and test runs with a throwaway home folder (no login keychain) skip it:
+  // BSV_DESKTOP_SKIP_CERT_TRUST=1, never read by an installed app.
+  if (!electronApp.isPackaged && process.env.BSV_DESKTOP_SKIP_CERT_TRUST === '1') {
+    console.log('Certificate trust skipped (BSV_DESKTOP_SKIP_CERT_TRUST)');
+  } else void ensureCertTrusted(certPath, mainWindow).catch((error) => {
     console.error('Certificate trust check failed:', error);
   });
 

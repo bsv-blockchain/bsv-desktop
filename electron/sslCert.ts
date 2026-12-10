@@ -796,14 +796,17 @@ export async function trustForThisUser (certPath: string, deps: { run?: Run; isT
   }
 }
 
-/** Trust the certificate for every account on this Mac (System keychain): macOS asks for an administrator. */
+/**
+ * Trust the certificate for every account on this Mac (the admin trust domain): macOS asks for an
+ * administrator itself. Run as this user, not through an administrator osascript: macOS refuses
+ * trust-setting changes from that context ("no user interaction was possible").
+ */
 export async function trustForThisMac (certPath: string, deps: { run?: Run; log?: (m: string) => void } = {}): Promise<StepOutcome> {
   const exec = deps.run ?? run;
   const log = deps.log ?? certLog;
-  // Built from a JSON-quoted path so shell metacharacters in certPath cannot break out of the string.
-  const innerCmd = 'security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain ' + JSON.stringify(certPath);
   try {
-    await exec('osascript', ['-e', `do shell script ${JSON.stringify(innerCmd)} with administrator privileges`]);
+    // An argument list, not a shell string: nothing in certPath can break out of it.
+    await exec('security', ['add-trusted-cert', '-d', '-r', 'trustRoot', '-p', 'ssl', certPath]);
     log('[cert] trusted for this Mac (administrator)');
     return { outcome: 'trusted' };
   } catch (error) {

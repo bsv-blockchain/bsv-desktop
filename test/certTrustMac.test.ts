@@ -24,7 +24,7 @@ vi.mock('electron', () => ({
 vi.mock('child_process', () => ({
   execFile: (file: string, args: string[], cb: (err: Error | null, out?: { stdout: string, stderr: string }) => void) => {
     calls.push([file, ...args])
-    const key = file === 'osascript' ? 'osascript' : `${file} ${args[0]}`
+    const key = file === 'osascript' ? 'osascript' : `${file} ${args[0]}${args.includes('-d') ? ' -d' : ''}`
     const result = answers[key]?.() ?? {}
     if (result.error) { const err = Object.assign(new Error(result.error.message), { stderr: result.error.stderr ?? '' }); cb(err) } else cb(null, { stdout: '', stderr: '' })
   },
@@ -69,15 +69,13 @@ describe('trusting for this account', () => {
 })
 
 describe('trusting for this Mac', () => {
-  it('asks macOS for an administrator, with the path quoted', async () => {
+  it('runs as this user in the admin trust domain (macOS asks for an administrator), never through osascript', async () => {
     const r = await trustForThisMac('/tmp/a path; rm -rf ~/x.crt', quiet)
     expect(r.outcome).toBe('trusted')
-    expect(calls[0][0]).toBe('osascript')
-    expect(calls[0][2]).toContain('with administrator privileges')
-    expect(calls[0][2]).toContain(JSON.stringify(JSON.stringify('/tmp/a path; rm -rf ~/x.crt')).slice(1, -1))
+    expect(calls).toEqual([['security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-p', 'ssl', '/tmp/a path; rm -rf ~/x.crt']])
   })
   it('a cancelled administrator prompt is "cancelled"', async () => {
-    answers.osascript = () => ({ error: { message: 'execution error: User canceled. (-128)' } })
+    answers['security add-trusted-cert -d'] = () => ({ error: { message: 'x', stderr: 'The authorization was canceled by the user.' } })
     expect((await trustForThisMac('/tmp/x.crt', quiet)).outcome).toBe('cancelled')
   })
 })
@@ -93,7 +91,7 @@ describe('the whole flow, explained first', () => {
     dialogAnswers.push(0)
     expect(await installOnMac('/tmp/x.crt')).toBe('installed')
     expect(dialogs).toHaveLength(1)
-    expect(calls.some(c => c[0] === 'osascript')).toBe(false)
+    expect(calls.some(c => c.includes('-d'))).toBe(false)
   })
 
   it('the person cancels macOS\'s password prompt: stop there', async () => {
@@ -101,7 +99,7 @@ describe('the whole flow, explained first', () => {
     answers['security add-trusted-cert'] = () => ({ error: { message: 'x', stderr: 'The authorization was canceled by the user.' } })
     expect(await installOnMac('/tmp/x.crt')).toBe('declined')
     expect(dialogs).toHaveLength(1)
-    expect(calls.some(c => c[0] === 'osascript')).toBe(false)
+    expect(calls.some(c => c.includes('-d'))).toBe(false)
   })
 
   it('this account fails: the administrator step is explained, and only runs if they agree', async () => {
@@ -110,11 +108,12 @@ describe('the whole flow, explained first', () => {
     dialogAnswers.push(0, 1) // trust → (fails) → "Not now" on the explanation
     expect(await installOnMac('/tmp/x.crt')).toBe('declined')
     expect(dialogs[1]).toMatch(/this Mac/)
-    expect(calls.some(c => c[0] === 'osascript')).toBe(false)
+    expect(calls.some(c => c.includes('-d'))).toBe(false)
 
     calls.length = 0; dialogs.length = 0
     dialogAnswers.push(0, 0) // trust → (fails) → agree on the explanation
     expect(await installOnMac('/tmp/x.crt')).toBe('installed')
-    expect(calls.at(-1)?.[0]).toBe('osascript')
+    expect(calls.at(-1)).toEqual(['security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-p', 'ssl', '/tmp/x.crt'])
+    expect(calls.some(c => c[0] === 'osascript')).toBe(false)
   })
 })

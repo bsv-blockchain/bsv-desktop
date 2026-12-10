@@ -453,6 +453,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   }
   // "What is a recovery phrase?" (and shares, and data files) on Restore
   const [whatOpen, setWhatOpen] = useState(false)
+  const [whyOpen, setWhyOpen] = useState(false)
   const TONAL = { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }
 
   // Raycast-style keys: Enter does the screen's main thing, Escape goes back. Buttons, links,
@@ -553,7 +554,22 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       <Box aria-hidden sx={{ width: 44, height: 44, borderRadius: 3, display: 'grid', placeItems: 'center', flexShrink: 0, color: 'text.primary', bgcolor: theme => theme.tokens.fillSecondary }}><KeyOutlineIcon sx={{ fontSize: 22 }} /></Box>
       <Typography variant="h3" component="h1">{createStep === 'check' ? (backupMethod === 'shares' ? t('greeter_check_shares_title') : t('greeter_check_phrase_title')) : t('greeter_backup_title')}</Typography>
     </Stack>
-    <Typography color="text.secondary" sx={{ mb: 3, maxWidth: '68ch', textWrap: 'balance' }}>{createStep === 'check' ? (backupMethod === 'shares' ? t('greeter_check_shares_body') : t('greeter_check_phrase_body')) : sharesView ? t('greeter_backup_shares_body') : t('greeter_backup_phrase_body')}</Typography>
+    <Typography color="text.secondary" sx={{ mb: createStep === 'check' ? 3 : 0.5, maxWidth: '68ch', textWrap: 'balance' }}>{createStep === 'check' ? (backupMethod === 'shares' ? t('greeter_check_shares_body') : t('greeter_check_phrase_body')) : sharesView ? t('greeter_backup_shares_body') : t('greeter_backup_phrase_body')}</Typography>
+    {/* Why the backup is on you: the wallet is yours alone, so there is no one to restore it for you. */}
+    {createStep !== 'check' && <>
+      <Button size="small" onClick={() => setWhyOpen(true)} sx={{ ml: -1, mb: 2.5, color: 'text.secondary', fontWeight: 600 }}>{t('greeter_why_q')}</Button>
+      <BottomSheet open={whyOpen} onClose={() => setWhyOpen(false)} width="xs" title={t('greeter_why_q')} description={t('greeter_why_body')}
+        actions={<Button variant="contained" size="large" fullWidth onClick={() => setWhyOpen(false)}>{t('rw_got_it')}</Button>}>
+        <Stack component="ul" gap={1.25} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+          {[t('greeter_why_p1'), t('greeter_why_p2'), t('greeter_why_p3'), t('greeter_why_p4')].map(point => (
+            <Stack component="li" key={point} direction="row" gap={1.25} alignItems="flex-start">
+              <Box aria-hidden sx={{ width: 6, height: 6, mt: '9px', flexShrink: 0, borderRadius: '50%', bgcolor: 'text.secondary' }} />
+              <Typography variant="body2" sx={{ textWrap: 'pretty' }}>{point}</Typography>
+            </Stack>
+          ))}
+        </Stack>
+      </BottomSheet>
+    </>}
     {createStep === 'check' && backupMethod === 'shares' ? (
       <Stack spacing={2}>
         <Button variant="outlined" startIcon={<ScanOutlineIcon />} onClick={() => setScanShares(true)} sx={{ alignSelf: 'flex-start', borderRadius: 999, px: 2 }}>{t('greeter_scan_shares')}</Button>

@@ -23,7 +23,7 @@ import { getWalletService } from '../../hooks/useWalletService'
 import QrScanner from '../Dashboard/Payments/QrScanner'
 import { recoveryOptionsFor } from '../Recovery/recoveryOptions'
 import { derivePresentationKeyFromMnemonic } from '../../utils/keyMaterial'
-import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CodeSlashOutlineIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, PeopleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon, PhonePortraitOutlineIcon } from '../../components/icons'
+import { AlertCircleOutlineIcon, TimeOutlineIcon, CheckmarkCircleIcon, CheckmarkCircleOutlineIcon, ClipboardOutlineIcon, DownloadOutlineIcon, ArrowBackIcon, ArrowForwardIcon, CopyOutlineIcon, DocumentTextOutlineIcon, EyeOutlineIcon, KeyOutlineIcon, LayersOutlineIcon, MenuOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, QrCodeOutlineIcon, WalletOutlineIcon, ScanOutlineIcon, PhonePortraitOutlineIcon } from '../../components/icons'
 import OfflineBanner from '../../components/shell/OfflineBanner'
 import { markFirstRunSeen, markWalletCreated } from '../../components/firstRun/firstRunStore'
 import { toast } from '../../utils/toast'
@@ -495,14 +495,14 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       '&:hover': { bgcolor: theme.tokens.surfaceRaised, transform: 'translateX(-2px)' },
       '&.Mui-focusVisible': { outline: `2px solid ${theme.tokens.focusRing}`, outlineOffset: 2 } } as any)}><ArrowBackIcon /></IconButton>
   const comesBack: ExplainerItem[] = [
-    { icon: <KeyOutlineIcon />, title: t('settings_v2_identity_title'), text: t('greeter_comes_back_identity_text') },
+    { icon: <PersonCircleOutlineIcon />, title: t('settings_v2_identity_title'), text: t('greeter_comes_back_identity_text') },
     { icon: <WalletOutlineIcon />, title: t('greeter_comes_back_money_title'), text: t('greeter_comes_back_money_text') },
     ...(importMethod === 'phrase' ? [{ icon: <PeopleOutlineIcon />, title: t('greeter_comes_back_profiles_title'), text: t('greeter_profiles_same_order') }] : []),
     ...(importMethod === 'file' ? [{ icon: <TimeOutlineIcon />, title: t('greeter_comes_back_history_title'), text: t('greeter_comes_back_history_text') }] : []),
   ]
   const restoreFrom: ExplainerItem[] = importMethod === 'phrase' ? [
-    { icon: <DocumentTextOutlineIcon />, title: t('greeter_restore_from_phrase_title'), text: t('greeter_restore_from_phrase_text') },
-    { icon: <CodeSlashOutlineIcon />, title: t('greeter_restore_from_key_title'), text: t('greeter_restore_from_key_text') },
+    { icon: <MenuOutlineIcon />, title: t('greeter_restore_from_phrase_title'), text: t('greeter_restore_from_phrase_text') },
+    { icon: <KeyOutlineIcon />, title: t('greeter_restore_from_key_title'), text: t('greeter_restore_from_key_text') },
   ] : importMethod === 'shares' ? [
     { icon: <QrCodeOutlineIcon />, title: t('greeter_restore_from_shares_title'), text: t('greeter_restore_from_shares_text') },
     { icon: <LayersOutlineIcon />, title: t('greeter_restore_from_legacy_shares_title'), text: t('greeter_restore_from_legacy_shares_text') },
@@ -649,7 +649,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       {/* The wallet is on the phone already: copying it brings its history too, not only the keys. */}
       {!hasSavedWallet && <Button size="small" startIcon={<PhonePortraitOutlineIcon />} onClick={() => { setError(''); setPhrase(''); setMode('phone') }} sx={{ mt: 1, ml: -1, fontWeight: 600 }}>{t('greeter_restore_from_phone')}</Button>}
     </Box>
-    <Tabs value={importMethod} onChange={(_, value) => { setImportMethod(value); setError('') }} variant="fullWidth" sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch' })}><Tab label={t('recover_password_input_label_mnemonic')} value="phrase" id="import-tab-phrase" aria-controls="import-tabpanel" /><Tab label={t('greeter_backup_shares')} value="shares" id="import-tab-shares" aria-controls="import-tabpanel" /><Tab label={t('greeter_restore_tab_file')} value="file" id="import-tab-file" aria-controls="import-tabpanel" /></Tabs>
+    <Tabs value={importMethod} onChange={(_, value) => { setImportMethod(value); setError('') }} variant="fullWidth" sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch', '& .MuiTab-root': { whiteSpace: 'nowrap', minWidth: 0, px: 1.5 } })}><Tab label={t('recover_password_input_label_mnemonic')} value="phrase" id="import-tab-phrase" aria-controls="import-tabpanel" /><Tab label={t('greeter_backup_shares')} value="shares" id="import-tab-shares" aria-controls="import-tabpanel" /><Tab label={t('greeter_restore_tab_file')} value="file" id="import-tab-file" aria-controls="import-tabpanel" /></Tabs>
     <Stack spacing={2.5} role="tabpanel" id="import-tabpanel" aria-labelledby={`import-tab-${importMethod}`}>
       {importMethod === 'file' ? (
         <Stack alignItems="center" spacing={1.5} sx={{ py: 3, px: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, textAlign: 'center' }}>
@@ -712,16 +712,19 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const footerLinks = <><Typography variant="caption">v{appVersion}</Typography><Link component={RouterLink} to="/privacy" variant="caption" color="inherit">{t('greeter_footer_privacy')}</Link><Link component={RouterLink} to="/usage" variant="caption" color="inherit">{t('greeter_footer_terms')}</Link></>
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', pb: welcome ? { xs: '300px', md: 0 } : 0 }}>
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default', pb: 0 }}>
       {/* The onboarding's drifting lights on every screen of this flow; livelier while the wallet opens. */}
       <DriftBackground speed={opening ? 3 : 1} />
       <OfflineBanner />
       {/* The wordmark, centred (clear of the macOS traffic lights); the window can be dragged from this strip. */}
       <Box component="header" sx={{ position: 'relative', zIndex: 1, px: { xs: 3, sm: 5 }, py: 3, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.25, ...dragRegion }}>
-        <Box aria-hidden sx={{ display: 'grid', placeItems: 'center', height: 38, width: 38, flexShrink: 0, color: 'primary.main' }}><AppLogo size={38} color="currentColor" /></Box>
+        {/* The mark turns very slowly clockwise (once a minute); still with reduced motion. */}
+        <Box aria-hidden sx={{ display: 'grid', placeItems: 'center', height: 38, width: 38, flexShrink: 0, color: 'primary.main',
+          animation: 'greeterLogoTurn 60s linear infinite', '@keyframes greeterLogoTurn': { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } },
+          '@media (prefers-reduced-motion: reduce)': { animation: 'none' } }}><AppLogo size={38} color="currentColor" /></Box>
         <Typography variant="h5" component="p">BSV Browser</Typography>
       </Box>
-      <Container component="main" maxWidth={twoColumn ? 'lg' : 'sm'} sx={{ position: 'relative', zIndex: welcome ? 2 : 1, flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', py: welcome ? { xs: 1, md: 5 } : 5, px: { xs: 2, sm: 3 } }}>
+      <Container component="main" maxWidth={twoColumn ? 'lg' : 'sm'} sx={{ position: 'relative', zIndex: welcome ? 2 : 1, flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', py: welcome ? { xs: 1, md: 5 } : 5, px: { xs: 3, sm: 5 } }}>
         {legacy ? (
           <Paper elevation={0} sx={{ p: { xs: 2.5, sm: 4.5 }, bgcolor: 'background.paper', borderRadius: 4, boxShadow: theme => `0 20px 70px ${alpha(theme.palette.common.black, 0.045)}` }}>
             <LegacyUnlock onReady={() => history.replace('/dashboard')} />
@@ -729,15 +732,12 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
         ) : opening ? (
           openingMain
         ) : welcome ? (
-          <TwoColumn
+          <TwoColumn balanced
             main={<Stack alignItems={{ xs: 'center', md: 'flex-start' }} sx={{ textAlign: { xs: 'center', md: 'left' } }}>
               <Typography variant="h1" sx={{ mb: 1.5, textWrap: 'balance' }}>{t('greeter_welcome_title_start')}{' '}<Box component="span" sx={{ whiteSpace: 'nowrap' }}>{t('greeter_welcome_title_end')}</Box></Typography>
-              <Typography color="text.secondary" sx={{ mb: { xs: 1, md: 4 }, maxWidth: 460, textWrap: 'balance' }}>{t('greeter_welcome_body')}</Typography>
-              {/* In one column the choice docks to the bottom of the window (a full-width bar over a fade),
-                  so it's always in view; the page is padded by the bar's height (see the root Box). */}
-              <Box sx={theme => ({ width: '100%', position: { xs: 'fixed', md: 'static' }, left: 0, right: 0, bottom: 0, zIndex: 2,
-                px: { xs: 2, md: 0 }, pt: { xs: 4, md: 0 }, pb: { xs: 2, md: 0 },
-                background: { xs: `linear-gradient(to top, ${theme.palette.background.default} 72%, transparent)`, md: 'none' } })}>
+              <Typography color="text.secondary" sx={{ mb: 4, maxWidth: 460, textWrap: 'balance' }}>{t('greeter_welcome_body')}</Typography>
+              {/* The choice sits right under the title and its line, in one column too, with room below it. */}
+              <Box sx={{ width: '100%', mb: { xs: 4, md: 0 } }}>
               <Stack spacing={1.25} sx={{ width: '100%', maxWidth: 340, mx: { xs: 'auto', md: 0 } }}>
                 <Button fullWidth variant="contained" size="large" onClick={() => begin('create')} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut} aria-keyshortcuts="Enter">{t('greeter_create_wallet')}<KeyCap>↵</KeyCap></Button>
                 <Button fullWidth size="large" onClick={() => begin('import')} disabled={!!tryingOut} sx={TONAL}>{t('greeter_have_wallet')}</Button>
@@ -752,7 +752,6 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
                 <Box role="status" sx={visuallyHidden}>{tryingOut ? tryLabel : ''}</Box>
               </Stack>
               {/* The page's footer, at the bottom of the docked bar in one column. */}
-              <Stack direction="row" spacing={2} justifyContent="center" sx={{ display: { xs: 'flex', md: 'none' }, mt: 1.5, color: 'text.secondary' }}>{footerLinks}</Stack>
               </Box>
               {error && <Alert severity="error" sx={{ mt: 2, alignSelf: 'stretch' }}>{error}</Alert>}
             </Stack>}
@@ -770,14 +769,14 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
             </Paper>
           </Box>
         ) : restoring ? (
-          <TwoColumn main={restoreMain} aside={<ExplainerPanel live art={<RestoreArt source={importMethod} />} groups={[
+          <TwoColumn balanced main={restoreMain} aside={<ExplainerPanel live art={<RestoreArt source={importMethod} />} groups={[
             { heading: t('greeter_restore_what_you_can_use'), items: restoreFrom },
             { heading: t('greeter_restore_what_comes_back'), items: comesBack },
           ]} />} />
         ) : <TwoColumn wideMain main={createCard} aside={backupAside} />}
       </Container>
       {/* On the one-column welcome this sits in the docked bar instead, at the very bottom. */}
-      <Stack component="footer" direction="row" spacing={2} justifyContent="center" sx={{ position: 'relative', zIndex: 1, pb: 3, color: 'text.secondary', display: welcome ? { xs: 'none', md: 'flex' } : 'flex' }}>{footerLinks}</Stack>
+      <Stack component="footer" direction="row" spacing={2} justifyContent="center" sx={{ position: 'relative', zIndex: 1, pb: 3, color: 'text.secondary', display: 'flex' }}>{footerLinks}</Stack>
       <QrScanner open={scanShares} onClose={() => setScanShares(false)} onRead={collectShare} continuous title={t('greeter_scan_backup_shares')} description={t('greeter_scanner_description')} progress={t('greeter_scanner_progress', { n: shareInputs.filter(s => s.trim()).length })} />
     </Box>
   )

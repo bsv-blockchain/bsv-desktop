@@ -26,7 +26,7 @@ import { Box, ButtonBase, Dialog, InputBase, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import WalletCheckDialog from '../WalletCheckDialog'
 import AppTile from '../AppTile'
-import { ArrowForwardIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
+import { ArrowForwardIcon, OpenOutlineIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../icons/moneyArrows'
 import { toast } from '../../utils/toast'
 import { openUrl } from '../../utils/openUrl'
@@ -50,6 +50,7 @@ interface Row {
   title: string
   subtitle?: string
   icon?: Command['icon']
+  app?: Command['app']
   face?: ContentFace
   shortcut?: string
   secondary?: { title: string; run: () => void }
@@ -108,7 +109,7 @@ export default function CommandPalette() {
 
   const groups = useMemo<RowGroup[]>(() => [
     ...commandGroups.map(group => ({ id: group.id, rows: group.commands.map((command): Row => ({
-      key: command.id, title: command.title, subtitle: command.subtitle, icon: command.icon, shortcut: command.shortcut, run: () => run(command),
+      key: command.id, title: command.title, subtitle: command.subtitle, icon: command.icon, app: command.app, shortcut: command.shortcut, run: () => run(command),
     })) })),
     ...contentGroups.map(group => ({ id: group.id, rows: group.items.map((item): Row => ({
       key: item.id, title: item.title, subtitle: item.subtitle, face: item.face,
@@ -313,7 +314,8 @@ export default function CommandPalette() {
                         ...(isSelected && theme.palette.mode === 'light'
                           ? { bgcolor: theme.tokens.surfaceRaised, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.05)' }
                           : { bgcolor: theme.tokens.fillSecondary }) })}>
-                        {row.face?.kind === 'contact' ? <ContactAvatar contact={{ recipient: row.face.recipient, kind: row.face.contactKind, name: row.face.name, avatarURL: row.face.avatarURL }} size={24} />
+                        {row.app ? <AppWithOpenBadge app={row.app} />
+                          : row.face?.kind === 'contact' ? <ContactAvatar contact={{ recipient: row.face.recipient, kind: row.face.contactKind, name: row.face.name, avatarURL: row.face.avatarURL }} size={24} />
                           : row.face?.kind === 'app' ? <AppTile name={row.face.name} icon={row.face.icon} domain={row.face.domain} size={24} />
                           : Icon && <Icon sx={{ fontSize: 17 }} />}
                       </Box>
@@ -353,6 +355,17 @@ export default function CommandPalette() {
     {open && <PaletteContentLoader onChange={onContent} />}
     <WalletCheckDialog open={checkOpen} onClose={() => setCheckOpen(false)} />
   </>
+}
+
+/** An app to open: its tile, with a small "opens outside" mark on the bottom-right corner. */
+function AppWithOpenBadge ({ app }: { app: NonNullable<Command['app']> }) {
+  return <Box sx={{ position: 'relative', width: 24, height: 24 }}>
+    <AppTile name={app.name} icon={app.iconUrl} domain={app.domain} size={24} />
+    <Box sx={{ position: 'absolute', right: -4, bottom: -4, width: 14, height: 14, borderRadius: '50%', display: 'grid', placeItems: 'center',
+      bgcolor: theme => theme.tokens.surfaceRaised, color: 'text.primary', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }}>
+      <OpenOutlineIcon sx={{ fontSize: 9 }} />
+    </Box>
+  </Box>
 }
 
 /** The tile's icon for a found item without a picture of its own. */

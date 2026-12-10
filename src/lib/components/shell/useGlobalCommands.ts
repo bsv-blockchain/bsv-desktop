@@ -77,6 +77,7 @@ export function useGlobalCommands({ onTroubleshoot }: { onTroubleshoot: () => vo
 
       ...recentApps.slice(0, MAX_APPS).filter(app => typeof app?.domain === 'string' && app.domain).map((app): Command => ({
         id: `apps.open.${app.domain}`, section: 'apps', title: t('cmd_open_app', { name: app.name || app.domain }), subtitle: app.domain, icon: OpenOutlineIcon,
+        app: { name: app.name || app.domain, domain: app.domain, iconUrl: app.iconImageUrl },
         keywords: [app.domain, 'app', 'launch'],
         perform: () => {
           try {

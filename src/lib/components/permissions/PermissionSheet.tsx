@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next'
 import { Img } from '@bsv/uhrp-react'
 
 import BottomSheet from '../BottomSheet'
-import ScopeChoice, { type ScopeOption } from './ScopeChoice'
+import ScopeChoice, { type ScopeOption, type ScopeTrust } from './ScopeChoice'
 import { useAppIdentity } from '../AppChip/useAppIdentity'
 import { ChevronDownIcon, ChevronUpIcon, WarningOutlineIcon } from '../icons'
 import AppTile from '../AppTile'
@@ -37,6 +37,8 @@ import KeyCap from '../shell/KeyCap'
 import { ariaKeyShortcuts, isMacPlatform, isSubmitShortcut, isTypingTarget } from '../shell/shortcuts'
 import { AppTrustWarning, VerifiedBadge, useAppTrust } from './AppTrustBadge'
 import { LookalikeSiteWarning, useSiteLookalike } from './LookalikeSiteWarning'
+import { InApprovalPanel, PanelOpenButton, PanelPortal, PanelShell } from './ApprovalPanel'
+import { countPanelSheet, useApprovalSurface } from './approvalSurface'
 
 const SheetContext = createContext<{ questionId: string }>({ questionId: '' })
 
@@ -67,7 +69,7 @@ export interface PermissionSheetProps<K extends string = string> {
   /** the summary block */
   children?: ReactNode
   /** "Just this time" / "Always for this site" style choice, when the request can be granted either way */
-  scope?: { options: ScopeOption<K>[]; value: K; onChange: (key: K) => void; variant?: 'rows' | 'pills'; label?: string; hint?: ReactNode } | null
+  scope?: { options: ScopeOption<K>[]; value: K; onChange: (key: K) => void; variant?: 'rows' | 'pills'; label?: string; hint?: ReactNode; trust?: ScopeTrust | null } | null
   /**
    * Only Escape answers the sheet (with `onClose`, the deny): the scrim, the handle and the
    * close button do nothing. For a payment, which is answered with its own buttons.
@@ -92,6 +94,46 @@ export default function PermissionSheet<K extends string> ({
   const insecure = isInsecureOrigin(originator)
   // The site's address imitates one approved before or one in the app directory (lookalikeSite.ts).
   const lookalikeOf = useSiteLookalike(open ? originator : undefined)
+  const describedByIds = [originId, lookalikeOf ? lookalikeId : '', insecure ? warningId : '', summaryId, describedBy].filter(Boolean).join(' ')
+  // While the app is in the background: the popup by the tray icon (approvalSurface.ts), same content.
+  const surface = useApprovalSurface()
+  const inPanel = open && surface.mode === 'panel' && !!surface.root
+
+  const content = (
+    <SheetContext.Provider value={{ questionId }}>
+      {inPanel
+        ? (lookalikeOf ? <LookalikeSiteWarning id={lookalikeId} lookalikeOf={lookalikeOf} mismatch={null} /> : null)
+        : <OriginatorRow id={originId} originator={originator} moreCount={moreCount} clearClose={!hideClose} lookalikeOf={lookalikeOf} lookalikeId={lookalikeId} />}
+      {insecure && <NotSecureWarning id={warningId} />}
+      {/* In the popup the question sits in the header, beside the app's icon. */}
+      {!inPanel && (
+        <Typography id={questionId} component="h2" variant="h4" sx={{ fontWeight: 400, mb: 1.5, overflowWrap: 'anywhere', textWrap: 'balance' }}>
+          <SiteInQuestion question={question} site={siteLabel(originator)} />
+        </Typography>
+      )}
+      <Box id={summaryId}>{children}</Box>
+      {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={inPanel || scope.options.every(option => !!option.phrase) ? 'menu' : scope.variant} label={scope.label} trust={scope.trust} />}
+      {/* The popup keeps to the decision: the hint and the technical details stay in the app's sheet. */}
+      {!inPanel && scope?.hint && <Typography variant="caption" component="p" color="text.secondary" aria-live="polite" sx={{ mt: 0.75 }}>{scope.hint}</Typography>}
+      {!inPanel && details}
+    </SheetContext.Provider>
+  )
+
+  useEffect(() => {
+    if (!inPanel) return
+    countPanelSheet(1)
+    return () => countPanelSheet(-1)
+  }, [inPanel])
+  if (inPanel) {
+    return (
+      <PanelPortal>
+        <PanelShell labelledBy={questionId} describedBy={describedByIds} onEscape={onClose} busy={busy} actions={actions}
+          header={<PanelOriginator id={originId} questionId={questionId} question={question} originator={originator} moreCount={moreCount} />}>
+          {content}
+        </PanelShell>
+      </PanelPortal>
+    )
+  }
 
   return (
     <BottomSheet
@@ -105,20 +147,10 @@ export default function PermissionSheet<K extends string> ({
       DialogProps={{
         ...DialogProps,
         ...(escapeOnly ? { onClose: (_event: unknown, reason: string) => { if (reason === 'escapeKeyDown' && !busy) onClose() } } : {}),
-        'aria-describedby': [originId, lookalikeOf ? lookalikeId : '', insecure ? warningId : '', summaryId, describedBy].filter(Boolean).join(' '),
+        'aria-describedby': describedByIds,
       }}
     >
-      <SheetContext.Provider value={{ questionId }}>
-        <OriginatorRow id={originId} originator={originator} moreCount={moreCount} clearClose={!hideClose} lookalikeOf={lookalikeOf} lookalikeId={lookalikeId} />
-        {insecure && <NotSecureWarning id={warningId} />}
-        <Typography id={questionId} component="h2" variant="h4" sx={{ fontWeight: 400, mb: 1.5, overflowWrap: 'anywhere', textWrap: 'balance' }}>
-          <SiteInQuestion question={question} site={siteLabel(originator)} />
-        </Typography>
-        <Box id={summaryId}>{children}</Box>
-        {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={scope.variant} label={scope.label} />}
-        {scope?.hint && <Typography variant="caption" component="p" color="text.secondary" aria-live="polite" sx={{ mt: 0.75 }}>{scope.hint}</Typography>}
-        {details}
-      </SheetContext.Provider>
+      {content}
     </BottomSheet>
   )
 }
@@ -189,6 +221,43 @@ function OriginatorRow ({ id, originator, moreCount, clearClose, lookalikeOf, lo
   </>)
 }
 
+/**
+ * The popup's header: the app's icon beside the question (which names the site), the app's own
+ * name over it when it has one, "+N more" under it when more wait. The look-alike and name-claim
+ * warnings show in the content.
+ */
+function PanelOriginator ({ id, questionId, question, originator, moreCount }: { id: string; questionId: string; question: string; originator: string; moreCount: number }) {
+  const { t } = useTranslation()
+  const site = siteLabel(originator)
+  const { parsedLabel, appIconImageUrl, hasFavicon, imageError, setImageError } = useAppIdentity(originator || 'unknown')
+  const name = parsedLabel || site
+  const trust = useAppTrust(originator, parsedLabel || undefined)
+  // The icon floats left and ↗ right, so the question flows beside them and then the full width.
+  return (
+    <Box sx={{ flex: 1, minWidth: 0, display: 'flow-root' }}>
+      <Box aria-hidden="true" sx={{ float: 'left', position: 'relative', width: 36, height: 36, borderRadius: '9px', overflow: 'hidden', mt: '2px', mr: 1.5, mb: 0.5 }}>
+        <AppTile name={name} domain={site} size={36} />
+        {hasFavicon && !imageError && (
+          <Box sx={{ position: 'absolute', inset: 0, bgcolor: theme => theme.tokens.surfaceSunken }}>
+            <Img src={appIconImageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={() => setImageError(true)} />
+          </Box>
+        )}
+      </Box>
+      <PanelOpenButton sx={{ float: 'right', mr: -0.75, mt: -0.25, ml: 0.5 }} />
+      {(name !== site || trust.verified) && (
+        <Box id={id} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+          {name !== site && <Typography component="p" variant="caption" color="text.secondary" sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</Typography>}
+          {trust.verified && <VerifiedBadge focusable size="small" />}
+        </Box>
+      )}
+      <Typography id={questionId} component="h2" sx={{ fontSize: '1rem', fontWeight: 400, lineHeight: 1.4, overflowWrap: 'anywhere', textWrap: 'pretty' }}>
+        <SiteInQuestion question={question} site={site} />
+      </Typography>
+      {moreCount > 0 && <Typography component="p" variant="caption" color="text.secondary" sx={{ mt: 0.25 }}>{t('perm_queue_more', { count: moreCount })}</Typography>}
+    </Box>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Not secure (http://): essential, so never collapsed
 // ---------------------------------------------------------------------------
@@ -249,7 +318,8 @@ export function SpendContextBlock ({ context, amount, format }: {
   format: (sats: number) => string
 }) {
   const { t } = useTranslation()
-  if (!context) return null
+  const compact = useContext(InApprovalPanel)
+  if (!context || compact) return null
   const hasAllowance = context.limit != null && context.spent != null
   const hasBalance = context.balance != null && amount != null
   if (!hasAllowance && !hasBalance) return null
@@ -358,7 +428,8 @@ export function GroupList ({ rows }: { rows: GroupRow[] }) {
  */
 export function PermissionSummary ({ children, reason }: { children?: ReactNode; reason?: string }) {
   const { t } = useTranslation()
-  if (!children && !reason) return null
+  const compact = useContext(InApprovalPanel)
+  if (compact || (!children && !reason)) return null
   return (
     <Box sx={{ mb: 1, px: 2, py: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
       {children && <Typography component="p" variant="body2" sx={{ color: 'text.primary', overflowWrap: 'anywhere', textWrap: 'pretty' }}>{children}</Typography>}
@@ -367,7 +438,10 @@ export function PermissionSummary ({ children, reason }: { children?: ReactNode;
   )
 }
 
+/** A small note. In the popup only the strong ones (what needs attention) show. */
 export function PermissionNote ({ children, strong = false }: { children: ReactNode; strong?: boolean }) {
+  const compact = useContext(InApprovalPanel)
+  if (compact && !strong) return null
   return (
     <Typography component="p" variant="caption" sx={{ mt: 0.5, color: strong ? 'text.primary' : 'text.secondary', fontWeight: strong ? 600 : 400, overflowWrap: 'anywhere' }}>
       {children}
@@ -438,6 +512,8 @@ export interface PermissionActionsProps {
   denyLabel: string
   onDeny: () => void
   primaryLabel: string
+  /** a shorter approve label for the popup by the tray icon, where both buttons share 340px (e.g. "Pay" under the amount) */
+  compactPrimaryLabel?: string
   onPrimary: () => void
   /** both buttons, while an answer is in flight */
   disabled?: boolean
@@ -470,12 +546,15 @@ export interface PermissionActionsProps {
 }
 
 export function PermissionActions ({
-  denyLabel, onDeny, primaryLabel, onPrimary, disabled = false, primaryBusy = false, busyLabel,
+  denyLabel, onDeny, primaryLabel: fullPrimaryLabel, compactPrimaryLabel, onPrimary, disabled = false, primaryBusy = false, busyLabel,
   blockedReason, allowAll, denyAutoFocus: denyFocus = false, primaryAutoFocus: primaryFocus = false, onBlock, site, requestKey, deliberate = false,
 }: PermissionActionsProps) {
   const denyAutoFocus = denyFocus || deliberate
   const primaryAutoFocus = primaryFocus && !deliberate
   const { t } = useTranslation()
+  // In the popup: no key hints and the short label, so each button stays on one line.
+  const compact = useContext(InApprovalPanel)
+  const primaryLabel = compact && compactPrimaryLabel ? compactPrimaryLabel : fullPrimaryLabel
   const baseId = useId()
   const blockedId = `${baseId}-blocked`
   const guardId = `${baseId}-guard`
@@ -496,30 +575,35 @@ export function PermissionActions ({
     if (!canApprove) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || !isSubmitShortcut(event, mac)) return
-      // The sheet's modal root: its paper and the container the focus trap may focus.
-      const sheet = rowRef.current?.closest('.MuiDialog-root')
+      // The sheet's modal root (its paper and the container the focus trap may focus), or the popup.
+      const sheet = rowRef.current?.closest('.MuiDialog-root, [data-approval-panel]')
       const target = event.target as Node | null
       if (!sheet || !target || !sheet.contains(target) || isTypingTarget(target)) return
       event.preventDefault()
       approve.current()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // The window the buttons are in: this one, or the approval popup's.
+    const view = rowRef.current?.ownerDocument.defaultView ?? window
+    view.addEventListener('keydown', onKeyDown)
+    return () => view.removeEventListener('keydown', onKeyDown)
   }, [canApprove, mac])
 
   // Where focus starts, and again when the next request takes this one's place (the sheet stays open).
   useEffect(() => {
     const target = denyAutoFocus ? denyRef.current : primaryAutoFocus ? primaryRef.current : null
     if (!target || target.disabled) return
-    const id = requestAnimationFrame(() => target.focus())
-    return () => cancelAnimationFrame(id)
+    const view = target.ownerDocument.defaultView ?? window
+    const id = view.requestAnimationFrame(() => target.focus())
+    return () => view.cancelAnimationFrame(id)
   }, [requestKey, denyAutoFocus, primaryAutoFocus])
   // Held back with aria-disabled rather than disabled, so a focused button keeps focus.
   const guarded = held && !disabled && !blockedReason
   const primaryDescribedBy = [blockedReason ? blockedId : '', guarded ? guardId : ''].filter(Boolean).join(' ') || undefined
   const disabledLook = { bgcolor: (theme: any) => theme.tokens.fillSecondary, color: (theme: any) => theme.tokens.textDisabled, boxShadow: 'none' }
   const hintId = `${baseId}-allow-all-hint`
-  const button = { flex: 1, minHeight: 52, borderRadius: '14px', px: 2, fontSize: '0.9375rem', textTransform: 'none' } as const
+  // One line always: a label that still doesn't fit ends in "…" (its full text stays the accessible name).
+  const button = { flex: 1, minWidth: 0, minHeight: 52, borderRadius: '14px', px: compact ? 1.5 : 2, fontSize: '0.9375rem', textTransform: 'none', whiteSpace: 'nowrap' } as const
+  const oneLine = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } as const
   return (
     <Box ref={rowRef} sx={{ width: '100%' }}>
       <Box sx={{ display: 'flex', gap: 1.25 }}>
@@ -537,8 +621,8 @@ export function PermissionActions ({
             '&:hover': { bgcolor: theme => theme.tokens.fill },
           }}
         >
-          {denyLabel}
-          <KeyCap>esc</KeyCap>
+          <Box component="span" sx={oneLine}>{denyLabel}</Box>
+          {!compact && <KeyCap>esc</KeyCap>}
         </Button>
         {/* Accent-filled and the only shadowed element in the sheet, so the confirming action is
             unmistakable without being green: colour there would read as "safe" before it is read. */}
@@ -564,7 +648,7 @@ export function PermissionActions ({
             ...(guarded ? { ...disabledLook, cursor: 'default', '&:hover': disabledLook } : {}),
           }}
         >
-          {primaryBusy && busyLabel ? busyLabel : <>{primaryLabel}{!deliberate && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
+          {primaryBusy && busyLabel ? <Box component="span" sx={oneLine}>{busyLabel}</Box> : <><Box component="span" sx={oneLine}>{primaryLabel}</Box>{!deliberate && !compact && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
         </Button>
       </Box>
       {guarded && <Box component="span" id={guardId} sx={visuallyHidden}>{t('perm_primary_guard_reason')}</Box>}
@@ -586,7 +670,7 @@ export function PermissionActions ({
           <Box component="span" id={hintId} sx={visuallyHidden}>{t('perm_allow_all_hint', { site: allowAll.site })}</Box>
         </Box>
       )}
-      {onBlock && (
+      {onBlock && !compact && (
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: allowAll && allowAll.count > 1 ? 0 : 1 }}>
           <Button
             variant="text"

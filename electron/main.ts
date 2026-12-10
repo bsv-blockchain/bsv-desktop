@@ -8,11 +8,12 @@ import fs from 'fs';
 import { startHttpServer, PortInUseError } from './httpServer.js';
 import { registerBridgeControlIpc } from './bridgeControl.js';
 import { registerWalletCopyIpc } from './walletCopy/listener.js';
-import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
+import { canUnlockFromTray, configureTrayUnlock, sharedBiometricUnlock, unlockInBackground } from './trayUnlock.js';
 import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
 import * as trayModule from './tray.js';
 import { buildApplicationMenu } from './appMenu.js';
-import { createTray, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
+import { createTray, getTrayBounds, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, refreshTrayMenu, resetTrayState, showMainWindow } from './tray.js';
+import { approvalPanel, configureApprovalPanel, PANEL_FRAME_NAME } from './approvalPanel.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
 import { registerWalletPortabilityIpc } from './wallet-portability/ipc.js';
 import type { WalletPortabilityService } from './wallet-portability/service.js';
@@ -272,6 +273,9 @@ function createWindow() {
   keepRunningOnClose(mainWindow);
   // A reload or a crashed page starts locked: the tray says so until the page reports in.
   mainWindow.webContents.on('did-start-loading', resetTrayState);
+  // The approval popup is drawn by this page: a reload or crash leaves it empty, so it closes.
+  mainWindow.webContents.on('did-start-loading', () => approvalPanel()?.onMainPageGone());
+  mainWindow.webContents.on('render-process-gone', () => approvalPanel()?.onMainPageGone());
   mainWindow.webContents.on('render-process-gone', resetTrayState);
 
   mainWindow.on('closed', () => {
@@ -279,9 +283,19 @@ function createWindow() {
   });
 
   mainWindow.on('focus', requestArcadeEvents);
+  // The window came forward: a request in the approval popup moves back into its bottom sheet.
+  mainWindow.on('focus', () => approvalPanel()?.onMainWindowFocus());
+
+  // The approval popup (approvalPanel.ts): the one window the page may open, a blank page it draws itself.
+  mainWindow.webContents.on('did-create-window', (child, details) => {
+    if (details.frameName === PANEL_FRAME_NAME && approvalPanel()) approvalPanel()!.attach(child);
+    else child.destroy();
+  });
 
   // Open external links in the default browser
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const panelOptions = approvalPanel()?.windowOpenOverride({ url, frameName });
+    if (panelOptions) return { action: 'allow', overrideBrowserWindowOptions: panelOptions };
     // Only ever hand http(s) URLs to the OS; deny everything else
     // (javascript:, file:, data:, custom protocol handlers, etc.).
     if (isSafeExternalUrl(url)) {
@@ -922,6 +936,28 @@ app.whenReady().then(async () => {
   limitMediaToCamera(session.defaultSession as unknown as Parameters<typeof limitMediaToCamera>[0]);
 
   buildApplicationMenu({ getMainWindow: () => mainWindow });
+  // Requests by the tray icon while the app is in the background (approvalPanel.ts).
+  const vaultForPanel = await getVault();
+  await configureApprovalPanel({
+    getMainWindow: () => mainWindow,
+    getTrayBounds,
+    isEnabled: () => getTraySettings().approvalPopup,
+    showMainWindow: explicit => {
+      showMainWindow();
+      // macOS won't bring an app forward that isn't active: clicked in the popup, take the front;
+      // otherwise ask for attention, as the request-focus path does.
+      if (process.platform === 'darwin') {
+        if (explicit) app.focus({ steal: true });
+        else app.dock?.bounce('informational');
+      }
+    },
+    onVisibilityChange: refreshTrayMenu,
+    vault: {
+      isLocked: () => vaultForPanel.hasVaultFile() && !vaultForPanel.isUnlocked(),
+      canUnlockWithBiometrics: canUnlockFromTray,
+      unlockInBackground,
+    },
+  });
   createWindow();
   createTray({
     getMainWindow: () => mainWindow,

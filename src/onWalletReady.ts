@@ -229,6 +229,8 @@ export const onWalletReady = async (
 ): Promise<(() => void) | undefined> => {
   _currentWallet = wallet;
   console.log('[onWalletReady] wallet ref updated, listenerRegistered:', _listenerRegistered);
+  // An app's request that waited while the wallet was locked can go through now (approvalPanel.ts).
+  try { window.electronAPI.approvals?.bridgeReady() } catch { /* older main */ }
 
   if (_listenerRegistered) return undefined;
   _listenerRegistered = true;

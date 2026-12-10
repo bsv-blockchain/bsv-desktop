@@ -30,7 +30,7 @@ const ProtocolPermissionHandler = () => {
   const blockApp = useBlockApp()
   const lookalikeOf = useSiteLookalike(protocolAccessModalOpen ? protocolRequests[0]?.originator : undefined)
   const front = protocolRequests[0]
-  const duration = usePromptDuration('protocol', front?.requestID, !!front && !front.colorLinkage)
+  const duration = usePromptDuration('protocol', front?.requestID, !!front && !front.colorLinkage, false, front?.privileged ? undefined : front?.originator)
 
   /** Grants one request exactly as the Allow button does. */
   const grantOne = (request: any) => {
@@ -144,7 +144,11 @@ const ProtocolPermissionHandler = () => {
     ? t('perm_q_tokens', { site })
     : special?.kind === 'ecpm' ? t('perm_q_ecpm', { site })
       : special?.kind === 'label' ? t(special.operation === 'list' ? 'perm_q_label_list' : 'perm_q_label_apply', { site, label: special.label })
-        : prompt.askEveryTime ? t('perm_q_sign', { site }) : t('perm_q_protocol', { site })
+        : prompt.askEveryTime ? t('perm_q_sign', { site })
+          // What the key is for, when the wallet says: signing or encrypting; else the general question.
+          : currentPerm.usageType === 'signing' ? t('perm_q_protocol_sign', { site })
+            : currentPerm.usageType === 'encrypting' ? t('perm_q_protocol_encrypt', { site })
+              : t('perm_q_protocol', { site })
 
   // What the wallet itself says about the request.
   const walletNote = specialNote ?? (prompt.description

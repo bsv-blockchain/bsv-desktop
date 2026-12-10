@@ -195,9 +195,9 @@ export default function Settings() {
 
   // How the app sits on this computer: start with it, and (macOS) the Dock while only the tray runs.
   const trayBridge = window.electronAPI?.tray
-  const [traySettings, setTraySettings] = useState<{ openAtLogin: boolean; keepInDock: boolean; platform: string } | null>(null)
+  const [traySettings, setTraySettings] = useState<{ openAtLogin: boolean; keepInDock: boolean; approvalPopup?: boolean; approvalPopupAvailable?: boolean; platform: string } | null>(null)
   useEffect(() => { void trayBridge?.getSettings().then(setTraySettings).catch(() => { /* not in the desktop app */ }) }, [trayBridge])
-  const changeTray = (next: { openAtLogin?: boolean; keepInDock?: boolean }) => {
+  const changeTray = (next: { openAtLogin?: boolean; keepInDock?: boolean; approvalPopup?: boolean }) => {
     if (!trayBridge) return
     setTraySettings(current => current && { ...current, ...next })
     void trayBridge.setSettings(next).then(setTraySettings).catch(error => toast.error(error?.message || t('settings_tray_failed')))
@@ -235,6 +235,12 @@ export default function Settings() {
       <Switch checked={traySettings.openAtLogin} onChange={event => changeTray({ openAtLogin: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }] : []),
     ...(traySettings?.platform === 'darwin' ? [{ kind: 'control' as const, id: 'keep-in-dock', title: t('settings_keep_in_dock_title'), description: t('settings_keep_in_dock_hint'), text: ['dock menu bar tray icon close background'], render: ({ titleId, hintId }: { titleId: string; hintId: string }) =>
       <Switch checked={traySettings.keepInDock} onChange={event => changeTray({ keepInDock: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }] : []),
+    // App requests in a popup by the menu bar / tray icon while the app is in the background (electron/approvalPanel.ts).
+    ...(traySettings && typeof traySettings.approvalPopup === 'boolean' ? [{ kind: 'control' as const, id: 'approval-popup',
+      title: traySettings.platform === 'darwin' ? t('settings_approval_popup_title_mac') : t('settings_approval_popup_title'),
+      description: traySettings.approvalPopupAvailable === false ? t('settings_approval_popup_unavailable') : t('settings_approval_popup_hint'),
+      text: ['popup pop-up approval approve request requests permission tray menu bar focus background window notification'], render: ({ titleId, hintId }: { titleId: string; hintId: string }) =>
+      <Switch checked={traySettings.approvalPopup && traySettings.approvalPopupAvailable !== false} disabled={traySettings.approvalPopupAvailable === false} onChange={event => changeTray({ approvalPopup: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }] : []),
     ...hotkeyRow,
   ] } : null
 

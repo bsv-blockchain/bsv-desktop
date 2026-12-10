@@ -76,7 +76,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return () => { ipcRenderer.removeListener('tray:action', listener); };
     },
     getSettings: () => ipcRenderer.invoke('tray:get-settings'),
-    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => ipcRenderer.invoke('tray:set-settings', next),
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean; approvalPopup?: boolean }) => ipcRenderer.invoke('tray:set-settings', next),
+  },
+
+  // The approval popup by the tray icon (electron/approvalPanel.ts). The page draws it itself, in a
+  // window it opens; these place it, show it and answer what main asks of it.
+  approvals: {
+    route: (kind: 'permission' | 'typing') => ipcRenderer.invoke('approvals:route', kind),
+    panelSize: (size: { height: number; background?: string }) => ipcRenderer.send('approvals:panel-size', size),
+    hidePanel: () => ipcRenderer.send('approvals:panel-hide'),
+    closePanel: () => ipcRenderer.send('approvals:panel-close'),
+    openApp: () => ipcRenderer.send('approvals:open-app'),
+    unlock: () => ipcRenderer.invoke('approvals:unlock'),
+    bridgeReady: () => ipcRenderer.send('approvals:bridge-ready'),
+    onUseSheet: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('approvals:use-sheet', listener);
+      return () => { ipcRenderer.removeListener('approvals:use-sheet', listener); };
+    },
+    onLocked: (callback: (request: { site: string } | null) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, request: { site: string } | null) => callback(request);
+      ipcRenderer.on('approvals:locked', listener);
+      return () => { ipcRenderer.removeListener('approvals:locked', listener); };
+    },
   },
 
   // Pause apps (electron/bridgeControl.ts): while paused, the local bridge refuses every app.

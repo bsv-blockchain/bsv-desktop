@@ -4,7 +4,7 @@ import { Checkbox, FormControlLabel, Stack, Typography } from '@mui/material'
 import { WalletContext, WalletContextValue } from '../../WalletContext'
 import { UserContext, UserContextValue } from '../../UserContext'
 import { GroupedPermissions } from '@bsv/wallet-toolbox-client'
-import PermissionSheet, { GroupList, PermissionActions, PermissionNote, type GroupRow } from '../permissions/PermissionSheet'
+import PermissionSheet, { GroupList, PermissionActions, type GroupRow } from '../permissions/PermissionSheet'
 import { useAmountFormat, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
 import { groupGrantArgs } from '../permissions/promptDuration'
 import { groupSessionKeys, sessionGrants } from '../permissions/sessionGrants'
@@ -13,7 +13,7 @@ import { specialProtocolName, specialProtocolNote } from '../permissions/protoco
 import { isInsecureOrigin, siteLabel } from '../permissions/site'
 import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
 import { ResolvedLabel, type RegistryKind } from '../permissions/registry'
-import { ApprovalNotes, useSiteHistory } from '../permissions/ApprovalInsights'
+import { useSiteHistory } from '../permissions/ApprovalInsights'
 import { CardOutlineIcon, FileTrayOutlineIcon, KeyOutlineIcon, PersonCircleOutlineIcon } from '../icons'
 
 interface SpendingAuthorization {
@@ -90,7 +90,7 @@ const GroupPermissionHandler = () => {
   const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0, !!spendingAuthorization?.enabled, spendingAuthorization?.enabled ? undefined : groupPermissionRequests[0]?.originator)
 
   // Whether this site has asked or been approved before (counted only while actually shown).
-  const { history, approve } = useSiteHistory(
+  const { approve } = useSiteHistory(
     groupPermissionRequests[0]?.originator,
     groupPermissionModalOpen ? groupPermissionRequests[0]?.requestID : undefined
   )
@@ -338,7 +338,6 @@ const GroupPermissionHandler = () => {
       label: t('perm_group_protocols', { count: protocolPermissions.length }),
       content: (
         <Stack>
-          <Typography variant='caption' component='p' color='text.secondary'>{t('group_protocol_permissions_description')}</Typography>
           {protocolPermissions.map((x, i) => item(`p${i}`, x.enabled, () => toggleProtocolPermission(i), 'protocol', x.protocolID[1], t('group_protocol_reason_label'), x.description, x.protocolID[0]))}
         </Stack>
       )
@@ -404,9 +403,6 @@ const GroupPermissionHandler = () => {
     >
       {/* Each row opens to the items it covers, each with its own checkbox, all selected to start. */}
       <GroupList key={requestID ?? ''} rows={rows} />
-      <PermissionNote>{t('group_permission_intro_text')}</PermissionNote>
-      {!spendingAuthorization && <PermissionNote>{t('perm_no_payment')}</PermissionNote>}
-      <ApprovalNotes history={history} />
     </PermissionSheet>
   )
 }

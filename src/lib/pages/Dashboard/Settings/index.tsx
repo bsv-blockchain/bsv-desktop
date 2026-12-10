@@ -310,6 +310,8 @@ export default function Settings() {
         <Button onClick={openFirstRun} aria-describedby={hintId} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('first_run_settings_button')}</Button> },
       { kind: 'control', id: 'updates', title: t('settings_version_title', { version: appVersion }), description: t('settings_version_hint'), text: ['version update updates upgrade about release'], render: ({ titleId, hintId }) =>
         <Button onClick={() => void checkUpdates()} disabled={checking} aria-describedby={`${titleId} ${hintId}`} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{checking ? t('settings_v2_checking') : t('cmd_check_updates')}</Button> },
+      { kind: 'link', id: 'privacy-policy', to: '/privacy', title: t('settings_privacy_policy_title'), description: t('settings_privacy_policy_hint'), text: ['privacy policy data legal gdpr personal information'] },
+      { kind: 'link', id: 'terms', to: '/usage', title: t('settings_terms_title'), description: t('settings_terms_hint'), text: ['terms of use conditions legal agreement licence license'] },
     ] },
   ]
   const filtering = query.trim().length > 0

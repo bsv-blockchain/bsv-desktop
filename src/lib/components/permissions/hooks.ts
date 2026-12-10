@@ -240,8 +240,7 @@ export function usePromptDuration (kind: PromptKind, requestID: string | undefin
           onChange: (next: Duration) => setChosen({ requestID, scope: next }),
           variant: 'pills' as const,
           label: t('prompts_duration_label'),
-          // A stored approval is a permission token: a small transaction, which may cost a fee.
-          hint: isEphemeral(duration) ? undefined : t('perm_fee_note'),
+          // Where a lasting approval is kept shows once it's saved (SavedEverywhereNotice), not before.
           trust: trustOffered ? { checked: trustOn, onChange: (on: boolean) => setTrustPick({ requestID, on }) } : null,
         }
       : null,

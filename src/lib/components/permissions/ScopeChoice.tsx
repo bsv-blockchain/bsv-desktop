@@ -15,8 +15,7 @@
  * `variant="menu"` is the popup by the tray icon's form: "Allow for" and the current choice as one
  * button ("Always ▾"), which opens a menu of the others (menuitemradio). Saves the popup's height.
  */
-import { useContext, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { InApprovalPanel } from './ApprovalPanel'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Box, ButtonBase, Checkbox, FormControlLabel, Menu, MenuItem, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -178,8 +177,6 @@ function ScopeMenu<K extends string> ({ options, value, onChange, disabled, labe
 }) {
   const { t } = useTranslation()
   const trustHintId = useId()
-  // In the popup the duration button takes the row's free width, its chevron at the far end.
-  const wide = useContext(InApprovalPanel)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   // In a short window (the tray popup) the menu needs room under its button: a spacer grows the
   // window while it's open, so the menu isn't cut off or squeezed into a scroller.
@@ -211,7 +208,8 @@ function ScopeMenu<K extends string> ({ options, value, onChange, disabled, labe
         aria-labelledby={`${label ? labelId : labelledBy ?? ''} ${labelId}-value`.trim()}
         sx={{
           display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 32, pl: 1.5, pr: 1, borderRadius: 999,
-          ...(wide ? { flex: 1, minWidth: 0, justifyContent: 'space-between' } : {}),
+          // Shares the row with "All from this site", each taking half (all of it when alone).
+          flex: 1, minWidth: 0, justifyContent: 'center',
           // Secondary, like "All from this site" beside it: the filled button is the Allow below.
           bgcolor: theme => theme.tokens.fillTertiary, color: 'text.primary',
           '&:hover': { bgcolor: theme => theme.tokens.fillSecondary },
@@ -240,10 +238,10 @@ function ScopeMenu<K extends string> ({ options, value, onChange, disabled, labe
           <FormControlLabel
             // A pill like the duration button: same height, room on both sides of the label.
             sx={{
-              ml: wide ? 0 : 'auto', mr: 0, gap: 0.25, minHeight: 32, pl: 0.5, pr: 1.5, borderRadius: 999,
+              flex: 1, minWidth: 0, ml: 0, mr: 0, gap: 0.25, justifyContent: 'center', minHeight: 32, pl: 0.5, pr: 1.5, borderRadius: 999,
               bgcolor: theme => theme.tokens.fillTertiary,
               '&:hover': { bgcolor: theme => theme.tokens.fillSecondary },
-              '& .MuiFormControlLabel-label': { typography: 'body2', fontWeight: 600, whiteSpace: 'nowrap' },
+              '& .MuiFormControlLabel-label': { typography: 'body2', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
             }}
             control={<Checkbox size="small" checked={trust.checked} disabled={disabled} onChange={event => trust.onChange(event.target.checked)} inputProps={{ 'aria-describedby': trustHintId }} sx={{ p: 0.5 }} />}
             label={t('prompts_trust_site')}

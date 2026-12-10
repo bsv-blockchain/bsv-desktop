@@ -18,6 +18,9 @@ const chain = (value: unknown): ArchiveChain => {
 export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | null, getService: () => Promise<WalletPortabilityService>, bindings = new WalletDataBindings()): void {
   // The wallet's own export, so its settings file can be written beside it (settingsSidecar.ts).
   const recentExport = new RecentExport()
+  // A file picked first ('pick'), opened with its passphrase next ('import' with its token).
+  // Only paths the person chose in the dialog, held by a random token, a few at a time.
+  const picked = new Map<string, string>()
   const trusted = (event: IpcMainInvokeEvent) => {
     const window = getWindow()
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Wallet file operations require the wallet window')
@@ -56,11 +59,31 @@ export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | nu
         if (binding) bindings.set(identity, network, { ...binding, preferLocal: data.preferLocal })
         return
       }
-      case 'import': {
-        const password = string(data.password)
+      case 'pick': {
+        // Choose the file first; the page asks for a passphrase only if it's locked (BRC-39 starts "WDAT").
         const selection = await dialog.showOpenDialog(window, { title: 'Open wallet data file', properties: ['openFile'], filters: [{ name: 'Wallet data', extensions: ['brc39', 'brc38', 'json'] }, { name: 'All files', extensions: ['*'] }] })
         if (selection.canceled || selection.filePaths.length !== 1) return
         const file = selection.filePaths[0]
+        let encrypted = false
+        try {
+          const handle = fs.openSync(file, 'r')
+          try { const magic = Buffer.alloc(4); fs.readSync(handle, magic, 0, 4, 0); encrypted = magic.toString('latin1') === 'WDAT' } finally { fs.closeSync(handle) }
+        } catch { /* reading it again on import says what's wrong */ }
+        const token = newArchiveId()
+        picked.set(token, file)
+        while (picked.size > 4) picked.delete(picked.keys().next().value as string)
+        return { token, fileName: path.basename(file), encrypted }
+      }
+      case 'import': {
+        const password = string(data.password)
+        let file: string
+        if (typeof data.token === 'string' && picked.has(data.token)) {
+          file = picked.get(data.token)!
+        } else {
+          const selection = await dialog.showOpenDialog(window, { title: 'Open wallet data file', properties: ['openFile'], filters: [{ name: 'Wallet data', extensions: ['brc39', 'brc38', 'json'] }, { name: 'All files', extensions: ['*'] }] })
+          if (selection.canceled || selection.filePaths.length !== 1) return
+          file = selection.filePaths[0]
+        }
         // Settings and notes saved beside the file come along, kept with it (never failing the import).
         const settings = readSidecarNear(file)
         const keep = (id: string | undefined) => { if (!settings || !id) return false; try { retainSidecar(repo.directory, id, settings); return true } catch { return false } }

@@ -13,7 +13,7 @@ import { keyframes } from '@emotion/react'
 import { visuallyHidden } from '@mui/utils'
 import { Box, Stack, Typography } from '@mui/material'
 
-export function TwoColumn({ main, aside, wideMain = false, balanced = false }: {
+export function TwoColumn({ main, aside, wideMain = false, balanced = false, asideTop }: {
   main: ReactNode
   aside: ReactNode
   /** the doing side gets the room (7/5) and the explainer follows it in one column: for steps with a lot to work with, like backing up */
@@ -23,12 +23,14 @@ export function TwoColumn({ main, aside, wideMain = false, balanced = false }: {
    * form never gets squeezed on a wide window or left hugging one edge. One column when narrow.
    */
   balanced?: boolean
+  /** balanced: top-align the pair, the aside this far down (spacing units), flush with the main side's title */
+  asideTop?: number
 }) {
-  if (balanced) return <Box sx={{ width: '100%', maxWidth: { xs: 480, md: 1040 }, mx: 'auto', display: 'grid', alignItems: 'center',
+  if (balanced) return <Box sx={{ width: '100%', maxWidth: { xs: 480, md: 1040 }, mx: 'auto', display: 'grid', alignItems: asideTop !== undefined ? 'start' : 'center',
     gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 5fr) minmax(0, 6fr)' },
     columnGap: { md: 6, lg: 10 }, rowGap: { xs: 4, sm: 5 } }}>
     <Box sx={{ minWidth: 0 }}>{main}</Box>
-    <Box sx={{ order: { xs: -1, md: 0 }, minWidth: 0 }}>{aside}</Box>
+    <Box sx={{ order: { xs: -1, md: 0 }, minWidth: 0, mt: asideTop !== undefined ? { md: asideTop } : 0 }}>{aside}</Box>
   </Box>
   return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: wideMain ? '7fr 5fr' : '5fr 7fr' }, gap: { xs: 4, md: wideMain ? 5 : 6 }, alignItems: wideMain ? 'start' : 'center' }}>
     <Box sx={{ minWidth: 0 }}>{main}</Box>

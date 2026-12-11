@@ -29,20 +29,20 @@
     "test:ecpm": "node scripts/test-ecpm.mjs && node scripts/test-permission-sessions.mjs"
   },
   "dependencies": {
-    "@bsv/btms": "^1.2.3",
-    "@bsv/btms-permission-module": "^1.2.1",
-    "@bsv/btms-permission-module-ui": "^1.0.0",
-    "@bsv/color-permission-module": "0.2.0",
-    "@bsv/ecpm-permission-module": "0.2.0",
-    "@bsv/identity-react": "^1.1.14",
+    "@bsv/btms": "^1.2.7",
+    "@bsv/btms-permission-module": "^1.2.5",
+    "@bsv/btms-permission-module-ui": "^1.0.1",
+    "@bsv/color-permission-module": "^0.2.2",
+    "@bsv/ecpm-permission-module": "^0.2.0",
+    "@bsv/identity-react": "^4.0.0",
     "@bsv/mandala": "^0.5.0",
-    "@bsv/message-box-client": "^2.5.4",
+    "@bsv/message-box-client": "^2.8.0",
     "@bsv/sdk": "^4.2.2",
     "@bsv/templates": "^2.3.0",
-    "@bsv/uhrp-react": "^1.0.6",
+    "@bsv/uhrp-react": "^2.0.0",
     "@bsv/wallet-toolbox": "file:vendor/bsv-wallet-toolbox-2.18.2-main-eb6004e0a-permission-session.tgz",
     "@bsv/wallet-toolbox-client": "file:vendor/bsv-wallet-toolbox-client-2.18.2-main-eb6004e0a-permission-session.tgz",
-    "@bsv/webrtpay": "^0.2.1",
+    "@bsv/webrtpay": "^0.2.4",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
     "@fontsource/caveat": "^5.3.1",
@@ -150,7 +150,10 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extraResources": [
-        { "from": "build/bin/bsv-copy-helper", "to": "bin/bsv-copy-helper" }
+        {
+          "from": "build/bin/bsv-copy-helper",
+          "to": "bin/bsv-copy-helper"
+        }
       ],
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "BSV Browser finds your phone and nearby wallets on this network, to copy your wallet and to pay directly.",
@@ -159,7 +162,9 @@
         "NSAudioCaptureUsageDescription": "BSV Browser does not record audio.",
         "NSBluetoothAlwaysUsageDescription": "BSV Browser does not use Bluetooth.",
         "NSBluetoothPeripheralUsageDescription": "BSV Browser does not use Bluetooth.",
-        "NSBonjourServices": ["_bsvcopy._tcp"],
+        "NSBonjourServices": [
+          "_bsvcopy._tcp"
+        ],
         "CFBundleDisplayName": "BSV Browser",
         "CFBundleName": "BSV Browser"
       },

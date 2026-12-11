@@ -120,6 +120,12 @@ export function createAutoApprovePolicy(deps: AutoApprovePolicyDeps): AutoApprov
 
     loadLedger(entries) {
       ledger = entries.slice()
+      // The cooldown follows the ledger, so a reload (locking reloads the window) can't reset it.
+      for (const entry of ledger) {
+        if (!entry || typeof entry.originator !== 'string' || !Number.isFinite(entry.at)) continue
+        const last = lastApproveAtByOriginator.get(entry.originator)
+        if (last === undefined || entry.at > last) lastApproveAtByOriginator.set(entry.originator, entry.at)
+      }
     },
 
     spentByOriginator() {

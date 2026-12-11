@@ -60,7 +60,8 @@ export function useAutoLock(): void {
       lock: () => window.dispatchEvent(new CustomEvent<LockWalletDetail>(LOCK_WALLET_EVENT, { detail: { auto: true, reason: 'system' } })),
     })
     const unsubscribe = subscribe(() => system.locked())
-    return () => { system.stop(); unsubscribe?.() }
+    const unsubscribeResume = window.electronAPI?.power?.onSystemResume?.(() => system.resumed())
+    return () => { system.stop(); unsubscribe?.(); unsubscribeResume?.() }
   }, [])
 
   useEffect(() => {

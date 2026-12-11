@@ -393,7 +393,7 @@ ipcMain.once(`http-response-${id}`, (event, response) => { /* ... */ })
 
 ### Error Handling
 
-- Toast errors via `react-toastify`
+- Toast errors via `sonner` (`src/lib/utils/toast.tsx`)
 - Console errors for debugging
 - Try/catch in async wallet operations
 - Permission callbacks should not throw (breaks wallet flow)

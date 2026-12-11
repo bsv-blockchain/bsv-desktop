@@ -16,7 +16,7 @@
 
 import { createRequire } from 'module'
 import type { Beef } from '@bsv/sdk'
-import { ChaintracksServiceClient, Services, type sdk } from '@bsv/wallet-toolbox'
+import { ChaintracksServiceClient, createDefaultWalletServicesOptions, Services, type sdk } from '@bsv/wallet-toolbox'
 import {
   GORILLAPOOL_ARC_URLS,
   TAAL_ARC_URLS,
@@ -72,10 +72,11 @@ export function createArcadeServiceOptions(
   settings?: Partial<NetworkSettings>
 ): sdk.WalletServicesOptions {
   const resolved = normalizeNetworkSettings(chain, settings || {})
-  const options = Services.createDefaultOptions(chain)
   // The toolbox defaults still resolve main/test ChainTracks to the retired
-  // babbage.systems hosts.
-  options.chaintracks = new ChaintracksServiceClient(chain, resolved.chaintracksUrl)
+  // babbage.systems hosts, and for TSTN it throws unless the hosts are in the
+  // environment, so it gets the configured ChainTracks from the start.
+  const options = createDefaultWalletServicesOptions(chain, undefined, undefined, undefined, undefined, undefined, undefined,
+    new ChaintracksServiceClient(chain, resolved.chaintracksUrl))
   options.arcadeUrl = resolved.arcadeUrl
   options.arcadeConfig = {
     deploymentId: options.arcConfig?.deploymentId,

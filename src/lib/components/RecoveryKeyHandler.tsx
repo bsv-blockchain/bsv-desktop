@@ -1,27 +1,24 @@
 import { useState, useEffect, FC, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  DialogContent,
   DialogContentText,
-  DialogActions,
   Button,
   FormControlLabel,
   Checkbox,
   Typography,
-  useTheme,
   Box,
   IconButton,
-  Grid,
   Stack
 } from '@mui/material'
-import CustomDialog from './CustomDialog/index'
-import LockIcon from '@mui/icons-material/Lock'
-import DownloadIcon from '@mui/icons-material/Download'
+import BottomSheet from './BottomSheet'
+
 import { Utils } from '@bsv/sdk';
+import { alpha } from '@mui/material/styles'
 import { WalletContext } from '../WalletContext'
-import CheckIcon from '@mui/icons-material/Check'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import { toast } from 'react-toastify'
+
+import { toast, toastCopied } from '../utils/toast'
+import { visuallyHidden } from '@mui/utils'
+import { CheckmarkIcon, CopyOutlineIcon, DownloadOutlineIcon, LockClosedOutlineIcon } from './icons'
 
 const RecoveryKeyHandler: FC = () => {
   const { t } = useTranslation()
@@ -37,7 +34,7 @@ const RecoveryKeyHandler: FC = () => {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = (data) => {
-    navigator.clipboard.writeText(data)
+    navigator.clipboard.writeText(data).then(() => toastCopied(true, t), () => toastCopied(false, t))
     setCopied(true)
     setTimeout(() => {
       setCopied(false)
@@ -95,132 +92,128 @@ const RecoveryKeyHandler: FC = () => {
     }
   }
 
-
-  const theme = useTheme()
-
   return (
-    <CustomDialog
+    <BottomSheet
       open={open}
+      // A vault step answered only with its own buttons: no close button, and Escape, the scrim and the handle do nothing.
+      onClose={() => {}}
+      hideClose
       title={t('recovery_key_dialog_title')}
-    >
-      <DialogContent>
-        {!affirmative1 && <>
-          <DialogContentText variant='body1' sx={{ mt: 3, mb: 1, color: theme.palette.getContrastText(theme.palette.background.default) }}>
-            {t('recovery_key_save_instruction')}
-          </DialogContentText>
-          <Grid container spacing={2} width='100%'>
-            <Stack sx={{ my: 3 }} direction="row" alignItems="center" justifyContent="space-between">
-              <Typography
-                variant='body1'
-                sx={{
-                  userSelect: 'all',
-                  overflow: 'hidden',
-                  wordBreak: 'break-all'
-                }}
-                color={theme.palette.getContrastText(theme.palette.background.default)}>
-                {recoveryKey}
-              </Typography>
-              <Stack>
-                <IconButton size='large' onClick={() => handleCopy(recoveryKey)} disabled={copied} sx={{ ml: 1 }}>
-                  {copied ? <CheckIcon /> : <ContentCopyIcon fontSize='small' />}
-                </IconButton></Stack>
-            </Stack>
-            <Button
-              variant='contained'
-              color='primary'
-              startIcon={<DownloadIcon />}
-              onClick={handleDownload}
-              fullWidth
-              sx={{ p: 2 }}
-            >
-              {t('recovery_key_file_button')}
-            </Button>
-          </Grid>
-          <Box my={3}>
-            <DialogContentText>{t('recovery_key_backup_instructions')}</DialogContentText>
-          </Box>
-        </>}
-        <DialogContentText sx={{ color: theme.palette.getContrastText(theme.palette.background.default) }}>
-          <FormControlLabel
-            control={<Checkbox
-              checked={affirmative1}
-              onChange={() => setAffirmative1(x => !x)}
-            />}
-            label={t('recovery_key_affirmative_1')}
-            labelPlacement="start"
-            sx={{ m: 0, p: 0 }}
-          />
-        </DialogContentText>
-        {affirmative1 && <>
-          <DialogContentText variant='body1' sx={{ mt: 3, mb: 1 }}>
-            {t('recovery_key_factors_text')}
-          </DialogContentText>
-          <DialogContentText sx={{ mb: 3, textAlign: 'center', fontWeight: 'bold', color: theme.palette.getContrastText(theme.palette.background.default) }}>
-            {t('recovery_key_factors_types')}
-          </DialogContentText>
-          <DialogContentText variant='body1' sx={{ mt: 3, mb: 1 }}>
-            {t('recovery_key_loss_warning_text')}
-          </DialogContentText>
-          <DialogContentText>
-            <Typography
-              variant="body2"
-              color="error"
-              sx={{
-                mt: 2,
-                mb: 2,
-                fontWeight: 'bold',
-                textAlign: 'center',
-                border: '1px solid',
-                borderColor: 'error.main',
-                p: 2,
-                borderRadius: 1
-              }}
-            >
-              {t('recovery_key_loss_risk')}
-            </Typography>
-          </DialogContentText>
-          <DialogContentText sx={{ color: theme.palette.getContrastText(theme.palette.background.default) }}>
-            <FormControlLabel
-              control={<Checkbox
-                checked={affirmative3}
-                onChange={() => setAffirmative3(x => !x)}
-              />}
-              label={t('recovery_key_affirmative_3')}
-              labelPlacement="start"
-              sx={{ m: 0, p: 0 }}
-            />
-          </DialogContentText>
-          <DialogContentText sx={{ color: theme.palette.getContrastText(theme.palette.background.default) }}>
-            <FormControlLabel
-              control={<Checkbox
-                checked={affirmative2}
-                onChange={() => setAffirmative2(x => !x)}
-              />}
-              label={t('recovery_key_affirmative_2')}
-              labelPlacement="start"
-              sx={{ m: 0, p: 0 }}
-            />
-          </DialogContentText>
-        </>}
-      </DialogContent>
-      <DialogActions sx={{ justifyContent: 'space-between' }}>
+      actions={<>
         <Button
           onClick={onAbandon}
-          variant='text'
+          variant='outlined'
+          color='inherit'
+          size='large'
+          sx={{ flex: 1 }}
         >
           {t('recovery_key_abandon_button')}
         </Button>
         <Button
           onClick={onKeySaved}
-          sx={{ backgroundColor: '#006600' }}
-          endIcon={<LockIcon />}
+          color='success'
+          endIcon={<LockClosedOutlineIcon aria-hidden='true' />}
           variant='contained'
+          size='large'
+          sx={{ flex: 1 }}
           disabled={(!affirmative1) || (!affirmative2) || (!affirmative3)}
         >
           {t('recovery_key_saved_button')}
         </Button>
-      </DialogActions>
-    </CustomDialog>
+      </>}
+    >
+      {/* One Stack spaces the paragraphs (12px). */}
+      <Stack gap={1.5}>
+        {!affirmative1 && <>
+          <DialogContentText sx={{ color: 'text.primary' }}>
+            {t('recovery_key_save_instruction')}
+          </DialogContentText>
+          <Stack gap={2} sx={{ my: 1 }}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+              <Typography
+                variant='body1'
+                sx={{
+                  fontFamily: theme => theme.fonts.mono,
+                  userSelect: 'all',
+                  overflow: 'hidden',
+                  wordBreak: 'break-all'
+                }}
+                color='text.primary'>
+                {recoveryKey}
+              </Typography>
+              <IconButton size='large' aria-label={t('funding_copy_tooltip')} onClick={() => handleCopy(recoveryKey)} disabled={copied}>
+                {copied ? <CheckmarkIcon aria-hidden='true' /> : <CopyOutlineIcon fontSize='small' aria-hidden='true' />}
+              </IconButton>
+              {/* Announce the copy without moving focus (WCAG 4.1.3). */}
+              <Box component='span' role='status' sx={visuallyHidden}>{copied ? t('trust_entity_copied_tooltip') : ''}</Box>
+            </Stack>
+            <Button
+              variant='contained'
+              color='primary'
+              startIcon={<DownloadOutlineIcon aria-hidden='true' />}
+              onClick={handleDownload}
+              fullWidth
+              size='large'
+            >
+              {t('recovery_key_file_button')}
+            </Button>
+          </Stack>
+          <DialogContentText>{t('recovery_key_backup_instructions')}</DialogContentText>
+        </>}
+        <FormControlLabel
+          control={<Checkbox
+            checked={affirmative1}
+            onChange={() => setAffirmative1(x => !x)}
+          />}
+          label={t('recovery_key_affirmative_1')}
+          labelPlacement="start"
+          sx={{ m: 0, p: 0, color: 'text.primary' }}
+        />
+        {affirmative1 && <>
+          <DialogContentText sx={{ color: 'text.primary' }}>
+            {t('recovery_key_factors_text')}
+          </DialogContentText>
+          <DialogContentText variant='subtitle2' sx={{ textAlign: 'center', color: 'text.primary' }}>
+            {t('recovery_key_factors_types')}
+          </DialogContentText>
+          <DialogContentText sx={{ color: 'text.primary' }}>
+            {t('recovery_key_loss_warning_text')}
+          </DialogContentText>
+          <Typography
+            variant="subtitle2"
+            color="error"
+            sx={{
+              my: 0.5,
+              textAlign: 'center',
+              bgcolor: theme => alpha(theme.palette.error.main, 0.1),
+              color: theme => theme.palette.mode === 'light' ? theme.palette.error.dark : theme.palette.error.main,
+              p: 2,
+              borderRadius: 1
+            }}
+          >
+            {t('recovery_key_loss_risk')}
+          </Typography>
+          <FormControlLabel
+            control={<Checkbox
+              checked={affirmative3}
+              onChange={() => setAffirmative3(x => !x)}
+            />}
+            label={t('recovery_key_affirmative_3')}
+            labelPlacement="start"
+            sx={{ m: 0, p: 0, color: 'text.primary' }}
+          />
+          <FormControlLabel
+            control={<Checkbox
+              checked={affirmative2}
+              onChange={() => setAffirmative2(x => !x)}
+            />}
+            label={t('recovery_key_affirmative_2')}
+            labelPlacement="start"
+            sx={{ m: 0, p: 0, color: 'text.primary' }}
+          />
+        </>}
+      </Stack>
+    </BottomSheet>
   )
 }
 

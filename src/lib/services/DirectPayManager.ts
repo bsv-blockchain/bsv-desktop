@@ -36,7 +36,7 @@
  * React integration: subscribe to 'changed', like PeerPayManager.
  */
 
-import { toast } from 'react-toastify'
+import { toast } from '../utils/toast'
 import type { WalletInterface } from '@bsv/sdk'
 import { DirectPayClient, MessageBoxSignaler, RelaySignaler } from '@bsv/webrtpay'
 import type { IncomingPayment, MessageBoxLike, PaymentDecision, RelayConnectionState, Signaler, WebRTPayError } from '@bsv/webrtpay'
@@ -701,7 +701,8 @@ export class DirectPayManager extends EventEmittable<{ changed: DirectPaySnapsho
    * the Payments page offers them for recovery by hand.
    */
   private _reportNeedsAttention(p: KeptDirectPaymentInfo): void {
-    toast.warning(`A direct payment of ${p.amount.toLocaleString()} satoshis from ${p.sender.slice(0, 12)}… needs attention: your wallet could not add it. It stays on this device; open Payments to copy its recovery details.`)
+    // One line; the Payments page lists it with its recovery details.
+    toast.warning(`${p.amount.toLocaleString()} sats from ${p.sender.slice(0, 6)}… not added`)
   }
 
   /** Detaches the current client and signaler; returns their closing (never rejects). */

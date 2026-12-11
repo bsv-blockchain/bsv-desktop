@@ -1,11 +1,21 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor } from 'electron';
+// First: fixes app.name (data folder, keychain entry) before anything reads a path.
+import './appIdentity.js';
+import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard, globalShortcut } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import fs from 'fs';
 import { startHttpServer, PortInUseError } from './httpServer.js';
+import { registerBridgeControlIpc } from './bridgeControl.js';
+import { registerWalletCopyIpc } from './walletCopy/listener.js';
+import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
+import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
+import * as trayModule from './tray.js';
 import { buildApplicationMenu } from './appMenu.js';
+import { createOldCopyOffer } from './oldAppCopy.js';
+import { createTray, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
+import { installSessionFetch } from './sessionFetch.js';
 import { registerWalletPortabilityIpc } from './wallet-portability/ipc.js';
 import type { WalletPortabilityService } from './wallet-portability/service.js';
 import { integrateAppImageDesktopEntry } from './linuxDesktopIntegration.js';
@@ -14,17 +24,30 @@ import { ColorStoreService, MANDALA_STORE_CHANNELS, MANDALA_STORE_KEY_PREFIX, de
 import { COLOR_GUARD_CHANNELS, createColorHeldSweeper, registerColorGuardIpc, sharedColorGuardJournal, sweepColorGuard } from './colorBroadcastGuard.js';
 import { arcadeUrl } from './endpoints.js';
 import { getBootConfig } from './bootConfig.js';
-import { checkAndRepairCertTrust } from './sslCert.js';
+import { checkAndRepairCertTrust, registerCertTrustUi } from './sslCert.js';
 import { applyUserDataOverride } from './userDataOverride.js';
-import { hideLocalAddressesFromWebRtc, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
+import { hideLocalAddressesFromWebRtc, limitMediaToCamera, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
+import { registerSystemSettingsIpc } from './systemSettings.js';
 import { isDevMode } from './rendererSource.js';
 import { validateManifestUrl } from './manifestSecurity.js';
+import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
 
 // BSV_DESKTOP_USER_DATA moves userData so a second copy of the app (a second
 // test wallet) can run on one machine. This has to stay ahead of everything
 // else: it must run before the app is ready, and nothing imported above reads
 // userData while its module loads (they all read it inside functions).
 applyUserDataOverride(app);
+
+// One copy at a time: the app lives on in the tray, so opening it again (Dock, Start menu, a login
+// item) should bring that copy forward, not start a second one that can't get the bridge's port.
+// After the userData override, so test and alternate profiles each get their own lock.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  // A Windows taskbar task (`--tray-action=pay|get-paid|lock`, checked against a whitelist in
+  // tray.ts) does what it says; any other launch just brings the window forward.
+  app.on('second-instance', (_event, argv) => { if (!handleLaunchArgs(Array.isArray(argv) ? argv : [])) showMainWindow(); });
+}
 
 const require = createRequire(import.meta.url);
 
@@ -182,8 +205,9 @@ if (process.platform === 'linux') {
 function getIconPath(): string | undefined {
   if (process.platform === 'darwin') {
     // macOS uses .icns in production, .png in dev
+    // The macOS-shaped artwork (rounded square on Apple's icon grid), the same as the bundle's .icns.
     return isDev
-      ? path.join(__dirname, '../images/icon.png')
+      ? path.join(__dirname, '../build/icon-mac.png')
       : path.join(__dirname, '../build/icon.icns');
   } else if (process.platform === 'win32') {
     // Windows uses .ico
@@ -197,9 +221,19 @@ function getIconPath(): string | undefined {
 }
 
 function createWindow() {
+  // Reopen where it was last time, moved onto a display that's still attached (windowState.ts).
+  const windowStateFile = path.join(app.getPath('userData'), WINDOW_STATE_FILE);
+  const windowState = resolveWindowState(
+    loadWindowState(windowStateFile),
+    screen.getAllDisplays().map(display => display.workArea),
+    screen.getPrimaryDisplay().workArea
+  );
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    ...(windowState.x !== undefined && windowState.y !== undefined ? { x: windowState.x, y: windowState.y } : {}),
+    width: windowState.width,
+    height: windowState.height,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     icon: getIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -207,7 +241,10 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false
     },
-    title: 'BSV Desktop',
+    title: 'BSV Browser',
+    // On macOS, no title bar: the traffic lights sit inside the sidebar's top corner (as in
+    // Raycast), and the page marks its own drag areas (-webkit-app-region, windowChrome.ts).
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 20, y: 20 } } : {}),
     show: false
   });
   // The default of the "Connect directly on the same network" setting; the page sends the
@@ -222,9 +259,22 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  trackWindowState(mainWindow, windowStateFile);
+
   mainWindow.once('ready-to-show', () => {
+    if (windowState.maximized) mainWindow?.maximize();
+    // Started by the login item: the page loads (so apps can reach the wallet) but stays in the tray.
+    if (launchedHidden()) {
+      if (process.platform === 'darwin' && !getTraySettings().keepInDock) app.dock?.hide();
+      return;
+    }
     mainWindow?.show();
   });
+  // Closing the window keeps the app in the tray.
+  keepRunningOnClose(mainWindow);
+  // A reload or a crashed page starts locked: the tray says so until the page reports in.
+  mainWindow.webContents.on('did-start-loading', resetTrayState);
+  mainWindow.webContents.on('render-process-gone', resetTrayState);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -319,6 +369,18 @@ ipcMain.handle('webrtc:share-local-address', (event, share: unknown) => {
 
 ipcMain.handle('is-focused', () => {
   return mainWindow?.isFocused() ?? false;
+});
+
+// Keeps the window out of screenshots and screen recordings while secrets (a recovery phrase) are
+// on screen. Honoured on macOS and Windows; Linux has no such control, so it's a no-op there.
+// Clears the clipboard only if it still holds what we copied (a recovery phrase), so anything the
+// person copied since is left alone.
+ipcMain.handle('clipboard:clear-if', (_event, expected: unknown) => {
+  if (typeof expected === 'string' && expected && clipboard.readText() === expected) clipboard.clear();
+});
+
+ipcMain.handle('window:set-content-protection', (_event, enabled: unknown) => {
+  mainWindow?.setContentProtection(enabled === true);
 });
 
 // The app's own bundle ID — used to avoid capturing ourselves as prevBundleId
@@ -559,6 +621,10 @@ ipcMain.handle('proxy-fetch-manifest', async (event, inputUrl: string) => {
 });
 
 ipcMain.handle('cert:check-and-repair', async () => checkAndRepairCertTrust(mainWindow));
+// The certificate trust prompt's in-app sheet (CertTrustSheet): explained in the app, then macOS asks.
+registerCertTrustUi(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
+// The device's permission settings (Local Network, firewall, camera, notifications), from where one is missing.
+registerSystemSettingsIpc(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
 
 // Process exits in this handler; the invoke Promise is not observed by the renderer.
 ipcMain.handle('app:restart', async () => {
@@ -648,7 +714,8 @@ ipcMain.handle('vault:unlock-passphrase', async (_event, passphrase: string) => 
 
 ipcMain.handle('vault:unlock-biometrics', async () => {
   const vault = await getVault();
-  return vault.unlockWithBiometrics();
+  // Shared with the tray's Touch ID unlock (trayUnlock.ts): one prompt at a time.
+  return sharedBiometricUnlock(() => vault.unlockWithBiometrics());
 });
 
 ipcMain.handle(
@@ -672,6 +739,28 @@ ipcMain.handle(
   }
 );
 
+// Re-authentication before secrets: verify only, never unlocks, locks or rewrites the vault.
+ipcMain.handle('vault:verify-passphrase', async (_event, passphrase: string) => {
+  const vault = await getVault();
+  return vault.verifyPassphrase(typeof passphrase === 'string' ? passphrase : '');
+});
+
+ipcMain.handle('vault:verify-biometrics', async () => {
+  const vault = await getVault();
+  return vault.verifyBiometrics();
+});
+
+// Touch ID after setup (Settings): on needs this computer's password once; off drops the biometric wrap.
+ipcMain.handle('vault:enable-biometrics', async (_event, passphrase: string) => {
+  const vault = await getVault();
+  return vault.enableBiometrics(typeof passphrase === 'string' ? passphrase : '');
+});
+
+ipcMain.handle('vault:disable-biometrics', async () => {
+  const vault = await getVault();
+  return vault.disableBiometrics();
+});
+
 ipcMain.handle('vault:lock', async () => {
   const vault = await getVault();
   vault.lock();
@@ -686,6 +775,33 @@ ipcMain.handle('vault:destroy', async () => {
   const vault = await getVault();
   vault.destroyVault();
 });
+
+// Pause apps (bridgeControl.ts): Settings and the dashboard's announcement read and change it.
+registerBridgeControlIpc({ ipcMain, getMainWindow: () => mainWindow });
+// Copy to phone (docs/copy-to-phone.md): a local listener while a copy screen is open.
+registerWalletCopyIpc({ ipcMain, getMainWindow: () => mainWindow, log: message => console.log(message) });
+
+// Touch ID from the tray (trayUnlock.ts), and the shortcut that opens the tray menu from any
+// app (globalHotkey.ts, off by default). After ready: globalShortcut needs it.
+app.whenReady().then(() => {
+  configureTrayUnlock({ getMainWindow: () => mainWindow });
+  const hotkey = createHotkeyController({
+    platform: process.platform,
+    globalShortcut,
+    settingsFile: path.join(app.getPath('userData'), 'tray-settings.json'),
+    onTrigger: () => {
+      // tray.ts's popUpTrayMenu; the window when there's no tray menu to show.
+      const popUp = (trayModule as { popUpTrayMenu?: () => void }).popUpTrayMenu;
+      if (typeof popUp === 'function') popUp();
+      else showMainWindow();
+    },
+  });
+  hotkey.start();
+  registerHotkeyIpc({ ipcMain, controller: hotkey, getMainWindow: () => mainWindow });
+  // will-quit for a normal quit; before-quit too, since the cleanup there ends with app.exit (no will-quit).
+  app.on('will-quit', () => hotkey.stop());
+  app.on('before-quit', () => hotkey.stop());
+}).catch((error) => console.error('[Startup] tray unlock / shortcut setup failed:', error));
 
 ipcMain.handle('boot-config:get', async () => {
   const vault = await getVault();
@@ -756,6 +872,8 @@ ipcMain.handle('update:download', async () => {
 ipcMain.handle('update:install', async () => {
   try {
     const { quitAndInstall } = getUpdaterModule();
+    // The updater drops every before-quit listener, so tell the tray now that this close is a real quit.
+    markQuitting();
     quitAndInstall();
     return { success: true };
   } catch (error: any) {
@@ -778,6 +896,11 @@ ipcMain.handle('update:get-state', async () => {
 // ===== App Lifecycle =====
 
 app.whenReady().then(async () => {
+  // Unpackaged runs borrow Electron's own app bundle, so the Dock shows Electron's icon unless we
+  // set ours. (Packaged builds take it from build/icon.icns; BrowserWindow's `icon` is ignored on macOS.)
+  if (process.platform === 'darwin' && isDev) {
+    try { app.dock?.setIcon(path.join(__dirname, '../build/icon-mac.png')); } catch (error) { console.warn('[icon] could not set the Dock icon:', error); }
+  }
   // Disable SSL certificate validation for development
   if (isDev) {
     app.commandLine.appendSwitch('--ignore-certificate-errors');
@@ -791,6 +914,13 @@ app.whenReady().then(async () => {
     console.error('[Startup] Failed to apply persisted proxy settings, continuing startup without them:', error);
   }
 
+  // Wallet Toolbox builds its providers from @bsv/sdk's global-fetch client.
+  // Node's fetch ignores the app's proxy, so route HTTP(S) through the session
+  // after the persisted proxy has been applied and before Services are created.
+  // Installing even in direct mode keeps the same transport if the user enables
+  // the proxy later, without waiting for the wallet to rebuild its providers.
+  installSessionFetch();
+
   // Must run before the window opens: the compositor resolves the icon when
   // the toplevel is mapped, so a late-installed desktop entry is not picked up
   // until the next launch.
@@ -798,11 +928,44 @@ app.whenReady().then(async () => {
 
   // Before any page loads: WebRTC (direct payments) must not see raw local addresses.
   hideLocalAddressesFromWebRtc(session.defaultSession);
+  limitMediaToCamera(session.defaultSession as unknown as Parameters<typeof limitMediaToCamera>[0]);
 
   buildApplicationMenu({ getMainWindow: () => mainWindow });
   createWindow();
+  createTray({
+    getMainWindow: () => mainWindow,
+    checkForUpdates: () => getUpdaterModule().checkForUpdates(),
+    // "Restart to update" once an update has downloaded: read only once the updater has loaded,
+    // and installed the way update:install does (the tray marks the quit as real first).
+    getUpdateState: () => updaterModule?.getUpdateState?.(),
+    installUpdate: () => getUpdaterModule().quitAndInstall(),
+  });
+  // Started by a Windows taskbar task (`--tray-action=…`): do what it asks, as a second launch does.
+  handleLaunchArgs(process.argv);
+  // macOS: an older BSV-Desktop.app beside this one (oldAppCopy.ts). Offered once the wallet has
+  // opened in this copy (the page reports it unlocked to the tray), a few seconds later.
+  const offerOldCopy = createOldCopyOffer({ getWindow: () => mainWindow });
+  let oldCopyTimer: NodeJS.Timeout | null = null;
+  ipcMain.on('tray:update', (event, next: unknown) => {
+    if (process.platform !== 'darwin' || !mainWindow || event.sender !== mainWindow.webContents) return;
+    if ((next as { unlocked?: unknown } | null)?.unlocked !== true || oldCopyTimer) return;
+    oldCopyTimer = setTimeout(() => {
+      oldCopyTimer = null;
+      void offerOldCopy().catch(error => console.warn('[old-copy] offer failed:', error));
+    }, 3_000);
+  });
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
+  // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and
+  // locks the wallet the way the Lock command does. Waking or unlocking the screen tells the lock
+  // screen the person is back, so it can open Touch ID / Windows Hello by itself.
+  const sendPowerEvent = (channel: 'system-lock' | 'system-resume') => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel);
+  };
+  powerMonitor.on('suspend', () => sendPowerEvent('system-lock'));
+  powerMonitor.on('lock-screen', () => sendPowerEvent('system-lock'));
+  powerMonitor.on('resume', () => sendPowerEvent('system-resume'));
+  powerMonitor.on('unlock-screen', () => sendPowerEvent('system-resume'));
 
   // Start HTTPS server on port 2121
   if (mainWindow) {
@@ -816,14 +979,14 @@ app.whenReady().then(async () => {
 
       const detail = error instanceof PortInUseError
         ? error.message
-        : `The local wallet bridge could not be started.\n\n${(error as Error)?.message ?? String(error)}`;
+        : `The local wallet bridge didn't start. Restart BSV Browser to try again.\n\n${(error as Error)?.message ?? String(error)}`;
 
       dialog.showMessageBox(mainWindow, {
         type: 'error',
-        title: 'Wallet Bridge Unavailable',
-        message: 'BSV Desktop could not start its local connection',
-        detail: `${detail}\n\nApplications will not be able to connect to your wallet until this is resolved.`,
-        buttons: ['OK']
+        title: 'Apps can\'t connect',
+        message: 'Apps can\'t connect to your wallet',
+        detail,
+        buttons: ['Close']
       }).catch((dialogError) => {
         console.error('[Startup] Failed to show bridge error dialog:', dialogError);
       });
@@ -836,8 +999,11 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
+    // The Dock icon (or Finder) reopens the window that's waiting in the tray.
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
+    } else {
+      showMainWindow();
     }
   });
 });

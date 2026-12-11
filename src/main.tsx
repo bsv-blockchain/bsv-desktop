@@ -12,6 +12,12 @@ import VaultGate from './lib/components/VaultGate';
 import { installTxStatusBridge } from './txStatusBridge';
 import { followLocalAddressSharing } from './lib/utils/localAddressSharing';
 
+// Agentation's annotation toolbar, in development only: the dynamic import keeps it out of
+// the packaged app entirely (Vite drops the branch when DEV is false).
+const Agentation = (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV
+  ? React.lazy(() => import('agentation').then(module => ({ default: module.Agentation })))
+  : null;
+
 installTxStatusBridge();
 // Before any wallet opens: which addresses direct payments offer (electron/webrtcPrivacy.ts).
 followLocalAddressSharing();
@@ -25,15 +31,16 @@ if (rootElement) {
   // before the wallet tree initializes.
   root.render(
     <React.StrictMode>
-      <VaultGate appName="BSV Desktop">
+      <VaultGate appName="BSV Browser">
         <UserInterface
           onWalletReady={onWalletReady}
           nativeHandlers={electronFunctions}
           appVersion={packageJson.version}
-          appName="BSV Desktop"
+          appName="BSV Browser"
           permissionModules={[btmsPermissionModule, colorPermissionModule, rabinPermissionModule]}
         />
       </VaultGate>
+      {Agentation && <React.Suspense fallback={null}><Agentation /></React.Suspense>}
     </React.StrictMode>
   );
 }

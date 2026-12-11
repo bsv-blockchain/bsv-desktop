@@ -42,6 +42,15 @@ import {
   normalizeBridgeOrigin,
   trackPermissionForHttpBridge,
 } from './httpBridgeSession'
+import { gatePermissionRequest, type GateKind } from '../components/permissions/requestGate'
+import { normalizeOrigin } from '../components/permissions/approvalHistory'
+import { blockHost, currentBlockScope } from '../components/permissions/blockedApps'
+import { EcpmSession, type EcpmWallet } from '../ecpm/ecpmSession'
+import { sessionGrants, sessionKey, type SessionKind } from '../components/permissions/sessionGrants'
+import { SESSION_GRANT_MS } from '../components/permissions/promptDuration'
+import { draftFromRequest, grantOutcome, type AnswerMethod, type RequestDraft, type RequestOutcome } from '../components/permissions/requestLog'
+import { recordRequestNow, setRequestLogScope } from '../components/permissions/requestLogStore'
+import { tryAutoPay } from './autoPay/autoPayStore'
 
 // ---- Internal types (mirrors WalletContext private types) ----
 
@@ -79,6 +88,9 @@ export type CertificateAccessRequest = {
 }
 
 export type ProtocolAccessRequest = {
+  usageType?: string
+  privileged?: boolean
+  actionLabel?: { label: string; operation: 'apply' | 'list' }
   requestID: string
   protocolSecurityLevel: number
   protocolID: string
@@ -136,6 +148,11 @@ type PermissionQueueEvents = {
 }
 
 const GROUP_GRACE_MS = 20_000
+/** Requests the request log remembers between arriving and being answered; the oldest go past this. */
+const MAX_LOG_PENDING = 500
+
+/** A request waiting for its answer, as the request log will record it. */
+type LogPending = { draft: RequestDraft; sessionKey: string | null; override?: RequestOutcome | 'skip' }
 const GROUP_COOLDOWN_MS = 5 * 60 * 1000
 const PACT_COOLDOWN_MS = 5 * 60 * 1000
 
@@ -155,7 +172,34 @@ function scopedKeyDeriver(keyDeriver: PermissionModuleKeyDeriver, moduleId: stri
   }
 }
 
+/**
+ * `queue` with `requeued` appended, skipping any request already in it (same requestID).
+ * Returns `queue` itself when there is nothing to add.
+ */
+export function mergeQueue<T extends { requestID: string }>(queue: T[], requeued: T[]): T[] {
+  if (!requeued.length) return queue
+  const ids = new Set(queue.map(r => r.requestID))
+  const added: T[] = []
+  for (const r of requeued) {
+    if (ids.has(r.requestID)) continue
+    ids.add(r.requestID)
+    added.push(r)
+  }
+  return added.length ? [...queue, ...added] : queue
+}
+
+/**
+ * The queue once the request a prompt answered is gone: `requestID` removed wherever it is
+ * (the queue unchanged when it is no longer there), or the front request when no id is given.
+ */
+export function dropAnswered<T extends { requestID: string }>(queue: T[], requestID?: string): T[] {
+  if (requestID === undefined) return queue.slice(1)
+  return queue.some(r => r.requestID === requestID) ? queue.filter(r => r.requestID !== requestID) : queue
+}
+
 export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents> {
+  readonly ecpmSession = new EcpmSession(() => this._permissionsManager)
+
   // ---- Queue state (previously useState) ----
   private _basketRequests: BasketAccessRequest[] = []
   private _certificateRequests: CertificateAccessRequest[] = []
@@ -205,6 +249,8 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
   private _colorLinkageRequests = new Map<string, LinkageRequest>()
   /** Bumped by disposePermissionModules(); an approval that spans it grants nothing. */
   private _linkageGeneration = 0
+  /** Request log (components/permissions/requestLog.ts): requests waiting for an answer, by requestID. */
+  private _logPending = new Map<string, LogPending>()
 
   // ------------------------------------------------------------------
   // Public API
@@ -225,6 +271,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
    * module whose dispose throws is logged and the rest are still disposed.
    */
   disposePermissionModules(): void {
+    this.ecpmSession.dispose()
     const instances = this._permissionModuleInstances
     this._permissionModuleInstances = []
     this._linkageGeneration++
@@ -338,6 +385,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     )
 
     for (const requestID of ids) {
+      this._logAs(requestID, 'cancelled')
       await this._denyPermissionRequest(requestID)
     }
     this._removeRequestIdsFromQueues(ids)
@@ -545,13 +593,14 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     this._deferred = { basket: [], certificate: [], protocol: [], spending: [], counterparty: [] }
     this._groupPhase = 'idle'
 
-    // Re-queue uncovered items
-    if (requeue.basket.length) this._basketRequests = requeue.basket
-    if (requeue.certificate.length) this._certificateRequests = requeue.certificate
-    if (requeue.protocol.length) this._protocolRequests = requeue.protocol
-    if (requeue.spending.length) this._spendingRequests = requeue.spending
+    // Re-queue uncovered items after anything already queued: replacing the queue would drop
+    // requests that are waiting for an answer, leaving their callers hanging for good.
+    this._basketRequests = mergeQueue(this._basketRequests, requeue.basket)
+    this._certificateRequests = mergeQueue(this._certificateRequests, requeue.certificate)
+    this._protocolRequests = mergeQueue(this._protocolRequests, requeue.protocol)
+    this._spendingRequests = mergeQueue(this._spendingRequests, requeue.spending)
     if (requeue.counterparty.length) {
-      this._counterpartyRequests = requeue.counterparty
+      this._counterpartyRequests = mergeQueue(this._counterpartyRequests, requeue.counterparty)
       this._hadCounterpartyRequest = true
     }
 
@@ -560,50 +609,55 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
   // ------------------------------------------------------------------
   // Advance queue functions (previously inline functions in WalletContext)
+  //
+  // Each takes the requestID the prompt answered and removes that request only, wherever it
+  // is: if the front request left the queue while the answer was in flight (its client went
+  // away), dropping the front would drop the next request unanswered. Without an id the
+  // front request is dropped, as before.
   // ------------------------------------------------------------------
 
-  advanceBasketQueue() {
-    this._basketRequests = this._basketRequests.slice(1)
+  advanceBasketQueue(requestID?: string) {
+    this._basketRequests = dropAnswered(this._basketRequests, requestID)
     if (this._basketRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceCertificateQueue() {
-    this._certificateRequests = this._certificateRequests.slice(1)
+  advanceCertificateQueue(requestID?: string) {
+    this._certificateRequests = dropAnswered(this._certificateRequests, requestID)
     if (this._certificateRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceProtocolQueue() {
-    this._protocolRequests = this._protocolRequests.slice(1)
+  advanceProtocolQueue(requestID?: string) {
+    this._protocolRequests = dropAnswered(this._protocolRequests, requestID)
     if (this._protocolRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceSpendingQueue() {
-    this._spendingRequests = this._spendingRequests.slice(1)
+  advanceSpendingQueue(requestID?: string) {
+    this._spendingRequests = dropAnswered(this._spendingRequests, requestID)
     if (this._spendingRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceGroupQueue() {
-    this._groupRequests = this._groupRequests.slice(1)
+  advanceGroupQueue(requestID?: string) {
+    this._groupRequests = dropAnswered(this._groupRequests, requestID)
     if (this._groupRequests.length === 0) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
     this._emitSnapshot()
   }
 
-  advanceCounterpartyPermissionQueue() {
-    this._counterpartyRequests = this._counterpartyRequests.slice(1)
+  advanceCounterpartyPermissionQueue(requestID?: string) {
+    this._counterpartyRequests = dropAnswered(this._counterpartyRequests, requestID)
     if (this._counterpartyRequests.length === 0 && this._hadCounterpartyRequest) {
       this.emit('focusReleasable', this._wasOriginallyFocused)
     }
@@ -621,6 +675,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     const cooldownKey = this._getGroupCooldownKey(current.originator, current.permissions)
     if (!this._isGroupCooldownActive(cooldownKey)) return
 
+    this._logAs(current.requestID, 'skip')
     ;(async () => {
       try {
         await (this._permissionsManager as any)?.dismissGroupedPermission?.(current.requestID)
@@ -628,7 +683,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         console.debug('Failed to dismiss grouped permission during cooldown:', error)
       } finally {
         this._groupRequestCooldownKeyById.delete(current.requestID)
-        this.advanceGroupQueue()
+        this.advanceGroupQueue(current.requestID)
       }
     })()
   }
@@ -648,6 +703,120 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       return false
     }
     return true
+  }
+
+  /**
+   * Blocked apps and "Until I lock" approvals (components/permissions/requestGate.ts): false
+   * when the request was answered here and must not be queued. A blocked app's request is
+   * denied with its requestID, so the app's call is rejected rather than left waiting.
+   */
+  private _gate(kind: GateKind, request: any): boolean {
+    const decision = gatePermissionRequest(kind, request)
+    const draft = draftFromRequest(kind, request)
+    if (decision === 'deny') {
+      recordRequestNow(draft, 'blocked')
+      void this._denyPermissionRequest(request.requestID)
+      return false
+    }
+    if (decision === 'grant-session') {
+      recordRequestNow(draft, 'auto')
+      const pm = this._permissionsManager as any
+      if (!pm) return true
+      Promise.resolve()
+        .then(() => kind === 'group'
+          ? pm.grantGroupedPermission({ requestID: request.requestID, granted: request.permissions, sessionDurationMs: SESSION_GRANT_MS })
+          : pm.grantPermission({ requestID: request.requestID, ephemeral: true }))
+        .catch((error: unknown) => {
+          // Answer the request anyway, so the app's call is rejected rather than left waiting.
+          console.warn('[PermissionQueue] session grant failed, denying instead:', error)
+          return this._denyPermissionRequest(request.requestID)
+        })
+      return false
+    }
+    if (draft && request?.requestID) {
+      const session = kind === 'protocol' || kind === 'basket' || kind === 'certificate'
+        ? sessionKey(kind as SessionKind, request, currentBlockScope())
+        : null
+      this._logPending.delete(request.requestID)
+      this._logPending.set(request.requestID, { draft, sessionKey: session })
+      if (this._logPending.size > MAX_LOG_PENDING) this._logPending.delete(this._logPending.keys().next().value as string)
+    }
+    return true
+  }
+
+  /**
+   * Auto-pay (services/autoPay): a small payment that passes every check goes out without a
+   * prompt, granted exactly as "Just this payment" is (ephemeral, so no monthly limit is set or
+   * raised). Logged as auto-paid. True when it was answered here and must not be queued.
+   */
+  private _autoPay(args: PermissionRequest & { requestID: string }): boolean {
+    const pm = this._permissionsManager as any
+    if (!pm) return false
+    const { requestID, spending } = args
+    const satoshis = Number((spending as any)?.satoshis)
+    if (!tryAutoPay(args as any).pay) return false
+    this._logAs(requestID, 'autopaid')
+    Promise.resolve()
+      .then(() => pm.grantPermission({ requestID, ephemeral: true, amount: satoshis }))
+      .catch((error: unknown) => {
+        // Answer the request anyway, so the app's call is rejected rather than left waiting.
+        // The ledger keeps the payment: it may count a little more than was paid, never less.
+        console.warn('[PermissionQueue] auto-pay grant failed, denying instead:', error)
+        return this._denyPermissionRequest(requestID)
+      })
+    return true
+  }
+
+  /**
+   * Request log: how a request still waiting will read once it is answered, whatever the answer
+   * call says (`skip`: not logged, e.g. a repeat dismissed during a cooldown).
+   */
+  private _logAs(requestID: string, outcome: RequestOutcome | 'skip'): void {
+    const pending = this._logPending.get(requestID)
+    if (!pending) return
+    if (outcome === 'skip') this._logPending.delete(requestID)
+    else pending.override = outcome
+  }
+
+  /** Request log: the permissions manager was told the answer to `requestID`. Logged once per request. */
+  private _logAnswer(requestID: string | undefined, method: AnswerMethod, params: any): void {
+    if (!requestID) return
+    const pending = this._logPending.get(requestID)
+    if (!pending) return
+    this._logPending.delete(requestID)
+    if (pending.override === 'skip') return
+    if (pending.override) {
+      recordRequestNow(pending.draft, pending.override)
+      return
+    }
+    const session = method === 'grant' && !!params?.ephemeral && sessionGrants.has(pending.sessionKey)
+    const { outcome, duration } = grantOutcome(method, params, { session })
+    recordRequestNow(pending.draft, outcome, duration)
+  }
+
+  /**
+   * "Deny and block": denies every waiting request from `originator` (on screen, queued, or held
+   * back behind a grouped request) and takes them out of the queues. Matched by host, as blocks are.
+   */
+  async denyAllFromOrigin(originator: string): Promise<void> {
+    const host = blockHost(originator)
+    if (!host) return
+    const match = (o?: string) => blockHost(normalizeOrigin(o)) === host
+    const ids = new Set<string>()
+    const lists: Array<Array<{ requestID: string; originator?: string }>> = [
+      this._basketRequests, this._certificateRequests, this._protocolRequests, this._spendingRequests,
+      this._groupRequests, this._counterpartyRequests,
+      this._deferred.basket, this._deferred.certificate, this._deferred.protocol, this._deferred.spending, this._deferred.counterparty,
+    ]
+    for (const list of lists) for (const r of list) if (match(r.originator)) ids.add(r.requestID)
+    if (ids.size === 0) return
+    for (const requestID of ids) this._logAs(requestID, 'blocked')
+    for (const requestID of ids) await this._denyPermissionRequest(requestID)
+    this._removeRequestIdsFromQueues(ids)
+    this._emitSnapshot()
+    if (this._allQueuesEmpty()) {
+      this.emit('focusReleasable', this._wasOriginallyFocused)
+    }
   }
 
   private async _denyPermissionRequest(requestID: string): Promise<void> {
@@ -745,6 +914,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(incomingRequest.requestID, incomingRequest.originator)) {
       return
     }
+    if (!this._gate('basket', incomingRequest)) return
 
     if (this._groupPhase === 'pending') {
       this._deferred.basket.push({
@@ -785,6 +955,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(incomingRequest.requestID, incomingRequest.originator)) {
       return
     }
+    if (!this._gate('certificate', incomingRequest)) return
 
     if (this._groupPhase === 'pending') {
       const certificate = incomingRequest.certificate as any
@@ -827,18 +998,22 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(requestID, originator)) {
       return Promise.resolve()
     }
+    if (!this._gate('protocol', args)) return Promise.resolve()
 
     // Holder-send linkage toward a configured Mandala overlay (D20).
     const linkage: LinkageRequest = { originator, protocolID: protocolID as [number, string], counterparty }
     if (this._linkagePolicy.matches(linkage)) {
       const pm = this._permissionsManager
       if (pm && this._linkagePolicy.live(linkage)) {
+        this._logAs(requestID, 'auto')
         return Promise.resolve()
           .then(() => pm.grantPermission({ requestID, ephemeral: true }))
           .then(
             () => undefined,
             (error: unknown) => {
               // Not this manager's request (a rebuild raced it): let the user answer it.
+              const pending = this._logPending.get(requestID)
+              if (pending) delete pending.override
               console.warn('[PermissionQueue] linkage grant failed, prompting instead:', error)
               this._queueProtocolRequest(args, linkage)
             }
@@ -871,6 +1046,9 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       protocolID: protocolNameString,
       counterparty,
       originator,
+      usageType: args.usageType,
+      privileged: args.privileged,
+      actionLabel: args.actionLabel,
       description: reason,
       renewal,
       type: permissionType,
@@ -900,6 +1078,8 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(requestID, originator)) {
       return
     }
+    if (!this._gate('spending', args)) return
+    if (this._autoPay(args)) return
 
     let { satoshis, lineItems } = spending as any
     if (!lineItems) lineItems = []
@@ -943,6 +1123,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(requestID, originator)) {
       return
     }
+    if (!this._gate(requestID.startsWith('group-peer:') ? 'counterparty' : 'group', args)) return
 
     // Peer-group requests become counterparty permission requests
     if (requestID.startsWith('group-peer:')) {
@@ -962,6 +1143,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
       const cooldownKey = `${this._normalizeOriginator(originator)}|${counterparty}`
       if (this._isPactCooldownActive(cooldownKey)) {
+        this._logAs(requestID, 'skip')
         try {
           await (this._permissionsManager as any)?.dismissGroupedPermission?.(requestID)
         } catch (error) {
@@ -991,6 +1173,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     this._groupRequestCooldownKeyById.set(requestID, cooldownKey)
 
     if (this._isGroupCooldownActive(cooldownKey)) {
+      this._logAs(requestID, 'skip')
       try {
         await (this._permissionsManager as any)?.dismissGroupedPermission?.(requestID)
       } catch (error) {
@@ -1023,6 +1206,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!this._acceptPermissionForHttpBridge(args.requestID, args.originator)) {
       return
     }
+    if (!this._gate('counterparty', args)) return
 
     const newItem: CounterpartyPermissionRequest = {
       requestID: args.requestID,
@@ -1034,6 +1218,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
 
     const cooldownKey = `${this._normalizeOriginator(args.originator)}|${args.counterparty}`
     if (this._isPactCooldownActive(cooldownKey)) {
+      this._logAs(args.requestID, 'skip')
       try {
         await (this._permissionsManager as any)?.grantCounterpartyPermission?.({
           requestID: args.requestID,
@@ -1077,6 +1262,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     // A rebuild (network/profile switch) never leaves the previous wallet's
     // modules running: their timers, listeners and grants go first.
     this.disposePermissionModules()
+    if (context) setRequestLogScope({ identityKey: context.identityKey, chain: context.chain })
     // The overlay keys the color module of this build accepted (validated, and
     // none while it refuses requests or once it is disposed), not raw settings.
     const built = (): Array<{ module: unknown }> => this._permissionModuleInstances
@@ -1109,9 +1295,12 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         permissionModulesMap[moduleId] = module
       }
 
+      // The whole config, including the split linkage flags, is what
+      // WalletPermissionsManager reads. The installed toolbox ignores the
+      // unknown split keys and uses seekPermissionsForKeyLinkageRevelation.
       const configWithModules = {
         ...this.permissionsConfig,
-        permissionModules: permissionModulesMap,
+        permissionModules: { ...permissionModulesMap, ecpm: this.ecpmSession.replace(wallet as unknown as EcpmWallet) },
       }
 
       pm = new WalletPermissionsManager(wallet, this.adminOriginator, configWithModules as any)
@@ -1176,6 +1365,33 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         return res
       }
     }
+
+    // Request log: every answer the prompts (or this queue) give passes through these.
+    const logged = (name: string, method: AnswerMethod, idOf: (arg: any) => string | undefined) => {
+      const original = (pm as any)[name]
+      if (typeof original !== 'function') return
+      const call = original.bind(pm)
+      ;(pm as any)[name] = async (arg: any) => {
+        try {
+          const res = await call(arg)
+          this._logAnswer(idOf(arg), method, arg)
+          return res
+        } catch (error) {
+          // An unknown request was not answered here (another API shape may own it).
+          if (!/request id not found/i.test(String((error as Error)?.message ?? error))) this._logAnswer(idOf(arg), method, arg)
+          throw error
+        }
+      }
+    }
+    const byParams = (arg: any) => arg?.requestID
+    const byId = (arg: any) => (typeof arg === 'string' ? arg : undefined)
+    logged('grantPermission', 'grant', byParams)
+    logged('denyPermission', 'deny', byId)
+    logged('grantGroupedPermission', 'grantGrouped', byParams)
+    logged('denyGroupedPermission', 'denyGrouped', byId)
+    logged('dismissGroupedPermission', 'dismissGrouped', byId)
+    logged('grantCounterpartyPermission', 'grantCounterparty', byParams)
+    logged('denyCounterpartyPermission', 'denyCounterparty', byId)
 
     this._permissionsManager = pm
     ;(window as any).permissionsManager = pm

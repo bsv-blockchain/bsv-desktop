@@ -43,7 +43,7 @@ import {
   WalletInterface,
   CachedKeyDeriver,
 } from '@bsv/sdk'
-import { toast } from 'react-toastify'
+import { toast } from '../utils/toast'
 import { EventEmittable } from './EventEmittable'
 import { PermissionQueueManager } from './PermissionQueueManager'
 import { PeerPayManager } from './PeerPayManager'
@@ -72,6 +72,9 @@ import { defaultNetworkSettingsMap, isWalletNetwork, normalizeMessageBoxUrl, nor
 import { setWocEndpoints } from '../utils/woc'
 import { isHttpBridgePaused, setHttpBridgePaused, walletChangeBlocker } from './httpBridgeSession'
 import { clearWalletForHttpRoute } from '../../onWalletReady'
+import { readWalletLabel } from './walletLabels'
+import { SKIP_BACKUP_CHECK_KEY } from '../utils/devSettings'
+import { trayWork } from './trayActivity'
 
 // Device-local payment state a logout must not drop: the MessageBox and nearby outboxes,
 // the direct-pay settings plus its retry and idempotency lists, and the record of message
@@ -87,7 +90,33 @@ function isPaymentStateKey(key: string): boolean {
 // acknowledged as received but has not added to the wallet yet. Their payers will not resend
 // them and only this device has their derivation (Ruling 36); the lists are keyed by identity
 // and network, so the same wallet opened here again adds them, and no other wallet sees them.
-const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX]
+// Also kept: the device's auto-lock choice (a preference of this computer, not of a wallet).
+// Not kept, on purpose: address contacts (`contacts-addresses-v1:`) and private transaction notes
+// (`activity-notes-v1:`, activity/actionNotes.ts) are the wallet's own data on this computer and
+// go with the rest of it.
+const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX, 'autoLockMinutes', 'lockOnSystemSleep', SKIP_BACKUP_CHECK_KEY]
+
+/**
+ * Forget this computer's wallet state in local storage. Payment requests and kept direct
+ * payments are always kept; with `preservePayments`, so are the payment outboxes and the rest
+ * of the direct-pay state, which a payment still in flight depends on. Shared by logout,
+ * remove-wallet and the forgotten-device-password reset, so they clear exactly the same keys.
+ */
+export function clearLocalWalletStorage({ preservePayments }: { preservePayments: boolean }, storage: Storage = localStorage): void {
+  const preservedKeys: Record<string, string> = {}
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i)
+    if (key && (ALWAYS_KEPT_KEY_PREFIXES.some(prefix => key.startsWith(prefix)) || (preservePayments && isPaymentStateKey(key)))) {
+      preservedKeys[key] = storage.getItem(key) ?? ''
+    }
+  }
+
+  storage.clear()
+
+  for (const [key, value] of Object.entries(preservedKeys)) {
+    storage.setItem(key, value)
+  }
+}
 
 export type WalletLifecycle =
   | 'unconfigured'
@@ -108,6 +137,9 @@ export type WalletServiceSnapshot = {
   selectedNetwork: WalletNetwork
   networkSettings: NetworkSettingsMap
   switchingNetwork: boolean
+  /** while switching networks: where from, and where to (for the "Opening your wallet on…" screen) */
+  switchingFrom?: WalletNetwork
+  switchingTo?: WalletNetwork
   selectedStorageUrl: string
   messageBoxUrl: string
   useRemoteStorage: boolean
@@ -166,6 +198,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
   private _selectedNetwork: WalletNetwork = DEFAULT_CHAIN
   private _networkSettings = defaultNetworkSettingsMap()
   private _switchingNetwork = false
+  private _switchingFrom: WalletNetwork | undefined
+  private _switchingTo: WalletNetwork | undefined
   private _selectedStorageUrl = ''
   private _messageBoxUrl = MESSAGEBOX_HOST
   private _useRemoteStorage = false
@@ -244,6 +278,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       selectedNetwork: this._selectedNetwork,
       networkSettings: this._networkSettings,
       switchingNetwork: this._switchingNetwork,
+      switchingFrom: this._switchingFrom,
+      switchingTo: this._switchingTo,
       selectedStorageUrl: this._selectedStorageUrl,
       messageBoxUrl: this._messageBoxUrl,
       useRemoteStorage: this._useRemoteStorage,
@@ -303,12 +339,12 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
     try {
       if (effectiveLoginType === 'wab') {
-        if (!wabUrl) { toast.error('WAB Server URL is required'); return false }
-        if (!wabInfo || !method) { toast.error('Auth Method selection is required'); return false }
+        if (!wabUrl) { toast.error('Enter a WAB server URL.'); return false }
+        if (!wabInfo || !method) { toast.error('Choose a sign-in method.'); return false }
       }
-      if (!isWalletNetwork(network)) { toast.error('Choose a supported BSV network'); return false }
+      if (!isWalletNetwork(network)) { toast.error('Choose a supported BSV network.'); return false }
       if (useRemoteStorage && !storageUrl) {
-        toast.error('Storage URL is required when Remote Storage is enabled')
+        toast.error('Enter a remote storage URL.')
         return false
       }
 
@@ -316,9 +352,13 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       const trimmedStorageUrl = (storageUrl || '').replace(/\/+$/, '')
       const trimmedMessageBoxUrl = normalizeMessageBoxUrl(messageBoxUrl)
 
-      // If loginType changes while a wallet manager exists, clear it so initialize() can rebuild
-      if (effectiveLoginType !== this._loginType && this._managers.walletManager) {
-        console.log(`[WalletService] loginType changing, clearing existing wallet manager`)
+      // Clear an existing wallet manager so initialize() rebuilds it for this configuration: when the
+      // login type changes, and also when no wallet has been opened with it yet (onboarding calls
+      // configure on every Create / Try out / Restore, and a leftover manager would leave the
+      // service at 'configured' forever, since _tryAutoInitialize only builds when there is none).
+      const unopenedManager = !!this._managers.walletManager && !this._managers.walletManager.authenticated
+      if ((effectiveLoginType !== this._loginType || unopenedManager) && this._managers.walletManager) {
+        console.log(`[WalletService] reconfiguring, rebuilding the wallet manager`)
         const { walletManager, permissionsManager, settingsManager, ...rest } = this._managers
         this._managers = rest
         this._wallet = undefined
@@ -342,12 +382,12 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
       this._lifecycle = 'configured'
       this._emitState()
-      toast.success('Configuration applied successfully!')
+      // No toast: this runs as onboarding starts (Create / Restore), where there's nothing to confirm yet.
       this._tryAutoInitialize()
       return true
     } catch (error: any) {
       console.error('[WalletService] configure error:', error)
-      toast.error('Failed to apply configuration: ' + (error.message || 'Unknown error'))
+      toast.error("Couldn't apply settings")
       return false
     }
   }
@@ -365,7 +405,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       const snapArr = Utils.toArray(snap, 'base64')
       const { config } = this._loadEnhancedSnapshot(snapArr)
       if (!config) {
-        this._startupError = 'This saved wallet needs its original configuration. Its snapshot has been preserved. Recover from a wallet data file or open it with the version that created it.'
+        this._startupError = 'This saved wallet needs its original settings. Its snapshot is kept safe. Recover it from a wallet data file, or open it with the BSV Browser version that created it.'
         return
       }
 
@@ -393,7 +433,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._emitState()
       console.log('[WalletService] Config restored, ready to initialize')
     } catch (err) {
-      this._startupError = 'The saved wallet configuration could not be read. Your snapshot and keys have been preserved. Open wallet data files to recover.'
+      this._startupError = "Couldn't read the saved wallet settings. Your snapshot and keys are kept safe. Open your wallet data files to recover."
       console.error('[WalletService] Failed to restore config from snapshot:', err)
     }
   }
@@ -419,7 +459,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         }
       } catch (error: any) {
         console.error('[WalletService] Error fetching WAB info:', error)
-        toast.error('Could not fetch WAB info: ' + error.message)
+        toast.error("Couldn't reach the WAB server")
       }
     }
   }
@@ -465,6 +505,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     const previousSnapshot = this.saveEnhancedSnapshot()
     const previousSettings = this._networkSettings
     this._switchingNetwork = true
+    this._switchingFrom = previousNetwork
+    this._switchingTo = network
     setHttpBridgePaused(true)
     this._emitState()
 
@@ -473,10 +515,10 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       await closeCurrentWallet()
       await this.initialize()
       if (this.getSnapshot().lifecycle !== 'ready' || !this._wallet) {
-        throw new Error(this._startupError || 'The wallet could not open the selected network services.')
+        throw new Error(this._startupError || "The wallet couldn't connect to this network's services. Check the service URLs and try again.")
       }
       const reopenedIdentity = (await this._wallet.getPublicKey({ identityKey: true })).publicKey
-      if (reopenedIdentity !== identityKey) throw new Error('The wallet identity changed unexpectedly. The previous network has been retained.')
+      if (reopenedIdentity !== identityKey) throw new Error("The wallet identity changed unexpectedly, so you're still on the previous network.")
     }
     const select = (chain: WalletNetwork, map: NetworkSettingsMap) => {
       this._selectedNetwork = chain
@@ -510,12 +552,14 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         // A vault failure can happen after the target wallet opened. Never
         // expose that wallet under the restored chain's configuration.
         await closeCurrentWallet().catch(cleanupError => console.warn('[WalletService] Failed network cleanup:', cleanupError))
-        this._startupError = 'The network change could not be saved or restored. Your wallet keys are preserved. Restart the app before continuing.'
+        this._startupError = "The network change couldn't be saved or undone. Your wallet keys are safe. Restart BSV Browser before you continue."
         this._lifecycle = 'error'
       }
       throw error
     } finally {
       this._switchingNetwork = false
+      this._switchingFrom = undefined
+      this._switchingTo = undefined
       setHttpBridgePaused(false)
       this._emitState()
     }
@@ -549,7 +593,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         finally {
           if (previousSession && window.electronAPI?.storage?.releaseNetwork) {
             const released = await window.electronAPI.storage.releaseNetwork(previousSession.identityKey, previousSession.chain)
-            if (!released.success) throw new Error(released.error || 'The previous network could not close safely.')
+            if (!released.success) throw new Error(released.error || "The previous network couldn't close safely. Try again.")
           }
         }
       })(),
@@ -654,7 +698,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           const anchor = deriveMnemonicWallet(secrets.getMnemonic()!)
           const storedHex = secrets.getKeyHex()?.trim().toLowerCase()
           if (storedHex && storedHex !== anchor.keyHex) {
-            throw new Error('The saved phrase does not match this wallet. Your saved wallet has been preserved.')
+            throw new Error("The saved recovery phrase doesn't match this wallet. Your saved wallet is unchanged.")
           }
           const profiles = walletManager as MnemonicProfileWalletManager
           const material = profiles.activeProfileIndex === 0 ? anchor : profiles.deriveProfile(profiles.activeProfileIndex)
@@ -667,30 +711,30 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         } catch (err: any) {
           // A failed service build has already reported its own error.
           if ((this._lifecycle as WalletLifecycle) !== 'error') {
-            this._startupError = err.message || 'Could not unlock the saved wallet.'
+            this._startupError = err.message || "Couldn't unlock the saved wallet."
             console.error('[WalletService] Mnemonic unlock failed:', err)
-            toast.error(err.message || 'Could not unlock the saved wallet.')
+            toast.error(err.message || "Couldn't unlock the saved wallet.")
           }
         }
       } else if (this._loginType === 'mnemonic' && secrets.getSnapshot()) {
-        this._startupError = 'The recovery phrase is missing from this device. Your wallet snapshot has been preserved. Recover using your phrase, backup shares, or wallet data file.'
+        this._startupError = 'The recovery phrase is missing from this device. Your wallet snapshot is kept safe. Recover with your recovery phrase, backup shares or a wallet data file.'
       } else if (this._loginType === 'direct-key' && secrets.getSnapshot()) {
         const storedHex = secrets.getKeyHex()?.trim().toLowerCase() || (walletManager.primaryKey ? Utils.toHex(walletManager.primaryKey) : '')
         if (storedHex) {
           try {
             if (walletManager.primaryKey && Utils.toHex(walletManager.primaryKey) !== storedHex) {
-              throw new Error('The saved key does not match this wallet snapshot. Your saved wallet has been preserved.')
+              throw new Error("The saved key doesn't match this wallet snapshot. Your saved wallet is unchanged.")
             }
             const keyBytes = Utils.toArray(storedHex, 'hex')
             if (!secrets.getKeyHex()) secrets.setKeyHex(storedHex)
             await (walletManager as any).providePrimaryKey(keyBytes)
             await (walletManager as any).providePrivilegedKeyManager(this._createDisabledPrivilegedManager())
           } catch (err) {
-            this._startupError = (err as any)?.message || 'Could not unlock the saved wallet.'
+            this._startupError = (err as any)?.message || "Couldn't unlock the saved wallet."
             console.warn('[WalletService] Auto-key provision failed:', err)
           }
         } else {
-          this._startupError = 'The saved wallet key is unavailable. Your wallet snapshot has been preserved. Open your wallet data files to recover.'
+          this._startupError = "The saved wallet key isn't available. Your wallet snapshot is kept safe. Open your wallet data files to recover."
         }
       }
 
@@ -702,9 +746,9 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       }
       this._emitState()
     } catch (err: any) {
-      this._startupError = err.message || 'Could not open the saved wallet.'
+      this._startupError = err.message || "Couldn't open the saved wallet."
       console.error('[WalletService] Initialization failed:', err)
-      toast.error('Failed to initialize wallet: ' + err.message)
+      toast.error("Couldn't open your wallet")
       this._lifecycle = 'error'
       this._emitState()
     } finally {
@@ -763,7 +807,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           finally {
             if (previousSession && window.electronAPI?.storage?.releaseNetwork) {
               const released = await window.electronAPI.storage.releaseNetwork(previousSession.identityKey, previousSession.chain)
-              if (!released.success) throw new Error(released.error || 'The previous wallet could not close safely.')
+              if (!released.success) throw new Error(released.error || "The previous wallet couldn't close safely. Try again.")
             }
           }
         })(),
@@ -784,7 +828,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         // Local storage cannot open without its binding, but a remote wallet can.
         if (!this._useRemoteStorage) throw error
         console.warn('[WalletService] Wallet data binding unavailable; continuing with remote storage:', error)
-        toast.warning(`Saved wallet data selection could not be read, so remote storage is used: ${error instanceof Error ? error.message : String(error)}`)
+        toast.warning('Using remote storage as fallback')
       }
       if (generation !== this._walletDataGeneration) throw new Error('Wallet profile changed while opening storage')
       if (binding?.preferLocal) {
@@ -833,7 +877,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           }
         } catch (error: any) {
           console.error('[WalletService] Failed to add backup storage:', backupUrl, error)
-          toast.error(`Failed to connect to backup storage ${backupUrl}: ${error.message}`)
+          toast.error("Couldn't reach backup storage")
         }
       }
 
@@ -926,10 +970,11 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       await this.peerPay.suspendClient().catch(() => {})
       await this.directPay.stop()
       this._managers = walletManager ? { walletManager } : {}
-      this._startupError = error.message || 'Could not open the wallet services.'
+      this._startupError = error.message || "Couldn't start the wallet services."
       this._wallet = undefined
       this._activeProfile = null
-      toast.error('Failed to build wallet: ' + error.message)
+      console.error('[WalletService] Wallet services failed to start:', error)
+      toast.error("Couldn't open your wallet")
       this._initializingBackendServices = false
       this._lifecycle = 'error'
       this._emitState()
@@ -970,7 +1015,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           const keyDeriver = new CachedKeyDeriver(new PrivateKey(Utils.toArray(storedHex.trim(), 'hex')))
           this._activeProfile = {
             id: Utils.toArray(keyDeriver.identityKey, 'hex'),
-            name: 'Default',
+            name: readWalletLabel(keyDeriver.identityKey) || 'Default',
             createdAt: null,
             active: true,
             identityKey: keyDeriver.identityKey,
@@ -987,7 +1032,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       const profiles = walletManager.listProfiles()
       const profileToSet = profiles.find((p: any) => p.active) || profiles[0]
       if (profileToSet?.id) {
-        this._activeProfile = profileToSet
+        const label = readWalletLabel(profileToSet.identityKey)
+        this._activeProfile = label ? { ...profileToSet, name: label } : profileToSet
       }
     }
   }
@@ -1092,7 +1138,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       await walletManager.loadSnapshot(walletSnapshot)
     } catch (err: any) {
       console.error('[WalletService] Error loading snapshot:', err)
-      toast.error("Couldn't load saved data: " + err.message)
+      toast.error("Couldn't load saved data")
     }
   }
 
@@ -1102,17 +1148,17 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
   async addBackupStorageUrl(url: string): Promise<void> {
     if (!this._managers.walletManager) throw new Error('Wallet manager not available')
-    if (this._backupStorageUrls.includes(url)) throw new Error('This backup storage is already added')
+    if (this._backupStorageUrls.includes(url)) throw new Error('This backup storage is already added.')
 
     const isLocalStorage = url === 'LOCAL_STORAGE'
     if (!isLocalStorage && !url.startsWith('http://') && !url.startsWith('https://')) {
-      throw new Error('Backup storage URL must start with http:// or https://')
+      throw new Error('The backup storage URL must start with http:// or https://')
     }
     if (!isLocalStorage && this._useRemoteStorage && this._selectedStorageUrl === url) {
-      throw new Error('This URL is already your primary storage. Cannot add it as a backup.')
+      throw new Error("This URL is already your primary storage, so it can't be a backup too.")
     }
     if (isLocalStorage && !this._useRemoteStorage) {
-      throw new Error('Local storage is already your primary storage. Cannot add it as a backup.')
+      throw new Error("Local storage is already your primary storage, so it can't be a backup too.")
     }
 
     const wallet = this._wallet
@@ -1149,7 +1195,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     secrets.setSnapshot(snapshot)
     this._backupStorageUrls = newBackupUrls
     this._emitState()
-    toast.success('Backup storage added successfully!')
+    toast.success('Backup storage added.')
   }
 
   async removeBackupStorageUrl(url: string): Promise<void> {
@@ -1165,7 +1211,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       snapshot = this.saveEnhancedSnapshot({ backupStorageUrls: newBackupUrls })
     } catch (err: any) {
       console.error('[WalletService] Failed to save snapshot:', err)
-      toast.error('Failed to remove backup: could not save snapshot')
+      toast.error("Couldn't remove backup storage")
       throw err
     }
     secrets.setSnapshot(snapshot)
@@ -1180,7 +1226,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     // sync target. A renderer reload triggers the standard auto-init path, which
     // reads the just-persisted snapshot and rebuilds the wallet cleanly with no
     // bespoke teardown logic for us to maintain.
-    toast.info('Backup storage removed. Reloading wallet...')
+    toast.info('Backup removed. Reloading wallet…')
     setTimeout(() => window.location.reload(), 600)
   }
 
@@ -1212,7 +1258,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         return s
       })
     } else {
-      progressCallback?.('Backup providers sync automatically on each wallet action')
+      progressCallback?.('Backup storage syncs automatically after each wallet action.')
     }
   }
 
@@ -1247,7 +1293,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       isLocal ? !s.endpointURL : s.endpointURL === normalizedTarget
     )
     if (!targetStore) {
-      throw new Error(`No storage provider matching ${normalizedTarget}. Add it as a backup first.`)
+      throw new Error(`No storage matches ${normalizedTarget}. Add it as a backup first.`)
     }
 
     // Snapshot the *visible* primary before any change, so we can decide which toast to
@@ -1304,9 +1350,9 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
     const visiblePrimaryAfter = this._useRemoteStorage ? this._selectedStorageUrl : 'LOCAL_STORAGE'
     if (targetWasAlreadyActive && visiblePrimaryBefore === visiblePrimaryAfter) {
-      toast.info('Already the primary storage')
+      toast.info('This is already your primary storage.')
     } else {
-      toast.success('Primary storage switched!')
+      toast.success('Primary storage changed.')
     }
   }
 
@@ -1327,7 +1373,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     const snapshot = this.saveEnhancedSnapshot({ messageBoxUrl: trimmedUrl, useMessageBox: true })
     secrets.setSnapshot(snapshot)
     this._emitState()
-    toast.success('Message Box URL configured successfully!')
+    toast.success('Message Box URL saved.')
   }
 
   async removeMessageBoxUrl(): Promise<void> {
@@ -1341,7 +1387,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     const snapshot = this.saveEnhancedSnapshot()
     secrets.setSnapshot(snapshot)
     this._emitState()
-    toast.success('Message Box URL removed successfully!')
+    toast.success('Message Box URL removed.')
   }
 
   /**
@@ -1350,7 +1396,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
    * A save that changes nothing does not create a transaction.
    */
   async updateSettings(newSettings: WalletSettings): Promise<void> {
-    if (!this._managers.settingsManager) throw new Error('The user must be logged in to update settings!')
+    if (!this._managers.settingsManager) throw new Error('Sign in to change settings.')
     const { theme: _theme, currency: _currency, ...rest } = newSettings
     const next: WalletSettings = { ...this._settings, ...rest }
     if (JSON.stringify(next) !== JSON.stringify(this._settings)) {
@@ -1423,7 +1469,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         this._removingWallet = false
         this._emitState()
         this._tryAutoInitialize()
-        throw new Error('The wallet could not be removed from this device. It is unchanged and will reopen.')
+        throw new Error("The wallet couldn't be removed from this device. It's unchanged and will reopen.")
       }
       this._clearLocalWalletState({ preservePayments: false })
       this._lifecycle = 'unconfigured'
@@ -1440,19 +1486,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
    * payment still in flight depends on.
    */
   private _clearLocalWalletState({ preservePayments }: { preservePayments: boolean }) {
-    const preservedKeys: Record<string, string> = {}
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i)
-      if (key && (ALWAYS_KEPT_KEY_PREFIXES.some(prefix => key.startsWith(prefix)) || (preservePayments && isPaymentStateKey(key)))) {
-        preservedKeys[key] = localStorage.getItem(key) ?? ''
-      }
-    }
-
-    localStorage.clear()
-
-    for (const [key, value] of Object.entries(preservedKeys)) {
-      localStorage.setItem(key, value)
-    }
+    clearLocalWalletStorage({ preservePayments })
 
     secrets.clearCache()
 
@@ -1525,7 +1559,13 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     })
   }
 
+  /** Ends the tray's "working" while the wallet opens (trayActivity.ts). */
+  private _openingWorkEnd: (() => void) | null = null
+
   private _emitState() {
+    // Opening the wallet turns the tray icon until it's ready (or fails).
+    if (this._lifecycle === 'initializing' && !this._openingWorkEnd) this._openingWorkEnd = trayWork()
+    else if (this._lifecycle !== 'initializing' && this._openingWorkEnd) { this._openingWorkEnd(); this._openingWorkEnd = null }
     this.emit('stateChanged', this.getSnapshot())
   }
 }

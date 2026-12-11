@@ -1,8 +1,10 @@
 import { useState, useEffect, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
+import { specialProtocolName, specialProtocolNote } from '../permissions/protocolKinds'
 import { Chip, Avatar, Stack, Typography, Divider, Box } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
-import CloseIcon from '@mui/icons-material/Close'
+
 import makeStyles from '@mui/styles/makeStyles'
 import { useTheme } from '@mui/material/styles'
 import { useRef } from 'react'
@@ -10,7 +12,8 @@ import style from './style'
 import { deterministicImage } from '../../utils/deterministicImage'
 import CounterpartyChip from '../CounterpartyChip/index'
 import { WalletContext } from '../../WalletContext'
-import { RegistryClient, SecurityLevel } from '@bsv/sdk'
+import { loadProtocolInfo } from '../../utils/registryInfo'
+import { CloseIcon } from '../icons'
 
 const useStyles = makeStyles(style as any, {
   name: 'ProtoChip'
@@ -79,46 +82,34 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
   }
 
   const { t } = useTranslation()
+  // Transaction labels and data masking read as what they do (protocolKinds.ts).
+  const specialName = specialProtocolName(t, protocolID, securityLevel)
+  const specialNote = specialProtocolNote(t, protocolID, securityLevel)
   const [protocolName, setProtocolName] = useState(protocolID)
   const [iconURL, setIconURL] = useState(deterministicImage(protocolID))
   const [description, setDescription] = useState(t('proto_chip_description_not_found'))
   const [imageError, setImageError] = useState(false)
   const [documentationURL, setDocumentationURL] = useState('https://docs.bsvblockchain.org')
   const { managers, settings, adminOriginator } = useContext(WalletContext)
-  const registrant = new RegistryClient(managers.permissionsManager, undefined, adminOriginator)
 
   useEffect(() => {
-    const cacheKey = `protocolInfo_${protocolID}_${securityLevel}`
-
+    const apply = (info: { name?: string; iconURL?: string; description?: string; documentationURL?: string }) => {
+      setProtocolName(info.name)
+      setIconURL(info.iconURL)
+      setDescription(info.description)
+      setDocumentationURL(info.documentationURL)
+    }
     const fetchAndCacheData = async () => {
-      // Try to load data from cache
-      const cachedData = window.localStorage.getItem(cacheKey)
-      if (cachedData) {
-        const { name, iconURL, description, documentationURL } = JSON.parse(cachedData)
-        setProtocolName(name)
-        setIconURL(iconURL)
-        setDescription(description)
-        setDocumentationURL(documentationURL)
-      }
       try {
-        // Resolve a Protocol info from id and security level
-        const certifiers = settings.trustSettings.trustedCertifiers.map(x => x.identityKey)
-        const results = await registrant.resolve('protocol', {
-          protocolID: [securityLevel as SecurityLevel, protocolID],
-          registryOperators: certifiers
+        // The cached entry first, then the registry (the most trusted operator's answer).
+        const trusted = await loadProtocolInfo({
+          wallet: managers.permissionsManager,
+          adminOriginator,
+          trustedCertifiers: settings.trustSettings.trustedCertifiers,
+          protocolID,
+          securityLevel,
+          onCached: apply
         })
-
-        // Compute the most trusted of the results
-        let mostTrustedIndex = 0
-        let maxTrustPoints = 0
-        for (let i = 0; i < results.length; i++) {
-          const resultTrustLevel = settings.trustSettings.trustedCertifiers.find(x => x.identityKey === results[i].registryOperator)?.trust || 0
-          if (resultTrustLevel > maxTrustPoints) {
-            mostTrustedIndex = i
-            maxTrustPoints = resultTrustLevel
-          }
-        }
-        const trusted = results[mostTrustedIndex]
 
         if (!trusted) {
           const key = `${securityLevel}:${protocolID}`
@@ -129,19 +120,7 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
           return
         }
 
-        // Update state and cache the results
-        setProtocolName(trusted.name)
-        setIconURL(trusted.iconURL)
-        setDescription(trusted.description)
-        setDocumentationURL(trusted.documentationURL)
-
-        // Store data in local storage
-        window.localStorage.setItem(cacheKey, JSON.stringify({
-          name: trusted.name,
-          iconURL: trusted.iconURL,
-          description: trusted.description,
-          documentationURL: trusted.documentationURL
-        }))
+        apply(trusted)
       } catch (error) {
         console.error(error)
       }
@@ -187,14 +166,17 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
 
   return (
     <Stack direction="column" spacing={1} alignItems="space-between">
-      <Stack direction="row" alignItems="center" spacing={1} sx={{
-        height: '3em', 
+      {/* Wraps instead of clipping so the description stays readable at 200%
+          zoom and 320px width (1.4.4, 1.4.10). */}
+      <Stack direction="row" alignItems="center" spacing={1} useFlexGap sx={{
+        minHeight: '3em',
         width: '100%',
-        overflow: 'hidden'
+        flexWrap: 'wrap'
       }}>
-        <Typography variant="body1" fontWeight="bold" sx={{ flexShrink: 0 }}>{t('proto_chip_protocol')}:</Typography>
+        {/* "Protocol:" for screen readers; the chip and its description say what it is. */}
+        <Box component="span" sx={visuallyHidden}>{t('proto_chip_protocol')}: </Box>
         <Chip
-          style={theme.templates?.chip ? theme.templates.chip({ size, backgroundColor }) : {
+          style={theme.templates?.chip ? { ...theme.templates.chip({ size, backgroundColor }), height: 'auto' } : {
             height: `${size * 32}px`,
             minHeight: `${size * 32}px`,
             backgroundColor: backgroundColor || 'transparent',
@@ -206,7 +188,7 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
           icon={
             <Avatar
               src={iconURL}
-              alt={protocolName}
+              alt=''
               sx={{
                 width: '2.5em',
                 height: '2.5em',
@@ -226,62 +208,42 @@ const ProtoChip: React.FC<ProtoChipProps> = ({
               whiteSpace: 'nowrap',
               maxWidth: '200px'
             }}>
-              <span style={{
-                ...theme.templates?.chipLabelTitle ? theme.templates.chipLabelTitle({ size }) : {},
-                fontSize: `${Math.max(size * 0.8, 0.8)}rem`,
-                fontWeight: '500',
+              <span title={protocolID} style={{
+                ...(theme.templates?.chipLabelTitle ? theme.templates.chipLabelTitle({ size }) : theme.typography.subtitle2),
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap'
               }}>
-                {protocolID}
+                {specialName ?? protocolID}
               </span>
             </div>
           }
-          onClick={navToProtocolDocumentation}
+          // Only clickable chips act as buttons (2.1.1, 4.1.2).
+          onClick={clickable ? navToProtocolDocumentation : undefined}
           onDelete={canRevoke ? onCloseClick : undefined}
-          deleteIcon={canRevoke ? <CloseIcon /> : undefined}
+          deleteIcon={canRevoke ? <CloseIcon titleAccess={t('a11y_chip_revoke', { name: protocolID })} /> : undefined}
         />
-        <Box sx={{ 
-          flex: 1, 
-          minWidth: 0, 
-          px: 1,
-          overflow: 'hidden'
+        {/* At least 220px beside the chip; in a narrow card (Access at a glance) it goes under it. */}
+        <Box sx={{
+          flex: '1 1 220px',
+          minWidth: 0,
+          px: 1
         }}>
-          <Typography 
-            variant="body1" 
-            sx={{ 
-              fontSize: '1rem',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            }}
+          <Typography
+            variant="body2"
+            sx={{ overflowWrap: 'anywhere' }}
           >
-            {description || t('proto_chip_description_not_found')}
+            {specialNote || description || t('proto_chip_description_not_found')}
+          </Typography>
+          {/* Its scope (and when it ends), one quiet line under what it is */}
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.25 }}>
+            {t('proto_chip_scope')}: {securityLevelExplainer(securityLevel)}{expires ? ` · ${expires}` : ''}
           </Typography>
         </Box>
       </Stack>
       {(counterparty && securityLevel > 1) && <CounterpartyChip
         counterparty={counterparty}
       />}
-      {expires &&
-        <>
-          <Divider />
-          <Stack sx={{
-            height: '3em', width: '100%'
-          }}>
-            {expires}
-          </Stack>
-        </>}
-      <Divider />
-      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{
-        height: '3em', width: '100%'
-      }}>
-        <Typography variant="body1" fontWeight="bold">{t('proto_chip_scope')}:</Typography>
-        <Box px={3}>
-          <Typography variant="body1" sx={{ fontSize: '1rem' }}>{securityLevelExplainer(securityLevel)}</Typography>
-        </Box>
-      </Stack>
     </Stack>
   )
 }

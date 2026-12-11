@@ -14,15 +14,15 @@ beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('payment toast queue', () => {
-  it('shows a single arrival at once, with its sender, and live when it came directly', () => {
+  it('shows a single arrival at once, on one line with its sender', () => {
     const show = ui()
     const queue = createToastQueue(show, 3000, sats)
     queue.push({ amount: 5000, from: '@alice', live: true })
-    expect(show).toHaveBeenCalledExactlyOnceWith('You were paid 5,000 sats · from @alice · live')
+    expect(show).toHaveBeenCalledExactlyOnceWith('+5,000 sats from @alice')
 
     vi.advanceTimersByTime(3000)
     queue.push({ amount: 120, from: '02abcdef01…9f3c', live: false })
-    expect(show).toHaveBeenLastCalledWith('You were paid 120 sats · from 02abcdef01…9f3c')
+    expect(show).toHaveBeenLastCalledWith('+120 sats from 02abcdef01…9f3c')
     expect(show).toHaveBeenCalledTimes(2)
   })
 
@@ -33,11 +33,11 @@ describe('payment toast queue', () => {
     for (const [i, amount] of amounts.entries()) {
       vi.advanceTimersByTime(i ? 200 : 0)
       queue.push({ amount, from: `@p${i}`, live: i % 2 === 0 })
-      if (i === 0) expect(show).toHaveBeenCalledExactlyOnceWith('You were paid 1,000 sats · from @p0 · live')
+      if (i === 0) expect(show).toHaveBeenCalledExactlyOnceWith('+1,000 sats from @p0')
     }
     // One toast: every later call replaces the first.
     expect(show.mock.calls.slice(1).every(([, replace]) => replace === 'toast-1')).toBe(true)
-    expect(show).toHaveBeenLastCalledWith('You were paid 5 times · 12,000 sats', 'toast-1')
+    expect(show).toHaveBeenLastCalledWith('+12,000 sats from 5 payments', 'toast-1')
     expect(amounts.reduce((a, b) => a + b)).toBe(12000)
     vi.advanceTimersByTime(3000)
     expect(show).toHaveBeenCalledTimes(5)
@@ -52,9 +52,9 @@ describe('payment toast queue', () => {
     vi.advanceTimersByTime(1)
     queue.push({ amount: 4, from: 'c', live: false })
     expect(show.mock.calls).toEqual([
-      ['You were paid 1 sats · from a'],
-      ['You were paid 2 times · 3 sats', 'toast-1'],
-      ['You were paid 4 sats · from c']
+      ['+1 sats from a'],
+      ['+3 sats from 2 payments', 'toast-1'],
+      ['+4 sats from c']
     ])
   })
 
@@ -66,12 +66,18 @@ describe('payment toast queue', () => {
     queue.push({ amount: 7, from: 'a', live: false })
     queue.flush()
     queue.push({ amount: 8, from: 'b', live: false })
-    expect(show.mock.calls).toEqual([['You were paid 7 sats · from a'], ['You were paid 8 sats · from b']])
+    expect(show.mock.calls).toEqual([['+7 sats from a'], ['+8 sats from b']])
+  })
+
+  it('lets the caller shorten the sender so the toast stays on one line', () => {
+    const show = vi.fn()
+    createToastQueue(show, 3000, undefined, (prefix, name) => `${prefix}${name.slice(0, 3)}…`).push({ amount: 5, from: 'Alexandria', live: false })
+    expect(show).toHaveBeenCalledWith('+5 sats from Ale…')
   })
 
   it('formats in sats by default', () => {
     const show = ui()
     createToastQueue(show).push({ amount: 5, from: 'a', live: false })
-    expect(show).toHaveBeenCalledWith('You were paid 5 sats · from a')
+    expect(show).toHaveBeenCalledWith('+5 sats from a')
   })
 })

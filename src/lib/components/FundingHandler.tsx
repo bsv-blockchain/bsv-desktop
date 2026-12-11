@@ -1,12 +1,14 @@
+import { pillTabs } from './pillTabs'
 import { useState, useEffect, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogContent, DialogActions, Button, Typography, TextField, Box, IconButton, Tooltip, Tabs, Tab } from '@mui/material'
+import { Button, Typography, TextField, Box, IconButton, Tooltip, Tabs, Tab } from '@mui/material'
 import CustomDialog from './CustomDialog'
 import { WalletContext } from '../WalletContext'
 import { WalletInterface } from '@bsv/sdk'
-import { toast } from 'react-toastify'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import { toast } from '../utils/toast'
+
 import WalletFundingFlow from './WalletFundingFlow'
+import { CopyOutlineIcon } from './icons'
 
 interface TabPanelProps {
   children?: React.ReactNode
@@ -95,11 +97,10 @@ const FundingHandler: React.FC = () => {
   //   setFileName(file.name)
   // }
 
-
   return (
-    <CustomDialog open={open} onClose={handleClose} title={t('funding_dialog_title')} maxWidth="md" fullWidth>
-      <DialogContent>
-        <Tabs value={tabValue} onChange={handleTabChange} aria-label={t('funding_aria_label')} sx={{ borderBottom: 1, borderColor: 'divider' }}>
+    <CustomDialog sheet open={open} onClose={handleClose} title={t('funding_dialog_title')} maxWidth="md">
+      <Box>
+        <Tabs value={tabValue} onChange={handleTabChange} aria-label={t('funding_aria_label')} sx={theme => ({ ...pillTabs(theme), width: 'fit-content', maxWidth: '100%', mb: 1 })}>
           <Tab label={t('funding_tab_simple')} id="funding-tab-0" aria-controls="funding-tabpanel-0" />
           <Tab label={t('funding_tab_advanced')} id="funding-tab-1" aria-controls="funding-tabpanel-1" />
         </Tabs>
@@ -117,23 +118,24 @@ const FundingHandler: React.FC = () => {
         </TabPanel>
 
         <TabPanel value={tabValue} index={1}>
-          <Typography variant="body1" sx={{ mb: 2 }}>
+          <Typography id="funding-identity-key-label" variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             {t('funding_identity_key_label')}
           </Typography>
-          <Box sx={{ mb: 3, display: 'flex', alignItems: 'center', bgcolor: 'background.paper', p: 1, borderRadius: 1, border: '1px solid', borderColor: 'divider' }}>
-            <Typography variant="body2" sx={{ flexGrow: 1, userSelect: 'all', wordBreak: 'break-all', fontFamily: 'monospace' }}>
+          <Box role="group" aria-labelledby="funding-identity-key-label" sx={{ mb: 3, display: 'flex', alignItems: 'center', bgcolor: theme => theme.tokens.fillTertiary, py: 1, pl: 1.5, pr: 1, minHeight: 44, borderRadius: 2 }}>
+            <Typography variant="body2" sx={{ flexGrow: 1, userSelect: 'all', wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>
               {identityKey}
             </Typography>
             <Tooltip title={t('funding_copy_tooltip')}>
               <IconButton
                 size="small"
+                aria-label={t('funding_copy_tooltip')}
                 onClick={() => {
                   navigator.clipboard.writeText(identityKey)
                     .then(() => toast.success(t('funding_copy_success')))
-                    .catch(err => toast.error(t('funding_copy_error', { error: err.message })))
+                    .catch(err => { console.error('[FundingHandler] Copy failed:', err); toast.error(t('funding_copy_error')) })
                 }}
               >
-                <ContentCopyIcon fontSize="small" />
+                <CopyOutlineIcon fontSize="small" aria-hidden="true" />
               </IconButton>
             </Tooltip>
           </Box>
@@ -147,18 +149,19 @@ const FundingHandler: React.FC = () => {
             onChange={e => setPaymentTX(e.target.value)}
             variant="outlined"
             sx={{
-              '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: '0.875rem' },
+              '& .MuiInputBase-input': { typography: 'body2', fontFamily: (theme) => theme.fonts.mono },
+              // Field border at 3:1 and a clear focus ring (WCAG 1.4.11, 2.4.7).
               '& .MuiOutlinedInput-root': {
                 '& fieldset': {
-                  borderColor: 'rgba(0, 0, 0, 0.1)',
+                  borderColor: (theme) => theme.tokens.controlBorder,
                   borderWidth: '1px'
                 },
                 '&:hover fieldset': {
-                  borderColor: 'rgba(0, 0, 0, 0.2)'
+                  borderColor: 'text.primary'
                 },
                 '&.Mui-focused fieldset': {
-                  borderColor: 'rgba(0, 0, 0, 0.3)',
-                  borderWidth: '1px'
+                  borderColor: 'info.main',
+                  borderWidth: '2px'
                 }
               }
             }}
@@ -169,7 +172,7 @@ const FundingHandler: React.FC = () => {
             </Button>
           </Box>
         </TabPanel>
-      </DialogContent>
+      </Box>
     </CustomDialog>
   )
 }

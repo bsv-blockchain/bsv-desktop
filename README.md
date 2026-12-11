@@ -1,71 +1,168 @@
+<div align="center">
+
+<br/>
+
+<a href="https://github.com/bsv-blockchain/bsv-desktop"><img src="images/icon.png" alt="BSV Desktop icon" width="160" height="160"></a>
+
 # BSV Desktop
 
-A cross-platform desktop wallet application for the BSV Blockchain, built with Electron and Vite. BSV Desktop provides a complete wallet interface with support for both self-custody (local) and remote storage options.
+**Your keys, your identity, your desktop.**
 
-The default configuration is for locally stored transactions and metadata, entirely self custody.
+A cross-platform desktop wallet for the BSV blockchain, built with Electron and Vite.<br/>
+Local self-custody by default, with remote storage when you choose it.
 
-> **Note**: This project was migrated from Tauri to Electron to enable local database storage. See [PORTED.md](PORTED.md) for the full migration story.
+<br/>
 
-## What is BSV Desktop?
+<a href="https://github.com/bsv-blockchain/bsv-desktop/releases"><img src="https://img.shields.io/github/v/release/bsv-blockchain/bsv-desktop?style=flat-square&logo=github&color=black" alt="Release"></a>
+<a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-22.23.4%20%7C%2024.22.1-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js"></a>
+<a href="#-installation"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-000000?style=flat-square&logo=electron&logoColor=white" alt="Platform"></a>
+<a href="https://github.com/bsv-blockchain/bsv-desktop/blob/master/LICENSE"><img src="https://img.shields.io/github/license/bsv-blockchain/bsv-desktop?style=flat-square&color=blue&v=2" alt="License"></a>
 
-BSV Desktop is a feature-rich Bitcoin SV wallet that runs on macOS, Windows, and Linux. It provides:
+<br/>
 
-- **Official Reference Implementation** - BSV Association reference wallet implementation for the BRC-100 application-to-wallet interface
-- **🔐 Self-Custody Mode** - Full control with local key management and SQLite storage
-- **☁️ Remote Storage Mode** - WAB (Wallet Authentication Backend) integration with remote storage
-- **🌐 BRC-100 Interface** - HTTPS server on port 2121 for external app integration
-- **📱 Identity Certificates** - BRC-64/65 certificate management
-- **💸 Payment Protocol** - BRC-29 payment support
-- **🎯 Overlay Services** - App permissions, baskets, protocols, counterparties
-- **🔄 Background Monitoring** - Automatic transaction and proof updates
-- **💾 Flexible Storage** - Choose between local SQLite or remote storage providers
+<table align="center" border="0">
+  <tr>
+    <td align="right">
+       <code>CI / CD</code> &nbsp;&nbsp;
+    </td>
+    <td align="left">
+       <a href="https://github.com/bsv-blockchain/bsv-desktop/actions/workflows/ecpm.yml"><img src="https://img.shields.io/github/actions/workflow/status/bsv-blockchain/bsv-desktop/ecpm.yml?branch=master&label=ecpm&logo=github&style=flat-square" alt="ECPM"></a>
+       <a href="https://github.com/bsv-blockchain/bsv-desktop/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/bsv-blockchain/bsv-desktop/release.yml?branch=master&label=release&logo=github&style=flat-square" alt="Release workflow"></a>
+       <a href="https://github.com/bsv-blockchain/bsv-desktop/commits/master"><img src="https://img.shields.io/github/last-commit/bsv-blockchain/bsv-desktop?style=flat-square&logo=git&logoColor=white&label=last%20update" alt="Last commit"></a>
+    </td>
+    <td align="right">
+       &nbsp;&nbsp;&nbsp;&nbsp; <code>Quality</code> &nbsp;&nbsp;
+    </td>
+    <td align="left">
+       <a href="https://github.com/bsv-blockchain/bsv-desktop/actions/workflows/push.yaml"><img src="https://img.shields.io/github/actions/workflow/status/bsv-blockchain/bsv-desktop/push.yaml?event=pull_request&label=tests&logo=github&style=flat-square" alt="Tests"></a>
+       <a href="https://github.com/bsv-blockchain/bsv-desktop"><img src="https://img.shields.io/github/languages/top/bsv-blockchain/bsv-desktop?style=flat-square" alt="Top language"></a>
+    </td>
+  </tr>
 
-## Architecture
+  <tr>
+    <td align="right">
+       <code>Security</code> &nbsp;&nbsp;
+    </td>
+    <td align="left">
+       <a href="docs/SECURITY_REVIEW.md"><img src="https://img.shields.io/badge/security%20review-documented-blue?style=flat-square" alt="Security review"></a>
+    </td>
+    <td align="right">
+       &nbsp;&nbsp;&nbsp;&nbsp; <code>Community</code> &nbsp;&nbsp;
+    </td>
+    <td align="left">
+       <a href="https://github.com/bsv-blockchain/bsv-desktop/graphs/contributors"><img src="https://img.shields.io/github/contributors/bsv-blockchain/bsv-desktop?style=flat-square&color=orange" alt="Contributors"></a>
+       <a href="https://github.com/bsv-blockchain/bsv-desktop/issues"><img src="https://img.shields.io/github/issues/bsv-blockchain/bsv-desktop?style=flat-square" alt="Issues"></a>
+    </td>
+  </tr>
+</table>
 
-BSV Desktop consists of three main components:
+</div>
 
-### 1. **React UI Library** (`src/lib/`)
-Reusable React components and wallet logic:
-- `WalletContext.tsx` - Wallet state management and initialization
-- `UserInterface.tsx` - Main router and permission handlers
-- Permission handlers for baskets, certificates, protocols, spending
-- Dashboard pages for apps, identity, trust, settings
+<br/>
+<br/>
 
-### 2. **Electron Main Process** (`electron/`)
-Native functionality and backend services:
-- `main.ts` - Window management, IPC handlers
-- `httpServer.ts` - BRC-100 HTTPS server on port 2121
-- `storage.ts` - SQLite storage manager with IPC proxy
-- `monitor-worker.ts` - Background monitoring process
+<div align="center">
 
-### 3. **Renderer Process** (`src/`)
-Application entry point that uses the UI library:
-- `main.tsx` - React app entry, wallet initialization
-- `onWalletReady.ts` - HTTP request handler for BRC-100 interface
-- `electronFunctions.ts` - Native handlers (focus, downloads, dialogs)
+### <code>Project Navigation</code>
 
-## Getting Started
+</div>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%">
+       🚀&nbsp;<a href="#-installation"><code>Installation</code></a>
+    </td>
+    <td align="center" width="33%">
+       ⚡&nbsp;<a href="#-quick-start"><code>Quick&nbsp;Start</code></a>
+    </td>
+    <td align="center" width="33%">
+       ✨&nbsp;<a href="#-features"><code>Features</code></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+       🧭&nbsp;<a href="#-how-it-works"><code>How&nbsp;It&nbsp;Works</code></a>
+    </td>
+    <td align="center">
+       📚&nbsp;<a href="#-documentation"><code>Documentation</code></a>
+    </td>
+    <td align="center">
+       🧰&nbsp;<a href="#-development"><code>Development</code></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+       🧪&nbsp;<a href="#-examples--tests"><code>Examples&nbsp;&&nbsp;Tests</code></a>
+    </td>
+    <td align="center">
+       🔐&nbsp;<a href="#-security"><code>Security</code></a>
+    </td>
+    <td align="center">
+      🤝&nbsp;<a href="#-contributing"><code>Contributing</code></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+       👥&nbsp;<a href="#-maintainers"><code>Maintainers</code></a>
+    </td>
+    <td align="center">
+       💬&nbsp;<a href="#-support"><code>Support</code></a>
+    </td>
+    <td align="center">
+       ⚖️&nbsp;<a href="#-license"><code>License</code></a>
+    </td>
+  </tr>
+</table>
+
+<br/>
+<br/>
+
+**BSV Desktop is the BSV Association reference wallet for the BRC-100
+application-to-wallet interface. It runs on macOS, Windows, and Linux, stores
+transactions and metadata on the device by default, and can use a remote
+storage provider when you turn that on.**
+
+The default configuration is locally stored transactions and metadata, entirely
+self-custody. The app gives you identity certificates, payments, overlay
+permissions, and a background monitor, and it exposes the wallet to other apps
+over a local bridge. This project moved from Tauri to Electron so the wallet
+can keep a local database. The migration is written up in [PORTED.md](PORTED.md).
+
+<br/>
+
+## 🚀 Installation
+
+BSV Desktop is a desktop app for macOS, Windows, and Linux. Installers for the
+current release are on the
+[releases page](https://github.com/bsv-blockchain/bsv-desktop/releases). To build
+it yourself, clone the repository and install dependencies.
 
 ### Prerequisites
 
-- Node.js 18+ and npm
+- Node.js 18+ and npm. GitHub Actions installs Node.js `22.23.4` and `24.22.1`
+  (`.github/workflows/push.yaml`); the release workflow installs `22.23.4`.
 - Git
 
-#### Linux-Specific Requirements
+### Linux display servers
 
-BSV Desktop supports both **Wayland** and **X11** display servers on Linux. The application automatically detects and uses the appropriate display server:
+BSV Desktop supports both **Wayland** and **X11** on Linux. The application
+detects the display server and uses it:
 
-- **Wayland**: Automatically detected and used when available
-- **X11**: Used as fallback when Wayland is unavailable or fails to initialize
-- **Manual Override**: Set environment variables to force X11 if needed:
+- **Wayland**: used when it is available
+- **X11**: used when Wayland is unavailable or fails to initialize
+- **Manual override**: set an environment variable to force X11:
+
   ```bash
   export GDK_BACKEND=x11
-  ./BSV-Desktop-*.AppImage
+  ./BSV-Browser-*.AppImage
   ```
 
-The application includes GPU sandbox disabling for better compatibility with AppImages and containerized environments.
+The application disables the GPU sandbox so AppImages and containerized
+environments start more reliably.
 
-### Installation
+<br>
+
+### Clone and install
 
 ```bash
 git clone https://github.com/bsv-blockchain/bsv-desktop.git
@@ -73,297 +170,52 @@ cd bsv-desktop
 npm install
 ```
 
-### Development Mode
+<br/>
 
-Run the app in development mode with hot reload:
+## ⚡ Quick Start
+
+From the repository root, start the app with hot reload:
 
 ```bash
 npm run dev
 ```
 
-This will:
-1. Start Vite dev server on port 5173
-2. Compile TypeScript for Electron backend
-3. Launch Electron with DevTools open
-4. Enable hot module replacement for React code
+That command:
 
-**Dev Mode Features**:
+1. Starts the Vite dev server on port 5173
+2. Compiles TypeScript for the Electron backend
+3. Launches Electron with DevTools open
+4. Enables hot module replacement for React code
+
+**Dev mode:**
+
 - Automatic recompilation on file changes
-- React DevTools enabled
-- Console logs from both main and renderer processes
+- DevTools open automatically (Cmd+Option+I on macOS, Ctrl+Shift+I on Windows and Linux)
+- Console logs from both the main process and the renderer
 - HTTPS server running on `https://localhost:2121`
+- The same process also listens on `http://127.0.0.1:3321`
 
-### Building
+<br/>
 
-Build the application for production:
+## ✨ Features
 
-```bash
-npm run build
-```
+BSV Desktop is a wallet for the BSV blockchain. It provides:
 
-This runs:
-- `npm run build:renderer` - Vite build → `dist/`
-- `npm run build:electron` - TypeScript build → `dist-electron/`
+- **Official reference implementation** — BSV Association reference wallet for the BRC-100 application-to-wallet interface
+- **Self-custody mode** — local key management and SQLite storage
+- **Remote storage mode** — WAB (Wallet Authentication Backend) integration with remote storage
+- **BRC-100 interface** — local server for external app integration (HTTPS on port 2121, HTTP on port 3321)
+- **Identity certificates** — BRC-64/65 certificate management
+- **Payment protocol** — BRC-29 payment support
+- **Overlay services** — app permissions, baskets, protocols, counterparties
+- **Background monitoring** — transaction and proof updates
+- **Flexible storage** — local SQLite or a remote storage provider
 
-### Packaging
+<br>
 
-Package the app for distribution:
-
-```bash
-# Build for current platform
-npm run package
-
-# Platform-specific builds
-npm run package:mac    # macOS (DMG + ZIP)
-npm run package:win    # Windows (NSIS + Portable)
-npm run package:linux  # Linux (AppImage + DEB)
-```
-
-Built packages will be in the `release/` directory with versioned filenames.
-
-## Project Structure
-
-```
-bsv-desktop/
-├── src/lib/                      # React UI library (reusable)
-│   ├── WalletContext.tsx         # Wallet state and initialization
-│   ├── UserContext.tsx           # App metadata and native handlers
-│   ├── components/               # Reusable components
-│   │   ├── WalletConfig.tsx      # WAB/storage configuration
-│   │   ├── AmountDisplay.tsx     # Currency display with rates
-│   │   └── *Handler.tsx          # Permission request modals
-│   ├── pages/                    # Dashboard pages
-│   │   ├── Dashboard/            # Main dashboard and settings
-│   │   └── Recovery/             # Password/phone recovery
-│   └── navigation/               # Menu and routing
-│
-├── src/                          # Electron app entry
-│   ├── main.tsx                  # React app initialization
-│   ├── onWalletReady.ts          # BRC-100 HTTPS handler
-│   ├── electronFunctions.ts      # Native handlers (focus, downloads, dialogs)
-│   └── StorageElectronIPC.ts     # IPC storage proxy
-│
-├── electron/                     # Electron backend
-│   ├── main.ts                   # Main process, window lifecycle
-│   ├── httpServer.ts             # Express server (port 2121)
-│   ├── storage.ts                # Storage manager + IPC handlers
-│   ├── monitor-worker.ts         # Background monitoring process
-│   ├── preload.ts                # IPC bridge (context isolation)
-│   └── storage-loader.cjs        # Lazy-load better-sqlite3
-│
-├── dist/                         # Vite build output
-├── dist-electron/                # TypeScript build output
-├── release/                      # Packaged apps
-│
-├── package.json                  # Dependencies and scripts
-├── tsconfig.json                 # TypeScript config (renderer)
-├── tsconfig.electron.json        # TypeScript config (main)
-├── vite.config.ts                # Vite build config
-└── electron-builder.json5        # Packaging config
-```
-## Configuration
-
-Users can configure at runtime via the WalletConfig component:
-- **Authentication**: WAB or self-custody (default: self-custody)
-- **Network**: Mainnet or testnet
-- **Storage**: Remote (StorageClient) or local (SQLite)
-- **Message Box**: Enable/disable message box integration
-
-Configuration is persisted in **Version 3 snapshots** (localStorage + encrypted).
-### Transaction fee rate
-
-For local storage wallets, Settings → Transaction fees shows the configured rate and the advertised Arcade floor for the selected network. A custom rate is stored per network on this device and takes effect after restarting Desktop. The main wallet retains its existing 250 sats/kB default until an override is saved.
-
-Saving a custom rate requires a fresh successful policy check and rejects rates below the advertised floor. If policy discovery is unavailable, refresh before saving; restoring the default remains available offline. The policy uses 1 kB = 1,000 bytes. It is a current advertised minimum, not a guarantee of confirmation or a quote for an entire unconfirmed transaction package.
-
-One custom setting is shared by transaction storage and its background monitor. It does not calculate or add an ancestor surcharge. A lower rate may leave transactions with underfunded unconfirmed ancestors unable to confirm. Remote storage providers control their own fees; this setting does not change them. Already-created transactions are not repriced, and later network policy changes do not automatically raise the saved rate.
-
-## Storage Modes
-
-### Local Storage (Self-Custody)
-- **Database**: SQLite via better-sqlite3 + Knex
-- **Location**: `~/.bsv-desktop/wallet.db` (mainnet) or `wallet-test.db` (testnet)
-- **Features**: Full offline mode, no external dependencies
-- **Architecture**: IPC proxy from renderer → main → StorageKnex
-
-### Remote Storage (WAB)
-- **Provider**: StorageClient (HTTP-based)
-- **Server**: User-configured URL (e.g., `https://storage.babbage.systems`)
-- **Features**: Cloud backup, multi-device sync
-- **Authentication**: WAB (Wallet Authentication Backend) with phone/DevConsole verification
-
-## Background Monitoring
-
-BSV Desktop runs a separate Monitor worker process that:
-- Monitors for new transactions
-- Updates merkle proofs
-- Tracks UTXO state changes
-- Syncs certificates and outputs
-
-**Implementation**:
-- `electron/monitor-worker.ts` - Separate Node.js process
-- SQLite WAL mode enables concurrent access
-- Automatic start on wallet initialization
-- Graceful shutdown on app exit
-
-## HTTP Server (BRC-100 Interface)
-
-External apps can connect to the wallet via HTTPS on port 2121:
-
-**Endpoints**:
-- `POST /createAction` - Create and broadcast transactions
-- `POST /createHmac` - Generate HMAC signatures
-- `POST /createCertificate` - Create identity certificates
-- `GET /isAuthenticated` - Check wallet authentication status
-- And all other BRC-100 interface methods
-
-**CORS**: Enabled for all origins in dev mode
-
-**Testing**:
-```bash
-curl https://127.0.0.1:2121/isAuthenticated
-```
-
-## Contributing
-
-We welcome contributions! Here's how to get started:
-
-### Development Workflow
-
-1. **Fork and clone** the repository
-2. **Create a feature branch**: `git checkout -b feature/my-feature`
-3. **Make changes** and test with `npm run dev`
-4. **Build**: `npm run build` to ensure compilation succeeds
-5. **Test packaging**: `npm run package` to verify build output
-6. **Commit**: Use clear commit messages
-7. **Push and create PR**: Describe changes and test coverage
-
-### Code Structure
-
-- **UI components** go in `src/lib/components/`
-- **Pages** go in `src/lib/pages/`
-- **Electron backend** changes go in `electron/`
-- **Shared types** go in `src/lib/types/` or `src/global.d.ts`
-
-### Testing
-
-Currently no automated tests. Manual testing checklist:
-- [ ] App launches and shows login screen
-- [ ] WAB authentication works (with real WAB server)
-- [ ] Self-custody mode works (local database)
-- [ ] Balance displays correctly
-- [ ] Sending transactions works
-- [ ] HTTPS server responds on port 2121
-- [ ] App packages without errors
-
-### Debugging
-
-**Main Process** (Electron backend):
-```bash
-# Logs appear in terminal where `npm run dev` runs
-console.log('[Main]', 'Debug message')
-```
-
-**Renderer Process** (React UI):
-```bash
-# Open DevTools (auto-opens in dev mode)
-# Cmd+Option+I (macOS) or Ctrl+Shift+I (Windows/Linux)
-console.log('[Renderer]', 'Debug message')
-```
-
-**HTTP Server**:
-```bash
-# Test endpoints
-curl -X POST https://127.0.0.1:2121/isAuthenticated
-```
-
-## Releasing a New Version
-
-### 1. Update Version
-
-Edit `package.json`:
-```json
-{
-  "version": "0.7.0"
-}
-```
-
-### 2. Commit and Tag
-
-```bash
-git add package.json
-git commit -m "Bump version to 0.7.0"
-git tag v0.7.0
-git push origin master --tags
-```
-
-### 3. Build Packages
-
-```bash
-# Build for all platforms (requires platform-specific machines)
-npm run package:mac
-npm run package:win
-npm run package:linux
-
-# Or build for current platform only
-npm run package
-```
-
-### 4. Publish Release
-
-1. Go to GitHub Releases
-2. Click "Draft a new release"
-3. Select tag `v0.7.0`
-4. Upload files from `release/` directory:
-   - `BSV-Desktop-0.7.0.dmg` (macOS)
-   - `BSV-Desktop-0.7.0-mac.zip` (macOS)
-   - `BSV-Desktop-Setup-0.7.0.exe` (Windows)
-   - `BSV-Desktop-0.7.0.AppImage` (Linux)
-   - `bsv-desktop_0.7.0_amd64.deb` (Linux)
-5. Write release notes highlighting changes
-6. Click "Publish release"
-
-### 5. Update Documentation
-
-Update README.md, PORTED.md, or CHANGELOG.md as needed.
-
-## Dependencies
-
-### Core Wallet
-- `@bsv/wallet-toolbox` - Wallet managers, storage, permissions
-- `@bsv/sdk` - BSV blockchain primitives
-- `@bsv/message-box-client` - Message box integration
-- `@bsv/uhrp-react` - UHRP protocol support
-
-### Electron Backend
-- `electron` - Desktop framework
-- `express` - HTTP server
-- `better-sqlite3` - SQLite database
-- `knex` - SQL query builder
-
-### React Frontend
-- `react` + `react-dom` - UI framework
-- `@mui/material` + `@emotion` - Material-UI components
-- `react-router-dom` - Routing (v5)
-- `react-toastify` - Toast notifications
-
-## License
-
-Apache License 2.0
-
-## Support
-
-- **Issues**: [GitHub Issues](https://github.com/bsv-blockchain/bsv-desktop/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/bsv-blockchain/bsv-desktop/discussions)
-- **Documentation**: See [PORTED.md](PORTED.md) for architecture details
-
-## Related Projects
-
-- [wallet-toolbox](https://github.com/bsv-blockchain/wallet-toolbox) - Core wallet functionality
-- [ts-sdk](https://github.com/bsv-blockchain/ts-sdk) - BSV TypeScript SDK
-- [overlay-services](https://github.com/bsv-blockchain/overlay-express-examples) - Overlay network infrastructure
-
-### Binary createAction compatibility hotfix
+<details>
+<summary><strong>Binary createAction compatibility hotfix</strong></summary>
+<br/>
 
 Upgrade Wallet Toolbox core and client together to 2.14.1. Internal exact-spend
 metadata no longer escapes into binary BRC-100 responses after an action is
@@ -377,3 +229,508 @@ permission denial, without contacting a wallet service or spending funds.
 The core package also advances its middleware floors to the already published
 auth middleware 2.2.8 and payment middleware 2.1.8, removing the earlier
 application-layer payment-header ceilings. SDK 2.8.6 satisfies their peer floor.
+
+</details>
+
+<br/>
+
+## 🧭 How It Works
+
+BSV Desktop is three processes: a React renderer, an Electron main process, and
+a monitor worker.
+
+| Layer | Details |
+| --- | --- |
+| **React UI** (`src/lib/`) | Wallet state, routing, permission dialogs, and the dashboard |
+| **Electron main** (`electron/`) | Window lifecycle, IPC, the BRC-100 bridge, and SQLite |
+| **Renderer entry** (`src/`) | React startup, the bridge request handler, and native dialogs |
+| **Monitor worker** | A separate Node.js process for transactions, proofs, and UTXO state |
+| **Storage** | Local SQLite through better-sqlite3 and Knex, or a remote StorageClient |
+| **App bridge** | Express on `https://127.0.0.1:2121` and `http://127.0.0.1:3321` |
+
+<br>
+
+### React UI library (`src/lib/`)
+
+Reusable React components and wallet logic:
+
+- `WalletContext.tsx` — wallet state management and initialization
+- `UserInterface.tsx` — main router and permission handlers
+- Permission handlers for baskets, certificates, protocols, and spending
+- Dashboard pages for apps, identity, trust, and settings
+
+### Electron main process (`electron/`)
+
+Native functionality and backend services:
+
+- `main.ts` — window management and IPC handlers
+- `httpServer.ts` — BRC-100 server (HTTPS on port 2121, HTTP on port 3321)
+- `storage.ts` — SQLite storage manager with an IPC proxy
+- `monitor-worker.ts` — background monitoring process
+
+### Renderer process (`src/`)
+
+Application entry point that uses the UI library:
+
+- `main.tsx` — React app entry and wallet initialization
+- `onWalletReady.ts` — request handler for the BRC-100 interface
+- `electronFunctions.ts` — native handlers (focus, downloads, dialogs)
+
+<br>
+
+### Project structure
+
+```text
+bsv-desktop/
+├── src/lib/                      # React UI library
+│   ├── WalletContext.tsx         # Wallet state and initialization
+│   ├── UserContext.tsx           # App metadata and native handlers
+│   ├── StorageElectronIPC.ts     # IPC storage proxy
+│   ├── components/               # Reusable components
+│   │   ├── AmountDisplay/        # Currency display with rates
+│   │   └── *Handler*/            # Permission request modals
+│   ├── pages/                    # Dashboard, greeter, and recovery
+│   │   ├── Dashboard/            # Main dashboard and settings
+│   │   ├── Greeter/              # Runtime wallet configuration
+│   │   └── Recovery/             # Password and phone recovery
+│   ├── types/                    # Shared UI types
+│   └── navigation/               # Menu and routing
+│
+├── src/                          # Electron app entry
+│   ├── main.tsx                  # React app initialization
+│   ├── onWalletReady.ts          # BRC-100 request handler
+│   ├── electronFunctions.ts      # Native handlers (focus, downloads, dialogs)
+│   └── global.d.ts               # Shared types
+│
+├── electron/                     # Electron backend
+│   ├── main.ts                   # Main process, window lifecycle
+│   ├── httpServer.ts             # Express server (ports 2121 and 3321)
+│   ├── storage.ts                # Storage manager and IPC handlers
+│   ├── monitor-worker.ts         # Background monitoring process
+│   ├── preload.ts                # IPC bridge (context isolation)
+│   ├── storage-loader.cjs        # Lazy-load better-sqlite3
+│   └── updater.cjs               # Update helper copied into dist-electron/
+│
+├── dist/                         # Vite build output
+├── dist-electron/                # TypeScript build output
+├── release/                      # Packaged apps
+│
+├── package.json                  # Dependencies, scripts, and electron-builder config
+├── tsconfig.json                 # TypeScript config (renderer)
+├── tsconfig.electron.json        # TypeScript config (main)
+└── vite.config.ts                # Vite build config
+```
+
+Packaging is the `build` object in `package.json`. electron-builder reads that
+object; the output directory is `release/`.
+
+<br>
+
+### Configuration
+
+Users configure the wallet at runtime. `finalizeConfig` in
+`src/lib/WalletContext.tsx` stores the choice; the greeter in
+`src/lib/pages/Greeter/index.tsx` submits it. The options are:
+
+- **Authentication**: WAB or self-custody (default: self-custody)
+- **Network**: mainnet or testnet
+- **Storage**: remote (StorageClient) or local (SQLite)
+- **Message Box**: enable or disable message box integration
+
+Configuration is persisted in **Version 3 snapshots** (localStorage, encrypted).
+
+<br>
+
+### Transaction fee rate
+
+For local storage wallets, Settings → Transaction fees shows the configured rate
+and the advertised Arcade floor for the selected network. A custom rate is
+stored per network on this device and takes effect after restarting Desktop.
+The main wallet retains its existing 250 sats/kB default until an override is
+saved.
+
+Saving a custom rate requires a fresh successful policy check and rejects rates
+below the advertised floor. If policy discovery is unavailable, refresh before
+saving; restoring the default remains available offline. The policy uses
+1 kB = 1,000 bytes. It is a current advertised minimum, not a guarantee of
+confirmation or a quote for an entire unconfirmed transaction package.
+
+One custom setting is shared by transaction storage and its background monitor.
+It does not calculate or add an ancestor surcharge. A lower rate may leave
+transactions with underfunded unconfirmed ancestors unable to confirm. Remote
+storage providers control their own fees; this setting does not change them.
+Already-created transactions are not repriced, and later network policy changes
+do not automatically raise the saved rate.
+
+<br>
+
+### Storage modes
+
+#### Local storage (self-custody)
+
+- **Database**: SQLite via better-sqlite3 and Knex
+- **Location**: `~/.bsv-desktop/wallet-<identityKey>-main.db` on mainnet, or
+  `wallet-<identityKey>-test.db` on testnet, one file per identity key. When a
+  wallet data file is the main device copy, that identity and network opens
+  `~/.bsv-desktop/wallet-portability-v1/<archiveId>.db`
+  ([Wallet data files](docs/wallet-data-files.md)). Earlier layouts used
+  `~/.bsv-desktop/wallet.db` (mainnet) and `wallet-test.db` (testnet).
+- **Features**: full offline mode, no external dependencies
+- **Architecture**: IPC proxy from renderer → main → StorageKnex
+
+#### Remote storage (WAB)
+
+- **Provider**: StorageClient (HTTP)
+- **Server**: a URL you configure (for example `https://storage.babbage.systems`)
+- **Features**: cloud backup, multi-device sync
+- **Authentication**: WAB (Wallet Authentication Backend) with phone or DevConsole verification
+
+<br>
+
+### Background monitoring
+
+BSV Desktop runs a separate Monitor worker process that:
+
+- Monitors for new transactions
+- Updates merkle proofs
+- Tracks UTXO state changes
+- Syncs certificates and outputs
+
+**Implementation**:
+
+- `electron/monitor-worker.ts` — a separate Node.js process
+- SQLite WAL mode so the app and the monitor can use the database together
+- Starts when the wallet initializes
+- Shuts down when the app exits
+
+<br>
+
+### BRC-100 interface
+
+External apps connect to the wallet on the local bridge. `electron/httpServer.ts`
+listens on HTTPS port 2121 and on HTTP port 3321.
+
+**Endpoints**:
+
+- `POST /createAction` — create and broadcast transactions
+- `POST /createHmac` — generate HMAC signatures
+- `POST /createCertificate` — create identity certificates
+- `GET /isAuthenticated` — check wallet authentication status
+- And the other BRC-100 interface methods
+
+**CORS**: enabled for all origins (`origin: '*'` in `electron/httpServer.ts`).
+
+**Testing**:
+
+```bash
+curl https://127.0.0.1:2121/isAuthenticated
+```
+
+```bash
+curl -X POST https://127.0.0.1:2121/isAuthenticated
+```
+
+<br/>
+
+## 📚 Documentation
+
+| Document | Description |
+| --- | --- |
+| **[desktop.bsvb.tech](https://desktop.bsvb.tech)** | Published site (`docs/CNAME`) |
+| **[PORTED.md](PORTED.md)** | Tauri to Electron migration, and why local SQLite required the move |
+| **[PORTING_SUMMARY.md](PORTING_SUMMARY.md)** | Porting summary |
+| **[QUICKSTART.md](QUICKSTART.md)** | Short start notes |
+| **[CHANGELOG.md](CHANGELOG.md)** | Release notes |
+| **[AGENTS.md](AGENTS.md)** | Architecture notes for people and agents working in this repository |
+| **[Wallet data files](docs/wallet-data-files.md)** | Encrypted wallet data import, export, and activation |
+| **[Desktop wallet experience](docs/desktop-wallet-ux.md)** | Payments, recovery, and the desktop UI |
+| **[ECPM](docs/ECPM.md)** | ECPM and wallet feature permissions |
+| **[Security review](docs/SECURITY_REVIEW.md)** | Security and performance review of the Electron app |
+| **[Direct payments design](docs/webrtc-direct-payments-design.md)** | Design notes for direct payments |
+| **[Direct payments testing](docs/webrtc-direct-payments-testing.md)** | How those payments are tested |
+| **[LICENSE](LICENSE)** | Apache License 2.0 |
+
+<br/>
+
+## 🧰 Development
+
+### Build
+
+```bash
+npm run build
+```
+
+This runs:
+
+- `npm run build:renderer` — Vite build → `dist/`
+- `npm run build:electron` — TypeScript build → `dist-electron/` (`electron/storage-loader.cjs` and `electron/updater.cjs` are copied there)
+
+### Package
+
+```bash
+# Current platform
+npm run package
+
+# Platform-specific builds
+npm run package:mac      # macOS (DMG + ZIP, x64 and arm64)
+npm run package:win      # Windows (NSIS)
+npm run package:linux    # Linux (AppImage, DEB, and RPM)
+```
+
+Built packages land in `release/` with versioned filenames. For version
+`3.3.1` those names are:
+
+- `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
+- `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
+- `BSV-Browser-Setup-3.3.1.exe`
+- `BSV-Browser-3.3.1-x86_64.AppImage`
+- `bsv-desktop-electron_3.3.1_amd64.deb`
+- `bsv-desktop-electron-3.3.1.x86_64.rpm`
+
+macOS and Windows names come from `build.artifactName` in `package.json`. The
+Linux deb and rpm names follow the npm package name `bsv-desktop-electron`.
+
+<br>
+
+### Debugging
+
+**Main process** (Electron backend):
+
+```bash
+# Logs appear in the terminal where `npm run dev` runs
+console.log('[Main]', 'Debug message')
+```
+
+**Renderer process** (React UI):
+
+```bash
+# DevTools open automatically in dev mode
+# Cmd+Option+I (macOS) or Ctrl+Shift+I (Windows/Linux)
+console.log('[Renderer]', 'Debug message')
+```
+
+**Wallet bridge**:
+
+```bash
+curl -X POST https://127.0.0.1:2121/isAuthenticated
+```
+
+<br>
+
+### Where code goes
+
+- **UI components** go in `src/lib/components/`
+- **Pages** go in `src/lib/pages/`
+- **Electron backend** changes go in `electron/`
+- **Shared types** go in `src/lib/types/` or `src/global.d.ts`
+
+<br>
+
+### Dependencies
+
+#### Core wallet
+
+- `@bsv/wallet-toolbox` — wallet managers, storage, permissions
+- `@bsv/sdk` — BSV blockchain primitives
+- `@bsv/message-box-client` — message box integration
+- `@bsv/uhrp-react` — UHRP protocol support
+
+#### Electron backend
+
+- `electron` — desktop framework
+- `express` — HTTP server
+- `better-sqlite3` — SQLite database
+- `knex` — SQL query builder
+
+#### React frontend
+
+- `react` + `react-dom` — UI framework
+- `@mui/material` + `@emotion` — Material UI components
+- `react-router-dom` — routing (v5)
+- `react-toastify` — toast notifications
+
+<br>
+
+### GitHub workflows
+
+| Workflow | When it runs |
+| --- | --- |
+| [`.github/workflows/push.yaml`](.github/workflows/push.yaml) | `pull_request` and `merge_group`. Installs dependencies, runs `npm test`, `npm run test:wallet-files`, and `npm run build` on Node.js 22.23.4 and 24.22.1 |
+| [`.github/workflows/ecpm.yml`](.github/workflows/ecpm.yml) | `pull_request`, and `push` to `master`. Runs `npm run test:ecpm` on Node.js 24.22.1 |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | `workflow_dispatch`, and pushes of tags `v*.*.*`. Builds macOS, Linux, and Windows, then uploads the artifacts to a draft GitHub release |
+| [`.github/workflows/test-build.yml`](.github/workflows/test-build.yml) | Pushes to `test-build/**`. Signed installers as Actions artifacts, with no GitHub release |
+| [`.github/workflows/digicert-diagnostics.yml`](.github/workflows/digicert-diagnostics.yml) | `workflow_dispatch` on Windows. DigiCert signing diagnostics |
+
+<br>
+
+### Releasing a new version
+
+`package.json` is version `3.3.1`. The steps below use that version as the
+example; substitute the version you are publishing.
+
+#### 1. Update the version
+
+Edit `package.json`:
+
+```json
+{
+  "version": "3.3.1"
+}
+```
+
+#### 2. Commit and tag
+
+```bash
+git add package.json
+git commit -m "Bump version to 3.3.1"
+git tag v3.3.1
+git push origin master --tags
+```
+
+Pushing a `v*.*.*` tag starts
+[`.github/workflows/release.yml`](.github/workflows/release.yml), which builds
+macOS, Linux, and Windows and uploads the files onto a **draft** GitHub
+release titled `BSV Desktop v<version>`. You can also run that workflow with
+`workflow_dispatch`.
+
+#### 3. Build packages locally
+
+```bash
+# All platforms (each target needs a machine for that platform)
+npm run package:mac
+npm run package:win
+npm run package:linux
+
+# Current platform only
+npm run package
+```
+
+#### 4. Publish the release
+
+1. Go to [GitHub Releases](https://github.com/bsv-blockchain/bsv-desktop/releases)
+2. Open the draft for tag `v3.3.1` (or click **Draft a new release** and select that tag)
+3. Confirm the files from `release/`, named as in [Package](#package):
+   - `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
+   - `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
+   - `BSV-Browser-Setup-3.3.1.exe`
+   - `BSV-Browser-3.3.1-x86_64.AppImage`
+   - `bsv-desktop-electron_3.3.1_amd64.deb`
+   - `bsv-desktop-electron-3.3.1.x86_64.rpm`
+4. Write release notes
+5. Click **Publish release**
+
+#### 5. Update documentation
+
+Update README.md, PORTED.md, or CHANGELOG.md as needed.
+
+<br/>
+
+## 🧪 Examples & Tests
+
+Automated tests run in GitHub Actions. View
+[Install and Test](.github/workflows/push.yaml) and
+[ECPM integration](.github/workflows/ecpm.yml).
+
+`npm test` runs the Vitest suites named in the `test` script, then
+`npm run test:webrtc`. Wallet data files and ECPM have their own scripts:
+
+```bash
+npm test
+npm run test:wallet-files
+npm run test:ecpm
+```
+
+`npm run test:wallet-files` needs Node-native SQLite (`npm rebuild better-sqlite3`).
+Run `npm run rebuild:electron` before launching Electron after that rebuild.
+`npm run test:ecpm` runs `node scripts/test-ecpm.mjs` and
+`node scripts/test-permission-sessions.mjs`.
+
+Check the local bridge while the app is running:
+
+```bash
+curl https://127.0.0.1:2121/isAuthenticated
+
+curl -X POST https://127.0.0.1:2121/isAuthenticated
+```
+
+Manual checklist:
+
+- [ ] App launches and shows the login screen
+- [ ] WAB authentication works (with a real WAB server)
+- [ ] Self-custody mode works (local database)
+- [ ] Balance displays correctly
+- [ ] Sending transactions works
+- [ ] HTTPS server responds on port 2121
+- [ ] The app packages without errors
+
+<br/>
+
+## 🔐 Security
+
+The default wallet is self-custody: keys and the SQLite database stay on the
+device, under `~/.bsv-desktop/`. Remote storage and WAB are opt-in. The local
+bridge accepts connections from any origin so other apps on the machine can
+call BRC-100.
+
+[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) is the repository's
+security and performance review. Questions and reports go to
+[GitHub Issues](https://github.com/bsv-blockchain/bsv-desktop/issues).
+
+<br/>
+
+## 🤝 Contributing
+
+### Development workflow
+
+1. **Fork and clone** the repository
+2. **Create a feature branch**: `git checkout -b feature/my-feature`
+3. **Make changes** and test with `npm run dev`
+4. **Build**: `npm run build` to confirm compilation succeeds
+5. **Test packaging**: `npm run package` to verify the build output
+6. **Commit**: use clear commit messages
+7. **Push and open a pull request**: describe the changes and how you tested them
+
+Issue templates:
+[bug report](.github/ISSUE_TEMPLATE/bug_report.md) and
+[discussion](.github/ISSUE_TEMPLATE/discussion.md). The pull request template
+is [`.github/pull_request_template.md`](.github/pull_request_template.md).
+
+### Code structure
+
+- **UI components** go in `src/lib/components/`
+- **Pages** go in `src/lib/pages/`
+- **Electron backend** changes go in `electron/`
+- **Shared types** go in `src/lib/types/` or `src/global.d.ts`
+
+<br/>
+
+## 👥 Maintainers
+
+| [<img src="https://github.com/bsv-blockchain.png" height="50" alt="BSV Association" />](https://github.com/bsv-blockchain) |
+| :--: |
+| [BSV Association](https://github.com/bsv-blockchain) |
+
+The package author is BSV Association
+([support@bsvassociation.org](mailto:support@bsvassociation.org)).
+
+<br/>
+
+## 💬 Support
+
+- **Issues**: [GitHub Issues](https://github.com/bsv-blockchain/bsv-desktop/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/bsv-blockchain/bsv-desktop/discussions)
+- **Documentation**: [PORTED.md](PORTED.md) for the architecture of the Electron port, and the [documentation table](#-documentation) for the rest
+
+### Related projects
+
+- [wallet-toolbox](https://github.com/bsv-blockchain/wallet-toolbox) — core wallet functionality
+- [ts-sdk](https://github.com/bsv-blockchain/ts-sdk) — BSV TypeScript SDK
+- [overlay-services](https://github.com/bsv-blockchain/overlay-express-examples) — overlay network examples
+
+<br/>
+
+## 📝 License
+
+[![License](https://img.shields.io/github/license/bsv-blockchain/bsv-desktop.svg?style=flat&v=2)](LICENSE)
+
+Apache License 2.0. See [LICENSE](LICENSE).

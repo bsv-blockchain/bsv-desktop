@@ -7,7 +7,7 @@ import { Utils } from '@bsv/sdk'
 import type { KeptCount, KeptDirectPaymentInfo } from './directPayments'
 import { validAmount } from './paymentProtocol'
 
-const RETRYING = 'it will be added when your wallet can verify it — retrying automatically'
+const RETRYING = 'Your wallet is retrying automatically and adds it once it can verify it.'
 
 /**
  * The Payments page notice for a direct payment that arrived. Only `accepted` means the
@@ -16,23 +16,24 @@ const RETRYING = 'it will be added when your wallet can verify it — retrying a
  * from (Ruling 29).
  */
 export function receivedNotice(r: { amount?: unknown; status?: unknown; requested?: unknown }): { text: string; severity: 'success' | 'warning' } {
-  const amount = validAmount(r.amount) ? `: ${r.amount.toLocaleString()} satoshis.` : '.'
-  const requested = validAmount(r.requested) ? ` You requested ${r.requested.toLocaleString()} satoshis.` : ''
-  if (r.status === 'accepted') return { severity: 'success', text: `Direct payment added to your wallet${amount}${requested}` }
-  return { severity: 'warning', text: `Direct payment received, not yet added${amount}${requested} It is not in your balance yet; ${RETRYING}.` }
+  // One line in a toast; the Payments page has the full status.
+  const amount = validAmount(r.amount) ? r.amount.toLocaleString() : ''
+  const sats = amount && validAmount(r.requested) && r.requested !== r.amount ? `${amount} of ${r.requested.toLocaleString()} sats` : amount && `${amount} sats`
+  if (r.status === 'accepted') return { severity: 'success', text: !sats ? 'Payment added to your wallet' : sats.includes(' of ') ? `Added ${sats}` : `Added ${sats} to your wallet` }
+  return { severity: 'warning', text: sats ? `Pending: ${sats}` : 'Payment pending' }
 }
 
 /** What the payer is told after delivering a direct payment, from the payee's acknowledgement. */
 export function payerReceipt(status: 'accepted' | 'received' | 'rejected'): string {
   if (status === 'accepted') return 'It is in their wallet.'
-  return 'Their wallet received it but has not added it yet; it will be added when their wallet can verify it, which it retries automatically.'
+  return 'Their wallet received it but has not added it yet. Their wallet is retrying automatically and adds it once it can verify it.'
 }
 
 /** A kept payment's line in the Payments page's list of payments not yet in the wallet. */
 export function keptStatusText(p: KeptDirectPaymentInfo): string {
-  if (!p.needsAttention) return 'Received, not yet added. It will be added when your wallet can verify it — retrying automatically.'
+  if (!p.needsAttention) return `Received, not yet added. ${RETRYING}`
   const why = p.needsAttention.reason === 'refused' ? 'your wallet refused it' : 'your wallet could not verify it after repeated tries'
-  return `Needs attention: your wallet could not add it (${why}). It stays on this device and is tried again from time to time. Copy the recovery details and keep them: with them, this payment can be added to your wallet by hand.`
+  return `Needs attention: your wallet could not add it (${why}). It stays on this device, and your wallet tries again from time to time. Copy the recovery details and keep them safe: with them, you can add this payment to your wallet by hand.`
 }
 
 /**
@@ -46,7 +47,7 @@ export function canDismissKept(p: KeptDirectPaymentInfo, copied: ReadonlySet<str
 
 /** The question before a kept payment is dismissed. */
 export function dismissConfirmText(p: KeptDirectPaymentInfo): string {
-  return `Dismiss the payment of ${p.amount.toLocaleString()} satoshis from ${p.sender.slice(0, 12)}…? It is removed from this device and your wallet stops trying to add it. After this, only the recovery details you copied can add it to your wallet, so keep them somewhere safe.`
+  return `Dismiss the payment of ${p.amount.toLocaleString()} sats from ${p.sender.slice(0, 12)}…? It is removed from this device and your wallet stops trying to add it. After this, only the recovery details you copied can add it to your wallet, so keep them somewhere safe.`
 }
 
 /**
@@ -54,13 +55,13 @@ export function dismissConfirmText(p: KeptDirectPaymentInfo): string {
  * directPayments.ts): nothing writes over them, so payments the wallet cannot add at once are
  * refused, and their payers keep them.
  */
-export const KEPT_UNREADABLE = 'Direct payments kept on this device for this wallet could not be read. They are left as they are. Until they can be read, a direct payment your wallet cannot add at once is refused, and its sender keeps it.'
+export const KEPT_UNREADABLE = 'Couldn\'t read the direct payments kept on this device for this wallet. They have not been changed. Until they can be read, any direct payment your wallet cannot add right away is refused, and its sender keeps it.'
 
 /** The Payments page note for kept entries this version does not recognise. */
 export function keptUnknownText(count: number): string {
   return count === 1
-    ? 'One entry in the direct payments kept on this device could not be read by this version of BSV Desktop. It is left as it is.'
-    : `${count} entries in the direct payments kept on this device could not be read by this version of BSV Desktop. They are left as they are.`
+    ? 'This version of BSV Browser could not read one entry in the direct payments kept on this device. It has not been changed.'
+    : `This version of BSV Browser could not read ${count} entries in the direct payments kept on this device. They have not been changed.`
 }
 
 /**
@@ -96,11 +97,11 @@ export function keptPaymentsRemovalNote(kept: { open: KeptCount; others: KeptCou
   const { open, others } = kept
   const notes: string[] = []
   const backup = recoveryPhrase ? 'the same recovery phrase' : 'the same recovery material'
-  if (open.count === 1) notes.push(`A direct payment you received (${open.total.toLocaleString()} satoshis) is not in your wallet yet. It stays on this device and is added when you open this wallet here again with ${backup}.`)
-  if (open.count > 1) notes.push(`${open.count} direct payments you received (${open.total.toLocaleString()} satoshis in total) are not in your wallet yet. They stay on this device and are added when you open this wallet here again with ${backup}.`)
-  if (open.unreadable > 0) notes.push('Some direct payments kept on this device for this wallet could not be read. They stay on this device as they are.')
-  if (others.count === 1) notes.push(`Removing this wallet does not touch the direct payment kept for another wallet on this device (${others.total.toLocaleString()} satoshis).`)
-  else if (others.count > 1) notes.push(`Removing this wallet does not touch the ${others.count} direct payments kept for other wallets on this device (${others.total.toLocaleString()} satoshis in total).`)
+  if (open.count === 1) notes.push(`A direct payment you received (${open.total.toLocaleString()} sats) is not in your wallet yet. It stays on this device and is added when you open this wallet here again with ${backup}.`)
+  if (open.count > 1) notes.push(`${open.count} direct payments you received (${open.total.toLocaleString()} sats in total) are not in your wallet yet. They stay on this device and are added when you open this wallet here again with ${backup}.`)
+  if (open.unreadable > 0) notes.push('Couldn\'t read some direct payments kept on this device for this wallet. They stay on this device unchanged.')
+  if (others.count === 1) notes.push(`Removing this wallet does not touch the direct payment kept for another wallet on this device (${others.total.toLocaleString()} sats).`)
+  else if (others.count > 1) notes.push(`Removing this wallet does not touch the ${others.count} direct payments kept for other wallets on this device (${others.total.toLocaleString()} sats in total).`)
   else if (others.unreadable > 0) notes.push('Removing this wallet does not touch the direct payments kept for other wallets on this device.')
   return notes.join(' ')
 }

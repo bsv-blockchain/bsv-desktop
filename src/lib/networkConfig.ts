@@ -25,11 +25,12 @@ export interface MandalaOverlaySetting {
 }
 export type NetworkSettingsMap = Record<WalletNetwork, NetworkSettings>
 export const DEFAULT_MESSAGE_BOX_URL = 'https://messagebox.bsvblockchain.tech'
-export const NETWORKS: ReadonlyArray<{ id: WalletNetwork; label: string; description: string }> = [
+/** `hint`: what a test network is for, at most five words (the picker's tooltip). */
+export const NETWORKS: ReadonlyArray<{ id: WalletNetwork; label: string; description: string; hint?: string }> = [
   { id: 'main', label: 'Mainnet', description: 'Real BSV payments' },
-  { id: 'test', label: 'Testnet', description: 'Try payments with test coins' },
-  { id: 'ttn', label: 'TeraTestNet', description: 'Large scale testing' },
-  { id: 'tstn', label: 'Tera Scaling', description: 'TSTN · configure your services' },
+  { id: 'test', label: 'Testnet', description: 'Try payments with test coins', hint: 'Free coins for trying apps' },
+  { id: 'ttn', label: 'TeraTestNet', description: 'Large scale testing', hint: 'Teranode, open for load testing' },
+  { id: 'tstn', label: 'Tera Scaling', description: 'TSTN · configure your services', hint: 'Teranode scaling trials, own services' },
 ]
 export function isWalletNetwork(value: unknown): value is WalletNetwork {
   return NETWORKS.some(network => network.id === value)

@@ -34,8 +34,13 @@ export const AUTO_PAY_COOLDOWN_MS = 10_000
 export const AUTO_PAY_DAILY_CAP_SATS = 10 * DEFAULT_AUTO_PAY_THRESHOLD
 /** The wallet-wide choice: 0 is "Always ask". */
 export const AUTO_PAY_THRESHOLDS: readonly number[] = [0, 100, 1_000, 10_000, 100_000]
-/** The per-app choices besides Default and Always ask; the top one is the daily cap (any amount up to it can also be typed). */
-export const AUTO_PAY_SITE_PRESETS: readonly number[] = [218, 218_000, AUTO_PAY_DAILY_CAP_SATS]
+/**
+ * The most one app may be set to auto-pay in a single payment: the wallet-wide maximum. An app's
+ * own limit can lower or match the wallet-wide choice, never go above its largest option.
+ */
+export const AUTO_PAY_SITE_MAX_SATS = Math.max(...AUTO_PAY_THRESHOLDS)
+/** The per-app choices besides Default and Always ask; the top one is AUTO_PAY_SITE_MAX_SATS (any amount up to it can also be typed). */
+export const AUTO_PAY_SITE_PRESETS: readonly number[] = [218, 10_000, AUTO_PAY_SITE_MAX_SATS]
 
 export const AUTO_PAY_KEY_PREFIX = 'autopay-v1'
 /** Fired on window after a setting or the ledger changes, so open screens can re-read. */
@@ -62,7 +67,10 @@ const validSats = (value: unknown): value is number =>
 /** The host an app's auto-pay is kept under ("https://Shop.example:8080" → "shop.example"). */
 export const autoPayHost = (originator: string | undefined | null): string => blockHost(originator)
 
-/** Keep only host → whole sats entries (mobile's parseSiteLimits, matched by host). */
+/**
+ * Keep only host → whole sats entries (mobile's parseSiteLimits, matched by host). A limit saved
+ * above AUTO_PAY_SITE_MAX_SATS (before the cap) is read as the cap.
+ */
 export function parseSiteLimits (raw: unknown): Record<string, number> {
   const out: Record<string, number> = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
@@ -70,7 +78,7 @@ export function parseSiteLimits (raw: unknown): Record<string, number> {
   for (const [origin, value] of Object.entries(raw as Record<string, unknown>)) {
     const host = autoPayHost(origin)
     if (!host || !validSats(value)) continue
-    out[host] = value
+    out[host] = Math.min(value, AUTO_PAY_SITE_MAX_SATS)
     if (++count >= MAX_SITES) break
   }
   return out
@@ -139,7 +147,7 @@ export function setSiteLimit (
   const store = readAutoPay(storage, identityKey, now)
   const sites = { ...store.sites }
   if (limit === undefined) delete sites[host]
-  else if (validSats(Math.round(limit))) sites[host] = Math.round(limit)
+  else if (validSats(Math.round(limit)) && Math.round(limit) <= AUTO_PAY_SITE_MAX_SATS) sites[host] = Math.round(limit)
   else return
   write(storage, identityKey, { ...store, sites })
 }

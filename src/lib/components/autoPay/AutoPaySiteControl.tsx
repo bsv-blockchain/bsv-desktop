@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { useAmountFormat } from '../permissions/hooks'
 import { useSatsLabel } from './useSatsLabel'
-import { AUTO_PAY_CHANGED_EVENT, AUTO_PAY_DAILY_CAP_SATS, AUTO_PAY_SITE_PRESETS } from '../../services/autoPay/autoPaySettings'
+import { AUTO_PAY_CHANGED_EVENT, AUTO_PAY_SITE_MAX_SATS, AUTO_PAY_SITE_PRESETS } from '../../services/autoPay/autoPaySettings'
 import { autoPaidLast24h, readSiteLimitNow, readThresholdNow, writeSiteLimitNow } from '../../services/autoPay/autoPayStore'
 
 const CUSTOM = 'custom'
@@ -73,11 +73,11 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
     setLimit(next)
   }
   const paid = paidOf(originator)
-  // The list's own amount field: any whole number of sats up to the daily cap.
+  // The list's own amount field: any whole number of sats up to the wallet-wide maximum.
   const [open, setOpen] = useState(false)
   const [custom, setCustom] = useState('')
   const customSats = /^\d+$/.test(custom.trim()) ? Number(custom.trim()) : NaN
-  const customOk = Number.isSafeInteger(customSats) && customSats >= 1 && customSats <= AUTO_PAY_DAILY_CAP_SATS
+  const customOk = Number.isSafeInteger(customSats) && customSats >= 1 && customSats <= AUTO_PAY_SITE_MAX_SATS
   const saveCustom = () => { if (!customOk) return; choose(String(customSats)); setCustom(''); setOpen(false) }
   // Each choice in words, and (when it has an amount) what that is in money.
   const options = [
@@ -116,7 +116,7 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
           <TextField size="small" value={custom} onChange={event => setCustom(event.target.value.replace(/[^\d]/g, ''))}
             onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); saveCustom() } }}
             placeholder={t('autopay_custom_label')} inputProps={{ inputMode: 'numeric', 'aria-label': t('autopay_custom_label') }}
-            error={!!custom && !customOk} helperText={custom && !customOk ? t('autopay_custom_max', { max: sats(AUTO_PAY_DAILY_CAP_SATS) }) : undefined}
+            error={!!custom && !customOk} helperText={custom && !customOk ? t('autopay_custom_max', { max: sats(AUTO_PAY_SITE_MAX_SATS) }) : undefined}
             InputProps={{ endAdornment: <InputAdornment position="end">sats</InputAdornment> }}
             sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0 }, '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 } }} />
           <Button variant="contained" disableElevation onClick={saveCustom} disabled={!customOk}

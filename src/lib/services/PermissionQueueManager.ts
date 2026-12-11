@@ -709,7 +709,11 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
         .then(() => kind === 'group'
           ? pm.grantGroupedPermission({ requestID: request.requestID, granted: request.permissions, sessionDurationMs: SESSION_GRANT_MS })
           : pm.grantPermission({ requestID: request.requestID, ephemeral: true }))
-        .catch((error: unknown) => console.warn('[PermissionQueue] session grant failed:', error))
+        .catch((error: unknown) => {
+          // Answer the request anyway, so the app's call is rejected rather than left waiting.
+          console.warn('[PermissionQueue] session grant failed, denying instead:', error)
+          return this._denyPermissionRequest(request.requestID)
+        })
       return false
     }
     if (draft && request?.requestID) {
@@ -737,7 +741,12 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     this._logAs(requestID, 'autopaid')
     Promise.resolve()
       .then(() => pm.grantPermission({ requestID, ephemeral: true, amount: satoshis }))
-      .catch((error: unknown) => console.warn('[PermissionQueue] auto-pay grant failed:', error))
+      .catch((error: unknown) => {
+        // Answer the request anyway, so the app's call is rejected rather than left waiting.
+        // The ledger keeps the payment: it may count a little more than was paid, never less.
+        console.warn('[PermissionQueue] auto-pay grant failed, denying instead:', error)
+        return this._denyPermissionRequest(requestID)
+      })
     return true
   }
 

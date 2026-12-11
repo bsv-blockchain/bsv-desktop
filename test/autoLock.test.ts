@@ -8,7 +8,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import {
   ATTEMPT_RETRY_MS, AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, BLOCKED_RETRY_MS, LOCK_SCREEN_PROFILE_NAME_KEY,
-  createIdleLock, readAutoLockMinutes, rememberLockScreenProfileName, writeAutoLockMinutes,
+  createIdleLock, idleLockWaits, shouldRunOverOverlay, readAutoLockMinutes, rememberLockScreenProfileName, writeAutoLockMinutes,
 } from '../src/lib/components/shell/autoLock'
 import { RUNS_WHILE_TYPING, SHORTCUTS, matchShortcut, type KeyLike } from '../src/lib/components/shell/shortcuts'
 
@@ -61,6 +61,10 @@ describe('Cmd/Ctrl+L', () => {
     expect(menu).toMatch(/id: 'wallet\.lock'[^\n]*shortcut: 'mod\+L'/)
     const appMenu = read('electron/appMenu.ts')
     expect(appMenu).toContain("command('Lock wallet', 'lock', 'CmdOrCtrl+L')")
+    // The tray's lock (fromTray) runs before the overlay check; the app menu's does not.
+    const trayFirst = keyboard.indexOf('shouldRunOverOverlay(command, fromTray)')
+    expect(trayFirst).toBeGreaterThan(0)
+    expect(trayFirst).toBeLessThan(keyboard.indexOf('if (hasOpenOverlay()) return'))
   })
 })
 
@@ -207,5 +211,22 @@ describe('auto-lock wiring', () => {
     const settings = read('src/lib/pages/Dashboard/Settings/index.tsx')
     expect(settings).toContain("t('settings_auto_lock_title')")
     expect(settings).toContain('writeAutoLockMinutes(minutes)')
+  })
+})
+
+describe('locking from outside the window, and while it is hidden', () => {
+  it('runs only a lock from the tray over an open sheet', () => {
+    expect(shouldRunOverOverlay('lock', true)).toBe(true)
+    expect(shouldRunOverOverlay('lock', undefined)).toBe(false)
+    expect(shouldRunOverOverlay('lock', 'yes')).toBe(false)
+    expect(shouldRunOverOverlay('new-payment', true)).toBe(false)
+  })
+
+  it('waits for a sheet or a request only while the window can be seen', () => {
+    expect(idleLockWaits({ hidden: false, pending: false, overlay: true })).toBe(true)
+    expect(idleLockWaits({ hidden: false, pending: true, overlay: false })).toBe(true)
+    expect(idleLockWaits({ hidden: false, pending: false, overlay: false })).toBe(false)
+    // Closed to the tray (or minimised) with a sheet still open: locks on time.
+    expect(idleLockWaits({ hidden: true, pending: true, overlay: true })).toBe(false)
   })
 })

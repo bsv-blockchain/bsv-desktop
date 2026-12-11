@@ -13,6 +13,7 @@ import * as trayModule from './tray.js';
 import { buildApplicationMenu } from './appMenu.js';
 import { createTray, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
+import { installSessionFetch } from './sessionFetch.js';
 import { registerWalletPortabilityIpc } from './wallet-portability/ipc.js';
 import type { WalletPortabilityService } from './wallet-portability/service.js';
 import { integrateAppImageDesktopEntry } from './linuxDesktopIntegration.js';
@@ -904,6 +905,13 @@ app.whenReady().then(async () => {
     console.error('[Startup] Failed to apply persisted proxy settings, continuing startup without them:', error);
   }
 
+  // Wallet Toolbox builds its providers from @bsv/sdk's global-fetch client.
+  // Node's fetch ignores the app's proxy, so route HTTP(S) through the session
+  // after the persisted proxy has been applied and before Services are created.
+  // Installing even in direct mode keeps the same transport if the user enables
+  // the proxy later, without waiting for the wallet to rebuild its providers.
+  installSessionFetch();
+
   // Must run before the window opens: the compositor resolves the icon when
   // the toplevel is mapped, so a late-installed desktop entry is not picked up
   // until the next launch.
@@ -922,6 +930,8 @@ app.whenReady().then(async () => {
     getUpdateState: () => updaterModule?.getUpdateState?.(),
     installUpdate: () => getUpdaterModule().quitAndInstall(),
   });
+  // Started by a Windows taskbar task (`--tray-action=…`): do what it asks, as a second launch does.
+  handleLaunchArgs(process.argv);
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
   // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and

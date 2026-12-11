@@ -3,7 +3,9 @@
  * without a key press, click, tap or scroll. Off ("Never") by default. Mounted by the dashboard.
  *
  * Never mid-prompt: while a permission or payment request is queued, or any sheet or dialog is
- * open, it waits and looks again every few seconds, and locks once it has closed. The lock itself
+ * open, it waits and looks again every few seconds, and locks once it has closed. Not while the
+ * window is hidden (closed to the tray, or minimised): then nobody can close that sheet, so it
+ * locks on time (idleLockWaits in autoLock.ts). The lock itself
  * is the menu's (LOCK_WALLET_EVENT), with its own checks: if the wallet is still busy (an app
  * request over the HTTP bridge, a payment going out) it doesn't lock and this asks again later.
  *
@@ -16,9 +18,17 @@
  */
 import { useContext, useEffect, useRef, useState } from 'react'
 import { WalletContext } from '../../WalletContext'
-import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, LOCK_WALLET_EVENT, createIdleLock, createSystemLock, readEffectiveAutoLockMinutes, readLockOnSleep, type LockWalletDetail } from './autoLock'
+import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_KEY, LOCK_WALLET_EVENT, createIdleLock, createSystemLock, idleLockWaits, readEffectiveAutoLockMinutes, readLockOnSleep, type IdleLock, type LockWalletDetail } from './autoLock'
 import { PROFILE_SETTINGS_CHANGED_EVENT, PROFILE_SETTINGS_KEY } from '../../utils/profileSettings'
 import { hasOpenOverlay } from './shortcuts'
+
+/** The running idle timer, for autoLockAt (one dashboard, so one timer at a time). */
+let runningIdle: IdleLock | null = null
+
+/** When the idle timer will lock the wallet (ms), or null when "Lock automatically" is off. */
+export function autoLockAt(): number | null {
+  return runningIdle?.lockAt() ?? null
+}
 
 /** Any dialog, sheet, menu or popover on screen, MUI or not. */
 function dialogOpen(): boolean {
@@ -60,9 +70,10 @@ export function useAutoLock(): void {
     if (!minutes) return
     const idle = createIdleLock({
       limitMs: minutes * 60_000,
-      isBlocked: () => pending.current || dialogOpen(),
+      isBlocked: () => idleLockWaits({ hidden: document.visibilityState === 'hidden', pending: pending.current, overlay: dialogOpen() }),
       lock: () => window.dispatchEvent(new CustomEvent<LockWalletDetail>(LOCK_WALLET_EVENT, { detail: { auto: true } })),
     })
+    runningIdle = idle
     const onActivity = () => idle.activity()
     const onVisibility = () => { if (document.visibilityState === 'visible') idle.activity() }
     // Capture, so a sheet that stops its keys still counts; passive, so scrolling never waits on this.
@@ -73,6 +84,7 @@ export function useAutoLock(): void {
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       idle.stop()
+      if (runningIdle === idle) runningIdle = null
       events.forEach(name => window.removeEventListener(name, onActivity, options))
       window.removeEventListener('focus', onActivity)
       document.removeEventListener('visibilitychange', onVisibility)

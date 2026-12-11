@@ -18,6 +18,8 @@ export interface PaymentRequestsDetail {
   /** the wallet identity and network the requests are for, when known */
   identity?: string
   chain?: string
+  /** the first few requests (who asks, how much), for the tray's "Alice asks for 2,000 sats" */
+  items?: { sender: string; amount: number }[]
 }
 
 /** For the Payments page: call after each listing of payment requests. */

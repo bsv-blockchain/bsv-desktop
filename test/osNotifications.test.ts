@@ -186,7 +186,7 @@ describe('wiring', () => {
     const component = read('src/lib/components/shell/SystemNotifications.tsx')
     expect(component).toMatch(/window\.addEventListener\('direct-payment-received', onLive\)/)
     expect(component).toMatch(/window\.addEventListener\('messagebox-payment-received', onMessageBox\)/)
-    expect(component).toMatch(/shouldNotify\(\{ enabled: readNotificationsEnabled\(\), inFront: windowInFront\(/)
+    expect(component).toMatch(/shouldNotify\(\{ enabled: readNotificationsEnabled\(\) && !notificationsMuted\(\), inFront: windowInFront\(/)
     expect(component).toMatch(/onFocusRequested\(\)/)
 
     // Every key used has all 12 languages in translations.ts (merged from keys-notify.json), with the same {{placeholders}}.

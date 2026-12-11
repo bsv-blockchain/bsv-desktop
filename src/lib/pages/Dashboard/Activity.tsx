@@ -76,6 +76,8 @@ export interface ActivityListHandle {
   focus: () => boolean
   /** open the right-click menu of the row the keyboard is on */
   openMenu: () => boolean
+  /** open an action's details sheet (the tray's recent activity, ?txid=…) */
+  open: (action: WalletAction) => void
 }
 
 /**
@@ -170,6 +172,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
       menu.openFrom(action, element)
       return true
     },
+    open: action => setSelected(action),
   }
   // ⌘C on a focused row copies its transaction ID, unless some text is selected to copy instead.
   const onListKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -298,6 +301,14 @@ export default function Activity() {
     else if (askedSearch) setFilter('all')
     historyNav.replace({ pathname: location.pathname, search: '' })
   }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
+  // ?txid=… (from the tray's recent activity) opens that payment's details once it has loaded.
+  const [askedTxid, setAskedTxid] = useState('')
+  useEffect(() => {
+    const txid = new URLSearchParams(location.search).get('txid')
+    if (!txid || !/^[0-9a-f]{64}$/i.test(txid)) return
+    setAskedTxid(txid.toLowerCase())
+    historyNav.replace({ pathname: location.pathname, search: '' })
+  }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
   // The Filters sheet's choices (status, type, apps, tags, amount, when) are kept on this computer
   // between visits, per wallet and network, until Clear; "Last 7 days" stays relative to today.
   const advancedKey = scopedViewKey(ACTIVITY_ADVANCED_VIEW_KEY, { chain, identityKey: activeProfile?.identityKey })
@@ -341,6 +352,12 @@ export default function Activity() {
   const searchField = useSearchField({ value: search, onChange: setSearch, onDown: () => rows.current?.focus() ?? false })
   useScrollMemory(list, !loading && actions.length > 0, scrollKey)
   const latestTxid = actions.find(action => action.txid)?.txid
+  useEffect(() => {
+    if (!askedTxid) return
+    const action = actions.find(entry => entry.txid === askedTxid)
+    if (action && rows.current) { rows.current.open(action); setAskedTxid('') }
+    else if (!loading && actions.length) setAskedTxid('') // not among the latest: just the list
+  }, [askedTxid, actions, loading])
   const canLoadMore = totalActions > actions.length
   const loadMore = () => setLimit(value => value + 30)
   // Export CSV: what the tab, the search and the filters show, over all of the activity (older

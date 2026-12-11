@@ -173,7 +173,7 @@ export default function Payments() {
   /** The first read of payment requests has finished (until then the list shows its skeleton). */
   const [requestsLoaded, setRequestsLoaded] = useState(false)
   // Tell the menu's Payments badge how many requests are waiting (it can't see this list itself).
-  useEffect(() => { if (requestsLoaded) announcePaymentRequests({ count: requests.length, identity: identity || undefined, chain }) }, [requests.length, requestsLoaded, identity, chain])
+  useEffect(() => { if (requestsLoaded) announcePaymentRequests({ count: requests.length, identity: identity || undefined, chain, items: requests.slice(0, 5).map(request => ({ sender: request.sender, amount: request.amount })) }) }, [requests, requestsLoaded, identity, chain])
   /** The notice is the first payment ever sent: it gets the celebration. */
   const [celebrate, setCelebrate] = useState(false)
   const [refreshing, setRefreshing] = useState(false)

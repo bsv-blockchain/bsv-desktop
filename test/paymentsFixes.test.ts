@@ -121,7 +121,7 @@ describe('the first payment celebration', () => {
 describe('Load more on Activity', () => {
   it('keeps the actions on screen: only another wallet, network or profile clears them', () => {
     const hook = read('hooks/useWalletOverview.ts')
-    expect(hook).toMatch(/useEffect\(\(\) => \{\s+setBalance\(null\); setActions\(\[\]\); setTotalActions\(0\)\s+\}, \[managers\.permissionsManager, chain, activeProfile\?\.identityKey\]\)/)
+    expect(hook).toMatch(/useEffect\(\(\) => \{\s+setBalance\(null\); setActions\(\[\]\); setTotalActions\(0\); setCheckedAt\(null\)\s+\}, \[managers\.permissionsManager, chain, activeProfile\?\.identityKey\]\)/)
     // The effect that re-reads when `limit` changes (through `refresh`) clears nothing.
     const refreshEffect = hook.slice(hook.indexOf('void refresh()') - 40, hook.indexOf('}, [refresh])'))
     expect(refreshEffect).not.toMatch(/setActions\(\[\]\)|setBalance\(null\)|setTotalActions\(0\)/)

@@ -10,7 +10,7 @@
  * Pure apart from the storage defaults, so it is tested with an in-memory storage.
  */
 
-export type AttentionId = 'payments' | 'backup' | 'discovery' | 'auto-lock'
+export type AttentionId = 'apps-paused' | 'payments' | 'backup' | 'discovery' | 'auto-lock'
 
 export interface AttentionItem {
   id: AttentionId
@@ -41,11 +41,15 @@ export interface AttentionInput {
   tryOut?: boolean
   /** The wallet holds money (only asked about a try-out wallet that isn't backed up). */
   hasFunds?: boolean
+  /** Apps are paused (electron/bridgeControl.ts): no app can reach the wallet until resumed. */
+  appsPaused?: boolean
 }
 
 /** What needs doing, most pressing first: money waiting, then safety. Empty when nothing does. */
-export function homeAttention({ paymentsWaiting, backedUpAt, autoLockMinutes, autoLockDismissed, discoveryOff = false, discoveryDismissed = false, tryOut = false, hasFunds = false }: AttentionInput): AttentionItem[] {
+export function homeAttention({ paymentsWaiting, backedUpAt, autoLockMinutes, autoLockDismissed, discoveryOff = false, discoveryDismissed = false, tryOut = false, hasFunds = false, appsPaused = false }: AttentionInput): AttentionItem[] {
   const items: AttentionItem[] = []
+  // Paused on purpose, but every app fails until it's undone: first, so it's never forgotten.
+  if (appsPaused) items.push({ id: 'apps-paused', labelKey: 'bridgehot_paused_bar', actionKey: 'bridgehot_resume', to: '/dashboard/settings', dismissible: false })
   const backedUp = !!backedUpAt && !Number.isNaN(Date.parse(backedUpAt))
   // A try-out wallet with money in it and no backup: the most pressing thing there is.
   if (!backedUp && tryOut && hasFunds) items.push({ id: 'backup', labelKey: 'home_attention_tryout_funded', actionKey: 'home_attention_tryout_action', to: '/dashboard/settings/backup', dismissible: false })

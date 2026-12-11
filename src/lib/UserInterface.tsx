@@ -9,6 +9,7 @@ import { HashRouter as Router, Route, Switch, useLocation } from 'react-router-d
 import { BreakpointProvider } from './utils/useBreakpoints'
 import { ExchangeRateContextProvider } from './components/AmountDisplay/ExchangeRateContextProvider'
 import Greeter from './pages/Greeter'
+import TrayLabels from './components/shell/TrayLabels'
 import Dashboard from './pages/Dashboard'
 import RecoverPresentationKey from './pages/Recovery/RecoverPresentationKey'
 import RecoverPassword from './pages/Recovery/RecoverPassword'
@@ -71,6 +72,7 @@ const UserInterface: React.FC<UserInterfaceProps> = ({ onWalletReady, nativeHand
           <ExchangeRateContextProvider>
             <Router>
               <SkipToMain />
+              <TrayLabels />
               <RouteFocusAndTitle appName={appName || 'BSV Browser'} />
               <AuthRedirector />
               <BreakpointProvider queries={queries}>

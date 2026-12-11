@@ -14,20 +14,21 @@ import { alpha, type Theme } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { usePaymentsWaiting } from './usePaymentsWaiting'
+import { useBridgePaused } from './useBridgePaused'
 import { AUTO_LOCK_CHANGED_EVENT, readAutoLockMinutes, writeAutoLockMinutes } from './autoLock'
 import { getWalletBackupTime } from '../../services/walletCheck/backupMarker'
 import { isTryOutWallet } from '../../services/walletCheck/tryOutMarker'
 import { loadAccountBalance } from '../../utils/loadAccountBalance'
 import { AUTO_LOCK_DISMISSED_KEY, DISCOVERY_DISMISSED_KEY, homeAttention, readFlag, writeFlag, type AttentionId, type AttentionItem } from '../../pages/Dashboard/home/homeState'
 import { toast } from '../../utils/toast'
-import { CashOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, LockClosedOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon } from '../icons'
+import { CashOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, LockClosedOutlineIcon, PowerOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon } from '../icons'
 import { beginUserWalletOperation } from '../../services/httpBridgeSession'
 import IdentifierSheet from '../identifier/IdentifierSheet'
 import LeaveTryOutDialog from '../LeaveTryOutDialog'
 import TryOutBackupSheet from '../tryout/TryOutBackupSheet'
 import OfflineBanner from './OfflineBanner'
 
-const ICONS: Record<AttentionId, typeof CashOutlineIcon> = { payments: CashOutlineIcon, backup: ShieldCheckmarkOutlineIcon, discovery: SearchIcon, 'auto-lock': LockClosedOutlineIcon }
+const ICONS: Record<AttentionId, typeof CashOutlineIcon> = { 'apps-paused': PowerOutlineIcon, payments: CashOutlineIcon, backup: ShieldCheckmarkOutlineIcon, discovery: SearchIcon, 'auto-lock': LockClosedOutlineIcon }
 /** The auto-lock the bar turns on in one click, as Settings recommends. */
 const RECOMMENDED_MINUTES = 15
 const SNOOZE_KEY = 'announcementSnoozed'
@@ -60,6 +61,9 @@ export default function AnnouncementBar() {
   const [autoLockDismissed, setAutoLockDismissed] = useState(() => readFlag(AUTO_LOCK_DISMISSED_KEY))
   const [snoozed, setSnoozed] = useState<AttentionId[]>(readSnoozed)
   const [index, setIndex] = useState(0)
+  const bridge = useBridgePaused()
+  const appsPaused = bridge.paused === true
+  const resumeApps = () => { void bridge.setPaused(false).then(() => toast.success(t('bridgehot_resumed_toast'))).catch(() => toast.error(t('bridgehot_change_failed'))) }
 
   useEffect(() => {
     const changed = () => setAutoLockMinutes(readAutoLockMinutes())
@@ -93,7 +97,8 @@ export default function AnnouncementBar() {
     discoveryDismissed,
     tryOut,
     hasFunds,
-  }).filter(item => !snoozed.includes(item.id)), [pathname, paymentsWaiting, activeProfile?.id, autoLockMinutes, autoLockDismissed, snoozed, useMessageBox, messageBoxUrl, isHostAnointed, anointmentLoading, discoveryDismissed, tryOut, hasFunds])
+    appsPaused,
+  }).filter(item => !snoozed.includes(item.id)), [appsPaused, pathname, paymentsWaiting, activeProfile?.id, autoLockMinutes, autoLockDismissed, snoozed, useMessageBox, messageBoxUrl, isHostAnointed, anointmentLoading, discoveryDismissed, tryOut, hasFunds])
 
   const current: AttentionItem | undefined = items[Math.min(index, items.length - 1)]
   useEffect(() => { if (index > items.length - 1) setIndex(Math.max(0, items.length - 1)) }, [items.length, index])
@@ -141,7 +146,9 @@ export default function AnnouncementBar() {
           sx={{ minWidth: 0, animation: 'announcementIn 220ms ease-out', '@keyframes announcementIn': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } } }}>
           <Icon aria-hidden="true" sx={{ fontSize: 18 }} />
           <Typography variant="body2" sx={{ fontWeight: 500, color: 'inherit' }}>{t(current.labelKey, current.values)}</Typography>
-          {current.id === 'auto-lock'
+          {current.id === 'apps-paused'
+            ? <Button size="small" onClick={resumeApps} sx={announcementAction}>{t(current.actionKey)}</Button>
+            : current.id === 'auto-lock'
             ? <Button size="small" onClick={turnOnAutoLock} sx={announcementAction}>{t(current.actionKey)}</Button>
             : current.id === 'discovery'
             ? <>
@@ -162,7 +169,8 @@ export default function AnnouncementBar() {
             <Typography variant="caption" aria-live="polite" sx={{ fontVariantNumeric: 'tabular-nums', minWidth: 36, textAlign: 'center', color: 'inherit', opacity: 0.75 }}>{t('announcement_position', { n: Math.min(index, items.length - 1) + 1, total: items.length })}</Typography>
             <IconButton size="small" aria-label={t('announcement_next')} onClick={() => setIndex(i => (i + 1) % items.length)} sx={onBar}><ChevronForwardIcon sx={{ fontSize: 16 }} /></IconButton>
           </>}
-          {current && <IconButton size="small" aria-label={current.dismissible ? t('home_attention_not_now') : t('announcement_hide')} title={current.dismissible ? t('home_attention_not_now') : t('announcement_hide')} onClick={() => hide(current.id)} sx={{ ...onBar, ml: 0.5 }}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>}
+          {/* Paused apps can't be hidden, only resumed. */}
+          {current && current.id !== 'apps-paused' && <IconButton size="small" aria-label={current.dismissible ? t('home_attention_not_now') : t('announcement_hide')} title={current.dismissible ? t('home_attention_not_now') : t('announcement_hide')} onClick={() => hide(current.id)} sx={{ ...onBar, ml: 0.5 }}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>}
         </Stack>
       </Box>
     </Collapse>

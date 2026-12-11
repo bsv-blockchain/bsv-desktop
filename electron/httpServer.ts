@@ -5,6 +5,7 @@ import { Server } from 'https';
 import https from 'https';
 import { generateSelfSignedCert, ensureCertTrusted, HTTPS_BRIDGE_PORT, HTTP_BRIDGE_PORT } from './sslCert.js';
 import { HTTP_JSON_BODY_LIMIT } from './httpLimits.js';
+import { BRIDGE_PAUSED_CODE, bridgePauseGuard, isBridgePaused, onBridgePausedChange, writePausedRefusal } from './bridgeControl.js';
 
 interface HttpRequestEvent {
   method: string;
@@ -36,6 +37,25 @@ function failAllPendingRequests(reason: string): void {
     pending.reject(error);
   }
   pendingRequests.clear();
+}
+
+/**
+ * Pausing apps (bridgeControl.ts) also ends the requests already waiting on the page, such as a
+ * permission prompt: each gets the paused refusal, and the page drops its prompt.
+ */
+function cancelPendingForPause(mainWindow: BrowserWindow): void {
+  if (pendingRequests.size === 0) return;
+  const ids = [...pendingRequests.keys()];
+  failAllPendingRequests(`${BRIDGE_PAUSED_CODE}: apps were paused`);
+  try {
+    if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      for (const request_id of ids) {
+        mainWindow.webContents.send('http-request-cancelled', { request_id, reason: BRIDGE_PAUSED_CODE });
+      }
+    }
+  } catch (err) {
+    console.warn('[HTTP] failed to tell the page about paused requests:', err);
+  }
 }
 
 function setCorsHeaders(res: Response): void {
@@ -85,6 +105,9 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
     credentials: false,
     preflightContinue: true
   }));
+
+  // Apps paused (bridgeControl.ts): refuse before reading the body; the ports stay open.
+  app.use(bridgePauseGuard());
 
   // Parse JSON bodies. Large AtomicBEEF (`tx`) bodies as JSON byte arrays fit.
   app.use(express.json({ limit: HTTP_JSON_BODY_LIMIT }));
@@ -165,6 +188,10 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
     onRendererUnavailable('window closed');
   });
 
+  const stopPauseListener = onBridgePausedChange((paused) => {
+    if (paused) cancelPendingForPause(mainWindow);
+  });
+
   // Handle all HTTP requests
   app.all('*', async (req: Request, res: Response) => {
     const request_id = requestIdCounter++;
@@ -203,6 +230,12 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
         }
       } catch (e) {
         console.warn('[HTTP] vault lock check failed:', e);
+      }
+
+      // Paused while the body was being read: still refuse.
+      if (isBridgePaused()) {
+        writePausedRefusal(res);
+        return;
       }
 
       if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
@@ -275,6 +308,10 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
         // have short-circuited, but keep this path defensive.
         return;
       }
+      if (message.includes(BRIDGE_PAUSED_CODE)) {
+        writePausedRefusal(res);
+        return;
+      }
       res.status(isBridgeUnavailable ? 503 : 500).send(JSON.stringify({
         status: 'error',
         code: isBridgeUnavailable ? 'WALLET_BRIDGE_UNAVAILABLE' : 'HTTP_BRIDGE_ERROR',
@@ -334,6 +371,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
 
   // Return cleanup function
   return async () => {
+    stopPauseListener();
     failAllPendingRequests('WALLET_BRIDGE_UNAVAILABLE: HTTP server shutting down');
     return new Promise<void>((resolve) => {
       server.close(() => {

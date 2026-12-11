@@ -58,6 +58,44 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  // The tray (menu bar / notification area): the wallet state its menu shows, its route requests,
+  // and the "start with your computer" / "keep in Dock" settings.
+  tray: {
+    update: (state: unknown) => ipcRenderer.send('tray:update', state),
+    setBusy: (busy: boolean) => ipcRenderer.send('tray:busy', busy),
+    setLabels: (labels: Record<string, string>) => ipcRenderer.send('tray:labels', labels),
+    onNavigate: (callback: (route: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, route: string) => callback(route);
+      ipcRenderer.on('tray:navigate', listener);
+      return () => { ipcRenderer.removeListener('tray:navigate', listener); };
+    },
+    // What the menu asks the page to change (hide-balance, switch-profile, mute); main sends only those.
+    onAction: (callback: (request: { action: string; value: unknown }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, request: { action: string; value: unknown }) => callback(request);
+      ipcRenderer.on('tray:action', listener);
+      return () => { ipcRenderer.removeListener('tray:action', listener); };
+    },
+    getSettings: () => ipcRenderer.invoke('tray:get-settings'),
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => ipcRenderer.invoke('tray:set-settings', next),
+  },
+
+  // Pause apps (electron/bridgeControl.ts): while paused, the local bridge refuses every app.
+  bridge: {
+    getPaused: (): Promise<boolean> => ipcRenderer.invoke('bridge:get-paused'),
+    setPaused: (paused: boolean): Promise<boolean> => ipcRenderer.invoke('bridge:set-paused', paused),
+    onPausedChange: (callback: (paused: boolean) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, paused: boolean) => callback(paused === true);
+      ipcRenderer.on('bridge:paused-changed', listener);
+      return () => { ipcRenderer.removeListener('bridge:paused-changed', listener); };
+    },
+  },
+
+  // The shortcut that opens the tray menu from any app (electron/globalHotkey.ts).
+  hotkey: {
+    get: () => ipcRenderer.invoke('hotkey:get'),
+    set: (choice: string) => ipcRenderer.invoke('hotkey:set', choice),
+  },
+
   // The computer going to sleep or locking its screen ('system-lock'), and waking or unlocking
   // ('system-resume'): the wallet locks on the first (if the setting is on), the lock screen
   // opens biometrics on the second. Each returns an unsubscribe function.
@@ -76,8 +114,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Commands from the native app menu (Go, View → Command palette and Refresh, Help → Keyboard shortcuts).
   appCommands: {
-    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean }) => callback(payload);
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => callback(payload);
       ipcRenderer.on('app-command', listener);
       return () => { ipcRenderer.removeListener('app-command', listener); };
     }
@@ -231,6 +269,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     lock: (): Promise<void> => ipcRenderer.invoke('vault:lock'),
     endSession: (): Promise<void> => ipcRenderer.invoke('vault:end-session'),
     destroy: (): Promise<void> => ipcRenderer.invoke('vault:destroy'),
+    // Unlocked from the tray with Touch ID (electron/trayUnlock.ts). Returns the unsubscribe.
+    onUnlockedExternally: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('vault:unlocked-externally', listener);
+      return () => { ipcRenderer.removeListener('vault:unlocked-externally', listener); };
+    },
   },
 
   bootConfig: {
@@ -286,7 +330,7 @@ export interface ElectronAPI {
   };
   /** Commands from the native app menu; `viaAccelerator` when its keyboard shortcut chose it. Returns the unsubscribe. */
   appCommands: {
-    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => () => void;
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => void) => () => void;
   };
   fees: {
     get: (chain: 'main' | 'test' | 'ttn' | 'tstn') => Promise<FeeSettingsView>;

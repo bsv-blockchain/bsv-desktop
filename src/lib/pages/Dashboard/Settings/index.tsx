@@ -19,6 +19,8 @@ import { UserContext } from '../../../UserContext'
 import { useLanguage, languageNames } from '../../../i18n/LanguageContext'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { openFirstRun } from '../../../components/firstRun/firstRunStore'
+import { useBridgePaused } from '../../../components/shell/useBridgePaused'
+import type { HotkeyId, HotkeyState } from '../../../../global'
 import LockOnSleepSwitch, { LOCK_ON_SLEEP_HINT_KEY, LOCK_ON_SLEEP_TITLE_KEY } from '../../../components/shell/LockOnSleepSwitch'
 import { useNotificationsEnabled } from '../../../components/shell/NotificationsSwitch'
 import { usePaymentSoundsEnabled } from '../../../components/shell/PaymentSoundsSwitch'
@@ -191,6 +193,51 @@ export default function Settings() {
     finally { setChecking(false) }
   }
 
+  // How the app sits on this computer: start with it, and (macOS) the Dock while only the tray runs.
+  const trayBridge = window.electronAPI?.tray
+  const [traySettings, setTraySettings] = useState<{ openAtLogin: boolean; keepInDock: boolean; platform: string } | null>(null)
+  useEffect(() => { void trayBridge?.getSettings().then(setTraySettings).catch(() => { /* not in the desktop app */ }) }, [trayBridge])
+  const changeTray = (next: { openAtLogin?: boolean; keepInDock?: boolean }) => {
+    if (!trayBridge) return
+    setTraySettings(current => current && { ...current, ...next })
+    void trayBridge.setSettings(next).then(setTraySettings).catch(error => toast.error(error?.message || t('settings_tray_failed')))
+  }
+  // Pause apps (electron/bridgeControl.ts): the switch reads "apps can reach", so on = not paused.
+  const bridge = useBridgePaused()
+  const changeAppsReach = (reach: boolean) => {
+    void bridge.setPaused(!reach)
+      .then(() => toast.success(reach ? t('bridgehot_resumed_toast') : t('bridgehot_paused_toast')))
+      .catch(() => toast.error(t('bridgehot_change_failed')))
+  }
+  const appsReachRow: RowSpec[] = bridge.paused === null ? [] : [{ kind: 'control', id: 'apps-reach', title: t('bridgehot_apps_reach_title'),
+    description: bridge.paused ? t('bridgehot_apps_reach_paused_hint') : t('bridgehot_apps_reach_hint'), text: ['apps pause paused resume connect bridge block stop browser sites security'], render: ({ titleId, hintId }) =>
+      <Switch checked={!bridge.paused} onChange={event => changeAppsReach(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }]
+
+  // The shortcut that opens the tray menu from any app (electron/globalHotkey.ts). Off by default.
+  const hotkeyBridge = window.electronAPI?.hotkey
+  const [hotkey, setHotkey] = useState<HotkeyState | null>(null)
+  useEffect(() => { void hotkeyBridge?.get().then(setHotkey).catch(() => { /* not in the desktop app */ }) }, [hotkeyBridge])
+  const changeHotkey = (choice: HotkeyId) => {
+    if (!hotkeyBridge) return
+    void hotkeyBridge.set(choice).then(result => {
+      setHotkey(result)
+      if (!result.ok) toast.error(t('bridgehot_hotkey_taken'))
+    }).catch(() => toast.error(t('bridgehot_change_failed')))
+  }
+  const hotkeyRow: RowSpec[] = hotkey ? [{ kind: 'control', id: 'menu-hotkey', title: t('bridgehot_hotkey_title'),
+    description: hotkey.error === 'taken' ? t('bridgehot_hotkey_taken') : t('bridgehot_hotkey_hint'), text: ['shortcut hotkey keyboard keys global anywhere quick access menu tray menu bar'], render: ({ titleId, hintId }) =>
+      <Select size="small" labelId={titleId} value={hotkey.choice} onChange={event => changeHotkey(event.target.value as HotkeyId)} SelectDisplayProps={{ 'aria-describedby': hintId } as any} sx={{ width: CONTROL_WIDTH }}>
+        {hotkey.choices.map(choice => <MenuItem key={choice.id} value={choice.id}>{choice.id === 'off' ? t('bridgehot_hotkey_off') : choice.label}</MenuItem>)}
+      </Select> }] : []
+
+  const computerSection: SectionSpec | null = traySettings || hotkey ? { id: 'computer', title: t('settings_section_this_computer'), rows: [
+    ...(traySettings ? [{ kind: 'control' as const, id: 'open-at-login', title: t('settings_open_at_login_title'), description: t('settings_open_at_login_hint'), text: ['start login startup launch boot background tray menu bar'], render: ({ titleId, hintId }) =>
+      <Switch checked={traySettings.openAtLogin} onChange={event => changeTray({ openAtLogin: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }] : []),
+    ...(traySettings?.platform === 'darwin' ? [{ kind: 'control' as const, id: 'keep-in-dock', title: t('settings_keep_in_dock_title'), description: t('settings_keep_in_dock_hint'), text: ['dock menu bar tray icon close background'], render: ({ titleId, hintId }: { titleId: string; hintId: string }) =>
+      <Switch checked={traySettings.keepInDock} onChange={event => changeTray({ keepInDock: event.target.checked })} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> }] : []),
+    ...hotkeyRow,
+  ] } : null
+
   // Most used first: how the app looks, then locking it, then the network and payments, then help.
   // `text` is what the filter searches: the row's own words plus English keywords.
   const sections: SectionSpec[] = [
@@ -236,9 +283,11 @@ export default function Settings() {
       ...paymentSecurity.rows,
       { kind: 'control', id: 'lock-now', title: t('cmd_lock'), description: t('settings_v2_lock_now_hint'), text: ['lock now sign out log out close security'], render: ({ titleId, hintId }) =>
         <ShortcutTooltip shortcut="mod+L"><Button onClick={lockNow} aria-describedby={`${titleId} ${hintId}`} startIcon={<LockClosedOutlineIcon />} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('settings_v2_lock_now_button')}</Button></ShortcutTooltip> },
+      ...appsReachRow,
       { kind: 'link', id: 'app-permissions', to: PERMISSIONS_PATH, title: t('prompts_all_permissions_title'), description: t('prompts_all_permissions_hint'), text: ['app permissions access apps sites revoke connected allowed grants security'] },
       { kind: 'link', id: 'blocked-apps', onClick: () => setBlockedOpen(true), title: t('prompts_blocked_apps_title'), description: t('prompts_blocked_apps_hint'), value: blockedApps.length ? String(blockedApps.length) : t('prompts_blocked_apps_none'), text: ['blocked apps block unblock deny sites refuse security'] },
     ] },
+    ...(computerSection ? [computerSection] : []),
     { id: 'network', title: t('settings_section_network'), rows: [
       { kind: 'link', id: 'network', onClick: openNetwork, title: t('settings_v2_network_title'), description: t('settings_v2_network_hint'), value: networkName, shortcut: 'mod+shift+,', text: ['network mainnet testnet chain proxy services', networkName] },
       { kind: 'link', id: 'fees', to: FEES_PATH, title: t('fees_title'), description: t('settings_fees_hint'), text: ['fees fee rate transaction mining satoshis kb advanced'] },

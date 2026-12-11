@@ -15,6 +15,7 @@ import ErrorBoundary from '../../components/ErrorBoundary'
 import { TourProvider } from '../../components/tour/TourContext'
 import FirstRunHost from '../../components/firstRun/FirstRun'
 import KeyboardShortcuts from '../../components/shell/KeyboardShortcuts'
+import TraySync from '../../components/shell/TraySync'
 import CommandPalette, { CommandPaletteButton } from '../../components/shell/CommandPalette'
 import { ShortcutTooltip } from '../../components/shell/Kbd'
 import { WALLET_REFRESH_EVENT, hasOpenOverlay } from '../../components/shell/shortcuts'
@@ -155,6 +156,7 @@ export default function Dashboard() {
     <Menu menuOpen={menuOpen} setMenuOpen={setMenuOpen} layout={layout} expanded={expanded} onToggle={toggleSidebar} onPeekClose={() => setPeek(false)} toggleLabel={layout === 'drawer' ? t('sidebar_close') : sidebarLabel} />
     <FirstRunHost />
     <KeyboardShortcuts />
+    <TraySync />
     <CommandPalette />
     <WhatsNew />
     {/* The page moves with a docked sidebar, in step with it; a floating one goes over it. */}

@@ -223,6 +223,8 @@ export interface IdleLock {
   /** Someone used the app. Locks instead if the limit has already passed (after sleep, say). */
   activity: () => void
   stop: () => void
+  /** When it will lock if nothing else happens (ms; for the tray's "Locks in 12 min"); null once stopped. */
+  lockAt: () => number | null
 }
 
 /**
@@ -284,5 +286,25 @@ export function createIdleLock(options: IdleLockOptions): IdleLock {
       if (handle !== null) clearTimer(handle)
       handle = null
     },
+    lockAt() {
+      return stopped ? null : last + limitMs
+    },
   }
+}
+
+/**
+ * Whether an app command from the main process runs even over an open sheet or dialog: only a
+ * lock asked for from outside the window (the tray, the Dock or a Windows taskbar task).
+ */
+export function shouldRunOverOverlay(command: string, fromTray: unknown): boolean {
+  return command === 'lock' && fromTray === true
+}
+
+/**
+ * Whether the idle lock waits for now: while a request is waiting or a sheet is open, but only
+ * while the window can be seen. A window hidden in the tray (or minimised) has nobody to finish
+ * that sheet, so the idle lock goes ahead.
+ */
+export function idleLockWaits(state: { hidden: boolean; pending: boolean; overlay: boolean }): boolean {
+  return !state.hidden && (state.pending || state.overlay)
 }

@@ -1,10 +1,15 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard, globalShortcut } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import fs from 'fs';
 import { startHttpServer, PortInUseError } from './httpServer.js';
+import { registerBridgeControlIpc } from './bridgeControl.js';
+import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
+import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
+import * as trayModule from './tray.js';
 import { buildApplicationMenu } from './appMenu.js';
+import { createTray, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
 import { installSessionFetch } from './sessionFetch.js';
 import { registerWalletPortabilityIpc } from './wallet-portability/ipc.js';
@@ -27,6 +32,17 @@ import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, track
 // else: it must run before the app is ready, and nothing imported above reads
 // userData while its module loads (they all read it inside functions).
 applyUserDataOverride(app);
+
+// One copy at a time: the app lives on in the tray, so opening it again (Dock, Start menu, a login
+// item) should bring that copy forward, not start a second one that can't get the bridge's port.
+// After the userData override, so test and alternate profiles each get their own lock.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  // A Windows taskbar task (`--tray-action=pay|get-paid|lock`, checked against a whitelist in
+  // tray.ts) does what it says; any other launch just brings the window forward.
+  app.on('second-instance', (_event, argv) => { if (!handleLaunchArgs(Array.isArray(argv) ? argv : [])) showMainWindow(); });
+}
 
 const require = createRequire(import.meta.url);
 
@@ -241,8 +257,18 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     if (windowState.maximized) mainWindow?.maximize();
+    // Started by the login item: the page loads (so apps can reach the wallet) but stays in the tray.
+    if (launchedHidden()) {
+      if (process.platform === 'darwin' && !getTraySettings().keepInDock) app.dock?.hide();
+      return;
+    }
     mainWindow?.show();
   });
+  // Closing the window keeps the app in the tray.
+  keepRunningOnClose(mainWindow);
+  // A reload or a crashed page starts locked: the tray says so until the page reports in.
+  mainWindow.webContents.on('did-start-loading', resetTrayState);
+  mainWindow.webContents.on('render-process-gone', resetTrayState);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -678,7 +704,8 @@ ipcMain.handle('vault:unlock-passphrase', async (_event, passphrase: string) => 
 
 ipcMain.handle('vault:unlock-biometrics', async () => {
   const vault = await getVault();
-  return vault.unlockWithBiometrics();
+  // Shared with the tray's Touch ID unlock (trayUnlock.ts): one prompt at a time.
+  return sharedBiometricUnlock(() => vault.unlockWithBiometrics());
 });
 
 ipcMain.handle(
@@ -738,6 +765,31 @@ ipcMain.handle('vault:destroy', async () => {
   const vault = await getVault();
   vault.destroyVault();
 });
+
+// Pause apps (bridgeControl.ts): Settings and the dashboard's announcement read and change it.
+registerBridgeControlIpc({ ipcMain, getMainWindow: () => mainWindow });
+
+// Touch ID from the tray (trayUnlock.ts), and the shortcut that opens the tray menu from any
+// app (globalHotkey.ts, off by default). After ready: globalShortcut needs it.
+app.whenReady().then(() => {
+  configureTrayUnlock({ getMainWindow: () => mainWindow });
+  const hotkey = createHotkeyController({
+    platform: process.platform,
+    globalShortcut,
+    settingsFile: path.join(app.getPath('userData'), 'tray-settings.json'),
+    onTrigger: () => {
+      // tray.ts's popUpTrayMenu; the window when there's no tray menu to show.
+      const popUp = (trayModule as { popUpTrayMenu?: () => void }).popUpTrayMenu;
+      if (typeof popUp === 'function') popUp();
+      else showMainWindow();
+    },
+  });
+  hotkey.start();
+  registerHotkeyIpc({ ipcMain, controller: hotkey, getMainWindow: () => mainWindow });
+  // will-quit for a normal quit; before-quit too, since the cleanup there ends with app.exit (no will-quit).
+  app.on('will-quit', () => hotkey.stop());
+  app.on('before-quit', () => hotkey.stop());
+}).catch((error) => console.error('[Startup] tray unlock / shortcut setup failed:', error));
 
 ipcMain.handle('boot-config:get', async () => {
   const vault = await getVault();
@@ -808,6 +860,8 @@ ipcMain.handle('update:download', async () => {
 ipcMain.handle('update:install', async () => {
   try {
     const { quitAndInstall } = getUpdaterModule();
+    // The updater drops every before-quit listener, so tell the tray now that this close is a real quit.
+    markQuitting();
     quitAndInstall();
     return { success: true };
   } catch (error: any) {
@@ -860,6 +914,16 @@ app.whenReady().then(async () => {
 
   buildApplicationMenu({ getMainWindow: () => mainWindow });
   createWindow();
+  createTray({
+    getMainWindow: () => mainWindow,
+    checkForUpdates: () => getUpdaterModule().checkForUpdates(),
+    // "Restart to update" once an update has downloaded: read only once the updater has loaded,
+    // and installed the way update:install does (the tray marks the quit as real first).
+    getUpdateState: () => updaterModule?.getUpdateState?.(),
+    installUpdate: () => getUpdaterModule().quitAndInstall(),
+  });
+  // Started by a Windows taskbar task (`--tray-action=…`): do what it asks, as a second launch does.
+  handleLaunchArgs(process.argv);
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
   // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and
@@ -905,8 +969,11 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
+    // The Dock icon (or Finder) reopens the window that's waiting in the tray.
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
+    } else {
+      showMainWindow();
     }
   });
 });

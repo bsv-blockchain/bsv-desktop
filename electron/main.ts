@@ -622,9 +622,9 @@ ipcMain.handle('proxy-fetch-manifest', async (event, inputUrl: string) => {
 
 ipcMain.handle('cert:check-and-repair', async () => checkAndRepairCertTrust(mainWindow));
 // The certificate trust prompt's in-app sheet (CertTrustSheet): explained in the app, then macOS asks.
-registerCertTrustUi(ipcMain);
+registerCertTrustUi(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
 // The device's permission settings (Local Network, firewall, camera, notifications), from where one is missing.
-registerSystemSettingsIpc(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
+registerSystemSettingsIpc(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
 
 // Process exits in this handler; the invoke Promise is not observed by the renderer.
 ipcMain.handle('app:restart', async () => {

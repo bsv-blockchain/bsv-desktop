@@ -3,7 +3,7 @@
  * one shared count, so one screen closing never turns it off while another still shows secrets.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { createContentProtection } from '../src/lib/utils/contentProtection'
+import { copyScreenProtection, createContentProtection, holdContentProtection } from '../src/lib/utils/contentProtection'
 
 describe('content protection holds', () => {
   it('turns on with the first hold and off only after the last release', () => {
@@ -36,4 +36,21 @@ describe('content protection holds', () => {
     const throwing = createContentProtection(() => { throw new Error('no bridge') })
     expect(() => throwing()()).not.toThrow()
   })
+
+  it('keeps the copy screens to one hold that an off never double-releases', async () => {
+    const set = vi.fn()
+    vi.stubGlobal('window', { electronAPI: { setContentProtection: set } })
+    try {
+      const other = holdContentProtection() // e.g. the backup check
+      expect(await copyScreenProtection(true, async () => true)).toBe(true)
+      await copyScreenProtection(true)
+      await copyScreenProtection(false)
+      await copyScreenProtection(false)
+      // the other screen still holds it
+      expect(set.mock.calls.at(-1)).toEqual([true])
+      other()
+      expect(set.mock.calls.at(-1)).toEqual([false])
+    } finally { vi.unstubAllGlobals() }
+  })
+
 })

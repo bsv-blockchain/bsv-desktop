@@ -22,12 +22,14 @@ const lan = localIPv4s().find(a => !a.address.startsWith('169.254'))?.address
 function harness (helperBin: string | null = null) {
   const handlers = new Map<string, (event: any, ...args: any[]) => any>()
   const listeners = new Map<string, Array<(payload: any) => void>>()
-  const webContents = { isDestroyed: () => false, send: (channel: string, payload: any) => (listeners.get(channel) ?? []).forEach(l => l(payload)) }
+  const webContents = { isDestroyed: () => false, mainFrame: {}, send: (channel: string, payload: any) => (listeners.get(channel) ?? []).forEach(l => l(payload)) }
   const win = { isDestroyed: () => false, webContents, setContentProtection: () => {} }
   const dispose = registerWalletCopyIpc({ ipcMain: { handle: (c: string, h: any) => { handlers.set(c, h) } } as any, getMainWindow: () => win as any, helperBin })
-  const call = (channel: string, ...args: any[]) => handlers.get(channel)!({ sender: webContents }, ...args)
+  const call = (channel: string, ...args: any[]) => handlers.get(channel)!({ sender: webContents, senderFrame: webContents.mainFrame }, ...args)
+  /** the same window, from a frame inside it (an iframe) */
+  const callFromFrame = (channel: string, ...args: any[]) => handlers.get(channel)!({ sender: webContents, senderFrame: {} }, ...args)
   const on = (channel: string, l: (p: any) => void) => listeners.set(channel, [...(listeners.get(channel) ?? []), l])
-  return { call, on, dispose }
+  return { call, callFromFrame, on, dispose }
 }
 
 function socketPipe (socket: net.Socket): FramePipe {

@@ -37,6 +37,7 @@ import CopyHelpSheet from '../../../components/walletCopy/CopyHelpSheet'
 import OsPromptHint from '../../../components/walletCopy/OsPromptHint'
 import CopyProgress from '../../../components/walletCopy/CopyProgress'
 import { COPY_FILE_NAME, fileCode, makeCopyFile, type MadeCopyFile } from '../../../services/walletCopy/desktopFile'
+import { copyScreenProtection } from '../../../utils/contentProtection'
 
 /** after this long with the code up and no phone, offer the file instead (docs §3.1) */
 const OFFER_FILE_AFTER_MS = 20_000
@@ -194,18 +195,19 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
   useEffect(() => {
     if (file?.phase !== 'code') return
     const left = file.expiresAt - Date.now()
-    const hide = () => { void api?.protect(false); setFile(f => f?.phase === 'code' ? { phase: 'hidden', made: f.made, fileName: f.fileName, deleted: f.deleted } : f) }
+    const hide = () => { void copyScreenProtection(false); setFile(f => f?.phase === 'code' ? { phase: 'hidden', made: f.made, fileName: f.fileName, deleted: f.deleted } : f) }
     if (left <= 0) { hide(); return }
     const id = setTimeout(hide, left)
     return () => clearTimeout(id)
   }, [file]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state?.phase === 'done') onCopied({ name: state.peer.name, platform: state.peer.platform, lastCopiedAt: Date.now(), direction: 'to' }) }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   // leaving the screen ends the session: the listener never outlives it
-  useEffect(() => () => { void control.current?.cancel() }, [])
+  useEffect(() => () => { void control.current?.cancel(); void copyScreenProtection(false) }, [])
 
   async function begin (indices: number[]) {
-    setStep('running')
+    // Only once the password check passed: a cancel leaves the person on the step they were on.
     await reauth.run(t('copy_confirm_title'), async () => {
+      setStep('running')
       const picked = profiles.filter(p => indices.includes(p.index))
       control.current = await startCopyToPhone({
         identityKey, chain,
@@ -250,7 +252,7 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
   async function showFileCode (made: MadeCopyFile, fileName: string, deleted?: boolean) {
     const phrase = secrets.getMnemonic()?.trim()
     if (!phrase || !api) { setFile({ phase: 'error' }); return }
-    const isProtected = await api.protect(true)
+    const isProtected = await copyScreenProtection(true, () => api.protect(true))
     const { qr, expiresAt } = fileCode(made, phrase, await api.deviceName())
     setFile({ phase: 'code', made, fileName, qr, expiresAt, protected: isProtected, deleted })
   }
@@ -260,7 +262,7 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
     if (ok) setFile(f => f && (f.phase === 'code' || f.phase === 'hidden') ? { ...f, deleted: true } : f)
   }
 
-  const close = () => { void control.current?.cancel(); control.current = null; if (file) void api?.protect(false); setFile(null); onClose() }
+  const close = () => { void control.current?.cancel(); control.current = null; if (file) void copyScreenProtection(false); setFile(null); onClose() }
   const seconds = state?.phase === 'showing' ? Math.max(0, Math.round((state.expiresAt - now) / 1000)) : 0
   const selectedProfiles = useMemo(() => profiles.filter(p => chosen.includes(p.index)), [profiles, chosen])
 

@@ -256,3 +256,8 @@ export async function revokePlan(
   const failed = plan.batches.flatMap(batch => batch.rows).filter(row => !revoked.has(row.id))
   return { revoked, failed, error: failed.length ? error : undefined }
 }
+
+/** The apps (bare domains) at least one permission was revoked for. */
+export function appsRevoked(plan: RevokePlan, revoked: ReadonlySet<string>): string[] {
+  return plan.batches.filter(batch => batch.rows.some(row => revoked.has(row.id))).map(batch => batch.app)
+}

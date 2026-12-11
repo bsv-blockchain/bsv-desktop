@@ -180,6 +180,6 @@ export default function LocalDataSheet ({ open, mode, onClose, fileText }: {
         </>}
         {mode === 'save' && rows.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('localdata_save_lock_note')}</Typography>}
       </>}
-    {mode === 'bring' && !bundle && !done && !busy && ready && <Typography variant="body2" color="text.secondary">{t('localdata_bring_pick_hint')}</Typography>}
+    {mode === 'bring' && !bundle && !done && !busy && ready && <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', textWrap: 'balance' }}>{t('localdata_bring_pick_hint')}</Typography>}
   </BottomSheet>
 }

@@ -762,7 +762,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   // One centred column: the key turning in its lock (or what went wrong), the words, then the steps.
   const openingSteps = [t('greeter_opening_step_read'), t('greeter_opening_step_keys'), t('greeter_opening_step_connect')]
   const openingMain = <Stack alignItems="center" spacing={3} sx={{ textAlign: 'center', mx: 'auto', maxWidth: 480 }}>
-    {startupError ? <ErrorArt /> : <Box role="progressbar" aria-label={t('greeter_opening_title')} aria-valuemin={1} aria-valuemax={openingSteps.length} aria-valuenow={openingStep + 1} aria-valuetext={openingSteps[openingStep]}><KeyTurnArt /></Box>}
+    {startupError ? <ErrorArt /> : <Box role="progressbar" aria-label={t('greeter_opening_title')} aria-valuemin={1} aria-valuemax={openingSteps.length} aria-valuenow={openingStep + 1} aria-valuetext={openingSteps[openingStep]}><KeyTurnArt step={openingStep} /></Box>}
     <Box>
       <Typography variant="h1" sx={{ mb: startupError ? 1.5 : 0 }}>{startupError ? t('greeter_opening_failed_title') : t('greeter_opening_title')}</Typography>
       {/* While opening, the title and the step below say enough; if it failed, what happened. */}

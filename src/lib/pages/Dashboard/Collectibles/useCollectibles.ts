@@ -12,7 +12,23 @@ import { WalletContext } from '../../../WalletContext'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
 import { useWalletRefresh } from '../useWalletRefresh'
 import type { Collectible } from './collectiblesModel'
-import { loadCollectibles, outboxKey, readOutbox, receiveCollectibles, retryOutbox, writeOutbox, type BasketFinder, type Inbox, type PendingDelivery } from './collectiblesWallet'
+import { loadCollectibles, outboxKey, readOutbox, receiveCollectibles, retryOutbox, writeOutbox, type BasketFinder, type Inbox, type IntakeAttempts, type PendingDelivery } from './collectiblesWallet'
+import getBeefForTxid from '../../../utils/getBeefForTxid'
+
+/** Failed intakes per delivery message, kept between visits (receiveCollectibles clears one it keeps refusing). */
+function intakeAttempts(key: string): IntakeAttempts {
+  const read = (): Record<string, { count: number; first: number }> => {
+    try { const value = JSON.parse(localStorage.getItem(key) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {} } catch { return {} }
+  }
+  const write = (rows: Record<string, { count: number; first: number }>) => {
+    try { if (Object.keys(rows).length) localStorage.setItem(key, JSON.stringify(rows)); else localStorage.removeItem(key) } catch { /* counted again next time */ }
+  }
+  return {
+    get: id => { const row = read()[id]; return row && Number.isFinite(row.count) && Number.isFinite(row.first) ? row : undefined },
+    set: (id, value) => write({ ...read(), [id]: value }),
+    delete: id => { const rows = read(); if (id in rows) { delete rows[id]; write(rows) } },
+  }
+}
 
 interface Snapshot { items: Collectible[]; loaded: boolean; loading: boolean; error: string; failed: string[]; at: number }
 const EMPTY: Snapshot = { items: [], loaded: false, loading: false, error: '', failed: [], at: 0 }
@@ -70,10 +86,12 @@ export function useCollectibles() {
   const inbox = peerPayClient as unknown as Inbox | null
   const retryPending = useCallback(async () => {
     if (!inbox || !pendingKey) return false
-    const left = await retryOutbox(inbox, readOutbox(localStorage, pendingKey))
+    // A send whose transaction couldn't be read back gets it from WhatsOnChain once it is there.
+    const fetchTransaction = async (txid: string) => (await getBeefForTxid(txid, chain as 'main' | 'test' | 'ttn' | 'tstn')).toBinaryAtomic(txid)
+    const left = await retryOutbox(inbox, readOutbox(localStorage, pendingKey), fetchTransaction)
     savePending(left)
     return left.length === 0
-  }, [inbox, pendingKey, savePending])
+  }, [inbox, pendingKey, savePending, chain])
 
   // Received collectibles: taken in once per visit (and on refresh), quietly; the list reloads if any came.
   const [received, setReceived] = useState(0)
@@ -83,10 +101,10 @@ export function useCollectibles() {
     let release: (() => void) | undefined
     try {
       release = beginUserWalletOperation()
-      const count = await receiveCollectibles({ wallet, originator: adminOriginator, inbox })
+      const count = await receiveCollectibles({ wallet, originator: adminOriginator, inbox, attempts: intakeAttempts(`collectibles-intake-v1:${key}`) })
       if (count > 0) { setReceived(count); await reload() }
     } catch { /* tried again next visit */ } finally { release?.() }
-  }, [inbox, reload])
+  }, [inbox, reload, key])
   useEffect(() => {
     if (!wallet || !inbox || switchingNetwork) return
     void receive()

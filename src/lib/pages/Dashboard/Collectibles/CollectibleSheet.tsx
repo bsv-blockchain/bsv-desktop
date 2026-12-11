@@ -146,6 +146,12 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   </Box>
 }
 
+
+/** The picture types "Save picture" writes, and their file endings. */
+const SAVE_EXTENSIONS: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
+}
+
 export default function CollectibleSheet({ list, outpoint, total, chain, receivedAt, busy, paused, onBrowse, onClose, onSend, onBurn, collectionHref, collectionCover, canApplyCover, onApplyCover }: {
   /** the list it browses (already filtered and sorted) */
   list: Collectible[]
@@ -275,7 +281,9 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
     if (!item || picture.status !== 'ready') return
     try {
       const blob = await (await fetch(picture.url)).blob()
-      const extension = (blob.type.split('/')[1] || 'png').split('+')[0].replace('jpeg', 'jpg')
+      // Pictures only: a file the chain calls text/html (or anything else) is never saved as one.
+      const extension = SAVE_EXTENSIONS[blob.type.split(';')[0].trim().toLowerCase()]
+      if (!extension) { toast.error(t('collect_save_failed')); return }
       const base = displayName(item).replace(/[\\/:*?"<>|#]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'collectible'
       const saved = await onDownloadFile(blob, `${base}.${extension}`)
       if (saved === false) toast.error(t('collect_save_failed'))

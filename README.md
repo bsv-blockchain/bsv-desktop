@@ -483,7 +483,7 @@ Built packages land in `release/` with versioned filenames. For version
 - `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
 - `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
 - `BSV-Browser-Setup-3.3.1.exe`
-- `BSV-Browser-3.3.1.AppImage`
+- `BSV-Browser-3.3.1-x86_64.AppImage`
 - `bsv-desktop-electron_3.3.1_amd64.deb`
 - `bsv-desktop-electron-3.3.1.x86_64.rpm`
 
@@ -613,7 +613,7 @@ npm run package
    - `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
    - `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
    - `BSV-Browser-Setup-3.3.1.exe`
-   - `BSV-Browser-3.3.1.AppImage`
+   - `BSV-Browser-3.3.1-x86_64.AppImage`
    - `bsv-desktop-electron_3.3.1_amd64.deb`
    - `bsv-desktop-electron-3.3.1.x86_64.rpm`
 4. Write release notes

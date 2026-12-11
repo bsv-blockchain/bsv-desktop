@@ -9,15 +9,19 @@
  * never asked to approve a figure the wallet could not verify.
  *
  * Prompts are FIFO, so concurrent app calls never replace an unanswered
- * request. A decision is taken once (a double click on Approve is a no-op);
- * closing, Escape and unmounting all answer `false`.
+ * request. A decision counts only for the request it was shown for, and is
+ * taken once. Approve is enabled only PROMPT_ARM_DELAY_MS after the request
+ * appeared and after any decision in a module prompt (`modulePromptClock`);
+ * the wallet's other dialogs (the ordinary permission dialogs) are not part
+ * of that clock. Closing, Escape and unmounting all answer `false`.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useMemo } from 'react'
 import { Alert, Box, Chip, Stack, Typography } from '@mui/material'
 import { createTheme, ThemeProvider } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 
-import type { PermissionPromptHandler, PermissionPromptProps } from '../types'
+import type { PermissionPromptProps } from '../types'
+import { usePermissionPrompt } from '../promptShared'
 import { buildColorConsentView, type ColorConsentView } from './consentView'
 import { colorTokens } from '../../components/themeTokens'
 import { createAppTheme } from '../../components/Theme'
@@ -25,8 +29,6 @@ import { fontMono } from '../../components/themeTypography'
 import PermissionSheet, { PermissionActions, PermissionNote } from '../../components/permissions/PermissionSheet'
 import { isInsecureOrigin, siteLabel } from '../../components/permissions/site'
 import { useSiteLookalike } from '../../components/permissions/LookalikeSiteWarning'
-
-type PendingPrompt = { app: string; view: ColorConsentView; resolve: (allowed: boolean) => void }
 
 /**
  * Builds the view for `message` and hands it to `enqueue` (the dialog queue).
@@ -197,102 +199,15 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
       }
     })
   }, [props.paletteMode])
-  const callbacks = useRef(props)
-  callbacks.current = props
-  const mounted = useRef(false)
-  const queue = useRef<PendingPrompt[]>([])
-  const current = useRef<PendingPrompt | null>(null)
-  const inFlight = useRef<PendingPrompt | null>(null)
-  const processing = useRef(false)
-  const originallyFocused = useRef<boolean | undefined>(undefined)
-  const [active, setActive] = useState<PendingPrompt | null>(null)
-
-  const advance = useCallback(async function next (): Promise<void> {
-    if (!mounted.current || current.current || processing.current) return
-    processing.current = true
-    if (queue.current.length === 0) {
-      const restoreFocus = originallyFocused.current === false
-      originallyFocused.current = undefined
-      try {
-        if (restoreFocus) await callbacks.current.onFocusRelinquished()
-      } catch (error) {
-        console.error('Unable to restore focus after color permission prompt', error)
-      } finally {
-        processing.current = false
-      }
-      if (queue.current.length > 0) void next()
-      return
-    }
-
-    const request = queue.current.shift()!
-    inFlight.current = request
-    try {
-      if (originallyFocused.current === undefined) {
-        originallyFocused.current = await callbacks.current.isFocused()
-        if (mounted.current && !originallyFocused.current) await callbacks.current.onFocusRequested()
-      }
-    } catch (error) {
-      console.error('Unable to focus color permission prompt', error)
-    } finally {
-      inFlight.current = null
-      processing.current = false
-    }
-    if (!mounted.current) {
-      request.resolve(false)
-      return
-    }
-    current.current = request
-    setActive(request)
-  }, [])
-
-  const promptHandler = useCallback<PermissionPromptHandler>((app, message) => {
-    if (!mounted.current) return Promise.resolve(false)
-    return handleColorPromptMessage(message, view => new Promise<boolean>((resolve) => {
-      if (!mounted.current) {
-        resolve(false)
-        return
-      }
-      queue.current.push({ app, view, resolve })
-      void advance()
-    }))
-  }, [advance])
-
-  const decide = useCallback((allowed: boolean) => {
-    const request = current.current
-    if (!request) return
-    // Cleared before resolving, so a second click on the same dialog is a no-op.
-    current.current = null
-    setActive(null)
-    request.resolve(allowed)
-    void advance()
-  }, [advance])
-
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-      current.current?.resolve(false)
-      inFlight.current?.resolve(false)
-      queue.current.splice(0).forEach(request => request.resolve(false))
-      current.current = null
-      if (originallyFocused.current === false) {
-        void callbacks.current.onFocusRelinquished().catch(error => console.error('Unable to restore focus', error))
-      }
-      originallyFocused.current = undefined
-    }
-  }, [])
-
-  const { id, onRegister, onUnregister } = props
-  useEffect(() => {
-    onRegister(id, promptHandler)
-    return () => onUnregister?.(id)
-  }, [id, onRegister, onUnregister, promptHandler])
+  // The shared module-prompt queue: FIFO, a decision counts only for the request it was
+  // shown for, and an approval counts only once the request is armed (modulePromptClock).
+  const { entry, decide } = usePermissionPrompt<ColorConsentView>(props, handleColorPromptMessage)
 
   // The app's address imitates a known site: "Allow anyway", and only by a click.
-  const lookalikeOf = useSiteLookalike(active?.app || undefined)
-  if (!active) return null
-  const { view } = active
-  const site = siteLabel(active.app || 'Unknown app')
+  const lookalikeOf = useSiteLookalike(entry?.app || undefined)
+  if (!entry) return null
+  const { view } = entry
+  const site = siteLabel(entry.app || 'Unknown app')
 
   // BSV Browser's token prompts: the question, then everything the approval moves. Unlike
   // the browser, the review stays open rather than under Details: every asset, output, fee
@@ -302,9 +217,8 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
       <PermissionSheet
         open
         // Escape, the close button and dragging the sheet down all answer "deny".
-        onClose={() => decide(false)}
-        originator={active.app || 'Unknown app'}
-        moreCount={queue.current.length}
+        onClose={() => decide(entry.id, false)}
+        originator={entry.app || 'Unknown app'}
         question={t('perm_q_tokens', { site })}
         summaryId="color-permission-summary"
         // As before, opening it reads the sentence saying what the request does.
@@ -314,10 +228,11 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
         actions={
           <PermissionActions
             denyLabel={t('dont_allow')}
-            onDeny={() => decide(false)}
+            onDeny={() => decide(entry.id, false)}
             denyAutoFocus
-            primaryLabel={isInsecureOrigin(active.app) || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
-            onPrimary={() => decide(true)}
+            primaryLabel={isInsecureOrigin(entry.app) || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
+            onPrimary={() => decide(entry.id, true)}
+            requestKey={String(entry.id)}
             deliberate={!!lookalikeOf}
           />
         }

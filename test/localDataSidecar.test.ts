@@ -102,10 +102,23 @@ describe('wallet data IPC with settings', () => {
     const file = path.join(dir, 'wallet-data.brc39')
     fs.writeFileSync(file, 'archive')
     fs.writeFileSync(path.join(dir, 'wallet-data.bsvsettings'), SETTINGS)
+    // The failed import kept its file as a new job (to retry with the right passphrase).
+    repo.list.mockResolvedValueOnce([])
     repo.import.mockRejectedValueOnce(new Error('wrong passphrase'))
     dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [file] })
     await expect(call('import', { password: 'nope' })).rejects.toThrow('wrong passphrase')
     await expect(call('settings', { id })).resolves.toBe(SETTINGS)
+  })
+
+  it('never gives the settings to an older file of the same name when the import kept nothing', async () => {
+    const file = path.join(dir, 'wallet-data.brc39')
+    fs.writeFileSync(file, 'archive')
+    fs.writeFileSync(path.join(dir, 'wallet-data.bsvsettings'), SETTINGS)
+    // `id` is last week's wallet-data.brc39; this import fails before it keeps a job of its own.
+    repo.import.mockRejectedValueOnce(new Error('unreadable file'))
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [file] })
+    await expect(call('import', { password: '' })).rejects.toThrow('unreadable file')
+    await expect(call('settings', { id })).resolves.toBeNull()
   })
 
   it('lists files without settings unchanged', async () => {

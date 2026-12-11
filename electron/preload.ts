@@ -114,8 +114,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Commands from the native app menu (Go, View → Command palette and Refresh, Help → Keyboard shortcuts).
   appCommands: {
-    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean }) => callback(payload);
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => callback(payload);
       ipcRenderer.on('app-command', listener);
       return () => { ipcRenderer.removeListener('app-command', listener); };
     }
@@ -330,7 +330,7 @@ export interface ElectronAPI {
   };
   /** Commands from the native app menu; `viaAccelerator` when its keyboard shortcut chose it. Returns the unsubscribe. */
   appCommands: {
-    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => () => void;
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => void) => () => void;
   };
   fees: {
     get: (chain: 'main' | 'test' | 'ttn' | 'tstn') => Promise<FeeSettingsView>;

@@ -46,6 +46,7 @@ import KeyCap from '../../components/shell/KeyCap'
 import { hasOpenOverlay, isMacPlatform } from '../../components/shell/shortcuts'
 import { ExplainerPanel, ProgressSteps, TwoColumn, type ExplainerItem } from './GreeterLayout'
 import { plainWalletError } from '../../utils/walletErrors'
+import { holdContentProtection } from '../../utils/contentProtection'
 
 type EntryMode = 'welcome' | 'create' | 'import'
 
@@ -81,8 +82,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   // While the phrase is on screen the window is kept out of screenshots and screen recordings.
   useEffect(() => {
     if (!showingPhrase) return
-    void window.electronAPI?.setContentProtection?.(true)
-    return () => { void window.electronAPI?.setContentProtection?.(false) }
+    return holdContentProtection()
   }, [showingPhrase])
   useEffect(() => {
     if (!showingPhrase) return

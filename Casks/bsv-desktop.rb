@@ -10,7 +10,13 @@ cask "bsv-desktop" do
     sha256 "666f4f294730b7f5d97b667e7791e524bcec323937654da5993ca9d3a6e34217"
   end
 
-  url "https://github.com/bsv-blockchain/bsv-desktop/releases/download/v#{version}/BSV-Desktop-#{version}-#{arch}-mac.dmg"
+  # From 4.0.0 the release files and the app are named "BSV Browser" (package.json
+  # build.productName); earlier versions are "BSV-Desktop". A version bump alone picks the right one.
+  browser = Gem::Version.new(version.to_s) >= Gem::Version.new("4.0.0")
+  file_prefix = browser ? "BSV-Browser" : "BSV-Desktop"
+
+  url "https://github.com/bsv-blockchain/bsv-desktop/releases/download/v#{version}/#{file_prefix}-#{version}-#{arch}-mac.dmg"
+  name "BSV Browser"
   name "BSV Desktop"
   desc "Cross-platform desktop wallet for the BSV blockchain"
   homepage "https://github.com/bsv-blockchain/bsv-desktop"
@@ -20,10 +26,9 @@ cask "bsv-desktop" do
     strategy :github_latest
   end
 
-  app "BSV-Desktop.app"
+  app browser ? "BSV Browser.app" : "BSV-Desktop.app"
 
-  # From the next release the app is "BSV Browser": url ".../BSV-Browser-#{version}-#{arch}-mac.dmg"
-  # and app "BSV Browser.app". Its data folder keeps the internal name (electron/appIdentity.ts).
+  # The data folder keeps the internal name, whatever the app is called (electron/appIdentity.ts).
   zap trash: [
     "~/Library/Application Support/bsv-desktop-electron",
     "~/Library/Logs/bsv-desktop-electron",

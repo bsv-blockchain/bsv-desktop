@@ -135,6 +135,18 @@ describe('autoApprovePolicy: desktop defaults', () => {
     expect(policy.getLedger()).toEqual([{ originator: 'c.com', satoshis: 100, at: 1_000_000_000 + DAY }])
   })
 
+  it('a restored ledger keeps each app\'s cooldown (a reload or lock does not reset it)', () => {
+    const { policy, approve, advance } = setup()
+    policy.loadLedger([
+      { originator: 'a.com', satoshis: 100, at: 1_000_000_000 - 20_000 },
+      { originator: 'a.com', satoshis: 100, at: 1_000_000_000 - 2_000 },
+    ])
+    expect(approve('a.com', 100)).toEqual({ approve: false, reason: 'cooldown' })
+    expect(approve('b.com', 100).approve).toBe(true)
+    advance(8_000)
+    expect(approve('a.com', 100).approve).toBe(true)
+  })
+
   it('never approves a zero threshold', () => {
     const { approve } = setup({ threshold: () => 0 })
     expect(approve('a.com', 1)).toEqual({ approve: false, reason: 'over-threshold' })

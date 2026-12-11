@@ -833,9 +833,10 @@ const certAnswers = new Map<number, (yes: boolean) => void>();
 let certAskId = 0;
 const UI_WAIT_MS = 120_000;
 
-export function registerCertTrustUi (ipcMain: Pick<Electron.IpcMain, 'handle'>): void {
+export function registerCertTrustUi (ipcMain: Pick<Electron.IpcMain, 'handle'>, isTrusted: (event: Electron.IpcMainInvokeEvent) => boolean = () => true): void {
   certUiWired = true;
-  ipcMain.handle('cert-ui:ready', (event) => { certUi = { sender: event.sender }; return true; });
+  // Only the main window's top frame (main.ts passes the check) may be the sheet that explains the ask.
+  ipcMain.handle('cert-ui:ready', (event) => { if (!isTrusted(event)) return false; certUi = { sender: event.sender }; return true; });
   ipcMain.handle('cert-ui:answer', (event, args: unknown) => {
     const { id, yes } = (args ?? {}) as { id?: unknown; yes?: unknown };
     if (!certUi || event.sender !== certUi.sender || typeof id !== 'number') return false;

@@ -300,15 +300,24 @@ export async function verifyBiometrics(reason = 'confirm it’s you'): Promise<V
   if (!file) return { ok: false, error: 'No protected wallet was found on this computer.' }
   if (!file.wraps.se) return { ok: false, error: "Biometric unlock isn't set up. Use your device password." }
 
+  // Failures count toward the same rate limit as the lock screen's (unlockWithBiometrics).
   const ok = await biometric.promptBiometrics(reason)
-  if (!ok) return { ok: false, error: "Biometrics were cancelled or didn't match. Use your device password." }
+  if (!ok) {
+    recordFailure()
+    return { ok: false, error: "Biometrics were cancelled or didn't match. Use your device password." }
+  }
 
   const candidate = biometric.unwrapSeWrap(file.wraps.se)
-  if (!candidate) return { ok: false, error: "Biometrics aren't available right now. Use your device password." }
+  if (!candidate) {
+    recordFailure()
+    return { ok: false, error: "Biometrics aren't available right now. Use your device password." }
+  }
   try {
     openWithDek(candidate, file)
+    recordSuccess()
     return { ok: true }
   } catch {
+    recordFailure()
     return { ok: false, error: "Biometrics couldn't confirm it's you. Use your device password." }
   } finally {
     candidate.fill(0)

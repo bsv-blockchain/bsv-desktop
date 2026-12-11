@@ -30,7 +30,7 @@ vi.mock('child_process', () => ({
   },
 }))
 
-const { trustForThisUser, trustForThisMac, installOnMac } = await import('../electron/sslCert')
+const { trustForThisUser, trustForThisMac, installOnMac, registerCertTrustUi } = await import('../electron/sslCert')
 const quiet = { log: () => {} }
 
 beforeEach(() => { calls.length = 0; answers = {}; dialogAnswers.length = 0; dialogs.length = 0 })
@@ -115,5 +115,17 @@ describe('the whole flow, explained first', () => {
     expect(await installOnMac('/tmp/x.crt')).toBe('installed')
     expect(calls.at(-1)).toEqual(['security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-p', 'ssl', '/tmp/x.crt'])
     expect(calls.some(c => c[0] === 'osascript')).toBe(false)
+  })
+})
+
+describe('the in-app sheet that explains the ask', () => {
+  it('only a trusted caller (the main window\'s top frame) may register as it', async () => {
+    const handlers = new Map<string, (event: any, ...args: any[]) => any>()
+    const main = { id: 'main' }
+    registerCertTrustUi({ handle: (c: string, h: any) => { handlers.set(c, h) } } as any, event => event.sender === main)
+    expect(await handlers.get('cert-ui:ready')!({ sender: { id: 'frame' } })).toBe(false)
+    expect(await handlers.get('cert-ui:ready')!({ sender: main })).toBe(true)
+    // An answer from the refused caller is ignored.
+    expect(await handlers.get('cert-ui:answer')!({ sender: { id: 'frame' } }, { id: 1, yes: true })).toBe(false)
   })
 })

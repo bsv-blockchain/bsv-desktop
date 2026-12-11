@@ -9,6 +9,8 @@
  *   renewal       the app's monthly limit ran out: the person chose that ceiling, so ask
  *   blocked       the app is blocked (requestGate denies it before this runs, checked again here)
  *   paused        apps are paused (or whether they are isn't known yet)
+ *   first-payment the person never approved a payment for this site (or its history can't be
+ *                 read): the first payment to a site is always their own choice
  *   warning       the prompt would warn: an unusually large payment for the app (approvalHistory),
  *                 an insecure http:// page, a look-alike address (lookalikeSite.ts), or money
  *                 the request doesn't explain (WhereItGoes)
@@ -24,7 +26,7 @@ import type { AutoApproveReason } from './autoApprovePolicy'
 /** The descriptions SpendingAuthorizationList gives its limit requests (SpendingAuthorizationHandler reads the same). */
 export const LIMIT_REQUEST_DESCRIPTIONS: readonly string[] = ['Increase spending limit', 'Create a spending limit']
 
-export type AutoPayReason = 'not-payment' | 'renewal' | 'blocked' | 'paused' | 'warning' | 'payment-auth' | Exclude<AutoApproveReason, null>
+export type AutoPayReason = 'not-payment' | 'renewal' | 'blocked' | 'paused' | 'first-payment' | 'warning' | 'payment-auth' | Exclude<AutoApproveReason, null>
 
 export interface AutoPayInput {
   satoshis: number
@@ -33,6 +35,8 @@ export interface AutoPayInput {
   blocked: boolean
   /** apps are paused; null when not known yet (asks) */
   paused: boolean | null
+  /** no payment for this site was approved before (see isFirstPayment) */
+  firstPayment: boolean
   /** the prompt would show a warning (see paymentWarns) */
   warns: boolean
   /** Touch ID for payments covers this amount */
@@ -48,10 +52,20 @@ export function decideAutoPay (input: AutoPayInput): { pay: boolean; reason: Aut
   if (input.renewal) return no('renewal')
   if (input.blocked) return no('blocked')
   if (input.paused !== false) return no('paused')
+  if (input.firstPayment) return no('first-payment')
   if (input.warns) return no('warning')
   if (input.paymentAuthRequired) return no('payment-auth')
   const decision = input.policy()
   return decision.approve ? { pay: true, reason: null } : no(decision.reason ?? 'over-threshold')
+}
+
+/**
+ * Whether this would be the first payment the person approves for the site. Unknown history
+ * counts as a first payment. A site that was among the apps before counting began
+ * (`knownBefore`) counts too: its earlier answers are unknown.
+ */
+export function isFirstPayment (history: SiteHistory | null): boolean {
+  return !history || !(history.spendApprovals > 0)
 }
 
 /**

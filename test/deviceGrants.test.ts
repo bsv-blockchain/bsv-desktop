@@ -84,3 +84,22 @@ describe('when the token for a lasting approval can\'t be saved', () => {
     expect(toasts).toEqual([['warning', 'perm_save_failed']])
   })
 })
+
+describe('revoking from the Permissions page', () => {
+  it('forgets the approvals that page cannot list: kept on this computer and the toolbox session', async () => {
+    const store = memoryStore()
+    vi.stubGlobal('localStorage', store)
+    try {
+      const { forgetRememberedApprovals } = await import('../src/lib/pages/Dashboard/Apps/disconnectApps')
+      const key = sessionKey('protocol', request, SCOPE)!
+      rememberOnDevice(key, 0, store)
+      expect(hasDeviceGrant(key, store)).toBe(true)
+      const manager = { revokeSessionPermissions: vi.fn() }
+      forgetRememberedApprovals(manager, 'peck.shop')
+      expect(hasDeviceGrant(key, store)).toBe(false)
+      expect(manager.revokeSessionPermissions).toHaveBeenCalledWith('peck.shop')
+      // and never throws without a manager
+      expect(() => forgetRememberedApprovals(null, 'peck.shop')).not.toThrow()
+    } finally { vi.unstubAllGlobals() }
+  })
+})

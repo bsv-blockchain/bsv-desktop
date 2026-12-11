@@ -87,12 +87,16 @@ export function registerWalletPortabilityIpc(getWindow: () => BrowserWindow | nu
         // Settings and notes saved beside the file come along, kept with it (never failing the import).
         const settings = readSidecarNear(file)
         const keep = (id: string | undefined) => { if (!settings || !id) return false; try { retainSidecar(repo.directory, id, settings); return true } catch { return false } }
+        // Jobs already listed, so a failed import keeps its settings only with the job it made itself.
+        let before: Set<string> | undefined
+        if (settings) { try { before = new Set((await repo.list()).map(row => row.id)) } catch { /* then nothing is kept on failure */ } }
         try {
           const job = await repo.import(file, password, report)
           return keep(job?.id) ? { ...job, hasSettings: true } : job
         } catch (error) {
           // A wrong passphrase leaves the file kept to check again ('retry'): its settings stay with it.
-          if (settings) { try { const kept = (await repo.list()).find(row => row.fileName === path.basename(file)); keep(kept?.id) } catch { /* nothing kept */ } }
+          // Never matched by name alone: every export is called wallet-data.brc39 by default.
+          if (settings && before) { try { const kept = (await repo.list()).find(row => !before!.has(row.id) && row.fileName === path.basename(file)); keep(kept?.id) } catch { /* nothing kept */ } }
           throw error
         }
       }

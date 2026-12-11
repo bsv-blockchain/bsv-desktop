@@ -148,7 +148,8 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
   }
   const trusted = (event: IpcMainInvokeEvent) => {
     const win = getMainWindow()
-    if (!win || event.sender !== win.webContents) throw new Error('Untrusted wallet copy caller')
+    // The main window's top frame only, as the other sensitive channels (bridgeControl.ts).
+    if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('Untrusted wallet copy caller')
   }
 
   /** stop taking new connections (window over, a copy accepted, or too many failures) */
@@ -342,11 +343,11 @@ export function registerWalletCopyIpc (options: { ipcMain: Pick<IpcMain, 'handle
 
   ipcMain.handle('walletCopy:stop', async (event) => { trusted(event); await stop() })
 
-  ipcMain.handle('walletCopy:protect', (event, on: unknown) => {
+  ipcMain.handle('walletCopy:protect', (event, _on: unknown) => {
     trusted(event)
-    const win = getMainWindow()
-    // Screenshots and screen sharing show black while a code is up (macOS, Windows; Linux has no API).
-    win?.setContentProtection(on === true)
+    // Whether screenshots and screen sharing can show black while a code is up (macOS, Windows;
+    // Linux has no API). The page holds the protection itself, through its one shared count
+    // (src/lib/utils/contentProtection.ts), so one screen closing never ends another's.
     return process.platform === 'darwin' || process.platform === 'win32'
   })
 

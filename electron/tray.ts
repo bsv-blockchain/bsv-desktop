@@ -32,6 +32,8 @@ import { fileURLToPath } from 'url';
 import { DISPLAY_NAME } from './appMenu.js';
 import { isBridgePaused, onBridgePausedChange, setBridgePaused } from './bridgeControl.js';
 import { canUnlockFromTray, unlockFromTray } from './trayUnlock.js';
+import { approvalPanel } from './approvalPanel.js';
+import { isWaylandSession } from './approvalRoute.js';
 
 // An ES module: no __dirname of its own.
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -106,10 +108,14 @@ export interface TraySettings {
   openAtLogin: boolean;
   /** macOS: keep the Dock icon while only the tray is running */
   keepInDock: boolean;
+  /** an app's request shows in a popup by the tray icon while the app is in the background (approvalPanel.ts) */
+  approvalPopup: boolean;
+  /** false where the desktop can't place the popup (Wayland): requests always open the app */
+  approvalPopupAvailable: boolean;
   platform: NodeJS.Platform;
 }
 
-interface StoredSettings { keepInDock?: boolean; closeNoticeShown?: boolean }
+interface StoredSettings { keepInDock?: boolean; closeNoticeShown?: boolean; approvalPopup?: boolean }
 
 const isMac = process.platform === 'darwin';
 const isLinux = process.platform === 'linux';
@@ -336,11 +342,19 @@ export function launchedHidden(): boolean {
 }
 
 export function getTraySettings(): TraySettings {
-  return { openAtLogin: getOpenAtLogin(), keepInDock: !!stored.keepInDock, platform: process.platform };
+  return {
+    openAtLogin: getOpenAtLogin(),
+    keepInDock: !!stored.keepInDock,
+    // On unless turned off.
+    approvalPopup: stored.approvalPopup !== false,
+    approvalPopupAvailable: !isWaylandSession(process.platform, process.env),
+    platform: process.platform,
+  };
 }
 
-function setTraySettings(next: Partial<Pick<TraySettings, 'openAtLogin' | 'keepInDock'>>): TraySettings {
+function setTraySettings(next: Partial<Pick<TraySettings, 'openAtLogin' | 'keepInDock' | 'approvalPopup'>>): TraySettings {
   if (typeof next.openAtLogin === 'boolean') setOpenAtLogin(next.openAtLogin);
+  if (typeof next.approvalPopup === 'boolean') writeStored({ approvalPopup: next.approvalPopup });
   if (typeof next.keepInDock === 'boolean') {
     writeStored({ keepInDock: next.keepInDock });
     // Applies now if only the tray is showing.
@@ -538,6 +552,12 @@ function lockWallet(): void {
   getWindow()?.webContents.send('app-command', { command: 'lock', fromTray: true });
 }
 
+/** Waiting approvals: in the popup when one is open, else in the app's window. */
+function answerApprovals(): void {
+  if (approvalPanel()?.reopen()) return;
+  showMainWindow();
+}
+
 function copyPaymentLink(): void {
   if (state.paymentLink) clipboard.writeText(state.paymentLink);
 }
@@ -554,6 +574,13 @@ function buildMenu(now = Date.now()): Menu {
   if (update !== null) {
     items.push(
       { label: update ? L('tray_restart_update', 'Restart to update to {{version}}', { version: update }) : L('tray_restart_update_plain', 'Restart to update'), icon: menuIcon('restart'), click: () => { markQuitting(); installUpdate?.(); } },
+      sep,
+    );
+  }
+  // A request waiting in the approval popup (hidden by a click elsewhere, or by opening this menu): show it again.
+  if (state.unlocked && state.approvals && approvalPanel()?.canReopen()) {
+    items.push(
+      { label: state.approvals > 1 ? L('tray_review_requests', 'Review requests ({{count}})', { count: state.approvals }) : L('tray_review_request', 'Review request'), icon: menuIcon('approvals'), click: answerApprovals },
       sep,
     );
   }
@@ -594,14 +621,14 @@ function buildMenu(now = Date.now()): Menu {
       for (const entry of named) {
         items.push(entry.kind === 'request'
           ? { label: waitingLabel(entry), icon: menuIcon('requests'), click: () => navigate('/dashboard/payments?tab=receive') }
-          : { label: waitingLabel(entry), icon: menuIcon('approvals'), click: () => showMainWindow() });
+          : { label: waitingLabel(entry), icon: menuIcon('approvals'), click: answerApprovals });
       }
       const more = waiting() - named.length;
-      if (more > 0) items.push({ label: L('tray_more', '+{{count}} more', { count: more }), click: () => (state.approvals ? showMainWindow() : navigate('/dashboard/payments?tab=receive')) });
+      if (more > 0) items.push({ label: L('tray_more', '+{{count}} more', { count: more }), click: () => (state.approvals ? answerApprovals() : navigate('/dashboard/payments?tab=receive')) });
     } else if (state.requests || state.approvals) {
       items.push(sep);
       if (state.requests) items.push({ label: L('tray_requests', 'Payment requests ({{count}})', { count: state.requests }), icon: menuIcon('requests'), click: () => navigate('/dashboard/payments?tab=receive') });
-      if (state.approvals) items.push({ label: L('tray_approvals', 'Waiting for your approval ({{count}})', { count: state.approvals }), icon: menuIcon('approvals'), click: () => showMainWindow() });
+      if (state.approvals) items.push({ label: L('tray_approvals', 'Waiting for your approval ({{count}})', { count: state.approvals }), icon: menuIcon('approvals'), click: answerApprovals });
     }
 
     items.push(sep);
@@ -657,7 +684,10 @@ function buildMenu(now = Date.now()): Menu {
     sep,
     { label: isMac ? L('tray_quit', 'Quit') : L('tray_quit_named', `Quit ${DISPLAY_NAME}`), ...shortcut('CmdOrCtrl+Q'), click: () => { quitting = true; app.quit(); } },
   );
-  return Menu.buildFromTemplate(items);
+  const menu = Menu.buildFromTemplate(items);
+  // Opening the menu puts the approval popup away; "Review request" brings it back.
+  if (typeof menu.on === 'function') menu.on('menu-will-show', () => approvalPanel()?.onTrayMenuOpen());
+  return menu;
 }
 
 /** "BSV Browser · 12,400 sats · 2 waiting"; "BSV Browser · Locked"; no amount while hidden. */
@@ -835,7 +865,8 @@ export function createTray(options: {
     tray.setToolTip(trayTooltip(state, bridgePaused()));
     tray.setContextMenu(buildMenu());
     // Windows: a left click opens the window, as notification-area apps do; the menu is on right click.
-    if (process.platform === 'win32') tray.on('click', () => showMainWindow());
+    // With a request waiting in the approval popup, the click shows that instead.
+    if (process.platform === 'win32') tray.on('click', () => { if (!(state.approvals && approvalPanel()?.reopen())) showMainWindow(); });
   } catch (error) {
     // No tray on this desktop (some Linux setups): closing the window then quits as before. The
     // settings below still work (start with the computer).
@@ -883,6 +914,15 @@ export function createTray(options: {
     return setTraySettings((next && typeof next === 'object' ? next : {}) as Partial<TraySettings>);
   });
 }
+
+/** The tray icon's position on screen, for the approval popup; null without a tray. */
+export function getTrayBounds(): Electron.Rectangle | null {
+  if (!tray || tray.isDestroyed()) return null;
+  try { return tray.getBounds(); } catch { return null; }
+}
+
+/** Something the menu shows changed outside it (the approval popup was hidden or shown). */
+export function refreshTrayMenu(): void { rebuild(); }
 
 /** The page reloaded or went away: assume locked until it says otherwise. */
 export function resetTrayState(): void {

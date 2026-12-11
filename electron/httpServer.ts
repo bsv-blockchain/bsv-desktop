@@ -58,6 +58,12 @@ function cancelPendingForPause(mainWindow: BrowserWindow): void {
   }
 }
 
+/** The asking site, for the locked approval popup: the host from Origin (or the originator header). */
+export function requestSite(headers: Record<string, string>): string {
+  const raw = headers.origin || headers.originator || '';
+  try { return new URL(raw).host || raw.slice(0, 200); } catch { return raw.slice(0, 200); }
+}
+
 function setCorsHeaders(res: Response): void {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Headers', '*');
@@ -219,7 +225,12 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
       // Refuse wallet methods while the vault is locked (cold-start gate).
       try {
         const vault = await import('./vault.js');
-        if (vault.hasVaultFile() && !vault.isUnlocked()) {
+        // While the app is in the background the approval popup offers Touch ID and the request
+        // waits for the wallet to open (approvalPanel.ts); otherwise it's refused as before.
+        const held = vault.hasVaultFile() && !vault.isUnlocked()
+          ? await (await import('./approvalPanel.js')).approvalPanel()?.holdLockedRequest(requestSite(headers)) ?? false
+          : true;
+        if (!held || (vault.hasVaultFile() && !vault.isUnlocked())) {
           setCorsHeaders(res);
           res.status(503).send(JSON.stringify({
             status: 'error',

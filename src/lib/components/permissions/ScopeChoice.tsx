@@ -11,26 +11,37 @@
  * `variant="pills"` is the compact form, for "How long?" under a prompt's details: a small
  * visible label and a wrapping row of pills, the chosen one filled blue with a check (so it
  * never rests on colour alone). Same keyboard and roles.
+ *
+ * `variant="menu"` is the popup by the tray icon's form: "Allow for" and the current choice as one
+ * button ("Always ▾"), which opens a menu of the others (menuitemradio). Saves the popup's height.
  */
-import { useId, useRef, type KeyboardEvent } from 'react'
-import { Box, Typography } from '@mui/material'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { Box, ButtonBase, Checkbox, FormControlLabel, Menu, MenuItem, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
+import { useTranslation } from 'react-i18next'
 import { alpha } from '@mui/material/styles'
-import { CheckmarkIcon } from '../icons'
+import { CheckmarkIcon, ChevronDownIcon } from '../icons'
 
-export interface ScopeOption<K extends string> { key: K; label: string }
+/** `phrase`: the choice as a whole phrase ("Always allow"), for the menu form, which then needs no label */
+export interface ScopeOption<K extends string> { key: K; label: string; phrase?: string }
 
 const CIRCLE = 22
 
-export default function ScopeChoice<K extends string> ({ options, value, onChange, labelledBy, disabled = false, variant = 'rows', label }: {
+/** "All from this site" beside the menu (siteTrust.ts) */
+export interface ScopeTrust { checked: boolean; onChange: (on: boolean) => void }
+
+export default function ScopeChoice<K extends string> ({ options, value, onChange, labelledBy, disabled = false, variant = 'rows', label, trust }: {
   options: ScopeOption<K>[]
   value: K
   onChange: (key: K) => void
   /** id of the text that names the group (the sheet's question) */
   labelledBy?: string
   disabled?: boolean
-  variant?: 'rows' | 'pills'
+  variant?: 'rows' | 'pills' | 'menu'
   /** a visible name for the group ("How long?"); it then names the group instead of `labelledBy` */
   label?: string
+  /** the menu form only: "All from this site" on the same line */
+  trust?: ScopeTrust | null
 }) {
   const rows = useRef<(HTMLDivElement | null)[]>([])
   const labelId = useId()
@@ -55,6 +66,8 @@ export default function ScopeChoice<K extends string> ({ options, value, onChang
         event.preventDefault(); onChange(options[index].key); break
     }
   }
+
+  if (variant === 'menu') return <ScopeMenu options={options} value={value} onChange={onChange} disabled={disabled} label={label} labelledBy={labelledBy} trust={trust} />
 
   if (variant === 'pills') {
     return (
@@ -155,6 +168,89 @@ export default function ScopeChoice<K extends string> ({ options, value, onChang
           </Box>
         )
       })}
+    </Box>
+  )
+}
+
+function ScopeMenu<K extends string> ({ options, value, onChange, disabled, label, labelledBy, trust }: {
+  options: ScopeOption<K>[]; value: K; onChange: (key: K) => void; disabled: boolean; label?: string; labelledBy?: string; trust?: ScopeTrust | null
+}) {
+  const { t } = useTranslation()
+  const trustHintId = useId()
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  // In a short window (the tray popup) the menu needs room under its button: a spacer grows the
+  // window while it's open, so the menu isn't cut off or squeezed into a scroller.
+  const [room, setRoom] = useState(0)
+  const open = (button: HTMLElement) => {
+    const view = button.ownerDocument.defaultView
+    const below = view ? view.innerHeight - button.getBoundingClientRect().bottom : Infinity
+    const needed = options.length * 44 + 24
+    setRoom(Math.max(0, Math.ceil(needed - below)))
+    setAnchor(button)
+  }
+  const close = () => { setAnchor(null); setRoom(0) }
+  const labelId = useId()
+  const menuId = useId()
+  const current = options.find(option => option.key === value) ?? options[0]
+  // Whole phrases ("Always allow ▾") read on their own; otherwise "Allow for" + the choice.
+  const phrased = options.every(option => !!option.phrase)
+  const text = (option: ScopeOption<K> | undefined) => (phrased ? option?.phrase : option?.label) ?? ''
+  if (phrased) label = undefined
+  return (
+    <Box sx={{ mt: 2, mb: 0.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+      {label && <Typography id={labelId} component="span" variant="body2" sx={{ color: 'text.secondary', fontWeight: 600 }}>{label}</Typography>}
+      <ButtonBase
+        onClick={event => open(event.currentTarget)}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={anchor ? true : undefined}
+        aria-controls={anchor ? menuId : undefined}
+        aria-labelledby={`${label ? labelId : labelledBy ?? ''} ${labelId}-value`.trim()}
+        sx={{
+          display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 32, pl: 1.5, pr: 1, borderRadius: 999,
+          // Shares the row with "All from this site", each taking half (all of it when alone).
+          flex: 1, minWidth: 0, justifyContent: 'center',
+          // Secondary, like "All from this site" beside it: the filled button is the Allow below.
+          bgcolor: theme => theme.tokens.fillTertiary, color: 'text.primary',
+          '&:hover': { bgcolor: theme => theme.tokens.fillSecondary },
+          '&:focus-visible': { outline: theme => `3px solid ${theme.tokens.focusRing}`, outlineOffset: 2 },
+          opacity: disabled ? 0.6 : 1,
+        }}
+      >
+        <Typography id={`${labelId}-value`} component="span" variant="body2" sx={{ fontWeight: 600, whiteSpace: 'nowrap', color: 'inherit' }}>{text(current)}</Typography>
+        <ChevronDownIcon aria-hidden="true" sx={{ fontSize: 16 }} />
+      </ButtonBase>
+      <Menu id={menuId} anchorEl={anchor} open={!!anchor} onClose={close} MenuListProps={{ 'aria-labelledby': label ? labelId : labelledBy, dense: true }}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} transformOrigin={{ vertical: 'top', horizontal: 'left' }}>
+        {options.map(option => {
+          const selected = option.key === value
+          return (
+            <MenuItem key={option.key} role="menuitemradio" aria-checked={selected} selected={selected} autoFocus={selected}
+              onClick={() => { onChange(option.key); close() }} sx={{ gap: 1, minHeight: 36, pr: 2 }}>
+              <CheckmarkIcon aria-hidden="true" sx={{ fontSize: 16, visibility: selected ? 'visible' : 'hidden' }} />
+              {text(option)}
+            </MenuItem>
+          )
+        })}
+      </Menu>
+      {trust && (
+        <>
+          <FormControlLabel
+            // A pill like the duration button: same height, room on both sides of the label.
+            sx={{
+              flex: 1, minWidth: 0, ml: 0, mr: 0, gap: 0.25, justifyContent: 'center', minHeight: 32, pl: 0.5, pr: 1.5, borderRadius: 999,
+              bgcolor: theme => theme.tokens.fillTertiary,
+              '&:hover': { bgcolor: theme => theme.tokens.fillSecondary },
+              '& .MuiFormControlLabel-label': { typography: 'body2', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
+            }}
+            control={<Checkbox size="small" checked={trust.checked} disabled={disabled} onChange={event => trust.onChange(event.target.checked)} inputProps={{ 'aria-describedby': trustHintId }} sx={{ p: 0.5 }} />}
+            label={t('prompts_trust_site')}
+            title={t('prompts_trust_site_hint')}
+          />
+          <Box component="span" id={trustHintId} sx={visuallyHidden}>{t('prompts_trust_site_hint')}</Box>
+        </>
+      )}
+      {room > 0 && <Box aria-hidden="true" sx={{ flexBasis: '100%', height: room, mt: -1 }} />}
     </Box>
   )
 }

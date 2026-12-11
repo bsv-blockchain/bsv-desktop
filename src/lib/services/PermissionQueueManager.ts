@@ -41,7 +41,8 @@ import {
   normalizeBridgeOrigin,
   trackPermissionForHttpBridge,
 } from './httpBridgeSession'
-import { gatePermissionRequest, type GateKind } from '../components/permissions/requestGate'
+import { gatePermissionRequest, trustCovers, type GateKind } from '../components/permissions/requestGate'
+import { siteTrust, trustGrantArgs, type SiteTrust } from '../components/permissions/siteTrust'
 import { normalizeOrigin } from '../components/permissions/approvalHistory'
 import { blockHost, currentBlockScope } from '../components/permissions/blockedApps'
 import { EcpmSession, type EcpmWallet } from '../ecpm/ecpmSession'
@@ -701,6 +702,16 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       void this._denyPermissionRequest(request.requestID)
       return false
     }
+    if (decision === 'grant-trusted') {
+      const trust = siteTrust.get(currentBlockScope(), request.originator)
+      const pm = this._permissionsManager as any
+      if (!trust || !pm) return true
+      recordRequestNow(draft, 'auto')
+      Promise.resolve()
+        .then(() => this._grantTrusted(kind, request, trust))
+        .catch((error: unknown) => console.warn('[PermissionQueue] trusted grant failed:', error))
+      return false
+    }
     if (decision === 'grant-session') {
       recordRequestNow(draft, 'auto')
       const pm = this._permissionsManager as any
@@ -725,6 +736,50 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       if (this._logPending.size > MAX_LOG_PENDING) this._logPending.delete(this._logPending.keys().next().value as string)
     }
     return true
+  }
+
+  /** A request "All from this site" answers, granted as its prompt would for that duration. */
+  private _grantTrusted(kind: GateKind, request: any, trust: SiteTrust): Promise<unknown> {
+    const pm = this._permissionsManager as any
+    if (kind === 'group') {
+      return pm.grantGroupedPermission({
+        requestID: request.requestID,
+        granted: request.permissions,
+        ...(trust.duration === 'session' ? { sessionDurationMs: SESSION_GRANT_MS } : { expiry: trust.duration === 'days30' ? Math.floor(trust.until / 1000) : 0 }),
+      })
+    }
+    return pm.grantPermission({ requestID: request.requestID, ...trustGrantArgs(trust) })
+  }
+
+  /**
+   * "All from this site" was just ticked: the site's other waiting requests it covers (keys and
+   * saved data; never payments, protected keys or the request on screen, `except`) are granted
+   * the same way and leave the queue.
+   */
+  grantTrustedWaiting(originator: string, except?: string): number {
+    const host = blockHost(normalizeOrigin(originator))
+    const trust = siteTrust.get(currentBlockScope(), originator)
+    if (!host || !trust || !this._permissionsManager) return 0
+    const same = (r: { requestID: string; originator?: string }) => r.requestID !== except && blockHost(normalizeOrigin(r.originator)) === host
+    const picked: Array<{ kind: GateKind; request: any }> = []
+    for (const r of [...this._protocolRequests, ...this._deferred.protocol]) {
+      if (same(r) && !r.colorLinkage && trustCovers('protocol', r)) picked.push({ kind: 'protocol', request: r })
+    }
+    for (const r of [...this._basketRequests, ...this._deferred.basket]) {
+      if (same(r)) picked.push({ kind: 'basket', request: r })
+    }
+    if (!picked.length) return 0
+    const ids = new Set(picked.map(p => p.request.requestID))
+    for (const id of ids) this._logAs(id, 'auto')
+    for (const p of picked) {
+      void Promise.resolve()
+        .then(() => this._grantTrusted(p.kind, p.request, trust))
+        .catch((error: unknown) => console.warn('[PermissionQueue] trusted grant failed:', error))
+    }
+    this._removeRequestIdsFromQueues(ids)
+    this._emitSnapshot()
+    if (this._allQueuesEmpty()) this.emit('focusReleasable', this._wasOriginallyFocused)
+    return ids.size
   }
 
   /**

@@ -32,6 +32,7 @@ import type { DirectPaySettings } from './utils/directPaySettings'
 
 import { ADMIN_ORIGINATOR, DEFAULT_SETTINGS, MESSAGEBOX_HOST } from './config'
 import { UserContext } from './UserContext'
+import { releaseApprovalFocus, requestApprovalFocus } from './components/permissions/approvalSurface'
 import { useWalletService, getWalletService } from './hooks/useWalletService'
 import { buildPermissionModuleRegistry } from './permissionModules/registry'
 import type { PermissionModuleDefinition, PermissionPromptHandler } from './permissionModules/types'
@@ -501,6 +502,14 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
     void refreshAppWallet().catch(error => console.error('[WalletContext] App bridge refresh failed:', error))
   }, [appWalletReady, managers.permissionsManager, profileStorageKey, refreshAppWallet])
 
+  // App requests outside the permission queue (ECPM, permission modules): the popup by the tray
+  // icon while the app is in the background, as for the queue (approvalSurface.ts).
+  const approvalFocusRequested = useCallback(() => requestApprovalFocus(onFocusRequested), [onFocusRequested])
+  const approvalFocusRelinquished = useCallback(async () => {
+    if (releaseApprovalFocus()) return
+    await onFocusRelinquished()
+  }, [onFocusRelinquished])
+
   // ---- Context value ----
   const contextValue = useMemo<WalletContextValue>(() => ({
     ...walletServiceValues,
@@ -511,7 +520,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
     <WalletContext.Provider value={contextValue}>
       {children}
       <PermissionPromptHost>
-        <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={onFocusRequested} />
+        <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={approvalFocusRequested} />
         {permissionModuleRegistry.map(module => {
           if (!enabledPermissionModules.includes(module.id) || !module.Prompt) return null
           const Prompt = module.Prompt
@@ -521,8 +530,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
               id={module.id}
               paletteMode={tokenPromptPaletteMode}
               isFocused={isFocused}
-              onFocusRequested={onFocusRequested}
-              onFocusRelinquished={onFocusRelinquished}
+              onFocusRequested={approvalFocusRequested}
+              onFocusRelinquished={approvalFocusRelinquished}
               onRegister={registerPermissionPromptHandler}
               onUnregister={unregisterPermissionPromptHandler}
             />

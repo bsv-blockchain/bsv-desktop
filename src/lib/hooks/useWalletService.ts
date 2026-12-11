@@ -11,6 +11,7 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, useCallback } from 'react'
 import { Utils } from '@bsv/sdk'
 import { UserContext } from '../UserContext'
+import { releaseApprovalFocus, requestApprovalFocus } from '../components/permissions/approvalSurface'
 import { WalletService, WalletServiceSnapshot } from '../services/WalletService'
 import type { QueueSnapshot } from '../services/PermissionQueueManager'
 import type { PeerPaySnapshot } from '../services/PeerPayManager'
@@ -191,11 +192,14 @@ export function useWalletService() {
       const currentlyFocused = await isFocused()
       svc.permissionQueue.setWasOriginallyFocused(currentlyFocused)
       if (!currentlyFocused) {
-        await onFocusRequested()
+        // In the background: the popup by the tray icon, or the window brought forward (approvalSurface.ts).
+        await requestApprovalFocus(onFocusRequested)
       }
     }
 
     const handleFocusReleasable = (wasOriginallyFocused: boolean) => {
+      // The popup closes; it never took focus, so there is none to hand back.
+      if (releaseApprovalFocus()) return
       if (!wasOriginallyFocused) {
         onFocusRelinquished()
       }

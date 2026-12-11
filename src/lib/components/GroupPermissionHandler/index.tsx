@@ -87,7 +87,7 @@ const GroupPermissionHandler = () => {
   // "How long?": Until I lock (always the start: nothing on chain, no fee), For 30 days or Always.
   // While the spending limit is ticked only the stored choices show: the toolbox keeps a spending
   // limit as a stored monthly limit whatever is picked (promptDuration.ts).
-  const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0, !!spendingAuthorization?.enabled)
+  const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0, !!spendingAuthorization?.enabled, spendingAuthorization?.enabled ? undefined : groupPermissionRequests[0]?.originator)
 
   // Whether this site has asked or been approved before (counted only while actually shown).
   const { approve } = useSiteHistory(

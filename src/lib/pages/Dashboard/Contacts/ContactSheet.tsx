@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next'
 import type { WalletAction } from '@bsv/sdk'
 
 import BottomSheet from '../../../components/BottomSheet'
-import { ChatbubbleOutlineIcon, CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon } from '../../../components/icons'
+import { ChatbubbleOutlineIcon, CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon, CloudOfflineOutlineIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { toast } from '../../../utils/toast'
 import { WalletContext } from '../../../WalletContext'
@@ -78,7 +78,7 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest, onMes
   const totals = contactTotals(sent.actions)
   const amount = (sats: number) => masked ? <Box component="span" role="img" aria-label={t('home_balance_hidden')}>•••</Box> : <AmountDisplay>{sats}</AmountDisplay>
   const rename = () => run(async () => { const next = cleanName(name); if (next !== view.name) await save({ ...view, name: next }); setRenaming(false) })
-  const star = () => run(() => save({ ...view, favourite: !view.favourite }))
+  const star = () => run(async () => { await save({ ...view, favourite: !view.favourite }) })
   const drop = () => run(async () => {
     await remove(view)
     onClose()
@@ -102,6 +102,10 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest, onMes
       <Typography variant="body2" color="text.secondary">
         {[view.kind === 'identity' ? t('contacts_kind_identity') : t('contacts_kind_address'), view.certifiedName && view.certifiedName !== view.name ? t('contacts_certified_as', { name: view.certifiedName }) : view.badgeLabel].filter(Boolean).join(' · ')}
       </Typography>
+      {view.localOnly && <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mt: 0.5, px: 1.5, py: 0.75, borderRadius: 999, bgcolor: theme => theme.tokens.fillTertiary, maxWidth: 420 }}>
+        <CloudOfflineOutlineIcon aria-hidden sx={{ fontSize: 16, color: 'text.secondary', flexShrink: 0 }} />
+        <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'left', textWrap: 'pretty' }}>{t('contacts_local_only_note')}</Typography>
+      </Stack>}
     </Stack>
 
     <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 2.5 }}>

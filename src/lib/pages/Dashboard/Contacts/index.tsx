@@ -211,7 +211,7 @@ export default function Contacts() {
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="subtitle2" noWrap>{label}</Typography>
                 <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
-                  {[contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
+                  {[contact.localOnly ? t('contacts_local_only') : '', contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
                 </Typography>
               </Box>
             </Box>

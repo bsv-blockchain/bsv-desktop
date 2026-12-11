@@ -97,8 +97,10 @@ export default function Messages () {
     const d = new Date(iso)
     return formatWith(d.toDateString() === today ? formats.time : formats.date, d)
   }
-  const showList = !narrow || !current
-  const showThread = !narrow || !!current
+  // No chats yet (and none loading): on a wide window the empty list column only repeats the empty state, so the right pane takes the whole card.
+  const noChats = !!messenger && all.length === 0
+  const showList = narrow ? !current : !noChats
+  const showThread = narrow ? !!current : true
 
   // The row's text is worked out here; the row itself (ChatRow) renders again only when it changes.
   const row = (c: ChatSummary) => {
@@ -146,9 +148,12 @@ export default function Messages () {
         <Typography variant="h1">{t('msg_title')}</Typography>
         <Typography color="text.secondary" sx={{ mt: 1 }}>{t('msg_subtitle')}</Typography>
       </Box>
-      <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewOpen(true)} disabled={!messenger} sx={{ borderRadius: 999, px: 2.25 }}>{t('msg_new_chat')}</Button>
-      <Tooltip title={t('msg_more')}><IconButton onClick={event => setMenu(event.currentTarget)} aria-label={t('msg_more')} aria-haspopup="menu" aria-expanded={!!menu || undefined} aria-controls={menu ? 'msg-more-menu' : undefined} sx={{ bgcolor: theme => theme.tokens.fillTertiary }}><EllipsisHorizontalIcon /></IconButton></Tooltip>
-      <Menu id="msg-more-menu" anchorEl={menu} open={!!menu} onClose={() => setMenu(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }} MenuListProps={{ 'aria-label': t('msg_more'), dense: true }}>
+      {/* New chat, then the ellipsis menu, the same height side by side (as on Contacts). */}
+      <Stack direction="row" alignItems="stretch" gap={1} sx={{ flexShrink: 0, mt: 1 }}>
+      <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewOpen(true)} disabled={!messenger}>{t('msg_new_chat')}</Button>
+      <Tooltip title={t('msg_more')}><IconButton onClick={event => setMenu(event.currentTarget)} aria-label={t('msg_more')} aria-haspopup="menu" aria-expanded={!!menu || undefined} aria-controls={menu ? 'msg-more-menu' : undefined} sx={{ height: 'auto', aspectRatio: '1', color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}><EllipsisHorizontalIcon /></IconButton></Tooltip>
+      </Stack>
+      <Menu id="msg-more-menu" anchorEl={menu} open={!!menu} onClose={() => setMenu(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }} MenuListProps={{ 'aria-label': t('msg_more') }}>
         <MenuItem disabled={!messenger || !unreadChats.length} onClick={() => { setMenu(null); markAllRead() }}><ListItemIcon><CheckmarkDoneOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_mark_all_read')}</ListItemText></MenuItem>
         <MenuItem disabled={!messenger} onClick={() => { setMenu(null); check() }}><ListItemIcon><SyncOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_check_now')}</ListItemText></MenuItem>
         <Divider component="li" role="separator" />
@@ -161,7 +166,7 @@ export default function Messages () {
     {snapshot.status === 'error' && <Typography color="error" sx={{ mb: 2 }}>{t('msg_error', { message: snapshot.error ?? '' })}</Typography>}
     {snapshot.status === 'removed' && <Typography color="text.secondary" sx={{ mb: 2 }}>{t('msg_device_unlinked')}</Typography>}
 
-    <Paper elevation={0} sx={{ borderRadius: 4, overflow: 'hidden', display: 'grid', gridTemplateColumns: narrow ? '1fr' : '320px 1fr', height: 'max(480px, calc(100vh - 250px - var(--announcement-height, 0px)))', bgcolor: 'background.paper' }}>
+    <Paper elevation={0} sx={{ borderRadius: 4, overflow: 'hidden', display: 'grid', gridTemplateColumns: narrow || !showList ? '1fr' : '320px 1fr', height: 'max(480px, calc(100vh - 250px - var(--announcement-height, 0px)))', bgcolor: 'background.paper' }}>
       {showList && <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: narrow ? 'none' : '1px solid', borderColor: theme => theme.tokens.separator }}>
         <Box sx={{ p: 1.5 }}>
           <TextField size="small" fullWidth value={query} onChange={event => setQuery(event.target.value)} placeholder={t('msg_search')} inputProps={{ 'aria-label': t('msg_search') }}
@@ -319,7 +324,7 @@ function NewChatSheet ({ open, onClose, messenger, onStarted }: { open: boolean;
           <Checkbox checked={picked.includes(c.recipient)} onChange={() => toggle(c.recipient)} inputProps={{ 'aria-label': c.name || shortKey(c.recipient) }} />
         </Box>
       </Box>)}
-      {!shown.length && !pasted && <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3 }}>{people.length ? t('msg_new_chat_no_match') : t('msg_new_chat_no_contacts')}</Typography>}
+      {!shown.length && !pasted && <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3, textWrap: 'balance' }}>{people.length ? t('msg_new_chat_no_match') : t('msg_new_chat_no_contacts')}</Typography>}
     </Box>
   </BottomSheet>
 }
@@ -500,7 +505,7 @@ function DevicesSheet ({ open, onClose, messenger }: { open: boolean; onClose: (
     <ButtonBase onClick={linkDevice} sx={{ mt: 2, width: '100%', display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, borderRadius: 3, textAlign: 'left', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary }, '&.Mui-focusVisible': { outline: theme => `3px solid ${theme.tokens.focusRing}` } }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="body2" fontWeight={600}>{t('msg_link_device')}</Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textWrap: 'pretty' }}>{t('msg_link_device_hint')}</Typography>
+        <Typography variant="caption" color="text.secondary" noWrap title={t('msg_link_device_hint')} sx={{ display: 'block' }}>{t('msg_link_device_hint')}</Typography>
       </Box>
       <ChevronForwardIcon aria-hidden sx={{ fontSize: 18, color: 'text.secondary' }} />
     </ButtonBase>

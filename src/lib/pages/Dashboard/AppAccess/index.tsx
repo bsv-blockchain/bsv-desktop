@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
 import SessionAccessList from '../../../components/SessionAccessList';
-import { Typography, Grid, Tab, Tabs, Box } from '@mui/material';
+import { Typography, Grid, Stack, Tab, Tabs, Box } from '@mui/material';
 import { useHistory, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from '../../../utils/toast'
@@ -18,6 +18,8 @@ import CertificateAccessList from '../../../components/CertificateAccessList';
 import ProtocolPermissionList from '../../../components/ProtocolPermissionList';
 import { OpenOutlineIcon } from '../../../components/icons'
 import CopyButton from '../../../components/CopyButton';
+import AppTile from '../../../components/AppTile';
+import { pillTabs } from '../../../components/pillTabs';
 import AccessPageSkeleton from '../AccessPageSkeleton';
 import { useBackCommand } from '../useBackCommand';
 import LoadFailed from '../LoadFailed';
@@ -40,7 +42,9 @@ const AppAccess: React.FC = () => {
   const history = useHistory();
   useBackCommand(history);
   const { t } = useTranslation();
-  const { managers } = useContext(WalletContext);
+  const { managers, recentApps } = useContext(WalletContext);
+  // What the wallet remembers of the app from using it: its name and icon.
+  const known = recentApps.find(app => app.domain === originator)
 
   // State for tab management
   const [tabValue, setTabValue] = useState<string>(
@@ -130,11 +134,11 @@ const AppAccess: React.FC = () => {
 
   return (
     <Box>
-      <Grid container spacing={3} direction='column' sx={{ p: 2 }}>
-        <Grid item>
+      {/* The header (back, the app's tile, name and address, Open app), a line on what this page is, then the tabs. */}
+      <Stack spacing={2} sx={{ mb: 3 }}>
           <PageHeader
             history={history}
-            title={appData.name}
+            title={known?.name || appData.name}
             subheading={
               <Box>
                 <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>
@@ -144,30 +148,27 @@ const AppAccess: React.FC = () => {
               </Box>
             }
             icon={appData.iconURL || DEFAULT_APP_ICON}
+            // The app's own tile: its saved icon, else the site's favicon, else a lettered tile (as everywhere else).
+            iconNode={<Box aria-hidden="true"><AppTile name={known?.name || appData.name} icon={known?.iconImageUrl} domain={appData.domain} size={72} /></Box>}
             buttonTitle={t('apps_menu_open')}
             buttonIcon={<OpenOutlineIcon aria-hidden />}
             onClick={handleLaunchApp}
           />
-        </Grid>
-        <Grid item>
           <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
             {t('i18nfix_app_access_intro')}
           </Typography>
-        </Grid>
-        {/* Approvals that hold until the wallet locks, with nothing saved (shown only when there are some). */}
-        <SessionAccessList originator={appData.domain} />
-      </Grid>
+          {/* Approvals that hold until the wallet locks, with nothing saved (shown only when there are some). */}
+          <SessionAccessList originator={appData.domain} sx={{ mx: 0 }} />
+      </Stack>
 
+      {/* The app's pill tabs, as elsewhere in the app; they scroll sideways when the window is narrow. */}
       <Tabs
         value={tabValue}
         onChange={handleTabChange}
-        indicatorColor='primary'
-        textColor='primary'
         variant='scrollable'
-        scrollButtons='auto'
-        allowScrollButtonsMobile
+        scrollButtons={false}
         aria-label={t('a11y_access_app_tabs_label', { name: appData.name })}
-        sx={{ mb: 2 }}
+        sx={theme => ({ ...pillTabs(theme), mb: 2, width: 'fit-content', maxWidth: '100%' })}
       >
         <Tab label={t('i18nfix_tab_protocols')} value='0' id='app-access-tab-0' aria-controls='app-access-tabpanel-0' />
         <Tab label={t('i18nfix_tab_spending')} value='1' id='app-access-tab-1' aria-controls='app-access-tabpanel-1' />
@@ -176,7 +177,7 @@ const AppAccess: React.FC = () => {
       </Tabs>
 
       {tabValue === '0' && (
-        <Box sx={{ p: { xs: 1, sm: 4 } }} role='tabpanel' id='app-access-tabpanel-0' aria-labelledby='app-access-tab-0'>
+        <Box role='tabpanel' id='app-access-tabpanel-0' aria-labelledby='app-access-tab-0'>
           <ProtocolPermissionList
             app={url}
             clickable
@@ -187,17 +188,25 @@ const AppAccess: React.FC = () => {
       )}
 
       {tabValue === '1' && (
-        <Box sx={{ p: { xs: 1, sm: 4 } }} role='tabpanel' id='app-access-tabpanel-1' aria-labelledby='app-access-tab-1'>
+        <Box role='tabpanel' id='app-access-tabpanel-1' aria-labelledby='app-access-tab-1'>
           {/* Pay automatically: this app's own auto-pay choice, above its monthly limit. */}
-          <AutoPaySiteControl originator={appData.domain} />
-          <SpendingAuthorizationList
-            app={appData.domain}
-          />
+          {/* Pay automatically and the monthly limit, on one card with a hairline between (each draws its
+              own card elsewhere; here their surfaces give way to this one). */}
+          <Box sx={{ bgcolor: 'background.paper', borderRadius: 4, overflow: 'hidden',
+            '& > section': { bgcolor: 'transparent', borderRadius: 0, mb: 0 } }}>
+            <AutoPaySiteControl originator={appData.domain} />
+            <Box sx={{ borderTop: theme => `1px solid ${theme.tokens.hairline}`, p: { xs: 2, sm: 2.5 },
+              '& section': { bgcolor: 'transparent', borderRadius: 0, p: 0 } }}>
+              <SpendingAuthorizationList
+                app={appData.domain}
+              />
+            </Box>
+          </Box>
         </Box>
       )}
 
       {tabValue === '2' && (
-        <Box sx={{ p: { xs: 1, sm: 4 } }} role='tabpanel' id='app-access-tabpanel-2' aria-labelledby='app-access-tab-2'>
+        <Box role='tabpanel' id='app-access-tabpanel-2' aria-labelledby='app-access-tab-2'>
           <BasketAccessList
             app={appData.domain}
             itemsDisplayed='baskets'
@@ -210,7 +219,7 @@ const AppAccess: React.FC = () => {
 
       {
         tabValue === '3' && (
-          <Box sx={{ p: 2 }} role='tabpanel' id='app-access-tabpanel-3' aria-labelledby='app-access-tab-3'>
+          <Box role='tabpanel' id='app-access-tabpanel-3' aria-labelledby='app-access-tab-3'>
             <CertificateAccessList
               app={appData.domain}
               type='certificates'

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  AUTO_PAY_COOLDOWN_MS, AUTO_PAY_DAILY_CAP_SATS, AUTO_PAY_SITE_PRESETS, AUTO_PAY_THRESHOLDS, DEFAULT_AUTO_PAY_THRESHOLD,
+  AUTO_PAY_COOLDOWN_MS, AUTO_PAY_DAILY_CAP_SATS, AUTO_PAY_SITE_MAX_SATS, AUTO_PAY_SITE_PRESETS, AUTO_PAY_THRESHOLDS, DEFAULT_AUTO_PAY_THRESHOLD,
   autoPayKey, autoPayThreshold, parseLedger, parseSiteLimits, readAutoPay, saveLedger, setAutoPayThreshold, setSiteLimit, siteLimit,
   type AutoPayStorage,
 } from '../src/lib/services/autoPay/autoPaySettings'
@@ -25,7 +25,7 @@ describe('auto-pay defaults (as mobile)', () => {
     expect(DEFAULT_AUTO_PAY_THRESHOLD).toBe(100_000)
     expect(AUTO_PAY_COOLDOWN_MS).toBe(10_000)
     expect(AUTO_PAY_DAILY_CAP_SATS).toBe(1_000_000)
-    expect(AUTO_PAY_SITE_PRESETS).toEqual([100, 1_000, 10_000])
+    expect(AUTO_PAY_SITE_PRESETS).toEqual([218, 10_000, 100_000])
     expect(AUTO_PAY_THRESHOLDS).toEqual([0, 100, 1_000, 10_000, 100_000])
   })
 })
@@ -54,6 +54,18 @@ describe('auto-pay settings, per profile', () => {
     setAutoPayThreshold(store, ALICE, 1_000, NOW)
     setSiteLimit(store, ALICE, 'a.example', 100, NOW)
     expect(readAutoPay(store, ALICE, NOW).threshold).toBe(1_000)
+  })
+
+  it('never lets one app auto-pay more per payment than the wallet-wide maximum', () => {
+    expect(AUTO_PAY_SITE_MAX_SATS).toBe(100_000)
+    const store = memory()
+    setSiteLimit(store, ALICE, 'big.example', 100_000, NOW)
+    setSiteLimit(store, ALICE, 'bigger.example', 100_001, NOW)
+    const read = readAutoPay(store, ALICE, NOW)
+    expect(siteLimit(read, 'big.example')).toBe(100_000)
+    expect(siteLimit(read, 'bigger.example')).toBeUndefined()
+    // A limit saved above it before the cap is read as the cap.
+    expect(parseSiteLimits({ 'old.example': 1_000_000 })).toEqual({ 'old.example': 100_000 })
   })
 
   it('ignores nonsense: negative, fractional, too large, unknown version, bad JSON', () => {

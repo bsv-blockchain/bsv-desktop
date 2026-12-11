@@ -1,3 +1,4 @@
+import { pillTabs } from './pillTabs'
 import { useState, useEffect, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button, Typography, TextField, Box, IconButton, Tooltip, Tabs, Tab } from '@mui/material'
@@ -99,7 +100,7 @@ const FundingHandler: React.FC = () => {
   return (
     <CustomDialog sheet open={open} onClose={handleClose} title={t('funding_dialog_title')} maxWidth="md">
       <Box>
-        <Tabs value={tabValue} onChange={handleTabChange} aria-label={t('funding_aria_label')}>
+        <Tabs value={tabValue} onChange={handleTabChange} aria-label={t('funding_aria_label')} sx={theme => ({ ...pillTabs(theme), width: 'fit-content', maxWidth: '100%', mb: 1 })}>
           <Tab label={t('funding_tab_simple')} id="funding-tab-0" aria-controls="funding-tabpanel-0" />
           <Tab label={t('funding_tab_advanced')} id="funding-tab-1" aria-controls="funding-tabpanel-1" />
         </Tabs>

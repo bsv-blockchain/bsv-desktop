@@ -116,7 +116,7 @@ const CertificateAccess: React.FC = () => {
   if (!certDefinition) {
     return (
       <Box sx={{ maxWidth: 880 }}>
-        <Button onClick={() => history.goBack()} startIcon={<ArrowBackIcon />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{t('access_back')}</Button>
+        <Button onClick={() => history.goBack()} startIcon={<ArrowBackIcon sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{t('access_back')}</Button>
         <Paper elevation={0} sx={{ borderRadius: 4 }}>
           <EmptyState art={<NoMatchArt />} headingComponent="h1" title={t('trustx_cert_not_found_title')} body={t('trustx_cert_not_found_body')} />
         </Paper>
@@ -129,7 +129,7 @@ const CertificateAccess: React.FC = () => {
 
   return (
     <Box sx={{ maxWidth: 880 }}>
-      <Button onClick={() => history.goBack()} startIcon={<ArrowBackIcon />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{t('access_back')}</Button>
+      <Button onClick={() => history.goBack()} startIcon={<ArrowBackIcon sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{t('access_back')}</Button>
 
       {/* The type: its icon, name, what it is, and its ID for reference. */}
       <Stack direction="row" gap={2.5} alignItems="center" sx={{ mb: 2 }}>

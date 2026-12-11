@@ -33,7 +33,7 @@ import { PermissionToken } from '@bsv/wallet-toolbox-client'
 import { CloseIcon } from '../icons'
 import { useAccessListKeys } from '../../pages/Dashboard/useAccessListKeys'
 import { ROVING_LIST_SX } from '../../pages/Dashboard/useRovingList'
-import { EmptyState } from '../art/EmptyState'
+import { EMPTY_ART_HEIGHT, EmptyState } from '../art/EmptyState'
 import { PermissionsArt } from '../art/PermissionsArt'
 
 interface AppGrant {
@@ -215,10 +215,8 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
   // Asked to show the list even when empty: say it's empty, rather than a blank list and "0 grants".
   if (grants.length === 0) {
     if (!loaded) return <></>
-    return <>
-      {listHeaderTitle && <Typography variant="overline" component="h3" color="text.secondary" sx={{ display: 'block', px: 2 }}>{listHeaderTitle}</Typography>}
-      <EmptyState compact art={<PermissionsArt scale={0.7} />} headingComponent="p" title={app ? t('trustx_cert_list_empty_app') : t('trustx_cert_list_empty')} />
-    </>
+    // No list heading over nothing: the empty state's own title is the heading.
+    return <EmptyState compact art={<PermissionsArt scale={0.7} />} artHeight={EMPTY_ART_HEIGHT} headingComponent="h3" title={app ? t('trustx_cert_list_empty_app') : t('trustx_cert_list_empty')} />
   }
 
   return (

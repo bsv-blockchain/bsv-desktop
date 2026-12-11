@@ -411,9 +411,16 @@ export const SpendingAuthorizationList: FC<Props> = ({
             </Box>
           ) : (
             <>
-              {/* No spending limit yet: the empty state, then the form to set one. */}
-              <EmptyState compact art={<PermissionsArt scale={0.7} />} title={t('spending_auth_list_ask_permission')} body={t('spending_auth_list_allow_spend')} headingComponent="h2" />
-              <Box display="flex" alignItems="center" gap={2} justifyContent="center" flexWrap="wrap">
+              {/* No spending limit yet: a row like "Pay automatically" above it, what it means on the
+                  left and the amount to allow on the right. */}
+              <Box component="section" aria-labelledby="spending-limit-title" sx={{ textAlign: 'left', p: { xs: 2, sm: 2.5 }, borderRadius: 4, bgcolor: 'background.paper',
+                display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, gap: 2 }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography id="spending-limit-title" variant="subtitle2" component="h2">{t('spending_row_title')}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25, textWrap: 'pretty' }}>{t('spending_row_none')}</Typography>
+                </Box>
+              {/* The amount and Save limit as one control: the field's square right edge meets the button. */}
+              <Box display="flex" alignItems="stretch" sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
                 <TextField
                   value={isEditingLimit ? tempLimit : ''}
                   onChange={(e) => {
@@ -440,22 +447,27 @@ export const SpendingAuthorizationList: FC<Props> = ({
                     startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment>
                   }}
                   sx={{
-                    width: 220,
+                    width: { xs: '100%', sm: 200 },
+                    flex: { xs: 1, sm: '0 0 auto' },
                     maxWidth: '100%',
+                    // Joined to Save limit: square on the right, where the button meets it.
+                    '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0, height: '100%' },
+                    '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 },
                     '& input[type=number]': { MozAppearance: 'textfield' },
                     '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
                     '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 }
                   }}
                 />
-                {tempLimit && (
-                  <Button
+                <Button
+                    variant="contained"
                     onClick={() => createSpendingAuthorization(parseFloat(tempLimit))}
                     disabled={busy.create || busy.waitingForAuth || !tempLimit || (unit.kind === 'fiat' && !fiatRatesReady)}
-                    size="small"
+                    disableElevation
+                    sx={{ borderRadius: '0 10px 10px 0', px: 2.5, fontWeight: 600, flexShrink: 0, minHeight: 40, boxShadow: 'none' }}
                   >
                     {busy.create ? (<><CircularProgress size={16} sx={{ mr: 1 }} color="inherit" aria-hidden />{t('spending_auth_list_creating')}</>) : t('spending_auth_list_submit')}
                   </Button>
-                )}
+              </Box>
               </Box>
             </>
           )}

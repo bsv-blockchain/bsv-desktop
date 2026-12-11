@@ -1,20 +1,17 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { specialProtocolName, specialProtocolNote } from '../../../components/permissions/protocolKinds';
-import {
-  Typography,
-  Grid,
-  Link as MuiLink, // Renamed to avoid conflict
-  Paper,
-  Box,
-} from '@mui/material';
+import { Typography, Grid, Link as MuiLink, // Renamed to avoid conflict
+  Paper, Box, Stack } from '@mui/material';
 
 import { useHistory, useParams } from 'react-router-dom';
 import { toast } from '../../../utils/toast'
 import { useTranslation } from 'react-i18next';
+import { OpenOutlineIcon } from '../../../components/icons';
 import PageHeader from '../../../components/PageHeader'; // Assuming this component exists and is TSX
 // import ProtocolPermissionList from '../../../components/ProtocolPermissionList'; // Needs migration/creation
 import { WalletContext } from '../../../WalletContext';
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps';
+import { deterministicImage } from '../../../utils/deterministicImage';
 import ProtocolPermissionList from '../../../components/ProtocolPermissionList';
 import { RegistryClient, SecurityLevel } from '@bsv/sdk';
 import CopyButton from '../../../components/CopyButton';
@@ -149,68 +146,48 @@ const ProtocolAccess: React.FC = () => {
   const description = specialProtocolNote(t, protocolId, securityLevel) ?? protocolDetails.description;
 
   return (
-    <Grid container spacing={3} direction='column' sx={{ p: 2 }}> {/* Added padding */}
-      <Grid item>
-        <PageHeader
-          history={history}
-          title={protocolName}
-          subheading={
-            <Box>
-              <Typography variant='caption' color='textSecondary' display='block'>
-                Security level: <Typography variant='caption' fontWeight={600 /* the value stands out from its label */}>{securityLevel}</Typography>
-              </Typography>
-              <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', mt: -0.5 }}>
-                Protocol ID: <Typography variant='caption' sx={{ ml: 0.5, wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>{protocolID}</Typography>
-                <CopyButton value={protocolID} label={t('a11y_access_copy_protocol_id')} sx={{ ml: 0.5 }} />
-              </Typography>
-            </Box>
-          }
-          icon={iconURL || DEFAULT_APP_ICON}
-          showButton={false}
-          buttonTitle="" // Added dummy prop
-          onClick={() => { }} // Added dummy prop
-        />
-      </Grid>
-
-      {description && (
-        <Grid item>
-          <Typography variant='h5' component='h2' sx={{ mb: 1 }}>
-            Protocol description
-          </Typography>
-          <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
-            {description}
-          </Typography>
-        </Grid>
-      )}
-
-      {documentationURL && (
-        <Grid item>
-          <Typography variant='h5' component='h2' sx={{ mb: 1 }}>
-            Learn more
-          </Typography>
-          <Typography variant='body2' color='textSecondary'>Learn how to use this protocol:</Typography>
-          <MuiLink href={documentationURL} target='_blank' rel='noopener noreferrer' variant='body2' sx={{ display: 'block', mt: 1, overflowWrap: 'anywhere' }}>{documentationURL}</MuiLink>
-        </Grid>
-      )}
-
-      <Grid item sx={{ p: '1em' }}> {/* Consider adjusting padding */}
-        <Paper component='section' aria-labelledby='protocol-apps-heading' elevation={3} sx={{ p: 3, borderRadius: 2 }}>
-          <Typography id='protocol-apps-heading' variant='h4' component='h2' sx={{ mb: 1.5 }}>
-            Apps with access
-          </Typography>
+    <Stack spacing={3}>
+      <PageHeader
+        history={history}
+        title={protocolName}
+        subheading={
           <Box>
-            <ProtocolPermissionList
-              protocol={protocolID}
-              securityLevel={securityLevel}
-              // counterparty={counterparty} // Counterparty might not be relevant here, depends on list context
-              itemsDisplayed='apps'
-              canRevoke
-              showEmptyList
-            />
+            <Typography variant='caption' color='textSecondary' display='block'>
+              {t('proto_page_level')}: <Typography variant='caption' component='span' fontWeight={600}>{securityLevel}</Typography>
+            </Typography>
+            <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
+              {t('proto_page_id')}: <Typography variant='caption' component='span' sx={{ ml: 0.5, wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>{protocolID}</Typography>
+              <CopyButton value={protocolID} label={t('a11y_access_copy_protocol_id')} sx={{ ml: 0.5 }} />
+            </Typography>
           </Box>
-        </Paper>
-      </Grid>
-    </Grid>
+        }
+        icon={iconURL && iconURL !== DEFAULT_APP_ICON ? iconURL : deterministicImage(protocolID || protocolName)}
+        showButton={false}
+        buttonTitle=''
+        onClick={() => { }}
+      />
+
+      {/* What it is and where to read more, as plain sections */}
+      {(description || documentationURL) && <Box component='section' aria-labelledby='protocol-about-heading' sx={{ maxWidth: '68ch' }}>
+        <Typography id='protocol-about-heading' variant='subtitle1' component='h2' sx={{ fontWeight: 600, mb: 0.5 }}>{t('proto_page_about')}</Typography>
+        {description && <Typography variant='body2' color='textSecondary'>{description}</Typography>}
+        {documentationURL && <MuiLink href={documentationURL} target='_blank' rel='noopener noreferrer' variant='body2' sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mt: 1, overflowWrap: 'anywhere', fontWeight: 500 }}>
+          {t('proto_page_learn_more')}<OpenOutlineIcon aria-hidden='true' sx={{ fontSize: 15 }} />
+        </MuiLink>}
+      </Box>}
+
+      {/* The apps allowed to use it, each on its own card, with Revoke */}
+      <Box component='section' aria-labelledby='protocol-apps-heading'>
+        <Typography id='protocol-apps-heading' variant='subtitle1' component='h2' sx={{ fontWeight: 600, mb: 1 }}>{t('proto_page_apps')}</Typography>
+        <ProtocolPermissionList
+          protocol={protocolID}
+          securityLevel={securityLevel}
+          itemsDisplayed='apps'
+          canRevoke
+          showEmptyList
+        />
+      </Box>
+    </Stack>
   );
 };
 

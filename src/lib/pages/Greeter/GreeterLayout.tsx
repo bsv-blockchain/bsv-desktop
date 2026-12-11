@@ -83,25 +83,27 @@ export function ExplainerPanel({ art, groups, columns = false, inline = false, l
   </Box>
 }
 
-/** Live steps while something works: done (check), now (spinner-like pulse), to come (dim). */
+/**
+ * Live steps while something works, one at a time: the step being done now, with a pulsing mark,
+ * lifts in over the last; three small dots below say how far along it is. Screen readers hear each
+ * new step ("Step 2 of 3: …").
+ */
 export function ProgressSteps({ steps, current, label }: { steps: string[]; current: number; label: string }) {
-  return <Box component="ol" aria-label={label} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-    {steps.map((step, index) => {
-      const done = index < current
-      const now = index === current
-      return <Stack component="li" key={step} direction="row" alignItems="center" gap={1.5} aria-current={now ? 'step' : undefined}
-        sx={{ color: done || now ? 'text.primary' : 'text.secondary', transition: 'color 240ms ease' }}>
-        <Box aria-hidden sx={{ width: 20, height: 20, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', position: 'relative',
-          bgcolor: done ? 'text.primary' : 'transparent', border: done ? 'none' : '1.5px solid', borderColor: now ? 'text.primary' : 'divider',
-          ...(now && { '&::after': { content: '""', position: 'absolute', inset: -5, borderRadius: '50%', border: '1.5px solid', borderColor: 'text.primary', opacity: 0, animation: 'greeterStepPing 1.6s ease-out infinite' } }),
-          '@keyframes greeterStepPing': { '0%': { transform: 'scale(0.7)', opacity: 0.5 }, '100%': { transform: 'scale(1.25)', opacity: 0 } },
-          '@media (prefers-reduced-motion: reduce)': { '&::after': { animation: 'none' } } }}>
-          {done && <Box component="svg" viewBox="0 0 16 16" sx={{ width: 12, height: 12, color: 'background.default' }}><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></Box>}
-        </Box>
-        <Typography variant="body2" sx={{ fontWeight: now ? 600 : 400 }}>{step}{done && <Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>, done</Box>}</Typography>
+  const now = Math.min(Math.max(current, 0), steps.length - 1)
+  return <Stack alignItems="center" gap={1.25} aria-label={label} role="group">
+    <Box role="status" aria-live="polite" sx={{ display: 'grid', placeItems: 'center', minHeight: 24 }}>
+      <Stack key={now} direction="row" alignItems="center" gap={1.25}
+        sx={{ animation: `${lineIn} 420ms cubic-bezier(0.22, 1, 0.36, 1) both`, '@media (prefers-reduced-motion: reduce)': { animation: 'none' } }}>
+        <Box aria-hidden sx={{ width: 10, height: 10, flexShrink: 0, borderRadius: '50%', bgcolor: 'text.primary', position: 'relative',
+          '&::after': { content: '""', position: 'absolute', inset: -5, borderRadius: '50%', border: '1.5px solid', borderColor: 'text.primary', opacity: 0, animation: 'greeterStepPing 1.6s ease-out infinite' },
+          '@keyframes greeterStepPing': { '0%': { transform: 'scale(0.6)', opacity: 0.5 }, '100%': { transform: 'scale(1.3)', opacity: 0 } },
+          '@media (prefers-reduced-motion: reduce)': { '&::after': { animation: 'none' } } }} />
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          <Box component="span" sx={visuallyHidden}>{`${now + 1} / ${steps.length}: `}</Box>{steps[now]}
+        </Typography>
       </Stack>
-    })}
-  </Box>
+    </Box>
+  </Stack>
 }
 
 const lineIn = keyframes`

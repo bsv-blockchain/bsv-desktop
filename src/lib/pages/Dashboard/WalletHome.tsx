@@ -23,19 +23,28 @@ import { activityState } from './activity/activityModel'
 import { usePaymentRequestCount } from '../../components/shell/usePaymentsWaiting'
 import { useQuickPeople } from './home/useQuickPeople'
 import RecentAppsCard from './home/RecentAppsCard'
+import HomeCollectiblesCard from './home/HomeCollectiblesCard'
+import { useActionTimes } from './activity/useActionTimes'
+import { useCollectibles } from './Collectibles/useCollectibles'
+import type { Chain } from '../../utils/woc'
 import { MoveSettingsPrompt } from '../../components/localData'
 import { usePageCommands } from '../../components/shell/commands'
 
-type HomeTab = 'activity' | 'apps'
+type HomeTab = 'activity' | 'apps' | 'collectibles'
 const HOME_TAB_KEY = 'homeTab'
 
 export default function WalletHome() {
   const { activeProfile, chain, useRemoteStorage, managers, recentApps } = useContext(WalletContext)
   const [balanceHidden, setBalanceHidden] = useHideBalance()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { balance, actions, totalActions, loading, error, refresh } = useWalletOverview()
   // Activity or App connections, remembered on this computer.
-  const [homeTab, setHomeTab] = useState<HomeTab>(() => { try { return localStorage.getItem(HOME_TAB_KEY) === 'apps' ? 'apps' : 'activity' } catch { return 'activity' } })
+  const [homeTab, setHomeTab] = useState<HomeTab>(() => { try { const saved = localStorage.getItem(HOME_TAB_KEY); return saved === 'apps' || saved === 'collectibles' ? saved : 'activity' } catch { return 'activity' } })
+  // The wallet's collectibles, for their tab (read once and shared with the Collectibles page).
+  const collectibles = useCollectibles()
+  // When each recent action happened, for rows where nothing moved (they show it in the amount's place).
+  const activityTimes = useActionTimes(actions.slice(0, 6))
+  const numbers = new Intl.NumberFormat(i18n.language)
   const chooseHomeTab = (next: HomeTab) => { setHomeTab(next); try { localStorage.setItem(HOME_TAB_KEY, next) } catch { /* lasts until reload */ } }
   useWalletRefresh(refresh)
   // For the balance card: what is still on its way, requests waiting, and people to pay in one click.
@@ -79,7 +88,8 @@ export default function WalletHome() {
     <Typography variant="h1" sx={visuallyHidden}>{t('home_title')}</Typography>
     {/* Nothing loaded at all: the activity card says so, with Try again (one alert, not two). */}
     {error && !activityFailed && <Alert severity="error" sx={{ mb: 3 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{error}</Alert>}
-    <Stack gap={3}>
+    {/* data-reveal-stagger: after the wallet opens, these arrive one by one (components/shell/shellReveal.ts). */}
+    <Stack gap={3} data-reveal-stagger>
       {/* Every visit: the balance and the three things people come to do. */}
       <BalanceCard balance={balance} loading={loading} chain={chain} profileName={activeProfile?.name || t('home_my_wallet')} remote={useRemoteStorage} identityKey={activeProfile?.identityKey} pendingIn={pending.in} pendingOut={pending.out} requests={requestCount} people={people} actions={actions} totalActions={totalActions} />
       {/* A try-out wallet: what it is, and the ways on (keep it, or a wallet of your own). */}
@@ -93,14 +103,19 @@ export default function WalletHome() {
           <Tabs value={homeTab} onChange={(_, next: HomeTab) => chooseHomeTab(next)} aria-label={t('home_recent_title')} sx={pillTabs}>
             <Tab value="activity" id="home-tab-activity" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('home_tab_activity')}{totalActions > 0 && <Box component="span" sx={{ marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{totalActions}</Box>}</Box>} />
             <Tab value="apps" id="home-tab-apps" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('home_tab_apps')}<Box component="span" sx={{ marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{recentApps.length}</Box></Box>} />
+            <Tab value="collectibles" id="home-tab-collectibles" aria-controls="home-tabpanel" label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>{t('collect_title')}<Box component="span" sx={{ marginInlineStart: 0.75, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{collectibles.loaded ? numbers.format(collectibles.items.length) : ''}</Box></Box>} />
           </Tabs>
-          {homeTab === 'activity'
+          {homeTab === 'collectibles'
+            ? <Button component={RouterLink} to="/dashboard/collectibles" size="small" sx={{ color: 'text.secondary' }} endIcon={<ArrowForwardIcon fontSize="small" />}>{t('home_view_all')}</Button>
+            : homeTab === 'activity'
             ? <Button component={RouterLink} to="/dashboard/activity" size="small" sx={{ color: 'text.secondary' }} endIcon={<ArrowForwardIcon fontSize="small" />}>{t('home_view_all')}</Button>
             : <Button component={RouterLink} to={recentApps.length ? '/dashboard/apps?tab=connected' : '/dashboard/apps'} size="small" sx={{ color: 'text.secondary' }} endIcon={<ArrowForwardIcon fontSize="small" />}>{t('home_all_apps')}</Button>}
         </Stack>
-        <Box id="home-tabpanel" role="tabpanel" aria-labelledby={homeTab === 'activity' ? 'home-tab-activity' : 'home-tab-apps'}>
-          {homeTab === 'activity'
-            ? <Paper ref={activityList} tabIndex={-1} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}><ActivityList actions={actions.slice(0, 6)} loading={loading} failed={activityFailed && !loading} onRetry={retryActivity} skeletonRows={6} emptyAction masked={balanceHidden} /></Paper>
+        <Box id="home-tabpanel" role="tabpanel" aria-labelledby={`home-tab-${homeTab}`}>
+          {homeTab === 'collectibles'
+            ? <HomeCollectiblesCard items={collectibles.items} loading={!collectibles.loaded} chain={chain as Chain} wallet={collectibles.wallet} originator={collectibles.originator} />
+            : homeTab === 'activity'
+            ? <Paper ref={activityList} tabIndex={-1} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}><ActivityList actions={actions.slice(0, 6)} times={activityTimes} dayHeadings={false} loading={loading} failed={activityFailed && !loading} onRetry={retryActivity} skeletonRows={6} emptyAction masked={balanceHidden} /></Paper>
             : <RecentAppsCard apps={recentApps} />}
         </Box>
       </Box>

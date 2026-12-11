@@ -1,5 +1,5 @@
 
-import { Services, ChaintracksServiceClient } from '@bsv/wallet-toolbox-client'
+import { Services, ChaintracksServiceClient, createDefaultWalletServicesOptions } from '@bsv/wallet-toolbox-client'
 import { Hash, Utils, type KeyDeriverApi } from '@bsv/sdk'
 import type { EndpointChain } from '../constants/endpoints'
 import { normalizeNetworkSettings, type NetworkSettings } from '../networkConfig'
@@ -37,8 +37,10 @@ export function deriveArcadeCallbackToken(keyDeriver: Pick<KeyDeriverApi, 'deriv
  */
 export function createServices(chain: EndpointChain, callbackToken?: string, settings?: Partial<NetworkSettings>): Services {
   const resolved = normalizeNetworkSettings(chain, settings || {})
-  const options = Services.createDefaultOptions(chain)
-  options.chaintracks = new ChaintracksServiceClient(chain, resolved.chaintracksUrl)
+  // Handing over the configured ChainTracks up front: for TSTN the toolbox would otherwise
+  // look for it in the environment, and throw.
+  const options = createDefaultWalletServicesOptions(chain, undefined, undefined, undefined, undefined, undefined, undefined,
+    new ChaintracksServiceClient(chain, resolved.chaintracksUrl))
   options.arcadeUrl = resolved.arcadeUrl
   options.arcadeConfig = {
     deploymentId: options.arcConfig?.deploymentId,

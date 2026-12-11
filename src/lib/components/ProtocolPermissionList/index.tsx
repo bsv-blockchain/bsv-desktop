@@ -16,6 +16,9 @@ import {
   Box,
 } from '@mui/material';
 import makeStyles from '@mui/styles/makeStyles';
+import { EMPTY_ART_HEIGHT, EmptyState } from '../art/EmptyState';
+import { PermissionsArt } from '../art/PermissionsArt';
+import { alpha } from '@mui/material/styles';
 import { toast } from '../../utils/toast'
 import { formatDistance } from 'date-fns';
 import { useTranslation } from 'react-i18next';
@@ -100,14 +103,28 @@ export interface ProtocolPermissionListProps {
 
 // NOTE: replace – or extend – with your own JSS if you have an existing
 // `./style` export you want to build upon.
+const CARD_SX = { bgcolor: 'background.paper' } as const
+/** Revoke as a pill: a soft red fill that deepens on hover. */
+// On light surfaces the tint pulls the red under 4.5:1, so the words take the darker red there.
+const REVOKE_SX = {
+  bgcolor: (theme: any) => alpha(theme.palette.error.main, 0.1),
+  color: (theme: any) => theme.palette.mode === 'light' ? theme.palette.error.dark : theme.palette.error.main,
+  '&:hover': { bgcolor: (theme: any) => alpha(theme.palette.error.main, 0.16) },
+} as const
+
 const useStyles = makeStyles(() => ({
+  // Each permission on its own soft card (no rules between rows); the cards stack with a small gap.
   appList: {
-    marginBottom: '1em',
+    listStyle: 'none',
+    padding: '16px',
+    borderRadius: 16,
+    marginBottom: 10,
   },
+  // One row per person or app, stacked.
   counterpartyContainer: {
     display: 'flex',
-    flexWrap: 'wrap',
-    gap: '0.5em',
+    flexDirection: 'column',
+    gap: '4px',
     width: '100%',
   },
   gridItem: {
@@ -115,6 +132,9 @@ const useStyles = makeStyles(() => ({
   },
   revokeButton: {
     textTransform: 'none',
+    borderRadius: 999,
+    padding: '4px 14px',
+    fontWeight: 600,
   },
   buttonProgress: {
     marginLeft: '8px',
@@ -510,6 +530,13 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
   /* ------------------------ Keyboard and ⌘K palette ------------------------ */
   // One Tab stop for the list; Up and Down move between groups. The palette's Revoke only opens the dialog below.
   const shownGroups = loading ? [] : perms.filter(group => (itemsDisplayed === 'apps' && isAppGroup(group)) || (itemsDisplayed === 'protocols' && isProtocolGroup(group)));
+  // When a permission ends: none (0, it never does) shows nothing; past ones say so.
+  const expiryText = (expiry: number) => {
+    if (!expiry || expiry <= 0) return undefined
+    const at = new Date(expiry * 1000)
+    const when = formatDistance(at, new Date(), { addSuffix: true })
+    return at.getTime() < Date.now() ? t('perms_expired', { when }) : when
+  }
   const roving = useAccessListKeys(shownGroups, {
     name: group => (isAppGroup(group) ? group.originator : isProtocolGroup(group) ? group.protocolName : ''),
     onRevoke: canRevoke ? group => openRevokeDialog(group) : undefined,
@@ -554,6 +581,12 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
       <List {...roving.containerProps} sx={ROVING_LIST_SX}>
         {listHeaderTitle && <ListSubheader>{listHeaderTitle}</ListSubheader>}
 
+        {/* Nothing yet (when asked to show the list anyway): the same empty state as the other tabs. */}
+        {!loading && perms.length === 0 && showEmptyList && <Box component="li" role="status" sx={{ listStyle: 'none' }}>
+          <EmptyState compact art={<PermissionsArt scale={0.7} />} artHeight={EMPTY_ART_HEIGHT} headingComponent="h3"
+            title={itemsDisplayed === 'apps' ? t('proto_list_empty_apps_title') : t('proto_list_empty_title')}
+            body={itemsDisplayed === 'apps' ? t('proto_list_empty_apps_body') : t('proto_list_empty_body')} />
+        </Box>}
         {loading ? (
           <Box component="li" sx={{ listStyle: 'none' }}><SkeletonRegion label="Loading permissions…"><SkeletonList count={3} trailing={false} /></SkeletonRegion></Box>
         ) : (
@@ -563,9 +596,9 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
               {/*                       APP‑CENTRIC                        */}
               {/* --------------------------------------------------------- */}
               {itemsDisplayed === 'apps' && isAppGroup(group) && (
-                <Box component="li" className={classes.appList} key={`app-group-${group.originator}`} {...rowProps(group)} aria-label={group.originator}>
+                <Box component="li" className={classes.appList} sx={CARD_SX} key={`app-group-${group.originator}`} {...rowProps(group)} aria-label={group.originator}>
                   {/* Group header (App domain) */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5em', justifyContent: 'space-between', paddingRight: '1em', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5em', justifyContent: 'space-between', alignItems: 'center' }}>
                     <AppChip
                       backgroundColor="default"
                       label={group.originator}
@@ -585,18 +618,20 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
                       <Button
                         onClick={() => openRevokeDialog(group)}
                         color="error"
+                        size="small"
                         className={classes.revokeButton}
+                        sx={REVOKE_SX}
                         aria-label={group.permissions.length > 1
                           ? t('a11y_access_revoke_all_for', { name: group.originator })
                           : t('a11y_chip_revoke', { name: group.originator })}
                       >
-                        {group.permissions.length > 1 ? 'Revoke all' : 'Revoke'}
+                        {group.permissions.length > 1 ? t('cert_access_list_revoke_all') : t('cert_access_list_revoke')}
                       </Button>
                     )}
                   </div>
 
                   {/* Counter‑parties within the app group */}
-                  <ListItem component="div">
+                  <Box sx={{ pt: 1.5 }}>
                     <div className={classes.counterpartyContainer}>
                       {group.permissions
                         .filter((x) => x.counterparty)
@@ -604,10 +639,9 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
                           <div className={classes.gridItem} key={`${permission.counterparty}-${permission.txid}`}>
                             <CounterpartyChip
                               counterparty={permission.counterparty!}
+                              showLabel={false}
                               size={1.1}
-                              expires={formatDistance(new Date(permission.expiry * 1000), new Date(), {
-                                addSuffix: true,
-                              })}
+                              expires={expiryText(permission.expiry)}
                               onCloseClick={() => openRevokeDialog(permission)}
                               clickable
                               canRevoke={canRevoke}
@@ -615,7 +649,7 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
                           </div>
                         ))}
                     </div>
-                  </ListItem>
+                  </Box>
                 </Box>
               )}
 
@@ -623,9 +657,9 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
               {/*                     PROTOCOL‑CENTRIC                      */}
               {/* --------------------------------------------------------- */}
               {itemsDisplayed === 'protocols' && isProtocolGroup(group) && (
-                <Box component="li" className={classes.appList} key={`protocol-${group.protocolName}-${group.securityLevel}`} {...rowProps(group)} aria-label={group.protocolName}>
+                <Box component="li" className={classes.appList} sx={CARD_SX} key={`protocol-${group.protocolName}-${group.securityLevel}`} {...rowProps(group)} aria-label={group.protocolName}>
                   {/* Group header (Protocol) */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5em', justifyContent: 'space-between', paddingRight: '1em', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5em', justifyContent: 'space-between', alignItems: 'center' }}>
                     <ProtoChip
                       backgroundColor="default"
                       protocolID={group.protocolName}
@@ -639,18 +673,20 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
                       <Button
                         onClick={() => openRevokeDialog(group)}
                         color="error"
+                        size="small"
                         className={classes.revokeButton}
+                        sx={REVOKE_SX}
                         aria-label={group.permissions.length > 1
                           ? t('a11y_access_revoke_all_for', { name: group.protocolName })
                           : t('a11y_chip_revoke', { name: group.protocolName })}
                       >
-                        {group.permissions.length > 1 ? 'Revoke all' : 'Revoke'}
+                        {group.permissions.length > 1 ? t('cert_access_list_revoke_all') : t('cert_access_list_revoke')}
                       </Button>
                     )}
                   </div>
 
                   {/* Counterparties (or apps if `counterparty` filter is provided) */}
-                  <ListItem component="div" key={group.permissions[0].txid}>
+                  <Box key={group.permissions[0].txid} sx={{ pt: 1.5 }}>
                     <div className={classes.counterpartyContainer}>
                       {group.permissions.map((permission) => (
                         <div className={classes.gridItem} key={`${permission.counterparty}-${permission.txid}`}>
@@ -671,10 +707,9 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
                           ) : (
                             <CounterpartyChip
                               counterparty={permission.counterparty!}
+                              showLabel={false}
                               size={1.1}
-                              expires={formatDistance(new Date(permission.expiry * 1000), new Date(), {
-                                addSuffix: true,
-                              })}
+                              expires={expiryText(permission.expiry)}
                               onCloseClick={() => openRevokeDialog(permission)}
                               clickable
                               canRevoke={canRevoke}
@@ -683,8 +718,7 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
                         </div>
                       ))}
                     </div>
-                  </ListItem>
-                  <Divider />
+                  </Box>
                 </Box>
               )}
             </React.Fragment>
@@ -696,7 +730,7 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
       {displayCount && (
         <center>
           <Typography variant="caption" component="p" color="textSecondary" sx={{ mt: 1, fontVariantNumeric: 'tabular-nums' }}>
-            <i>Protocol permissions: {perms.length}</i>
+            {t('proto_list_count', { count: perms.reduce((n, group) => n + group.permissions.length, 0) })}
           </Typography>
         </center>
       )}

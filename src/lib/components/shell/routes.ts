@@ -8,9 +8,10 @@
  *   /dashboard/settings/<other subpage>       → /dashboard/settings
  *   /dashboard/wallet-settings/<subpage>      → /dashboard/wallet-settings
  *   /dashboard/manage-app/…, /dashboard/app…, /dashboard/permissions  → /dashboard/apps
+ *   /dashboard/collectibles/<collection>      → /dashboard/collectibles
  *   /dashboard/certificate/…                  → /dashboard/settings/identity (where certificates are listed)
  *   /dashboard/basket/…, /protocol/…, /counterparty/… → /dashboard/settings
- * Top-level pages (Wallet, Payments, Activity, Apps, Settings, Wallet settings) have no parent: Esc does nothing.
+ * Top-level pages (Wallet, Payments, Activity, Apps, Collectibles, Settings, Wallet settings) have no parent: Esc does nothing.
  */
 
 /** Settings subpages that belong to the open wallet, so they sit under Wallet settings. */
@@ -23,6 +24,7 @@ export function parentRoute(pathname: string): string | null {
   if (area === 'settings') return parts.length > 2 ? (WALLET_SETTINGS_SUBPAGES.includes(sub) ? '/dashboard/wallet-settings' : '/dashboard/settings') : null
   if (area === 'wallet-settings') return parts.length > 2 ? '/dashboard/wallet-settings' : null
   if (area === 'manage-app' || area === 'app' || area === 'permissions') return '/dashboard/apps'
+  if (area === 'collectibles') return parts.length > 2 ? '/dashboard/collectibles' : null
   if (area === 'certificate') return '/dashboard/settings/identity'
   if (area === 'basket' || area === 'protocol' || area === 'counterparty') return '/dashboard/settings'
   return null
@@ -37,6 +39,7 @@ export function pageNameKey(pathname: string): string {
   if (area === 'wallet-settings') return sub === 'advanced' ? 'wallet_settings_advanced_title' : 'wallet_settings_title'
   if (area === 'payments') return 'a11y_page_payments'
   if (area === 'activity') return 'a11y_page_activity'
+  if (area === 'collectibles') return 'collect_title'
   if (area && ['apps', 'app-catalog', 'app', 'manage-app', 'permissions'].includes(area)) return 'a11y_page_apps'
   if (area && ['basket', 'protocol', 'counterparty', 'certificate'].includes(area)) return 'a11y_page_settings'
   return 'a11y_page_wallet'

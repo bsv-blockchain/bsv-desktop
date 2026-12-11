@@ -3,22 +3,25 @@
  * publisher, the one action (Get, or Open once you use it) and Manage access, then the full
  * description, screenshots, what's new and tags. Opened by clicking a directory card.
  */
-import { useContext, useEffect, useState } from 'react'
-import { Box, Button, Stack, Tooltip, Typography } from '@mui/material'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { Box, Button, Link, Stack, Tooltip, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import type { WalletInterface } from '@bsv/sdk'
 
 import BottomSheet from '../../../components/BottomSheet'
 import AppTile from '../../../components/AppTile'
-import { OpenOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
+import { InformationCircleOutlineIcon, OpenOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
+import CopyButton from '../../../components/CopyButton'
 import { identityName } from '../../../utils/identityNames'
 import { WalletContext } from '../../../WalletContext'
-import { categoryLabel, isNew, type AppCard } from './appsModel'
+import { categoryLabel, isNew, launchableUrl, type AppCard } from './appsModel'
 import { AppTrustWarning, useAppTrust, VerifiedBadge } from '../../../components/permissions/AppTrustBadge'
 
-export default function AppDetailsSheet({ app, connected, onClose, onOpen, onManage }: {
+export default function AppDetailsSheet({ app, connected, onClose, onOpen, onManage, children }: {
   app: AppCard | null
+  /** more about it, under the header (Home adds what the app may do with your wallet) */
+  children?: ReactNode
   connected: boolean
   onClose: () => void
   onOpen: (app: AppCard) => void
@@ -43,6 +46,9 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
 
   const view = app ?? shown
   if (!view) return null
+  const href = launchableUrl(view)
+  // Directory listings carry a publisher, a release date or a category; an app known only from using it doesn't.
+  const listed = !!(view.publisher || view.releasedAt || view.category)
   const byName = publisherName || trust.publisherName
   const released = view.releasedAt ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(view.releasedAt) : ''
   const facts = [view.category ? categoryLabel(view.category) : '', released ? t('apps_details_released', { date: released }) : '', connected ? '' : t('apps_opens_in_browser')].filter(Boolean).join(' · ')
@@ -60,13 +66,22 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
         {trust.verified && <VerifiedBadge focusable sx={onImage ? { color: '#000', bgcolor: '#fff' } : undefined} />}
         {isNew(view) && <Box component="span" sx={{ typography: 'caption', fontWeight: 700, px: 0.75, borderRadius: 999, ...(onImage ? { color: '#000', bgcolor: '#fff' } : { color: 'background.paper', bgcolor: 'text.primary' }) }}>{t('apps_new')}</Box>}
       </Stack>
-      <Typography variant="body2" noWrap sx={{ color: onImage ? 'rgba(255,255,255,0.85)' : 'text.secondary' }}>{byName ? t('apps_details_by', { name: byName }) : view.domain}</Typography>
+      {/* Who made it (when known) and its address, a link to the site in your browser */}
+      <Typography variant="body2" noWrap sx={{ color: onImage ? 'rgba(255,255,255,0.85)' : 'text.secondary' }}>
+        {byName && <>{t('apps_details_by', { name: byName })}{' · '}</>}
+        {href
+          ? <Link href={href} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit" onClick={event => { event.preventDefault(); onOpen(view) }}
+              sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, verticalAlign: 'bottom', fontWeight: 500 }}>
+              {view.domain}<OpenOutlineIcon aria-hidden="true" sx={{ fontSize: 14 }} /><Box component="span" sx={visuallyHidden}> {t('apps_opens_in_browser')}</Box>
+            </Link>
+          : view.domain}
+      </Typography>
       {facts && <Typography variant="caption" sx={{ color: onImage ? 'rgba(255,255,255,0.7)' : 'text.secondary' }}>{facts}</Typography>}
     </Box>
     {/* The one action at the end of the header row, as the stores place it; Manage beside it once connected. */}
     <Stack direction="row" gap={1} alignItems="center" sx={{ flexShrink: 0, alignSelf: 'center' }}>
-      {connected && <Button startIcon={<ShieldCheckmarkOutlineIcon sx={{ fontSize: 17 }} />} onClick={() => onManage(view)}
-        sx={{ borderRadius: 999, px: 2, ...(onImage ? { color: '#fff', bgcolor: 'rgba(255,255,255,0.16)', backdropFilter: 'blur(8px)', '&:hover': { bgcolor: 'rgba(255,255,255,0.24)' } } : { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }) }}>{t('apps_menu_manage')}</Button>}
+      {connected && <Button startIcon={<SettingsOutlineIcon sx={{ fontSize: 17 }} />} onClick={() => onManage(view)} aria-label={t('home_manage_access_for', { name: view.name })}
+        sx={{ borderRadius: 999, px: 2, ...(onImage ? { color: '#fff', bgcolor: 'rgba(255,255,255,0.16)', backdropFilter: 'blur(8px)', '&:hover': { bgcolor: 'rgba(255,255,255,0.24)' } } : { color: 'text.primary', bgcolor: (theme: any) => theme.tokens.fillSecondary, '&:hover': { bgcolor: (theme: any) => theme.tokens.fill } }) }}>{t('apps_details_manage')}</Button>}
       <Tooltip title={connected ? '' : t('apps_get_hint')}><Button variant="contained" endIcon={<OpenOutlineIcon sx={{ fontSize: 16 }} />} onClick={() => onOpen(view)} aria-describedby={connected ? undefined : 'app-details-get-hint'}
         sx={{ borderRadius: 999, px: 2.5, fontWeight: 600, ...(onImage ? { color: '#000', bgcolor: '#fff', '&:hover': { bgcolor: 'rgba(255,255,255,0.88)' } } : {}) }}>{connected ? t('apps_menu_open') : t('apps_get')}</Button></Tooltip>
       {!connected && <Box component="span" id="app-details-get-hint" sx={visuallyHidden}>{t('apps_get_hint')}</Box>}
@@ -82,6 +97,7 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
     </Box> : undefined}>
     {!onImage && header}
     <AppTrustWarning mismatch={trust.nameMismatch} sx={{ mt: 3 }} />
+    {children}
 
     {view.description && <Typography variant="body1" sx={{ mt: 3, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{view.description}</Typography>}
 
@@ -99,6 +115,20 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
     {view.tags && view.tags.length > 0 && <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mt: 3 }}>
       {view.tags.slice(0, 12).map(tag => <Box key={tag} component="span" sx={{ typography: 'caption', px: 1, py: 0.25, borderRadius: 999, color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary }}>{tag}</Box>)}
     </Stack>}
-    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 3, fontFamily: theme => theme.fonts.mono }}>{view.domain}</Typography>
+    {/* Where it comes from: listed in the app directory or not (its release date is in the header); and who published it,
+        by identity key, to copy and check. */}
+    <Stack direction="row" gap={1} alignItems="flex-start" sx={{ mt: 3, pt: 2, borderTop: theme => `1px solid ${theme.tokens.hairline}`, color: 'text.secondary' }}>
+      {listed ? <ShieldCheckmarkOutlineIcon aria-hidden="true" sx={{ fontSize: 16, mt: '2px' }} /> : <InformationCircleOutlineIcon aria-hidden="true" sx={{ fontSize: 16, mt: '2px' }} />}
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography variant="caption" component="p" sx={{ textWrap: 'pretty' }}>
+          {listed ? t('apps_details_listed') : t('apps_details_not_listed')}
+        </Typography>
+        {view.publisher && <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.25 }}>
+          <Typography variant="caption">{t('apps_details_publisher_key')}</Typography>
+          <Typography variant="caption" title={view.publisher} sx={{ fontFamily: theme => theme.fonts.mono, color: 'text.primary' }}>{view.publisher.slice(0, 8)}…{view.publisher.slice(-6)}</Typography>
+          <CopyButton value={view.publisher} label={t('apps_details_copy_publisher_key')} sx={{ p: 0.25, '& svg': { fontSize: 14 } }} />
+        </Stack>}
+      </Box>
+    </Stack>
   </BottomSheet>
 }

@@ -107,7 +107,7 @@ export default function WalletData() {
   useFocusTarget()
   const card = { p: 3, borderRadius: 4, bgcolor: 'background.paper', display: 'flex', flexDirection: 'column', gap: 1.5 } as const
   return <Box component="main" sx={{ maxWidth: 880, mx: 'auto', p: { xs: 2, sm: 3 } }}>
-    <Button component={Link} to={session ? '/dashboard/wallet-settings' : '/recovery'} disabled={busy} startIcon={<ArrowBackIcon />} sx={{ ml: -1, mb: 2, color: 'text.secondary' }}>{session ? t('wallet_data_back_settings') : t('wallet_data_back')}</Button>
+    <Button component={Link} to={session ? '/dashboard/wallet-settings' : '/recovery'} disabled={busy} size="small" startIcon={<ArrowBackIcon sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />} sx={{ color: 'text.secondary', marginInlineStart: -1, mb: 2, gap: 0.75, '& .MuiButton-startIcon': { m: 0 } }}>{session ? t('wallet_data_back_settings') : t('wallet_data_back')}</Button>
     <Stack direction="row" alignItems="center" gap={1.5} sx={{ mb: 1 }}>
       <Typography variant="h1">Wallet data files</Typography>
       <Chip size="small" label={selectedNetwork === 'main' ? 'Mainnet' : selectedNetwork} sx={{ fontWeight: 600 }} />

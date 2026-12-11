@@ -7,8 +7,11 @@ import {
   Tab,
   Grid,
 } from '@mui/material';
+import { pillTabs } from '../../../components/pillTabs';
+import { RevealArt } from '../../../components/art/RevealArt';
 
 import { useHistory, useParams } from 'react-router-dom';
+import { deterministicImage } from '../../../utils/deterministicImage';
 import { toast } from '../../../utils/toast'
 import PageHeader from '../../../components/PageHeader'; // Assuming this component exists and is TSX
 import CounterpartyChip from '../../../components/CounterpartyChip'; // Assuming this component exists and is TSX
@@ -68,15 +71,18 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
 
   return (
     <Box>
-      <Tabs value={value} onChange={handleChange} aria-label={t('a11y_access_counterparty_tabs_label')} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
+      {/* The app's pill tabs, only as wide as they need; they scroll sideways when the window is narrow. */}
+      <Tabs value={value} onChange={handleChange} aria-label={t('a11y_access_counterparty_tabs_label')} variant="scrollable" scrollButtons={false}
+        sx={theme => ({ ...pillTabs(theme), mb: 1, width: 'fit-content', maxWidth: '100%' })}>
         <Tab label={t('counterparty_tab_trust_endorsements')} id="counterparty-tab-0" aria-controls="counterparty-tabpanel-0" />
         <Tab label={t('counterparty_tab_protocol_access')} id="counterparty-tab-1" aria-controls="counterparty-tabpanel-1" />
         <Tab label={t('counterparty_tab_certificates_revealed')} id="counterparty-tab-2" aria-controls="counterparty-tabpanel-2" />
       </Tabs>
       <TabPanel value={value} index={0}>
-        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
+        {/* Said only over endorsements; with none, the empty state says it. */}
+        {trustEndorsements.length > 0 && <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_trust_endorsements_description')}
-        </Typography>
+        </Typography>}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {trustEndorsements.length > 0 ? (
             trustEndorsements.map((endorsement, index) => (
@@ -97,20 +103,13 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
         <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_protocol_access_description')}
         </Typography>
-        <Box sx={{ p: { xs: 1, sm: 4 } }}>
-          <ProtocolPermissionList counterparty={counterparty} itemsDisplayed='protocols' showEmptyList canRevoke />
-        </Box>
+        <ProtocolPermissionList counterparty={counterparty} itemsDisplayed='protocols' showEmptyList canRevoke />
       </TabPanel>
       <TabPanel value={value} index={2}>
-        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
-          {t('counterparty_certificates_revealed_description')}
-        </Typography>
-        {/* --- CertificateAccessList Placeholder --- */}
-        <Box sx={{ p: 2, bgcolor: theme => theme.tokens.fillTertiary, borderRadius: 3, textAlign: 'center' }}>
-          <Typography variant="body2" color="textSecondary">{t('counterparty_certificate_access_list_placeholder')}</Typography>
-          {/* <CertificateAccessList counterparty={counterparty} itemsDisplayed='apps' canRevoke /> */}
-        </Box>
-        {/* --- End Placeholder --- */}
+        {/* Nothing revealed to them yet (the list of revealed details isn't wired up): no description over
+            nothing, just the empty state. */}
+        <EmptyState compact art={<RevealArt scale={0.85} />} headingComponent="h2"
+          title={t('counterparty_revealed_empty_title')} body={t('counterparty_revealed_empty_body')} />
       </TabPanel>
     </Box>
   );
@@ -131,7 +130,6 @@ const CounterpartyAccess: React.FC = () => {
   /** bumped by Try again, to run the loads once more */
   const [attempt, setAttempt] = useState(0);
   const [loadingIdentity, setLoadingIdentity] = useState<boolean>(true);
-  const [loadingTrust, setLoadingTrust] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const identityClient = new IdentityClient(managers.permissionsManager, undefined, adminOriginator)
@@ -167,7 +165,7 @@ const CounterpartyAccess: React.FC = () => {
         }
 
       } catch (err: any) {
-        console.error('Failed to fetch counterparty identity:', err);
+        setTrustEndorsements([]);
         setError(prev => prev ? `${prev}; Couldn't load identity: ${err.message}` : `Couldn't load identity: ${err.message}`);
         console.error('[CounterpartyAccess] Identity failed:', err);
         toast.error("Couldn't load identity");
@@ -189,36 +187,8 @@ const CounterpartyAccess: React.FC = () => {
     // The read needs the permissions manager, which can arrive after the wallet manager: run it again then.
   }, [counterparty, managers.walletManager, managers.permissionsManager, adminOriginator, attempt]);
 
-  // Fetch Trust Endorsements
-  useEffect(() => {
-    const fetchTrust = async () => {
-      // TODO: Replace Signia discoverByIdentityKey with WalletContext/SDK equivalent
-      // This might involve managers.trustManager or lookupManager.
-      identityClient.resolveByIdentityKey({ identityKey: counterparty })
-      if (!managers.walletManager) return; // Or relevant manager
-
-      setLoadingTrust(true);
-      // Don't reset global error here, identity might have failed
-      try {
-        console.warn('Trust endorsement fetching logic needs implementation using WalletContext/SDK.');
-        // Placeholder logic:
-        const placeholderTrust: DisplayableIdentity[] = []; // Assume empty for now
-        setTrustEndorsements(placeholderTrust);
-
-      } catch (err: any) {
-        console.error('Failed to fetch trust endorsements:', err);
-        setError(prev => prev ? `${prev}; Couldn't load trust endorsements: ${err.message}` : `Couldn't load trust endorsements: ${err.message}`);
-        console.error('[CounterpartyAccess] Endorsements failed:', err);
-        toast.error("Couldn't load endorsements");
-      } finally {
-        setLoadingTrust(false);
-      }
-    };
-
-    fetchTrust();
-  }, [counterparty, managers.walletManager, attempt]); // TODO: Re-evaluate dependency on trusted entities
-
-  const isLoading = loadingIdentity || loadingTrust;
+  // The endorsements are the identity lookup's results (above).
+  const isLoading = loadingIdentity;
 
   // Only the first load draws skeletons; Try again keeps the page in place.
   if (isLoading && !identity) {
@@ -239,7 +209,7 @@ const CounterpartyAccess: React.FC = () => {
               </Typography>
             </Box>
           }
-          icon={identity?.avatarURL || DEFAULT_APP_ICON}
+          icon={identity?.avatarURL || deterministicImage(counterparty)}
           showButton={false}
           buttonTitle="" // Added dummy prop
           onClick={() => { }} // Added dummy prop

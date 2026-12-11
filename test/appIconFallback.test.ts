@@ -46,3 +46,13 @@ describe('icon failures (a missing favicon is not asked for on every visit)', ()
     expect(() => rememberIconFailure('x', broken)).not.toThrow()
   })
 })
+
+describe('manifestIcon', () => {
+  it('picks the largest non-maskable icon, as an absolute address', async () => {
+    const { manifestIcon } = await import('../src/lib/components/AppChip/useAppIdentity')
+    const base = 'https://example.app/manifest.json'
+    expect(manifestIcon({ icons: [{ src: '/i-192.png', sizes: '192x192' }, { src: 'i-512.png', sizes: '512x512' }, { src: '/m.png', sizes: '1024x1024', purpose: 'maskable' }] }, base)).toBe('https://example.app/i-512.png')
+    expect(manifestIcon({ icons: [{ src: 'https://cdn.x/icon.svg' }] }, base)).toBe('https://cdn.x/icon.svg')
+    expect(manifestIcon({}, base)).toBeNull()
+  })
+})

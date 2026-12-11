@@ -23,7 +23,7 @@ const SlideUp = forwardRef(function SlideUp(props: TransitionProps & { children:
 
 /** How far the handle has to be dragged down before letting go closes the sheet. */
 const DRAG_CLOSE_PX = 96
-const WIDTHS = { xs: 440, sm: 560, md: 720 } as const
+const WIDTHS = { xs: 440, sm: 560, md: 720, lg: 960 } as const
 
 export interface BottomSheetProps {
   open: boolean
@@ -41,6 +41,8 @@ export interface BottomSheetProps {
   onBack?: () => void
   /** buttons pinned under the content */
   actions?: ReactNode
+  /** fade the content out at the bottom while there's more below (default); off when the content docks its own bar there */
+  fadeBottom?: boolean
   /** an icon or avatar beside the title */
   icon?: ReactNode
   width?: keyof typeof WIDTHS
@@ -55,9 +57,14 @@ export interface BottomSheetProps {
   DialogProps?: Partial<DialogProps>
   /** a picture across the sheet's whole top, edge to edge (an app's banner); the handle and close button sit over it */
   hero?: ReactNode
+  /**
+   * A header row of your own in place of the title and close button (a browse bar with its own
+   * Close); name the sheet with `labelledBy`. It stays put while the content scrolls.
+   */
+  header?: ReactNode
 }
 
-export default function BottomSheet({ open, onClose, title, description, onBack, actions, icon, width = 'sm', busy = false, hideClose = false, titleComponent = 'h2', labelledBy, children, DialogProps, hero }: BottomSheetProps) {
+export default function BottomSheet({ open, onClose, title, description, onBack, actions, fadeBottom = true, icon, width = 'sm', busy = false, hideClose = false, titleComponent = 'h2', labelledBy, children, DialogProps, hero, header }: BottomSheetProps) {
   const { t } = useTranslation()
   const baseId = useId()
   const titleId = `${baseId}-title`
@@ -110,7 +117,7 @@ export default function BottomSheet({ open, onClose, title, description, onBack,
         <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: theme => hero ? 'rgba(255,255,255,0.7)' : theme.tokens.separator }} />
       </Box>
 
-      {labelledBy ? (
+      {header ? <Box sx={{ flexShrink: 0, px: 1.5, pb: 1 }}>{header}</Box> : labelledBy ? (
         // Named by a heading in the content: no header row, the close button sits in the corner.
         !hideClose && <IconButton onClick={close} disabled={busy} aria-label={t('sheet_close')} sx={{ position: 'absolute', top: 8, right: 8, zIndex: 2, ...(hero ? { color: '#fff', bgcolor: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)', '&:hover': { bgcolor: 'rgba(0,0,0,0.6)' } } : {}) }}><CloseIcon /></IconButton>
       ) : (
@@ -130,7 +137,7 @@ export default function BottomSheet({ open, onClose, title, description, onBack,
         onScroll={event => measure(event.currentTarget)}
         sx={{
           flex: 1, overflowY: 'auto', px: 3, pt: 1, pb: actions ? 2 : 3,
-          maskImage: `linear-gradient(to bottom, ${edges.top ? 'transparent' : '#000'} 0, #000 ${edges.top ? 20 : 0}px, #000 calc(100% - ${edges.bottom ? 24 : 0}px), ${edges.bottom ? 'transparent' : '#000'} 100%)`,
+          maskImage: `linear-gradient(to bottom, ${edges.top ? 'transparent' : '#000'} 0, #000 ${edges.top ? 20 : 0}px, #000 calc(100% - ${edges.bottom && fadeBottom ? 24 : 0}px), ${edges.bottom && fadeBottom ? 'transparent' : '#000'} 100%)`,
         }}
       >{children}</Box>
 

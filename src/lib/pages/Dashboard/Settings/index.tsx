@@ -9,7 +9,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useHistory } from 'react-router-dom'
 import { Box, Button, InputAdornment, MenuItem, Paper, Select, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
-import { alpha } from '@mui/material/styles'
+import { alpha, type Theme } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 
@@ -396,16 +396,26 @@ function SecurityCheckup({ overview, autoLock, onTurnOnAutoLock, onShowAutoLock,
   const rows = overview.checks.map(check => checkupRow(check, { t, age, autoLock, onTurnOnAutoLock, onShowAutoLock, biometricsSwitch }))
   const allDone = overview.next === null
   const StatusIcon = allDone ? ShieldCheckmarkOutlineIcon : WarningOutlineIcon
+  // The status as a header card: a tinted panel in the status colour (the icon in its own circle, level
+  // with the title and its line, not the bar under them; what to
+  // do next, and a bar of steps showing how far along), with the checkup's rows in the card below it.
+  const tone = (theme: Theme) => allDone ? theme.tokens.success : theme.tokens.warning
   return <Box component="section" aria-labelledby="security-checkup-heading">
-    <Stack direction="row" justifyContent="space-between" alignItems="baseline" gap={2} sx={{ mb: 1, px: 0.5 }}>
-      <Typography id="security-checkup-heading" component="h2" variant="subtitle1" sx={{ fontWeight: 500 }}>{t('sec_overview_title')}</Typography>
-      <Typography variant="caption" color="text.secondary">{t('sec_overview_progress', { done: overview.done, total: overview.total })}</Typography>
-    </Stack>
-    <Stack direction="row" gap={1.5} alignItems="flex-start" sx={{ mb: 1.5, px: 0.5 }}>
-      <StatusIcon aria-hidden="true" sx={{ mt: 0.25, fontSize: 22, color: allDone ? 'success.main' : 'warning.main' }} />
-      <Box>
-        <Typography variant="subtitle2" component="p">{statusTitle}</Typography>
-        <Typography variant="body2" color="text.secondary">{statusBody}</Typography>
+    <Typography id="security-checkup-heading" component="h2" variant="subtitle1" sx={{ fontWeight: 500, mb: 1, px: 0.5 }}>{t('sec_overview_title')}</Typography>
+    <Stack direction="row" gap={2} alignItems="flex-start" sx={{ mb: 1.5, p: { xs: 2, sm: 2.5 }, borderRadius: 4, bgcolor: theme => alpha(tone(theme), theme.palette.mode === 'dark' ? 0.14 : 0.1) }}>
+      <Box aria-hidden="true" sx={{ width: 44, height: 44, flexShrink: 0, mt: '1px', borderRadius: '50%', display: 'grid', placeItems: 'center', color: tone, bgcolor: theme => alpha(tone(theme), theme.palette.mode === 'dark' ? 0.2 : 0.14) }}>
+        <StatusIcon sx={{ fontSize: 24 }} />
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="subtitle1" component="p" sx={{ fontWeight: 600, lineHeight: 1.3 }}>{statusTitle}</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25, textWrap: 'pretty' }}>{statusBody}</Typography>
+        <Stack direction="row" alignItems="center" gap={1.5} sx={{ mt: 1.5 }}>
+          <Stack direction="row" gap={0.5} aria-hidden="true" sx={{ flex: 1, maxWidth: 240 }}>
+            {Array.from({ length: overview.total }, (_, index) => <Box key={index} sx={{ flex: 1, height: 6, borderRadius: 3,
+              bgcolor: theme => index < overview.done ? tone(theme) : alpha(theme.palette.text.primary, theme.palette.mode === 'dark' ? 0.16 : 0.1) }} />)}
+          </Stack>
+          <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{t('sec_overview_progress', { done: overview.done, total: overview.total })}</Typography>
+        </Stack>
       </Box>
     </Stack>
     <SettingsSection section={{ id: 'security-checkup', rows }} />

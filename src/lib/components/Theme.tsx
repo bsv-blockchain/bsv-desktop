@@ -349,7 +349,24 @@ export function createAppTheme(mode: PaletteMode) {
       // List rows: body title over a footnote subtitle, as the browser's ListRow.
       MuiListItemText: { styleOverrides: { root: { marginTop: 0, marginBottom: 0 }, primary: ty.body, secondary: { ...ty.footnote, marginTop: 2 } } },
       MuiListSubheader: { styleOverrides: { root: { ...ty.sectionHeader, color: t.textSecondary, lineHeight: '20px', paddingTop: 16, paddingBottom: 8 } } },
-      MuiMenuItem: { styleOverrides: { root: { ...ty.subhead, minHeight: 40 } } },
+      // Menus (row menus, More, the selects' lists): a raised card with soft corners, a hairline edge
+      // and a layered shadow, its rows inset with their own rounded hover, icons quiet and aligned.
+      MuiMenu: { styleOverrides: {
+        paper: {
+          borderRadius: 14, minWidth: 200, backgroundImage: 'none', backgroundColor: mode === 'dark' ? t.backgroundElevated : t.surfaceRaised,
+          border: `1px solid ${mode === 'dark' ? 'rgba(255, 255, 255, 0.08)' : t.surfaceRaisedBorder}`,
+          boxShadow: mode === 'dark' ? '0 16px 40px -8px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4)' : '0 16px 40px -12px rgba(17, 17, 17, 0.22), 0 2px 6px rgba(17, 17, 17, 0.06)',
+        },
+        list: { padding: 6 },
+      } },
+      MuiMenuItem: { styleOverrides: { root: {
+        ...ty.subhead, minHeight: 40, borderRadius: 8, paddingLeft: 10, paddingRight: 14, gap: 12,
+        '&:hover': { backgroundColor: t.fillTertiary },
+        '&.Mui-focusVisible': { backgroundColor: t.fillSecondary },
+        '&.Mui-selected, &.Mui-selected:hover': { backgroundColor: t.fillSecondary, fontWeight: 600 },
+        '& + .MuiDivider-root': { marginTop: 6, marginBottom: 6 },
+        '& .MuiListItemIcon-root': { minWidth: 0, color: t.textSecondary, '& svg': { fontSize: 18 } },
+      } } },
       MuiTableCell: { styleOverrides: { root: ty.subhead, head: { fontWeight: 600 } } },
     },
     shape: { borderRadius: 6 },

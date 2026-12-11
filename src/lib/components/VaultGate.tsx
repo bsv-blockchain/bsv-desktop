@@ -23,6 +23,7 @@ import {
   Alert,
   Box,
   Button,
+  ButtonBase,
   Checkbox,
   Chip,
   CircularProgress,
@@ -30,6 +31,9 @@ import {
   FormControlLabel,
   IconButton,
   InputAdornment,
+  ListItemIcon,
+  Menu,
+  MenuItem,
   Stack,
   TextField,
   ThemeProvider,
@@ -38,6 +42,7 @@ import {
   useMediaQuery,
 } from '@mui/material'
 import type { PaletteMode } from '@mui/material'
+import { alpha } from '@mui/material/styles'
 import { keyframes } from '@emotion/react'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -53,9 +58,9 @@ import * as secrets from '../services/secrets'
 import { resetForgottenDevicePassword } from '../services/resetLockedDevice'
 import { biometricPlatform, passwordStrength, rateLimitSeconds, type PasswordStrength } from '../utils/lockScreen'
 import { createAppTheme } from './Theme'
-import { ArrowForwardIcon, CheckmarkCircleIcon, EllipseOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, FingerPrintOutlineIcon, WarningOutlineIcon } from './icons'
+import { ArrowForwardIcon, KeyOutlineIcon, CheckmarkCircleIcon, CheckmarkIcon, ChevronDownIcon, EllipseOutlineIcon, EyeOffOutlineIcon, EyeOutlineIcon, FingerPrintOutlineIcon, WarningOutlineIcon } from './icons'
 import DriftBackground from './art/DriftBackground'
-import { ExplainerPanel, TwoColumn } from '../pages/Greeter/GreeterLayout'
+import { ExplainerPanel } from '../pages/Greeter/GreeterLayout'
 
 type Mode = 'loading' | 'ready' | 'unlock' | 'enroll'
 
@@ -119,6 +124,19 @@ function readProfileName(): string {
 function isWindowActive(): boolean {
   try { return document.visibilityState === 'visible' && document.hasFocus() } catch { return false }
 }
+
+/**
+ * The password fields' pill: text and label set in from the round ends, hidden characters as
+ * bigger dots a little apart (the same height either way), and the label fading out once
+ * something is typed (it stays the field's name for screen readers).
+ */
+const pillFieldSx = (filled: boolean) => ({
+  '& .MuiOutlinedInput-input': { height: 28, boxSizing: 'content-box' },
+  '& input[type="password"]:not(:placeholder-shown)': { fontSize: 22, letterSpacing: '0.18em', lineHeight: '28px' },
+  '& .MuiOutlinedInput-root': { borderRadius: 999, paddingLeft: '8px', paddingRight: '14px' },
+  '& .MuiOutlinedInput-notchedOutline': { borderRadius: 999 },
+  '& .MuiInputLabel-root': { left: 8, transition: 'opacity 150ms, transform 200ms', ...(filled && { opacity: 0 }) },
+}) as const
 
 const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser' }) => {
   const { t } = useTranslation()
@@ -244,8 +262,11 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   }, [])
 
   const isEnroll = gateMode === 'enroll'
-  const [hasProfiles] = useState(() => readLockScreenHasProfiles())
   const [otherProfile, setOtherProfile] = useState(false)
+  // Whether this wallet has more than one profile (remembered by the profile menu when it was last open).
+  const [hasProfiles, setHasProfiles] = useState(() => readLockScreenHasProfiles())
+  const [profileMenu, setProfileMenu] = useState<HTMLElement | null>(null)
+  const chooseOtherProfile = (next: boolean) => { setOtherProfile(next); askProfilesAfterUnlock(next); setProfileMenu(null) }
   const isUnlock = gateMode === 'unlock'
   const showGate = isEnroll || isUnlock || gateMode === 'loading'
   const showBioUnlock =
@@ -257,6 +278,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   useEffect(() => {
     if (!isUnlock) return
     setProfileName(readProfileName())
+    setHasProfiles(readLockScreenHasProfiles())
     let live = true
     void Promise.resolve(window.electronAPI?.bootConfig?.get?.())
       .then((config) => { if (live) setBoot(config || null) })
@@ -611,6 +633,11 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
           fullWidth
+          // Hidden characters as bigger dots, a little apart, so you can count what you've typed (the
+          // label and shown text keep their usual size).
+          // A pill, its text and label set in a little from the round ends. Once something is typed the
+          // label fades out (it stays the field's name for screen readers).
+          sx={pillFieldSx(!!passphrase)}
           // Link the error to the field and state the rule up front (WCAG 3.3.1, 3.3.2).
           error={!!error}
           inputProps={{ 'aria-describedby': describedBy }}
@@ -619,7 +646,8 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !isEnroll) void handleUnlockPassphrase()
           }}
-          InputProps={{ endAdornment: isEnroll ? visibilityToggle(showPass, () => setShowPass((v) => !v), t('password_toggle_aria_label')) : unlockAdornment }}
+          // No gap in the outline for the label once it has faded out (something is typed).
+          InputProps={{ notched: passphrase ? false : undefined, endAdornment: isEnroll ? visibilityToggle(showPass, () => setShowPass((v) => !v), t('password_toggle_aria_label')) : unlockAdornment }}
         />
       </Box>
         {/* Always present, so the warning is announced when it appears. */}
@@ -647,18 +675,17 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           onKeyDown={(e) => {
             if (e.key === 'Enter') void handleEnroll()
           }}
-          InputProps={{ endAdornment: visibilityToggle(showConfirm, () => setShowConfirm((v) => !v), t('a11y_toggle_confirm_password_visibility')) }}
+          // The same pill as the password field above.
+          sx={pillFieldSx(!!confirm)}
+          InputProps={{ notched: confirm ? false : undefined, endAdornment: visibilityToggle(showConfirm, () => setShowConfirm((v) => !v), t('a11y_toggle_confirm_password_visibility')) }}
         />
       )}
 
       {isEnroll && (
         <Stack spacing={1.5}>
-          <Box component="ul" aria-live="polite" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-            {check(lengthOk, t('vault_gate_check_length'))}
-            {check(matchOk, t('vault_gate_check_match'))}
-          </Box>
+          {/* How strong the password is, centred, above the rules it has to meet. */}
           {passphrase && (
-            <Stack direction="row" alignItems="center" gap={1.5}>
+            <Stack direction="row" alignItems="center" justifyContent="center" gap={1.5}>
               <Stack direction="row" gap={0.5} aria-hidden="true">
                 {[1, 2, 3].map((segment) => (
                   <Box key={segment} sx={{ width: 28, height: 6, borderRadius: 3, bgcolor: segment <= strengthLevel ? strengthColor : 'divider' }} />
@@ -670,6 +697,10 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
               </Typography>
             </Stack>
           )}
+          <Box component="ul" aria-live="polite" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            {check(lengthOk, t('vault_gate_check_length'))}
+            {check(matchOk, t('vault_gate_check_match'))}
+          </Box>
           {status?.biometricsAvailable && (
             <FormControlLabel
               control={<Checkbox checked={enableBio} onChange={(e) => setEnableBio(e.target.checked)} />}
@@ -722,43 +753,59 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
         {gateMode === 'loading' ? (
           <CircularProgress color="info" aria-label={t('a11y_vault_loading')} />
         ) : (
-          // Two columns like the other entry screens: unlocking on the left, and on the right the
-          // lock picture with what being locked means. One column when narrow, the picture on top.
-          <Box sx={{ width: '100%', maxWidth: 1100 }}>
-          <TwoColumn
-            aside={<ExplainerPanel bare art={<LockArt />} groups={[]} />}
-            main={<Box sx={{ width: '100%', maxWidth: 440, mx: { xs: 'auto', md: 0 }, textAlign: { xs: 'center', md: 'left' } }}>
-
+          // Unlocking and the lock picture as one balanced pair, centred in the window with a set gap
+          // between them (not stretched across a wide grid, which left the form hugging the left edge
+          // and a wide empty right). One column when narrow, the picture on top.
+          <Box sx={{ width: '100%', display: 'grid', justifyContent: 'center', alignItems: 'center',
+            gridTemplateColumns: { xs: 'minmax(0, 440px)', md: 'minmax(0, 420px) auto' },
+            columnGap: { md: 8, lg: 12 }, rowGap: { xs: 3, sm: 4 } }}>
+            <Box sx={{ order: { xs: -1, md: 0 }, gridColumn: { md: 2 }, gridRow: { md: 1 }, minWidth: 0 }}>
+              <ExplainerPanel bare art={<LockArt />} groups={[]} />
+            </Box>
+            <Box sx={{ gridColumn: { md: 1 }, gridRow: { md: 1 }, width: '100%', minWidth: 0, textAlign: { xs: 'center', md: 'left' } }}>
+            <Typography id={TITLE_ID} variant="h1" sx={{ textWrap: 'balance', fontSize: { xs: 24, md: 28 }, fontWeight: 300, lineHeight: 1.25, letterSpacing: '-0.01em' }}>
+              {isEnroll ? t('vault_gate_enroll_title') : t('vault_gate_unlock_title')}
+            </Typography>
+            {/* Which wallet and network this unlocks, under the greeting */}
             {isUnlock && (profileName || networkName) && (
-              <Stack direction="row" alignItems="center" justifyContent={{ xs: 'center', md: 'flex-start' }} gap={1} sx={{ mb: 1.5 }}>
-                {profileName && (
-                  <>
-                    <WalletAvatar name={profileName} size={28} />
-                    <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 220 }}>{profileName}</Typography>
+              <Stack direction="row" alignItems="center" justifyContent={{ xs: 'center', md: 'flex-start' }} gap={1.25} sx={{ mt: 1.25 }}>
+                {profileName && (() => {
+                  const who = <>
+                    <WalletAvatar name={profileName} size={36} />
+                    <Typography component="span" noWrap sx={{ maxWidth: 260, fontSize: 22, fontWeight: 700, lineHeight: 1.25, letterSpacing: '-0.01em' }}>{profileName}</Typography>
                   </>
-                )}
+                  // One profile: just who it is, as on a Mac or Windows lock screen with one account.
+                  if (!hasProfiles) return <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, py: 0.5, minWidth: 0 }}>{who}</Box>
+                  // More than one: the name opens a choice, this profile or another one straight after unlocking.
+                  return <ButtonBase onClick={event => setProfileMenu(event.currentTarget)} aria-haspopup="menu" aria-expanded={!!profileMenu}
+                        aria-label={t('vault_gate_switch_profile', { name: profileName })}
+                        sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, py: 0.5, pl: 0.5, pr: 1, mx: -0.5, borderRadius: 999,
+                          '&:hover': { bgcolor: theme => theme.tokens.fillTertiary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing } }}>
+                        {who}<ChevronDownIcon aria-hidden="true" sx={{ fontSize: 20, color: 'text.secondary', ml: -0.25 }} />
+                      </ButtonBase>
+                })()}
                 {networkName && <Chip size="small" variant="outlined" label={networkName} aria-label={t('vault_gate_network_label', { name: networkName })} />}
               </Stack>
             )}
-
-            <Typography id={TITLE_ID} variant="h1" sx={{ textWrap: 'balance' }}>
-              {isEnroll ? t('vault_gate_enroll_title') : t('vault_gate_unlock_title')}
-            </Typography>
+            {isUnlock && profileName && hasProfiles && <>
+              <Menu anchorEl={profileMenu} open={!!profileMenu} onClose={() => setProfileMenu(null)}>
+                <MenuItem selected={!otherProfile} onClick={() => chooseOtherProfile(false)}>
+                  <ListItemIcon>{!otherProfile ? <CheckmarkIcon fontSize="small" /> : <Box sx={{ width: 18 }} />}</ListItemIcon>{profileName}
+                </MenuItem>
+                <MenuItem selected={otherProfile} onClick={() => chooseOtherProfile(true)}>
+                  <ListItemIcon>{otherProfile ? <CheckmarkIcon fontSize="small" /> : <Box sx={{ width: 18 }} />}</ListItemIcon>{t('vault_gate_other_profile')}
+                </MenuItem>
+              </Menu>
+              {otherProfile && <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.75 }}>{t('vault_gate_other_profile_on')}</Typography>}
+            </>}
             <Typography id={BODY_ID} variant="body1" color="text.secondary" sx={{ mt: 1.5, mb: 4, mx: { xs: 'auto', md: 0 }, maxWidth: '44ch', textWrap: 'pretty' }}>
               {isEnroll ? t('vault_gate_enroll_body') : unlockBody}
             </Typography>
 
             {form}
-            {/* More than one profile: choose which to open, in the Profiles sheet, straight after unlocking.
-                Nothing about the profiles is shown before then (only that there is more than one). */}
-            {isUnlock && hasProfiles && (
-              <Button size="small" onClick={() => { const next = !otherProfile; setOtherProfile(next); askProfilesAfterUnlock(next) }} aria-pressed={otherProfile}
-                startIcon={otherProfile ? <CheckmarkCircleIcon sx={{ fontSize: '18px !important' }} /> : undefined}
-                sx={{ mt: 2, color: otherProfile ? 'text.primary' : 'text.secondary', fontWeight: otherProfile ? 600 : 500 }}>
-                {otherProfile ? t('vault_gate_other_profile_on') : t('vault_gate_other_profile')}
-              </Button>
-            )}
-          </Box>} />
+            {/* More than one profile: the name above offers to choose which to open, in the Profiles sheet,
+                straight after unlocking. Nothing about the profiles is shown before then. */}
+            </Box>
           </Box>
         )}
       </Box>
@@ -781,17 +828,24 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           </Stack>
         }
       >
-        <Stack spacing={2}>
-          <Typography variant="body1" sx={{ textWrap: 'balance' }}>{isWab ? t('vault_gate_forgot_body_wab') : t('vault_gate_forgot_body')}</Typography>
-          {/* The icon spans the warning's two lines. */}
-          <Alert severity="warning" role="note" sx={{ alignItems: 'center', '& .MuiAlert-icon': { fontSize: 30, py: 0, mr: 1.5 } }}>
-            {isWab ? t('vault_gate_forgot_warning_wab') : t('vault_gate_forgot_warning')}
-          </Alert>
+        {/* What happens, in one line under a key; the one thing that matters, on a tinted card; and the
+            confirmation as a whole row you can click. */}
+        <Stack spacing={2.5} alignItems="center">
+          <Box aria-hidden="true" sx={{ width: 56, height: 56, borderRadius: '50%', display: 'grid', placeItems: 'center', color: theme => theme.tokens.warning, bgcolor: theme => alpha(theme.tokens.warning, 0.12) }}>
+            <KeyOutlineIcon sx={{ fontSize: 28 }} />
+          </Box>
+          <Typography variant="body1" color="text.secondary" sx={{ textAlign: 'center', textWrap: 'balance', mt: '12px !important' }}>{isWab ? t('vault_gate_forgot_body_wab') : t('vault_gate_forgot_body')}</Typography>
+          <Stack role="note" direction="row" gap={1.25} alignItems="flex-start" sx={{ alignSelf: 'stretch', px: 2, py: 1.5, borderRadius: 3, bgcolor: theme => alpha(theme.tokens.warning, theme.palette.mode === 'dark' ? 0.16 : 0.1) }}>
+            <WarningOutlineIcon aria-hidden="true" sx={{ fontSize: 20, mt: '1px', color: theme => theme.tokens.warning, flexShrink: 0 }} />
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>{isWab ? t('vault_gate_forgot_warning_wab') : t('vault_gate_forgot_warning')}</Typography>
+          </Stack>
           <FormControlLabel
             control={<Checkbox checked={resetConfirmed} onChange={(e) => setResetConfirmed(e.target.checked)} disabled={resetBusy} />}
-            label={<Typography variant="body2" color="text.primary">{isWab ? t('vault_gate_forgot_confirm_wab') : t('vault_gate_forgot_confirm')}</Typography>}
+            label={<Typography variant="body2" sx={{ fontWeight: 600 }}>{isWab ? t('vault_gate_forgot_confirm_wab') : t('vault_gate_forgot_confirm')}</Typography>}
+            sx={{ alignSelf: 'stretch', m: 0, pl: 0.5, pr: 2, py: 0.25, borderRadius: 3, border: '1px solid', borderColor: resetConfirmed ? 'text.primary' : 'divider',
+              transition: 'border-color 150ms, background-color 150ms', '&:hover': { bgcolor: theme => theme.tokens.fillTertiary } }}
           />
-          {resetError && <Alert severity="error" role="alert">{resetError}</Alert>}
+          {resetError && <Alert severity="error" role="alert" sx={{ alignSelf: 'stretch' }}>{resetError}</Alert>}
         </Stack>
       </BottomSheet>
     </Stack>

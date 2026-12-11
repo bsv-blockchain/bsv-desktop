@@ -30,7 +30,7 @@ import { buildProfileCommands, profileForShortcut, profileShortcuts } from '../c
 import { WALLET_PROFILES_CHANGED_EVENT } from './useProfileCount'
 import { readProfileColor, rememberLastOpenProfileColor, WALLET_COLOR_CHANGED_EVENT } from '../services/walletColors'
 import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
-import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, ArrowUpIcon, ArrowDownIcon, EyeOutlineIcon, EyeOffOutlineIcon, TrashOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
+import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, DiamondOutlineIcon, ArrowUpIcon, ArrowDownIcon, EyeOutlineIcon, EyeOffOutlineIcon, TrashOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
 
 /** Each page's shortcut is shown in its tooltip (shell/shortcuts.ts). `id` names the tour anchor; `labelKey` is the translated label. */
 const items = [
@@ -39,7 +39,8 @@ const items = [
   { id: 'contacts', labelKey: 'contacts_title', path: '/dashboard/contacts', icon: PeopleOutlineIcon, shortcut: 'mod+3' },
   { id: 'activity', labelKey: 'a11y_page_activity', path: '/dashboard/activity', icon: TimeOutlineIcon, shortcut: 'mod+4' },
   { id: 'apps', labelKey: 'a11y_page_apps', path: '/dashboard/apps', icon: AppsOutlineIcon, shortcut: 'mod+5' },
-  { id: 'settings', labelKey: 'a11y_page_settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+6' },
+  { id: 'collectibles', labelKey: 'collect_title', path: '/dashboard/collectibles', icon: DiamondOutlineIcon, shortcut: 'mod+6' },
+  { id: 'settings', labelKey: 'a11y_page_settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+7' },
 ]
 
 /** The motion every part of the sidebar shares, so labels, width and page move as one. */

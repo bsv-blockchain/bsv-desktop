@@ -20,6 +20,7 @@ import CopyButton from '../../../components/CopyButton'
 import { undoToast } from '../../../utils/undoToast'
 import { Certifier } from '@bsv/wallet-toolbox-client'
 import { certifierIconUrl, restoreRemovedCertifier } from './certifier'
+import deterministicImage from '../../../utils/deterministicImage'
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon, InformationCircleOutlineIcon, RibbonOutlineIcon } from '../../../components/icons'
 
 const TrustedEntity = ({ entity, setTrustedEntities, classes, history }: { history: any, classes: any, setTrustedEntities: Function, entity: Certifier, trustedEntities: Certifier[] }) => {
@@ -108,8 +109,12 @@ const TrustedEntity = ({ entity, setTrustedEntities, classes, history }: { histo
             >
               <Box
                 component="img"
-                src={certifierIconUrl(entity)}
-                className={classes.entity_icon}
+                src={certifierIconUrl(entity) || deterministicImage(entity.identityKey)}
+                // A logo that won't load (gone, or blocked) shows the generated picture instead.
+                onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
+                  const fallback = deterministicImage(entity.identityKey)
+                  if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback
+                }}
                 alt=""
                 sx={{
                   width: '48px',

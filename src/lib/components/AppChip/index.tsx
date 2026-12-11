@@ -7,7 +7,7 @@ import { Img } from '@bsv/uhrp-react'
 import { useAppIdentity } from './useAppIdentity'
 import PlaceholderAvatar from '../PlaceholderAvatar'
 import { Box } from '@mui/material'
-import { CloseIcon, HardwareChipOutlineIcon } from '../icons'
+import { AppsOutlineIcon, CloseIcon } from '../icons'
 // Create styled components for elements that need specific styling
 const ChipContainer = styled('div')(() => ({
   position: 'relative',
@@ -190,7 +190,7 @@ const AppChip: React.FC<AppChipProps> = ({
                       borderColor: 'background.paper'
                     }}
                   >
-                    <HardwareChipOutlineIcon sx={{ fontSize: 12 }} />
+                    <AppsOutlineIcon sx={{ fontSize: 11 }} />
                   </Avatar>
                 </Tooltip>
               }

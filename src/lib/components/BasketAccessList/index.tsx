@@ -20,6 +20,8 @@ import { formatDistance } from 'date-fns';
 import { WalletContext } from '../../WalletContext'
 import { SkeletonList, SkeletonRegion } from '../Skeleton';
 import { EmptyState } from '../art/EmptyState';
+import { BasketsArt } from '../art/BasketsArt';
+import { EMPTY_ART_HEIGHT } from '../art/EmptyState';
 import { PermissionsArt } from '../art/PermissionsArt';
 import { useTranslation } from 'react-i18next';
 import { useAccessListKeys } from '../../pages/Dashboard/useAccessListKeys';
@@ -218,9 +220,11 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
         </DialogActions>
       </Dialog>
       {/* Nothing granted: the empty state, still announced as a status (4.1.3). */}
-      {listHeaderTitle && grants.length === 0 && (
+      {grants.length === 0 && (
         <Box role='status'>
-          <EmptyState compact art={<PermissionsArt scale={0.7} />} title={listHeaderTitle} headingComponent='h3' />
+          <EmptyState compact art={<BasketsArt scale={0.8} />} artHeight={EMPTY_ART_HEIGHT} headingComponent='h3'
+            title={listHeaderTitle || (itemsDisplayed === 'apps' ? t('basket_empty_apps_title') : t('basket_empty_title'))}
+            body={itemsDisplayed === 'apps' ? t('basket_empty_apps_body') : t('basket_empty_body')} />
         </Box>
       )}
       <Box className={classes.basketContainer} role='list' {...roving.containerProps} sx={ROVING_LIST_SX}>

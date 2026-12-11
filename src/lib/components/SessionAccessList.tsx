@@ -8,7 +8,7 @@
  */
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Box, Button, Stack, Typography } from '@mui/material'
+import { Box, Button, Stack, Typography, type SxProps, type Theme } from '@mui/material'
 import { WalletContext } from '../WalletContext'
 import { blockHost, currentBlockScope } from './permissions/blockedApps'
 import { sessionGrants, type SessionEntry } from './permissions/sessionGrants'
@@ -27,7 +27,7 @@ function fromToolbox (grant: ToolboxSession): SessionEntry | null {
 
 const entryKey = (e: SessionEntry) => e.kind === 'protocol' ? `p|${e.level}|${e.name}` : `${e.kind}|${e.name}`
 
-export default function SessionAccessList ({ originator }: { originator: string }) {
+export default function SessionAccessList ({ originator, sx }: { originator: string; sx?: SxProps<Theme> }) {
   const { t } = useTranslation()
   const { managers } = useContext(WalletContext)
   const manager = managers.permissionsManager as any
@@ -68,7 +68,7 @@ export default function SessionAccessList ({ originator }: { originator: string 
   }
 
   return (
-    <Box component="section" aria-labelledby="session-access-title" sx={{ mx: 2, p: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+    <Box component="section" aria-labelledby="session-access-title" sx={[{ mx: 2, p: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }, ...(Array.isArray(sx) ? sx : [sx])]}>
       <Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={2}>
         <Box sx={{ minWidth: 0 }}>
           <Typography id="session-access-title" variant="subtitle1" component="h2" sx={{ fontWeight: 700, textWrap: 'balance' }}>{t('app_access_session_title')}</Typography>

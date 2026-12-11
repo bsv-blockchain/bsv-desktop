@@ -243,7 +243,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
 
   return (
     <Box sx={{ maxWidth: 880, pb: 4 }}>
-      <Button component={RouterLink} to={wallet ? '/dashboard/wallet-settings' : '/dashboard/settings'} startIcon={<ArrowBackIcon />} sx={{ mb: 2 }}>{wallet ? t('wallet_settings_back') : t('settings_back')}</Button>
+      <Button component={RouterLink} to={wallet ? '/dashboard/wallet-settings' : '/dashboard/settings'} size="small" startIcon={<ArrowBackIcon sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />} sx={{ color: 'text.secondary', marginInlineStart: -1, mb: 2, gap: 0.75, '& .MuiButton-startIcon': { m: 0 } }}>{wallet ? t('wallet_settings_back') : t('settings_back')}</Button>
       <Typography variant="h1" color="textPrimary" sx={{ mb: 1 }}>
         {wallet ? t('wallet_settings_advanced_title') : t('settings_payments_title')}
       </Typography>

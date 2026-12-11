@@ -19,6 +19,7 @@ import { connectionPipe, isActiveCopy, PLATFORM, takeOverCopy } from './desktopS
 import { deriveMnemonicWallet } from '../../utils/mnemonicRecovery'
 import { StorageElectronIPC } from '../../StorageElectronIPC'
 import type { NoiseKeyPair } from './noise'
+import { copyScreenProtection } from '../../utils/contentProtection'
 
 export type CopyOffer = Extract<CopyMessage, { t: 'offer' }>
 export type DesktopChain = 'main' | 'test' | 'ttn'
@@ -102,7 +103,7 @@ export async function startCopyFromPhone (opts: CopyFromPhoneOptions): Promise<C
     unsubscribes.forEach(u => u())
     for (const p of pipes.values()) p.end()
     await api?.stop().catch(() => {})
-    await api?.protect(false).catch(() => {})
+    await copyScreenProtection(false)
     if (state) opts.onState(state)
   }
 
@@ -114,7 +115,7 @@ export async function startCopyFromPhone (opts: CopyFromPhoneOptions): Promise<C
   const me: DeviceInfo = { name: await api.deviceName(), platform: PLATFORM }
   // The code here carries no secret (the phone sends, and only after its person approves), but
   // a screen recording of it could let someone nearby race the real phone: keep it out of them.
-  const isProtected = await api.protect(true)
+  const isProtected = await copyScreenProtection(true, () => api.protect(true))
 
   const showFreshCode = async () => {
     if (finished || busy) return
@@ -139,7 +140,7 @@ export async function startCopyFromPhone (opts: CopyFromPhoneOptions): Promise<C
     busy = true
     if (rotate) clearTimeout(rotate)
     await api.accepted(conn)
-    await api.protect(false).catch(() => {})
+    await copyScreenProtection(false)
     const peer = channel.peer
     let mnemonic = ''
     let chain: DesktopChain = 'main'

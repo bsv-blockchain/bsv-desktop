@@ -5,7 +5,7 @@ import {
   parseDelivery, pictureOf, sortCollections, sortItems, toCollectible, type Collectible,
 } from '../src/lib/pages/Dashboard/Collectibles/collectiblesModel'
 import { MAP_PREFIX, parseOrdinal, parseUnlockParams } from '../src/lib/pages/Dashboard/Collectibles/ordinals'
-import { burnCollectible, loadCollectibles, readOutbox, receiveCollectibles, retryOutbox, sendToAddress, sendToIdentity, writeOutbox } from '../src/lib/pages/Dashboard/Collectibles/collectiblesWallet'
+import { MAX_INTAKE_ATTEMPTS, MIN_INTAKE_SPAN_MS, burnCollectible, loadCollectibles, readOutbox, receiveCollectibles, retryOutbox, sendToAddress, sendToIdentity, writeOutbox, type IntakeAttempts } from '../src/lib/pages/Dashboard/Collectibles/collectiblesWallet'
 
 const hex = (text: string) => Utils.toHex(Utils.toArray(text, 'utf8'))
 function ordScript(owner: string, content: string | number[], metadata: Record<string, string> | null, contentType = 'text/plain;charset=utf-8'): string {
@@ -354,5 +354,76 @@ describe('chosen collection covers', () => {
     expect(withCovers([collection], 'test', { 'main:c1': 'b.0' })[0].cover).toBe(a)
     expect(isChosenCover(collection, 'main', { 'main:c1': 'b.0' })).toBe(true)
     expect(isChosenCover(collection, 'main', { 'main:c1': 'gone.0' })).toBe(false)
+  })
+
+  it('keeps a delivery when checking it fails on our side, and clears one that is not ours', async () => {
+    const { wallet, item, playerKey } = await heldCard()
+    const friend = new ProtoWallet(PrivateKey.fromRandom())
+    const friendKey = (await friend.getPublicKey({ identityKey: true })).publicKey
+    const sent = await sendToIdentity({ wallet, originator: 'admin', item, recipient: friendKey })
+    const acknowledged: string[] = []
+    const inbox = { listMessages: async () => [{ messageId: 'm1', sender: playerKey, body: JSON.stringify(sent.delivery) }], acknowledgeMessage: async ({ messageIds }: { messageIds: string[] }) => { acknowledged.push(...messageIds) } }
+    // The wallet can't derive the key right now: the message holds the only key id, so it stays.
+    const busy = standInWallet(friend, {}, new Map()) as any
+    busy.getPublicKey = async () => { throw new Error('busy') }
+    expect(await receiveCollectibles({ wallet: busy, originator: 'admin', inbox })).toBe(0)
+    expect(acknowledged).toEqual([])
+    // Provably someone else's: cleared.
+    const stranger = standInWallet(new ProtoWallet(PrivateKey.fromRandom()), {}, new Map())
+    expect(await receiveCollectibles({ wallet: stranger, originator: 'admin', inbox })).toBe(0)
+    expect(acknowledged).toEqual(['m1'])
+  })
+
+  it('clears a delivery the wallet keeps refusing only after several tries over a week', async () => {
+    const { wallet, item, playerKey } = await heldCard()
+    const friend = new ProtoWallet(PrivateKey.fromRandom())
+    const friendKey = (await friend.getPublicKey({ identityKey: true })).publicKey
+    const sent = await sendToIdentity({ wallet, originator: 'admin', item, recipient: friendKey })
+    const acknowledged: string[] = []
+    const inbox = { listMessages: async () => [{ messageId: 'm1', sender: playerKey, body: JSON.stringify(sent.delivery) }], acknowledgeMessage: async ({ messageIds }: { messageIds: string[] }) => { acknowledged.push(...messageIds) } }
+    const refusing = standInWallet(friend, {}, new Map()) as any
+    refusing.internalizeAction = async () => { throw new Error('invalid BEEF') }
+    const rows = new Map<string, { count: number; first: number }>()
+    const attempts: IntakeAttempts = { get: id => rows.get(id), set: (id, v) => { rows.set(id, v) }, delete: id => { rows.delete(id) } }
+    let clock = 1_000_000
+    for (let i = 0; i < MAX_INTAKE_ATTEMPTS + 2; i++) await receiveCollectibles({ wallet: refusing, originator: 'admin', inbox, attempts, now: () => clock })
+    // Many tries, but all at once: still kept.
+    expect(acknowledged).toEqual([])
+    clock += MIN_INTAKE_SPAN_MS
+    await receiveCollectibles({ wallet: refusing, originator: 'admin', inbox, attempts, now: () => clock })
+    expect(acknowledged).toEqual(['m1'])
+    expect(rows.size).toBe(0)
+  })
+
+  it('never loses the key id when the sent transaction cannot be read back', async () => {
+    const { wallet, item } = await heldCard()
+    const friendKey = (await new ProtoWallet(PrivateKey.fromRandom()).getPublicKey({ identityKey: true })).publicKey
+    const sign = wallet.signAction.bind(wallet)
+    let sentTx: number[] = []
+    ;(wallet as any).signAction = async (args: any) => { const result = await sign(args); sentTx = result.tx as number[]; return { txid: result.txid } }
+    const sent = await sendToIdentity({ wallet, originator: 'admin', item, recipient: friendKey })
+    expect(sent.delivery).toBeUndefined()
+    expect(sent.draft.keyID).toBeTruthy()
+    // Kept in the outbox as a draft; built and delivered once the transaction can be fetched.
+    const store = new Map<string, string>()
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) }, removeItem: (k: string) => { store.delete(k) } }
+    writeOutbox(storage, 'k', [{ recipient: friendKey, draft: sent.draft, txid: sent.txid, createdAt: 1 }])
+    const rows = readOutbox(storage, 'k')
+    expect(rows).toHaveLength(1)
+    const messages: any[] = []
+    const inbox = { sendMessage: async (message: any) => { messages.push(message) } }
+    expect(await retryOutbox(inbox, rows, async () => { throw new Error('not indexed yet') })).toHaveLength(1)
+    expect(messages).toHaveLength(0)
+    expect(await retryOutbox(inbox, rows, async () => sentTx)).toHaveLength(0)
+    const delivery = JSON.parse(messages[0].body)
+    expect(delivery.keyID).toBe(sent.draft.keyID)
+    expect(Transaction.fromAtomicBEEF(delivery.transaction).outputs[delivery.outputIndex].lockingScript.toHex()).toBe(sent.draft.lockingScript)
+  })
+
+  it('releases the coins when the wallet refuses to send', async () => {
+    const { wallet, item } = await heldCard()
+    ;(wallet as any).signAction = async () => { throw new Error('double spend') }
+    await expect(burnCollectible({ wallet, originator: 'admin', item })).rejects.toThrow('double spend')
+    expect(wallet.calls.abortAction).toEqual([{ reference: 'ref-1' }])
   })
 })

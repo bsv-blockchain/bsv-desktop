@@ -28,21 +28,26 @@ const set = (key, value) => {
   catch { execFileSync('/usr/libexec/PlistBuddy', ['-c', `Add :${key} string ${value}`, plist]) }
 }
 
-let changed = false
-for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
-  if (read(key) !== NAME) { set(key, NAME); changed = true }
-}
-// The icon the bundle shows before the app sets its own Dock icon (and in Cmd+Tab).
-const icon = join(root, 'build/icon.icns')
-const bundleIcon = join(app, 'Contents/Resources', read('CFBundleIconFile') || 'electron.icns')
-if (existsSync(icon)) {
-  const same = existsSync(bundleIcon) && execFileSync('shasum', [icon], { encoding: 'utf8' }).split(' ')[0] === execFileSync('shasum', [bundleIcon], { encoding: 'utf8' }).split(' ')[0]
-  if (!same) { copyFileSync(icon, bundleIcon); changed = true }
-}
+// Cosmetic, dev only: a failure here must never fail `npm install` or `npm run dev:electron`.
+try {
+  let changed = false
+  for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
+    if (read(key) !== NAME) { set(key, NAME); changed = true }
+  }
+  // The icon the bundle shows before the app sets its own Dock icon (and in Cmd+Tab).
+  const icon = join(root, 'build/icon.icns')
+  const bundleIcon = join(app, 'Contents/Resources', read('CFBundleIconFile') || 'electron.icns')
+  if (existsSync(icon)) {
+    const same = existsSync(bundleIcon) && execFileSync('shasum', [icon], { encoding: 'utf8' }).split(' ')[0] === execFileSync('shasum', [bundleIcon], { encoding: 'utf8' }).split(' ')[0]
+    if (!same) { copyFileSync(icon, bundleIcon); changed = true }
+  }
 
-if (changed) {
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'ignore' })
-  // Have Finder / the Dock pick up the new name and icon.
-  try { execFileSync('touch', [app]) } catch { /* cosmetic */ }
-  console.log(`[brand-dev-electron] dev Electron.app now shows as "${NAME}"`)
+  if (changed) {
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'ignore' })
+    // Have Finder / the Dock pick up the new name and icon.
+    try { execFileSync('touch', [app]) } catch { /* cosmetic */ }
+    console.log(`[brand-dev-electron] dev Electron.app now shows as "${NAME}"`)
+  }
+} catch (error) {
+  console.warn(`[brand-dev-electron] skipped (the dev app keeps Electron's name or icon): ${error?.message || error}`)
 }

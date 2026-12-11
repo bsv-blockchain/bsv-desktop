@@ -544,8 +544,12 @@ function muteChoice(now: number): typeof MUTE_CHOICES[number] {
   return until - now <= 61 * 60_000 ? '1h' : 'tomorrow';
 }
 
+/**
+ * An explicit lock from outside the window (tray, Dock, taskbar task): `fromTray` tells the page to
+ * lock even over an open sheet or dialog, which a key press never does.
+ */
 function lockWallet(): void {
-  getWindow()?.webContents.send('app-command', { command: 'lock' });
+  getWindow()?.webContents.send('app-command', { command: 'lock', fromTray: true });
 }
 
 /** Waiting approvals: in the popup when one is open, else in the app's window. */
@@ -738,6 +742,9 @@ function updateUserTasks(): void {
   } catch (error) { console.warn('[tray] could not set the taskbar tasks:', error); }
 }
 
+/** Pay… or Get paid… asked for while the wallet was locked: opened once it is unlocked. */
+let pendingRoute: string | null = null;
+
 /** The `--tray-action=<name>` a launch asks for, if it is one of TRAY_LAUNCH_ACTIONS. */
 export function trayLaunchAction(argv: readonly string[]): typeof TRAY_LAUNCH_ACTIONS[number] | null {
   for (const arg of argv) {
@@ -755,12 +762,20 @@ export function trayLaunchAction(argv: readonly string[]): typeof TRAY_LAUNCH_AC
 export function handleLaunchArgs(argv: readonly string[]): boolean {
   const action = trayLaunchAction(argv);
   if (!action) return false;
-  if (action === 'pay') navigate('/dashboard/payments?tab=send');
-  else if (action === 'get-paid') navigate('/dashboard/payments?tab=receive');
-  else if (state.unlocked) lockWallet();
-  else showMainWindow();
+  if (action === 'lock') {
+    pendingRoute = null;
+    if (state.unlocked) lockWallet();
+    else showMainWindow();
+    return true;
+  }
+  const route = action === 'pay' ? '/dashboard/payments?tab=send' : '/dashboard/payments?tab=receive';
+  // Locked (or still starting, the first launch from the task): the window opens on the lock
+  // screen, and the form follows once the page reports the wallet open (tray:update).
+  if (state.unlocked) { pendingRoute = null; navigate(route); }
+  else { pendingRoute = route; showMainWindow(); }
   return true;
 }
+
 
 let rebuildTimer: NodeJS.Timeout | null = null;
 function rebuild(): void {
@@ -870,6 +885,7 @@ export function createTray(options: {
     const wasUnlocked = state.unlocked;
     state = sanitizeState(next as Record<string, any>);
     if (wasUnlocked !== state.unlocked) refreshBiometricUnlock();
+    if (!wasUnlocked && state.unlocked && pendingRoute) { const route = pendingRoute; pendingRoute = null; navigate(route); }
     rebuild();
   });
   if (!isMac) nativeTheme.on('updated', rebuild);
@@ -884,8 +900,19 @@ export function createTray(options: {
     if (event.sender !== getWindow()?.webContents) return;
     setTrayBusy(next === true);
   });
-  ipcMain.handle('tray:get-settings', () => getTraySettings());
-  ipcMain.handle('tray:set-settings', (_event, next: unknown) => setTraySettings((next && typeof next === 'object' ? next : {}) as Partial<TraySettings>));
+  // Only the main window's top frame, like the other tray channels and bridgeControl.ts.
+  const fromMainWindow = (event: Electron.IpcMainInvokeEvent) => {
+    const win = getWindow();
+    return !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === event.sender.mainFrame;
+  };
+  ipcMain.handle('tray:get-settings', (event) => {
+    if (!fromMainWindow(event)) throw new Error('Untrusted tray caller');
+    return getTraySettings();
+  });
+  ipcMain.handle('tray:set-settings', (event, next: unknown) => {
+    if (!fromMainWindow(event)) throw new Error('Untrusted tray caller');
+    return setTraySettings((next && typeof next === 'object' ? next : {}) as Partial<TraySettings>);
+  });
 }
 
 /** The tray icon's position on screen, for the approval popup; null without a tray. */
@@ -900,6 +927,7 @@ export function refreshTrayMenu(): void { rebuild(); }
 /** The page reloaded or went away: assume locked until it says otherwise. */
 export function resetTrayState(): void {
   state = { unlocked: false };
+  // A Pay… asked for before a reload still waits for the unlock (pendingRoute stays).
   // A reload drops whatever was working; no check for it.
   clearTimers();
   busy = false;

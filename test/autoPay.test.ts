@@ -4,11 +4,11 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  AUTO_PAY_COOLDOWN_MS, AUTO_PAY_DAILY_CAP_SATS, AUTO_PAY_SITE_PRESETS, AUTO_PAY_THRESHOLDS, DEFAULT_AUTO_PAY_THRESHOLD,
+  AUTO_PAY_COOLDOWN_MS, AUTO_PAY_DAILY_CAP_SATS, AUTO_PAY_SITE_MAX_SATS, AUTO_PAY_SITE_PRESETS, AUTO_PAY_THRESHOLDS, DEFAULT_AUTO_PAY_THRESHOLD,
   autoPayKey, autoPayThreshold, parseLedger, parseSiteLimits, readAutoPay, saveLedger, setAutoPayThreshold, setSiteLimit, siteLimit,
   type AutoPayStorage,
 } from '../src/lib/services/autoPay/autoPaySettings'
-import { decideAutoPay, paymentWarns, type AutoPayInput } from '../src/lib/services/autoPay/autoPayDecision'
+import { decideAutoPay, isFirstPayment, paymentWarns, type AutoPayInput } from '../src/lib/services/autoPay/autoPayDecision'
 import type { SiteHistory } from '../src/lib/components/permissions/approvalHistory'
 
 const memory = (seed: Record<string, string> = {}): AutoPayStorage & { data: Record<string, string> } => {
@@ -25,7 +25,7 @@ describe('auto-pay defaults (as mobile)', () => {
     expect(DEFAULT_AUTO_PAY_THRESHOLD).toBe(100_000)
     expect(AUTO_PAY_COOLDOWN_MS).toBe(10_000)
     expect(AUTO_PAY_DAILY_CAP_SATS).toBe(1_000_000)
-    expect(AUTO_PAY_SITE_PRESETS).toEqual([218, 218_000, 1_000_000])
+    expect(AUTO_PAY_SITE_PRESETS).toEqual([218, 10_000, 100_000])
     expect(AUTO_PAY_THRESHOLDS).toEqual([0, 100, 1_000, 10_000, 100_000])
   })
 })
@@ -54,6 +54,18 @@ describe('auto-pay settings, per profile', () => {
     setAutoPayThreshold(store, ALICE, 1_000, NOW)
     setSiteLimit(store, ALICE, 'a.example', 100, NOW)
     expect(readAutoPay(store, ALICE, NOW).threshold).toBe(1_000)
+  })
+
+  it('never lets one app auto-pay more per payment than the wallet-wide maximum', () => {
+    expect(AUTO_PAY_SITE_MAX_SATS).toBe(100_000)
+    const store = memory()
+    setSiteLimit(store, ALICE, 'big.example', 100_000, NOW)
+    setSiteLimit(store, ALICE, 'bigger.example', 100_001, NOW)
+    const read = readAutoPay(store, ALICE, NOW)
+    expect(siteLimit(read, 'big.example')).toBe(100_000)
+    expect(siteLimit(read, 'bigger.example')).toBeUndefined()
+    // A limit saved above it before the cap is read as the cap.
+    expect(parseSiteLimits({ 'old.example': 1_000_000 })).toEqual({ 'old.example': 100_000 })
   })
 
   it('ignores nonsense: negative, fractional, too large, unknown version, bad JSON', () => {
@@ -86,7 +98,7 @@ describe('auto-pay settings, per profile', () => {
 const history = (over: Partial<SiteHistory> = {}): SiteHistory => ({ asks: 3, approvals: 3, spendApprovals: 3, largestSpend: 5_000, updatedAt: 0, ...over })
 const yes = () => ({ approve: true, reason: null })
 const base = (over: Partial<AutoPayInput> = {}): AutoPayInput => ({
-  satoshis: 500, blocked: false, paused: false, warns: false, paymentAuthRequired: false, policy: yes, ...over,
+  satoshis: 500, blocked: false, paused: false, firstPayment: false, warns: false, paymentAuthRequired: false, policy: yes, ...over,
 })
 
 describe('decideAutoPay: when a payment asks instead', () => {
@@ -105,6 +117,14 @@ describe('decideAutoPay: when a payment asks instead', () => {
     expect(decideAutoPay(base({ blocked: true })).reason).toBe('blocked')
     expect(decideAutoPay(base({ paused: true })).reason).toBe('paused')
     expect(decideAutoPay(base({ paused: null })).reason).toBe('paused')
+  })
+
+  it('asks for the first payment the person approves for a site', () => {
+    expect(decideAutoPay(base({ firstPayment: true }))).toEqual({ pay: false, reason: 'first-payment' })
+    expect(isFirstPayment(null)).toBe(true)
+    expect(isFirstPayment(history({ spendApprovals: 0, largestSpend: 0 }))).toBe(true)
+    expect(isFirstPayment(history({ spendApprovals: 0, largestSpend: 0, knownBefore: true }))).toBe(true)
+    expect(isFirstPayment(history())).toBe(false)
   })
 
   it('asks when the prompt would warn, and when Touch ID for payments covers the amount', () => {

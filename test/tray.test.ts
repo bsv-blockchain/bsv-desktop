@@ -70,8 +70,8 @@ async function setup(options: Record<string, unknown> = {}) {
   h.paused = false; h.pausedListeners = []; h.canUnlock = false; h.unlockResult = false; h.unlockCalls = 0; h.opened = []; h.popups = 0
   h.userData = mkdtempSync(join(tmpdir(), 'tray-test-'))
   h.on.clear(); h.handle.clear()
-  const webContents = { send: vi.fn() }
-  const win = { webContents, isMinimized: () => false, isVisible: () => true, show: vi.fn(), hide: vi.fn(), focus: vi.fn(), on: vi.fn() }
+  const webContents = { send: vi.fn(), mainFrame: {} }
+  const win = { webContents, isDestroyed: () => false, isMinimized: () => false, isVisible: () => true, show: vi.fn(), hide: vi.fn(), focus: vi.fn(), on: vi.fn() }
   const tray = await import('../electron/tray')
   tray.createTray({ getMainWindow: () => win as any, ...options })
   await vi.advanceTimersByTimeAsync(100)
@@ -383,8 +383,39 @@ describe('tray menu', () => {
     expect(tray.handleLaunchArgs(['exe', '--tray-action=get-paid'])).toBe(true)
     expect(webContents.send).toHaveBeenCalledWith('tray:navigate', '/dashboard/payments?tab=receive')
     expect(tray.handleLaunchArgs(['exe', '--tray-action=lock'])).toBe(true)
-    expect(webContents.send).toHaveBeenCalledWith('app-command', { command: 'lock' })
+    // From outside the window: it locks even over an open sheet (fromTray).
+    expect(webContents.send).toHaveBeenCalledWith('app-command', { command: 'lock', fromTray: true })
     expect(tray.handleLaunchArgs(['exe'])).toBe(false)
+  })
+
+  it('opens Pay… asked for while locked once the wallet is unlocked (a first launch from the task)', async () => {
+    const { tray, update, webContents, win } = await setup()
+    expect(tray.handleLaunchArgs(['exe', '--tray-action=pay'])).toBe(true)
+    expect(win.focus).toHaveBeenCalled()
+    expect(webContents.send).not.toHaveBeenCalledWith('tray:navigate', expect.anything())
+    await update(full())
+    expect(webContents.send).toHaveBeenCalledWith('tray:navigate', '/dashboard/payments?tab=send')
+    // Only once.
+    webContents.send.mockClear()
+    await update({ unlocked: false })
+    await update(full())
+    expect(webContents.send).not.toHaveBeenCalledWith('tray:navigate', expect.anything())
+  })
+
+  it('a Lock task while locked drops a waiting Pay…', async () => {
+    const { tray, update, webContents } = await setup()
+    tray.handleLaunchArgs(['exe', '--tray-action=pay'])
+    tray.handleLaunchArgs(['exe', '--tray-action=lock'])
+    await update(full())
+    expect(webContents.send).not.toHaveBeenCalledWith('tray:navigate', expect.anything())
+  })
+
+  it('answers tray settings only to the main window', async () => {
+    const { webContents } = await setup()
+    // ipcMain.handle turns the throw into a rejected invoke for the caller.
+    expect(() => h.handle.get('tray:get-settings')!({ sender: {}, senderFrame: {} })).toThrow('Untrusted')
+    expect(() => h.handle.get('tray:set-settings')!({ sender: webContents, senderFrame: {} }, { keepInDock: true })).toThrow('Untrusted')
+    expect(h.handle.get('tray:get-settings')!({ sender: webContents, senderFrame: webContents.mainFrame })).toMatchObject({ keepInDock: false })
   })
 
   it('builds the Dock menu (macOS) and taskbar tasks (Windows)', async () => {
@@ -406,10 +437,10 @@ describe('tray menu', () => {
 
   it('keeps keys it does not own in tray-settings.json (the global hotkey)', async () => {
     const { readFileSync, writeFileSync } = await import('fs')
-    await setup()
+    const { webContents } = await setup()
     const file = join(h.userData, 'tray-settings.json')
     writeFileSync(file, JSON.stringify({ globalHotkey: 'CmdOrCtrl+Shift+B' }))
-    await h.handle.get('tray:set-settings')!({}, { keepInDock: true })
+    await h.handle.get('tray:set-settings')!({ sender: webContents, senderFrame: webContents.mainFrame }, { keepInDock: true })
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ globalHotkey: 'CmdOrCtrl+Shift+B', keepInDock: true })
   })
 

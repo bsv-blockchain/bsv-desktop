@@ -25,11 +25,11 @@ import { visuallyHidden } from '@mui/utils'
 import BottomSheet from '../BottomSheet'
 import { Kbd } from './Kbd'
 import { parentRoute } from './routes'
-import { LOCK_WALLET_EVENT, type LockWalletDetail } from './autoLock'
+import { LOCK_WALLET_EVENT, shouldRunOverOverlay, type LockWalletDetail } from './autoLock'
 import { TOGGLE_SIDEBAR_EVENT } from '../../navigation/sidebarState'
 import { COMMAND_PATHS, MORE_SHORTCUTS, RUNS_WHILE_TYPING, SHORTCUTS, SHOW_SHORTCUTS_EVENT, TOGGLE_PALETTE_EVENT, WALLET_REFRESH_EVENT, formatShortcut, hasOpenOverlay, isBackKey, isMacPlatform, isTypingTarget, matchShortcut, modifierSymbol, type AppCommand } from './shortcuts'
 
-type CommandBridge = { onCommand: (callback: (payload: { command: AppCommand; viaAccelerator?: boolean }) => void) => () => void }
+type CommandBridge = { onCommand: (callback: (payload: { command: AppCommand; viaAccelerator?: boolean; fromTray?: boolean }) => void) => () => void }
 const bridge = (): CommandBridge | undefined => (typeof window === 'undefined' ? undefined : (window.electronAPI as unknown as { appCommands?: CommandBridge } | undefined)?.appCommands)
 
 export default function KeyboardShortcuts() {
@@ -86,7 +86,10 @@ export default function KeyboardShortcuts() {
     const showSheet = () => setOpen(true)
     window.addEventListener(SHOW_SHORTCUTS_EVENT, showSheet)
     window.addEventListener('keydown', onKeyDown)
-    const unsubscribe = bridge()?.onCommand(({ command, viaAccelerator }) => {
+    const unsubscribe = bridge()?.onCommand(({ command, viaAccelerator, fromTray }) => {
+      // Lock from the tray, the Dock or a taskbar task: the person asked from outside the window,
+      // which may be hidden with a sheet still open. It locks whatever is on screen.
+      if (shouldRunOverOverlay(command, fromTray)) { run(command); return }
       // A press already handled above, or one the rules skip while typing.
       if (viaAccelerator && lastKey.current?.command === command && Date.now() - lastKey.current.at < 500) return
       if (command === 'palette') { run(command, viaAccelerator); return }

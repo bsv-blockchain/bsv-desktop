@@ -13,6 +13,7 @@ import { CopyError, runSender, type CopyErrorCode, type SenderResult } from './s
 import { getMessenger } from '../messaging/messagingStore'
 import { COPY_PAGE_ITEMS } from './copyFile'
 import type { NoiseKeyPair } from './noise'
+import { copyScreenProtection } from '../../utils/contentProtection'
 
 export type CopyToPhoneState =
   | { phase: 'starting' }
@@ -95,7 +96,7 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
     unsubscribes.forEach(u => u())
     for (const p of pipes.values()) p.end()
     await api?.stop().catch(() => {})
-    await api?.protect(false).catch(() => {})
+    await copyScreenProtection(false)
     if (state) opts.onState(state)
   }
 
@@ -105,7 +106,7 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
   }
 
   const me: DeviceInfo = { name: await api.deviceName(), platform: PLATFORM }
-  const isProtected = await api.protect(true)
+  const isProtected = await copyScreenProtection(true, () => api.protect(true))
 
   /** a new QR (and a new listener under its instance name) every minute until a phone connects */
   const showFreshCode = async () => {

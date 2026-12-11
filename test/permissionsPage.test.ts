@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  SOON_DAYS, appOf, canRenew, countByFilter, expiryState, groupByApp, matchesFilter, matchesSearch, planRevoke, relativeWhen, revokePlan, summarize, toRows,
+  SOON_DAYS, appOf, appsRevoked, canRenew, countByFilter, expiryState, groupByApp, matchesFilter, matchesSearch, planRevoke, relativeWhen, revokePlan, summarize, toRows,
   type PermissionRow,
 } from '../src/lib/pages/Dashboard/Permissions/permissionsModel'
 
@@ -128,4 +128,16 @@ describe('wiring', () => {
     const hook = read('src/lib/pages/Dashboard/Permissions/usePermissions.ts')
     for (const call of ['listSpendingAuthorizations({})', 'listCertificateAccess()', 'listProtocolPermissions()', 'listBasketAccess()']) expect(hook).toContain(call)
   })
+
+  test('a revoke also forgets, per app, the approvals this page cannot list', () => {
+    const rows = [
+      { id: 'a.0', app: 'a.example' }, { id: 'a.1', app: 'a.example' }, { id: 'b.0', app: 'b.example' },
+    ] as any
+    const plan = planRevoke(rows)
+    expect(appsRevoked(plan, new Set(['a.1']))).toEqual(['a.example'])
+    expect(appsRevoked(plan, new Set())).toEqual([])
+    const page = read('src/lib/pages/Dashboard/Permissions/index.tsx')
+    expect(page).toMatch(/for \(const app of apps\) forgetRememberedApprovals\(manager, app\)/)
+  })
+
 })

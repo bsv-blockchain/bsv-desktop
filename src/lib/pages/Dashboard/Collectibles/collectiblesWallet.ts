@@ -110,7 +110,14 @@ export async function moveCollectible(o: {
     try { await wallet.abortAction({ reference: signable.reference }, originator) } catch { /* the wallet frees it later */ }
     throw error
   }
-  const signed = await wallet.signAction({ reference: signable.reference, spends }, originator)
+  let signed: Awaited<ReturnType<Wallet['signAction']>>
+  try {
+    signed = await wallet.signAction({ reference: signable.reference, spends }, originator)
+  } catch (error) {
+    // Not sent: free the wallet's coins for the fee now, not when its monitor gets to it.
+    try { await wallet.abortAction({ reference: signable.reference }, originator) } catch { /* already sent or freed */ }
+    throw error
+  }
   if (!signed.txid) throw new Error('The wallet did not send the transaction.')
   return { txid: signed.txid, tx: signed.tx ? Array.from(signed.tx) : undefined }
 }
@@ -126,22 +133,40 @@ export async function sendToAddress(o: { wallet: Wallet; originator: string; ite
   })
 }
 
-/** Sends the collectible to a wallet identity: locked to a key derived for them, with what they need to find it. */
-export async function sendToIdentity(o: { wallet: Wallet; originator: string; item: Collectible; recipient: string }): Promise<MoveResult & { delivery: CollectibleDelivery }> {
+/**
+ * What a send to a wallet identity needs to become a delivery, known before anything is sent. The
+ * keyID is the only way the recipient can find and spend the collectible, so it is never lost.
+ */
+export interface DeliveryDraft { keyID: string; lockingScript: string; protocolID: [number, string]; name?: string }
+
+/** The delivery for a sent transaction (AtomicBEEF), or null when the collectible isn't in it. */
+export function deliveryFrom(transaction: number[], draft: DeliveryDraft): CollectibleDelivery | null {
+  try {
+    const tx = Transaction.fromAtomicBEEF(transaction)
+    const outputIndex = tx.outputs.findIndex(output => output.satoshis === 1 && output.lockingScript.toHex() === draft.lockingScript)
+    if (outputIndex < 0) return null
+    return { type: 'collectible', version: 1, transaction, outputIndex, protocolID: [draft.protocolID[0], draft.protocolID[1]], keyID: draft.keyID, name: draft.name }
+  } catch { return null }
+}
+
+/**
+ * Sends the collectible to a wallet identity: locked to a key derived for them, with what they need
+ * to find it. Once the wallet has sent it this never throws: `delivery` is missing when the
+ * transaction couldn't be read back, and `draft` then lets the outbox build it later.
+ */
+export async function sendToIdentity(o: { wallet: Wallet; originator: string; item: Collectible; recipient: string }): Promise<MoveResult & { delivery?: CollectibleDelivery; draft: DeliveryDraft }> {
   const keyID = Utils.toBase64(Random(16))
   const { publicKey } = await o.wallet.getPublicKey({ protocolID: TRANSFER_PROTOCOL, keyID, counterparty: o.recipient, forSelf: false }, o.originator)
   const lockingScript = relockOrdinal(o.item.lockingScript, PublicKey.fromString(publicKey).toHash() as number[])
+  const draft: DeliveryDraft = { keyID, lockingScript, protocolID: [TRANSFER_PROTOCOL[0], TRANSFER_PROTOCOL[1]], name: o.item.name }
   const moved = await moveCollectible({
     wallet: o.wallet, originator: o.originator, item: o.item,
     output: { lockingScript, satoshis: 1, outputDescription: 'Collectible sent' },
     description: `Sent ${o.item.name}`.slice(0, 200),
     labels: [SEND_LABEL],
   })
-  if (!moved.tx) throw new Error('The wallet did not return the transaction to deliver.')
-  const tx = Transaction.fromAtomicBEEF(moved.tx)
-  const outputIndex = tx.outputs.findIndex(output => output.satoshis === 1 && output.lockingScript.toHex() === lockingScript)
-  if (outputIndex < 0) throw new Error('The collectible is missing from the transaction.')
-  return { ...moved, delivery: { type: 'collectible', version: 1, transaction: moved.tx, outputIndex, protocolID: [TRANSFER_PROTOCOL[0], TRANSFER_PROTOCOL[1]], keyID, name: o.item.name } }
+  const delivery = moved.tx ? deliveryFrom(moved.tx, draft) : null
+  return { ...moved, draft, ...(delivery ? { delivery } : {}) }
 }
 
 /** Destroys the collectible: spent into OP_FALSE OP_RETURN (0 sats), the wallet pays the fee. */
@@ -165,55 +190,90 @@ export function deliverCollectible(inbox: Pick<Inbox, 'sendMessage'>, recipient:
   return inbox.sendMessage({ recipient, messageBox: COLLECTIBLES_INBOX, body: JSON.stringify(delivery) })
 }
 
+/** Failed intakes of a delivery the wallet otherwise accepts, by message id (kept by the caller). */
+export interface IntakeAttempts {
+  get: (messageId: string) => { count: number; first: number } | undefined
+  set: (messageId: string, value: { count: number; first: number }) => void
+  delete: (messageId: string) => void
+}
+/** A delivery the wallet keeps refusing is cleared after this many tries over at least this long. */
+export const MAX_INTAKE_ATTEMPTS = 5
+export const MIN_INTAKE_SPAN_MS = 7 * 24 * 60 * 60 * 1000
+
 /**
  * Takes in collectibles other wallets delivered: each is checked (a 1-sat 1Sat Ordinal locked to
  * the key this wallet derives for the sender and key id) and kept in the "collectibles" basket
- * with how to sign it. Bad messages are cleared; ones the wallet couldn't take yet stay for next time.
+ * with how to sign it. A delivery that is provably not for this wallet is cleared. One that hit an
+ * error on our side stays for next time: it holds the only copy of the key id. One the wallet
+ * keeps refusing is cleared after MAX_INTAKE_ATTEMPTS tries over MIN_INTAKE_SPAN_MS (`attempts`).
  */
-export async function receiveCollectibles(o: { wallet: Wallet; originator: string; inbox: Pick<Inbox, 'listMessages' | 'acknowledgeMessage'> }): Promise<number> {
-  const { wallet, originator, inbox } = o
+export async function receiveCollectibles(o: { wallet: Wallet; originator: string; inbox: Pick<Inbox, 'listMessages' | 'acknowledgeMessage'>; attempts?: IntakeAttempts; now?: () => number }): Promise<number> {
+  const { wallet, originator, inbox, attempts } = o
+  const now = o.now ?? Date.now
   const messages = await inbox.listMessages({ messageBox: COLLECTIBLES_INBOX })
   let received = 0
+  const acknowledge = async (messageId: string) => {
+    try { await inbox.acknowledgeMessage({ messageIds: [messageId] }); attempts?.delete(messageId) } catch { /* cleared next time */ }
+  }
   for (const message of messages) {
     const delivery = parseDelivery(message.body)
     const sender = typeof message.sender === 'string' && /^(02|03)[0-9a-f]{64}$/i.test(message.sender) ? message.sender.toLowerCase() : ''
-    let usable = false
+    // What the message itself says: a 1-sat ordinal with a key hash, or nothing usable.
+    let pubKeyHash: string | undefined
     if (delivery && sender) {
       try {
-        const tx = Transaction.fromAtomicBEEF(delivery.transaction)
-        const output = tx.outputs[delivery.outputIndex]
-        const parsed = output && output.satoshis === 1 ? parseOrdinal(output.lockingScript.toHex()) : null
-        if (parsed?.pubKeyHash) {
-          const { publicKey } = await wallet.getPublicKey({ protocolID: delivery.protocolID as [0 | 1 | 2, string], keyID: delivery.keyID, counterparty: sender, forSelf: true }, originator)
-          usable = keyHashOf(publicKey) === parsed.pubKeyHash
-        }
-      } catch { usable = false }
+        const output = Transaction.fromAtomicBEEF(delivery.transaction).outputs[delivery.outputIndex]
+        pubKeyHash = output && output.satoshis === 1 ? parseOrdinal(output.lockingScript.toHex())?.pubKeyHash ?? undefined : undefined
+      } catch { pubKeyHash = undefined }
     }
-    if (usable && delivery) {
-      try {
-        await wallet.internalizeAction({
-          tx: delivery.transaction,
-          outputs: [{ outputIndex: delivery.outputIndex, protocol: 'basket insertion', insertionRemittance: { basket: RECEIVED_BASKET, customInstructions: JSON.stringify({ protocolID: delivery.protocolID, keyID: delivery.keyID, counterparty: sender }), tags: ['received'] } }],
-          description: 'Received a collectible',
-          labels: [RECEIVE_LABEL],
-        }, originator)
-        received++
-      } catch { continue }
+    if (!delivery || !pubKeyHash) { await acknowledge(message.messageId); continue }
+    // Whether it is ours: an error here is ours, not the message's, so it stays.
+    let ours: boolean
+    try {
+      const { publicKey } = await wallet.getPublicKey({ protocolID: delivery.protocolID as [0 | 1 | 2, string], keyID: delivery.keyID, counterparty: sender, forSelf: true }, originator)
+      ours = keyHashOf(publicKey) === pubKeyHash
+    } catch { continue }
+    if (!ours) { await acknowledge(message.messageId); continue }
+    try {
+      await wallet.internalizeAction({
+        tx: delivery.transaction,
+        outputs: [{ outputIndex: delivery.outputIndex, protocol: 'basket insertion', insertionRemittance: { basket: RECEIVED_BASKET, customInstructions: JSON.stringify({ protocolID: delivery.protocolID, keyID: delivery.keyID, counterparty: sender }), tags: ['received'] } }],
+        description: 'Received a collectible',
+        labels: [RECEIVE_LABEL],
+      }, originator)
+      received++
+      await acknowledge(message.messageId)
+    } catch {
+      const at = now()
+      const seen = attempts?.get(message.messageId)
+      const next = { count: (seen?.count ?? 0) + 1, first: seen?.first ?? at }
+      if (next.count >= MAX_INTAKE_ATTEMPTS && at - next.first >= MIN_INTAKE_SPAN_MS) await acknowledge(message.messageId)
+      else attempts?.set(message.messageId, next)
     }
-    try { await inbox.acknowledgeMessage({ messageIds: [message.messageId] }) } catch { /* cleared next time */ }
   }
   return received
 }
 
-/** Deliveries that were sent on chain but not yet into the recipient's message box, kept until they are. */
-export interface PendingDelivery { recipient: string; delivery: CollectibleDelivery; txid: string; createdAt: number }
+/**
+ * Deliveries that were sent on chain but not yet into the recipient's message box, kept until they
+ * are. `draft` instead of `delivery`: the transaction couldn't be read back after sending, so the
+ * outbox fetches it by txid and builds the delivery then.
+ */
+export interface PendingDelivery { recipient: string; txid: string; createdAt: number; delivery?: CollectibleDelivery; draft?: DeliveryDraft }
+
+function parseDraft(value: unknown): DeliveryDraft | null {
+  const v = value as Partial<DeliveryDraft> | null
+  if (!v || typeof v.keyID !== 'string' || !v.keyID || typeof v.lockingScript !== 'string' || !/^[0-9a-f]+$/i.test(v.lockingScript)) return null
+  if (!Array.isArray(v.protocolID) || v.protocolID.length !== 2 || typeof v.protocolID[0] !== 'number' || typeof v.protocolID[1] !== 'string') return null
+  return { keyID: v.keyID, lockingScript: v.lockingScript, protocolID: [v.protocolID[0], v.protocolID[1]], name: typeof v.name === 'string' ? v.name.slice(0, 200) : undefined }
+}
 
 export const outboxKey = (identity: string, chain: string) => `collectibles-outbox-v1:${identity}:${chain}`
 
 export function readOutbox(storage: Pick<Storage, 'getItem'>, key: string): PendingDelivery[] {
   try {
     const rows = JSON.parse(storage.getItem(key) || '[]')
-    return Array.isArray(rows) ? rows.filter(row => row && typeof row.recipient === 'string' && typeof row.txid === 'string' && parseDelivery(row.delivery)) : []
+    return Array.isArray(rows) ? rows.filter(row => row && typeof row.recipient === 'string' && typeof row.txid === 'string' && (parseDelivery(row.delivery) || parseDraft(row.draft))) : []
   } catch { return [] }
 }
 
@@ -221,11 +281,20 @@ export function writeOutbox(storage: Pick<Storage, 'setItem' | 'removeItem'>, ke
   try { if (rows.length) storage.setItem(key, JSON.stringify(rows)); else storage.removeItem(key) } catch { /* full or unavailable: it stays in memory for this session */ }
 }
 
-/** Tries every waiting delivery once; returns the ones still waiting. */
-export async function retryOutbox(inbox: Pick<Inbox, 'sendMessage'>, rows: PendingDelivery[]): Promise<PendingDelivery[]> {
+/**
+ * Tries every waiting delivery once; returns the ones still waiting. A draft first needs its
+ * transaction: `fetchTransaction` (AtomicBEEF by txid, e.g. from WhatsOnChain) builds the delivery.
+ */
+export async function retryOutbox(inbox: Pick<Inbox, 'sendMessage'>, rows: PendingDelivery[], fetchTransaction?: (txid: string) => Promise<number[]>): Promise<PendingDelivery[]> {
   const left: PendingDelivery[] = []
   for (const row of rows) {
-    try { await deliverCollectible(inbox, row.recipient, row.delivery) } catch { left.push(row) }
+    let delivery = row.delivery ?? null
+    const draft = row.draft ? parseDraft(row.draft) : null
+    if (!delivery && draft && fetchTransaction) {
+      try { delivery = deliveryFrom(await fetchTransaction(row.txid), draft) } catch { delivery = null }
+    }
+    if (!delivery) { left.push(row); continue }
+    try { await deliverCollectible(inbox, row.recipient, delivery) } catch { left.push({ ...row, delivery, draft: undefined }) }
   }
   return left
 }

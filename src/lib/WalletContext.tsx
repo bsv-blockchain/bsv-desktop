@@ -11,6 +11,7 @@
  * value, the provider component, and permission-module prompt rendering.
  */
 
+import { EcpmPrompt } from './ecpm/EcpmPrompt'
 import React, {
   createContext,
   useContext,
@@ -28,7 +29,6 @@ import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
 import type { DirectPaySnapshot } from './services/DirectPayManager'
 import type { ReceivedRecord } from './services/MessageBoxAutoReceiver'
 import type { DirectPaySettings } from './utils/directPaySettings'
-import 'react-toastify/dist/ReactToastify.css'
 
 import { ADMIN_ORIGINATOR, DEFAULT_SETTINGS, MESSAGEBOX_HOST } from './config'
 import { UserContext } from './UserContext'
@@ -42,12 +42,22 @@ import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './service
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
 import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
+import { isBlockedNow, setBlockedAppsScope } from './components/permissions/blockedApps'
+import { ensureSessionGrantClearing } from './components/permissions/sessionGrants'
+import { setAutoPayProfile } from './services/autoPay/autoPayStore'
+
+// Blocked apps are kept per profile: checks read the open profile's identity key when they run.
+setBlockedAppsScope(() => getWalletService().activeProfile?.identityKey)
+// Auto-pay and its ledger are kept per profile too (services/autoPay/autoPayStore.ts).
+setAutoPayProfile(() => getWalletService().activeProfile)
 
 // -----
 // Permission Configuration Types (preserved for backward compatibility)
 // -----
 
 export interface PermissionsConfig {
+  differentiateActionLabelOperations?: boolean
+  preferAppPermissionGroups?: boolean
   differentiatePrivilegedOperations: boolean;
   seekBasketInsertionPermissions: boolean;
   seekBasketListingPermissions: boolean;
@@ -60,6 +70,17 @@ export interface PermissionsConfig {
   seekPermissionsForIdentityKeyRevelation: boolean;
   seekPermissionsForIdentityResolution: boolean;
   seekPermissionsForKeyLinkageRevelation: boolean;
+  /**
+   * `revealCounterpartyKeyLinkage`. Optional on the installed toolbox, which
+   * ignores unknown keys and still reads `seekPermissionsForKeyLinkageRevelation`.
+   * A toolbox that knows this flag uses it, and falls back to the legacy flag
+   * when it is undefined.
+   */
+  seekPermissionsForCounterpartyKeyLinkageRevelation: boolean;
+  /**
+   * `revealSpecificKeyLinkage`. Same fallback as the counterparty flag.
+   */
+  seekPermissionsForSpecificKeyLinkageRevelation: boolean;
   seekPermissionsForPublicKeyRevelation: boolean;
   seekPermissionWhenApplyingActionLabels: boolean;
   seekPermissionWhenListingActionsByLabel: boolean;
@@ -81,15 +102,47 @@ export const DEFAULT_PERMISSIONS_CONFIG: PermissionsConfig = {
   seekGroupedPermission: true,
   seekPermissionsForIdentityKeyRevelation: false,
   seekPermissionsForIdentityResolution: false,
-  seekPermissionsForKeyLinkageRevelation: false,
+  // Counterparty linkage reveals the root ECDH shared secret for that pair,
+  // so it is gated. The installed toolbox ignores the two keys below and reads
+  // only this legacy flag, which therefore defaults to true so counterparty
+  // linkage is gated now. Once a toolbox that honors the split flags is
+  // installed, specific linkage (false below) is permission-free on its own
+  // and this flag is only the fallback for an undefined split flag.
+  seekPermissionsForKeyLinkageRevelation: true,
+  seekPermissionsForCounterpartyKeyLinkageRevelation: true,
+  seekPermissionsForSpecificKeyLinkageRevelation: false,
   seekPermissionsForPublicKeyRevelation: false,
-  seekPermissionWhenApplyingActionLabels: false,
-  seekPermissionWhenListingActionsByLabel: false,
+  differentiateActionLabelOperations: true,
+  preferAppPermissionGroups: true,
+  seekPermissionWhenApplyingActionLabels: true,
+  seekPermissionWhenListingActionsByLabel: true,
   seekProtocolPermissionsForEncrypting: false,
   seekProtocolPermissionsForHMAC: false,
   // Signatures can authorise actions outside the wallet, so apps must ask first.
   seekProtocolPermissionsForSigning: true,
   seekSpendingPermissions: true,
+}
+
+/**
+ * Merge a permissions config saved in localStorage over the defaults.
+ *
+ * A config saved before the split linkage flags has no
+ * `seekPermissionsForCounterpartyKeyLinkageRevelation`. That missing choice
+ * is the security default (true). Every stored boolean is kept, including an
+ * explicit false for the legacy combined flag or for the specific-linkage flag.
+ */
+export function mergeStoredPermissionsConfig(stored: unknown): PermissionsConfig {
+  const source = stored !== null && typeof stored === 'object' && !Array.isArray(stored)
+    ? stored as Partial<PermissionsConfig>
+    : {}
+  const merged: PermissionsConfig = { ...DEFAULT_PERMISSIONS_CONFIG, ...source }
+  if (typeof source.seekPermissionsForCounterpartyKeyLinkageRevelation !== 'boolean') {
+    merged.seekPermissionsForCounterpartyKeyLinkageRevelation = true
+  }
+  if (typeof source.seekPermissionsForSpecificKeyLinkageRevelation !== 'boolean') {
+    merged.seekPermissionsForSpecificKeyLinkageRevelation = DEFAULT_PERMISSIONS_CONFIG.seekPermissionsForSpecificKeyLinkageRevelation
+  }
+  return merged
 }
 
 // -----
@@ -139,6 +192,9 @@ export interface WalletContextValue {
   chain: WalletNetwork;
   networkSettings: NetworkSettingsMap;
   switchingNetwork: boolean;
+  /** while switching networks: where from and where to */
+  switchingFrom?: WalletNetwork;
+  switchingTo?: WalletNetwork;
   applyNetworkSettings: (network: WalletNetwork, settings: NetworkSettings) => Promise<void>;
   activeProfile: WalletProfile | null;
   setActiveProfile: (profile: WalletProfile | null) => void;
@@ -154,17 +210,18 @@ export interface WalletContextValue {
   groupPermissionRequests: GroupPermissionRequest[];
   counterpartyPermissionRequests: CounterpartyPermissionRequest[];
   startPactCooldownForCounterparty: (originator: string, counterparty: string) => void;
-  advanceBasketQueue: () => void;
-  advanceCertificateQueue: () => void;
-  advanceProtocolQueue: () => void;
-  advanceSpendingQueue: () => void;
+  /** Drops the request answered (`requestID`), or the front one when no id is given. */
+  advanceBasketQueue: (requestID?: string) => void;
+  advanceCertificateQueue: (requestID?: string) => void;
+  advanceProtocolQueue: (requestID?: string) => void;
+  advanceSpendingQueue: (requestID?: string) => void;
   setWalletFunder: (funder: (presentationKey: number[], wallet: WalletInterface, adminOriginator: string) => Promise<void>) => void;
   setUseWab: (use: boolean) => void;
   useWab: boolean;
   loginType: LoginType;
   setLoginType: (type: LoginType) => void;
-  advanceGroupQueue: () => void;
-  advanceCounterpartyPermissionQueue: () => void;
+  advanceGroupQueue: (requestID?: string) => void;
+  advanceCounterpartyPermissionQueue: (requestID?: string) => void;
   recentApps: any[];
   /** Refresh the HTTP bridge from the current service snapshot after a profile change. */
   refreshAppWallet: () => Promise<void>;
@@ -309,6 +366,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   permissionModules = [],
 }) => {
   const { isFocused, onFocusRequested, onFocusRelinquished } = useContext(UserContext)
+  // "Until I lock" approvals are forgotten when the wallet locks.
+  useEffect(() => { ensureSessionGrantClearing() }, [])
   const prefersDarkMode = useMediaQuery('(prefers-color-scheme: dark)')
 
   // ---- Permission module registry (prop-driven, stays in React) ----
@@ -330,6 +389,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   const registerPermissionPromptHandler = useCallback((id: string, handler: PermissionPromptHandler) => {
     const pending = new Map<string, Promise<boolean>>()
     const deduped: PermissionPromptHandler = (app, message) => {
+      // A blocked app (Settings → Blocked apps) is refused without a prompt.
+      if (isBlockedNow(app)) return Promise.resolve(false)
       const key = `${app}\u0000${message}`
       let prompt = pending.get(key)
       if (prompt === undefined) {
@@ -450,6 +511,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
     <WalletContext.Provider value={contextValue}>
       {children}
       <PermissionPromptHost>
+        <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={onFocusRequested} />
         {permissionModuleRegistry.map(module => {
           if (!enabledPermissionModules.includes(module.id) || !module.Prompt) return null
           const Prompt = module.Prompt

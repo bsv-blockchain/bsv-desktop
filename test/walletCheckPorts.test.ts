@@ -57,7 +57,7 @@ describe('connections', () => {
   })
   it('tells the user to restart when the bridge stays down', async () => {
     const out = await createWalletCheckPorts(deps({ fetch: vi.fn(async () => { throw new Error('down') }) })).connections()
-    expect(out).toMatchObject({ status: 'error', message: 'Apps cannot reach your wallet. Restart BSV Desktop.' })
+    expect(out).toMatchObject({ status: 'error', message: "Apps can't reach your wallet. Restart BSV Browser." })
   })
   it('reports a repaired certificate and an untrusted one', async () => {
     const fixedOut = await createWalletCheckPorts(deps({ repairCertTrust: async () => ({ trusted: true, repaired: true }) })).connections()
@@ -72,7 +72,7 @@ describe('transactions', () => {
     const d = deps({ walletClass: { ...deps().walletClass!, listFailedActions: vi.fn(async () => ({ totalActions: 2 })) } })
     const out = await createWalletCheckPorts(d).transactions()
     expect(d.walletClass!.listFailedActions).toHaveBeenCalledWith({ labels: [], limit: 1000 }, true)
-    expect(out.fixed).toEqual(['Retried 2 failed transaction(s)'])
+    expect(out.fixed).toEqual(['Retried 2 failed transactions'])
   })
   it('reports fine when nothing needs fixing', async () => {
     const out = await createWalletCheckPorts(deps()).transactions()
@@ -93,12 +93,12 @@ describe('coins', () => {
     const d = deps({ walletClass: { ...deps().walletClass!, reviewSpendableOutputs: vi.fn(async () => ({ totalOutputs: 3 })) } })
     const out = await createWalletCheckPorts(d).coins()
     expect(d.walletClass!.reviewSpendableOutputs).toHaveBeenCalledWith(true, true)
-    expect(out.fixed).toEqual(['Updated 3 coin(s) that were already spent'])
+    expect(out.fixed).toEqual(['Updated 3 coins that were already spent'])
   })
 
   it('reads a 4.0 decimal-string count exactly and refuses one that is not a count', async () => {
     const ok = deps({ walletClass: { ...deps().walletClass!, reviewSpendableOutputs: vi.fn(async () => ({ totalOutputs: '3' })) } })
-    expect((await createWalletCheckPorts(ok).coins()).fixed).toEqual(['Updated 3 coin(s) that were already spent'])
+    expect((await createWalletCheckPorts(ok).coins()).fixed).toEqual(['Updated 3 coins that were already spent'])
     const bad = deps({ walletClass: { ...deps().walletClass!, reviewSpendableOutputs: vi.fn(async () => ({ totalOutputs: '03' })) } })
     await expect(createWalletCheckPorts(bad).coins()).rejects.toThrow('Updated coins is not a safe non-negative integer count')
   })
@@ -147,7 +147,7 @@ describe('payments', () => {
     const d = deps({ peerPay: () => ({ client: { listIncomingPayments: async () => [{ token: { amount: 500 } }, { token: { amount: 1000 } }], acceptPayment }, isHostAnointed: true }) })
     const out = await createWalletCheckPorts(d).payments()
     expect(acceptPayment).toHaveBeenCalledTimes(2)
-    expect(out.fixed).toEqual(['Received 2 payment(s) (1500 sats)'])
+    expect(out.fixed).toEqual(['Received 2 payments (1500 satoshis)'])
   })
   it('leaves accepting to the running message box receiver (desktop review finding 4)', async () => {
     const acceptPayment = vi.fn(async () => ({}))
@@ -157,19 +157,19 @@ describe('payments', () => {
     expect(receiveWaiting).toHaveBeenCalledOnce()
     expect(acceptPayment).not.toHaveBeenCalled()
     expect(listIncomingPayments).not.toHaveBeenCalled()
-    expect(out).toEqual({ status: 'ok', message: 'Received payments', fixed: ['Received 2 payment(s) (1500 sats)'] })
+    expect(out).toEqual({ status: 'ok', message: 'Received payments', fixed: ['Received 2 payments (1500 satoshis)'] })
   })
   it('says when nothing was waiting, and points to Retry when some payments still fail', async () => {
     const client = { listIncomingPayments: vi.fn(async () => []), acceptPayment: vi.fn() }
     expect(await createWalletCheckPorts(deps({ peerPay: () => ({ client, isHostAnointed: true }), receiveWaiting: async () => ({ count: 0, sats: 0, failed: 0 }) })).payments()).toEqual({ status: 'ok', message: 'No payments waiting' })
     const out = await createWalletCheckPorts(deps({ peerPay: () => ({ client, isHostAnointed: true }), receiveWaiting: async () => ({ count: 1, sats: 10, failed: 2 }) })).payments()
-    expect(out).toMatchObject({ status: 'attention', fixed: ['Received 1 payment(s) (10 sats)'], action: { to: '/dashboard/payments?tab=receive' } })
-    expect(out.message).toMatch(/^2 payment\(s\) could not be added/)
+    expect(out).toMatchObject({ status: 'attention', fixed: ['Received 1 payment (10 satoshis)'], action: { to: '/dashboard/payments?tab=receive' } })
+    expect(out.message).toMatch(/^2 payments couldn't be added/)
   })
   it('accepts by itself when the receiver is not running', async () => {
     const acceptPayment = vi.fn(async () => ({}))
     const d = deps({ peerPay: () => ({ client: { listIncomingPayments: async () => [{ token: { amount: 700 } }], acceptPayment }, isHostAnointed: true }), receiveWaiting: async () => null })
-    expect((await createWalletCheckPorts(d).payments()).fixed).toEqual(['Received 1 payment(s) (700 sats)'])
+    expect((await createWalletCheckPorts(d).payments()).fixed).toEqual(['Received 1 payment (700 satoshis)'])
     expect(acceptPayment).toHaveBeenCalledOnce()
   })
   it('is skipped without a message box client', async () => {

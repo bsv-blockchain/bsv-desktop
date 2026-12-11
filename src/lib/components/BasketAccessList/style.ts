@@ -3,7 +3,7 @@ import { Theme } from '@mui/material/styles';
 // Create a style object with explicit types that follow the grid layout preferences
 export default (theme: Theme) => ({
   icon: {
-    backgroundColor: theme.palette.primary.main
+    backgroundColor: theme.palette.info.main
   },
   basketContainer: {
     marginTop: '1em',

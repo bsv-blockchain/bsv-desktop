@@ -17,7 +17,7 @@ import type { PeerPaySnapshot } from '../services/PeerPayManager'
 import type { DirectPaySnapshot } from '../services/DirectPayManager'
 import type { ReceivedRecord } from '../services/MessageBoxAutoReceiver'
 import type { DirectPaySettings } from '../utils/directPaySettings'
-import { DEFAULT_PERMISSIONS_CONFIG } from '../WalletContext'
+import { mergeStoredPermissionsConfig } from '../WalletContext'
 import { isAppWalletReady } from '../services/appWalletBridge'
 import { subscribeRecentApps, type RecentApp } from '../pages/Dashboard/Apps/getApps'
 
@@ -45,7 +45,7 @@ export function getWalletService(): WalletService {
     try {
       const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('permissionsConfig') : null
       if (stored) {
-        const merged = { ...DEFAULT_PERMISSIONS_CONFIG, ...JSON.parse(stored) }
+        const merged = mergeStoredPermissionsConfig(JSON.parse(stored))
         _walletServiceInstance.permissionQueue.permissionsConfig = merged
       }
     } catch (e) {
@@ -279,12 +279,12 @@ export function useWalletService() {
   // Stable callbacks for context value
   // ------------------------------------------------------------------
 
-  const advanceBasketQueue = useCallback(() => svc.permissionQueue.advanceBasketQueue(), [svc])
-  const advanceCertificateQueue = useCallback(() => svc.permissionQueue.advanceCertificateQueue(), [svc])
-  const advanceProtocolQueue = useCallback(() => svc.permissionQueue.advanceProtocolQueue(), [svc])
-  const advanceSpendingQueue = useCallback(() => svc.permissionQueue.advanceSpendingQueue(), [svc])
-  const advanceGroupQueue = useCallback(() => svc.permissionQueue.advanceGroupQueue(), [svc])
-  const advanceCounterpartyPermissionQueue = useCallback(() => svc.permissionQueue.advanceCounterpartyPermissionQueue(), [svc])
+  const advanceBasketQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceBasketQueue(requestID), [svc])
+  const advanceCertificateQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceCertificateQueue(requestID), [svc])
+  const advanceProtocolQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceProtocolQueue(requestID), [svc])
+  const advanceSpendingQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceSpendingQueue(requestID), [svc])
+  const advanceGroupQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceGroupQueue(requestID), [svc])
+  const advanceCounterpartyPermissionQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceCounterpartyPermissionQueue(requestID), [svc])
   const startPactCooldownForCounterparty = useCallback(
     (originator: string, counterparty: string) => svc.permissionQueue.startPactCooldownForCounterparty(originator, counterparty),
     [svc]
@@ -419,6 +419,8 @@ export function useWalletService() {
     chain: walletState.selectedNetwork,
     networkSettings: walletState.networkSettings,
     switchingNetwork: walletState.switchingNetwork,
+    switchingFrom: walletState.switchingFrom,
+    switchingTo: walletState.switchingTo,
     applyNetworkSettings,
     // Profile
     activeProfile: walletState.activeProfile,

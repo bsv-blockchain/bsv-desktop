@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useMemo, useState } from
 import { useHistory } from 'react-router-dom'
 import { TOUR_STEPS } from './tourSteps'
 import TourOverlay from './TourOverlay'
+import { markTourDone } from './autoTour'
 
 interface TourApi { active: boolean; index: number; start(): void; stop(): void; next(): void; back(): void }
 const noop = () => {}
@@ -26,7 +27,7 @@ export function TourProvider({ children, setMenuOpen, compact }: { children: Rea
     index: index ?? 0,
     start: () => go(0),
     stop: end,
-    next: () => { if (index === null) return; index + 1 < TOUR_STEPS.length ? go(index + 1) : end() },
+    next: () => { if (index === null) return; if (index + 1 < TOUR_STEPS.length) go(index + 1); else { markTourDone(); end() } },
     back: () => { if (index !== null && index > 0) go(index - 1) },
   }), [index, go, end])
   return <TourContext.Provider value={api}>{children}{index !== null && <TourOverlay />}</TourContext.Provider>

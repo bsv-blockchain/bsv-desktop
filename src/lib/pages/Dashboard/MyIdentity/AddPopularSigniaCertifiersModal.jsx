@@ -1,25 +1,27 @@
 /* eslint-disable react/prop-types */
 import React, { useContext } from 'react'
-import { ListItem, List, Link, Typography, Button, DialogContent, DialogContentText, DialogActions } from '@mui/material'
+import { ListItem, List, Link, Typography, Button, DialogContentText } from '@mui/material'
 import CustomDialog from '../../../components/CustomDialog/index.js'
 import UIContext from '../../../UIContext.js'
+import { useTranslation } from 'react-i18next'
 
 const AddPopularSigniaCertifiersModal = ({
   open, setOpen, classes
 }) => {
+  const { t } = useTranslation()
   const { env } = useContext(UIContext)
   const popularCertifiers = [
     {
       URL: env === 'prod' ? 'https://identicert.me' : 'https://staging.identicert.me',
-      name: 'IdentiCert (Government ID)'
+      name: t('i18nfix_certifier_identicert')
     },
     {
       URL: env === 'prod' ? 'https://socialcert.net' : 'https://staging.socialcert.net',
-      name: 'SocialCert (Social platforms, Phone, Email)'
+      name: t('i18nfix_certifier_socialcert')
     },
     {
       URL: env === 'prod' ? 'https://googcert.babbage.systems' : 'https://staging-googcert.babbage.systems',
-      name: 'GoogCert (Google account)',
+      name: t('i18nfix_certifier_googcert'),
       hide: true
     }
   ]
@@ -27,15 +29,18 @@ const AddPopularSigniaCertifiersModal = ({
   return (
     <CustomDialog
       open={open}
-      title='Register Your Identity'
+      title={t('i18nfix_register_identity_title')}
       onClose={() => setOpen(false)}
       minWidth='lg'
+      sheet
+      actions={
+        <Button variant='contained' onClick={() => setOpen(false)}>
+          {t('shortcuts_done')}
+        </Button>
+      }
     >
-      <DialogContent>
-        <br />
         <form>
-          <DialogContentText>Register your details to connect with the community and be easily discoverable to others!
-          </DialogContentText>
+          <DialogContentText>{t('i18nfix_register_identity_body')}</DialogContentText>
           <center>
             <List className={classes.oracle_link_container}>
               {popularCertifiers.map((c, i) => {
@@ -51,7 +56,7 @@ const AddPopularSigniaCertifiersModal = ({
                       >
                         <center>
                           <img src={`${c.URL}/favicon.ico`} className={classes.oracle_icon} />
-                          <Typography className={classes.oracle_title}>{c.name}</Typography>
+                          <Typography variant='caption' component='p' sx={{ mt: 0.5 }}>{c.name}</Typography>
                         </center>
                       </Link>
                     </div>
@@ -61,14 +66,6 @@ const AddPopularSigniaCertifiersModal = ({
             </List>
           </center>
         </form>
-        <br />
-        <br />
-      </DialogContent>
-      <DialogActions style={{ paddingLeft: '1.5em', justifyContent: 'space-between', paddingRight: '1em' }}>
-        <Button onClick={() => setOpen(false)}>
-          Done
-        </Button>
-      </DialogActions>
     </CustomDialog>
   )
 }

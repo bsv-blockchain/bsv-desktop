@@ -11,7 +11,7 @@ import { NotSentError } from './directPayments'
 /** Why the live attempt stopped before anything was made, so the message box is offered. */
 export type FallbackReason = 'offline' | 'link_failed' | 'too_large'
 
-export const NETWORK_FAILED = "Couldn't reach the payment network — check your connection."
+export const NETWORK_FAILED = "Couldn't reach the payment network. Check your connection."
 
 export type PayOutcome =
   | { kind: 'paid_live'; ackStatus: string }
@@ -19,7 +19,33 @@ export type PayOutcome =
   | { kind: 'ask_fallback'; reason: FallbackReason }
   | { kind: 'failed'; message: string }
 
-const messageOf = (error: unknown) => (error instanceof Error && error.message) || 'The payment could not be sent.'
+export const INSUFFICIENT_FUNDS = 'Not enough in your wallet for this payment and its fee.'
+
+/**
+ * The wallet could not fund the payment: WERR_INSUFFICIENT_FUNDS, by its code or name, or by
+ * its message, since only the message crosses IPC from local storage ("Storage method
+ * createAction failed: Insufficient funds in the available inputs…").
+ */
+export function isInsufficientFunds(error: unknown): boolean {
+  const e = error as { code?: unknown; name?: unknown; message?: unknown } | null
+  if (!e || typeof e !== 'object') return false
+  if (e.code === 'WERR_INSUFFICIENT_FUNDS' || e.name === 'WERR_INSUFFICIENT_FUNDS') return true
+  return typeof e.message === 'string' && /WERR_INSUFFICIENT_FUNDS|insufficient funds/i.test(e.message)
+}
+
+/**
+ * What the page says when sending failed: plain copy for a known cause (the library's detail
+ * goes to the console), else the error's own message.
+ */
+export function sendErrorMessage(error: unknown): string {
+  if (isInsufficientFunds(error)) {
+    console.error('[Payments] Payment failed for lack of funds:', error)
+    return INSUFFICIENT_FUNDS
+  }
+  return (error instanceof Error && error.message) || 'Couldn\'t send the payment.'
+}
+
+const messageOf = sendErrorMessage
 
 /**
  * Runs `direct` when given, else `messageBox`. A direct attempt that could not reach the
@@ -42,7 +68,7 @@ export async function payIdentity(o: {
         case 'offline':
         case 'not_receiving':
           if (o.messageBox) return { kind: 'ask_fallback', reason: 'offline' }
-          return { kind: 'failed', message: `${o.name || 'The recipient'} isn't online right now. Nothing was spent. Connect a message box in Settings to pay people who are offline.` }
+          return { kind: 'failed', message: `${o.name || 'The recipient'} isn't online right now. Nothing was spent. To pay people who are offline, set it up in Wallet settings.` }
         case 'link_failed':
           if (o.messageBox) return { kind: 'ask_fallback', reason: 'link_failed' }
           return { kind: 'failed', message: `Couldn't connect to ${o.name || 'the recipient'} directly. Nothing was spent.` }
@@ -56,7 +82,7 @@ export async function payIdentity(o: {
       }
     }
   }
-  if (!o.messageBox) return { kind: 'failed', message: 'Connect your message box in Settings to pay a wallet identity. Address payments are available.' }
+  if (!o.messageBox) return { kind: 'failed', message: 'To pay someone by name, set it up in Wallet settings first. You can still pay a BSV address.' }
   try {
     await o.messageBox()
     return { kind: 'paid_messagebox' }
@@ -68,8 +94,8 @@ export async function payIdentity(o: {
 /** The fallback prompt for `reason`, naming the recipient. */
 export function fallbackPrompt(reason: FallbackReason, name: string): string {
   switch (reason) {
-    case 'offline': return `${name} isn't online right now. Send it to their message box? They'll get it next time they open their wallet.`
-    case 'too_large': return `This payment is too large to send live (over 1 MB). Send it to ${name}'s message box instead? Nothing has been spent yet.`
-    default: return `Couldn't connect to ${name} directly. Send it to their message box instead?`
+    case 'offline': return `${name} isn't online right now. Send it for later? They'll get it next time they open their wallet.`
+    case 'too_large': return `This payment is too large to send live (over 1 MB). Send it for later instead? ${name} gets it next time they open their wallet. Nothing has been spent yet.`
+    default: return `Couldn't connect to ${name} directly. Send it for later instead? They'll get it next time they open their wallet.`
   }
 }

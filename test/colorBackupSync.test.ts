@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../src/lib/WalletContext', () => ({ DEFAULT_PERMISSIONS_CONFIG: {} }))
-vi.mock('react-toastify', () => ({ toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() } }))
+vi.mock('../src/lib/utils/toast', () => ({ toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() } }))
 vi.mock('../src/lib/services/secrets', () => ({ getSnapshot: () => null, getKeyHex: () => null, getMnemonic: () => null, setSnapshot: vi.fn() }))
 
 import { WalletService } from '../src/lib/services/WalletService'

@@ -4,7 +4,6 @@ export default (theme: any) => ({
     borderRadius: '3em'
   },
   expires: {
-    fontSize: '0.95em',
     color: theme.palette.text.secondary,
     textAlign: 'center',
     visibility: 'hidden',

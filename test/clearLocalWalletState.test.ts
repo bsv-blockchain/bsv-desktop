@@ -15,7 +15,7 @@ vi.mock('../src/lib/services/secrets', () => ({
 }))
 vi.mock('../src/lib/WalletContext', () => ({ DEFAULT_PERMISSIONS_CONFIG: {} }))
 vi.mock('../src/onWalletReady', () => ({ clearWalletForHttpRoute: vi.fn() }))
-vi.mock('react-toastify', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }))
+vi.mock('../src/lib/utils/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }))
 
 import { WalletService } from '../src/lib/services/WalletService'
 import { listKeptDirectPayments } from '../src/lib/pages/Dashboard/Payments/directPayments'
@@ -126,7 +126,7 @@ describe('local state when the wallet is removed from the device', () => {
 
   it('does not touch the payment state when the vault cannot be wiped', async () => {
     vault.endSession.mockRejectedValue(new Error('VAULT_LOCKED'))
-    await expect(readyService().removeWalletFromDevice()).rejects.toThrow('could not be removed')
+    await expect(readyService().removeWalletFromDevice()).rejects.toThrow("couldn't be removed")
 
     expect(Object.fromEntries(local)).toEqual({ payReq_abc: 'keep', ...paymentState, ...walletState })
   })

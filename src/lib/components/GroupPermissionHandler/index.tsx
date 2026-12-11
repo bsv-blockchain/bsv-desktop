@@ -1,72 +1,20 @@
 import { useState, useEffect, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  DialogContent, DialogContentText, DialogActions, Button, Typography, Checkbox, FormControlLabel, CircularProgress
-} from '@mui/material'
-import { makeStyles } from '@mui/styles'
-import CustomDialog from '../CustomDialog'
+import { Checkbox, FormControlLabel, Stack, Typography } from '@mui/material'
 import { WalletContext, WalletContextValue } from '../../WalletContext'
 import { UserContext, UserContextValue } from '../../UserContext'
-import AppChip from '../AppChip'
-import ProtoChip from '../ProtoChip'
-import CertificateChip from '../CertificateChip'
-import BasketChip from '../BasketChip'
-import AmountDisplay from '../AmountDisplay'
 import { GroupedPermissions } from '@bsv/wallet-toolbox-client'
-
-const useStyles = makeStyles({
-  protocol_grid: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
-    alignItems: 'center',
-    gridColumnGap: '0.5em',
-    padding: '1em 0px'
-  },
-  protocol_inset: {
-    marginLeft: '2.5em',
-    paddingLeft: '0.5em',
-    borderLeft: '3px solid #bbb',
-    paddingTop: '0.5em',
-    marginBottom: '1em'
-  },
-  basket_grid: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
-    alignItems: 'center',
-    gridColumnGap: '0.5em',
-    padding: '0.5em 0px'
-  },
-  basket_inset: {
-    marginLeft: '2.5em',
-    paddingLeft: '0.5em',
-    borderLeft: '3px solid #bbb',
-    paddingTop: '0.5em',
-    marginBottom: '1em'
-  },
-  certificate_grid: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
-    alignItems: 'center',
-    gridColumnGap: '0.5em',
-    padding: '0.5em 0px'
-  },
-  certificate_inset: {
-    marginLeft: '2.5em',
-    paddingLeft: '0.5em',
-    borderLeft: '3px solid #bbb',
-    marginBottom: '1em'
-  },
-  certificate_attribute_wrap: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
-    alignItems: 'center',
-    gridGap: '0.5em'
-  },
-  certificate_display: {
-    display: 'grid',
-    gridTemplateRows: 'auto'
-  }
-}, { name: 'GroupPermissionHandler' })
+import PermissionSheet, { GroupList, PermissionActions, type GroupRow } from '../permissions/PermissionSheet'
+import { useAmountFormat, useBlockApp, useMoreRequestCount, usePromptDuration } from '../permissions/hooks'
+import { groupGrantArgs } from '../permissions/promptDuration'
+import { groupSessionKeys, sessionGrants } from '../permissions/sessionGrants'
+import { currentBlockScope } from '../permissions/blockedApps'
+import { specialProtocolName, specialProtocolNote } from '../permissions/protocolKinds'
+import { isInsecureOrigin, siteLabel } from '../permissions/site'
+import { useSiteLookalike } from '../permissions/LookalikeSiteWarning'
+import { ResolvedLabel, type RegistryKind } from '../permissions/registry'
+import { useSiteHistory } from '../permissions/ApprovalInsights'
+import { CardOutlineIcon, FileTrayOutlineIcon, KeyOutlineIcon, PersonCircleOutlineIcon } from '../icons'
 
 interface SpendingAuthorization {
   amount: number;
@@ -132,7 +80,20 @@ const GroupPermissionHandler = () => {
   const [basketAccess, setBasketAccess] = useState<BasketAccessItem[]>([])
   const [certificateAccess, setCertificateAccess] = useState<CertificateAccessItem[]>([])
   const [isGranting, setIsGranting] = useState(false)
-  const classes = useStyles()
+  const moreCount = useMoreRequestCount()
+  const amounts = useAmountFormat()
+  const blockApp = useBlockApp()
+  const lookalikeOf = useSiteLookalike(groupPermissionModalOpen ? (originator || groupPermissionRequests[0]?.originator) : undefined)
+  // "How long?": Until I lock (always the start: nothing on chain, no fee), For 30 days or Always.
+  // While the spending limit is ticked only the stored choices show: the toolbox keeps a spending
+  // limit as a stored monthly limit whatever is picked (promptDuration.ts).
+  const duration = usePromptDuration('group', groupPermissionRequests[0]?.requestID, groupPermissionRequests.length > 0, !!spendingAuthorization?.enabled)
+
+  // Whether this site has asked or been approved before (counted only while actually shown).
+  const { approve } = useSiteHistory(
+    groupPermissionRequests[0]?.originator,
+    groupPermissionModalOpen ? groupPermissionRequests[0]?.requestID : undefined
+  )
 
   const handleCancel = async () => {
     // Deny the current group permission request
@@ -145,7 +106,7 @@ const GroupPermissionHandler = () => {
       }
     }
 
-    advanceGroupQueue()
+    advanceGroupQueue(requestID ?? undefined)
   }
 
   const handleGrant = async () => {
@@ -191,19 +152,28 @@ const GroupPermissionHandler = () => {
       }
 
       if (requestID) {
+        approve(originator || groupPermissionRequests[0]?.originator)
         try {
+          const site = originator || groupPermissionRequests[0]?.originator
           await managers?.permissionsManager.grantGroupedPermission({
             requestID,
-            granted: granted as GroupedPermissions, //? TODO: Confirm this is correct
-            expiry: 0 // ?
+            granted: granted as GroupedPermissions,
+            ...groupGrantArgs(duration.duration)
           })
-          console.log('Granting group permission for requestID:', requestID, 'with granted:', granted)
+          // "Until I lock": the same items keep being answered after the toolbox's session ends.
+          if (duration.duration === 'session') sessionGrants.add(groupSessionKeys(granted as any, site, currentBlockScope()))
+          duration.commit()
+          const detail = { op: 'grant-group', originator: site }
+          if (granted.protocolPermissions.length) window.dispatchEvent(new CustomEvent('protocol-permissions-changed', { detail }))
+          if (granted.basketAccess.length) window.dispatchEvent(new CustomEvent('basket-access-changed', { detail }))
+          if (granted.certificateAccess.length) window.dispatchEvent(new CustomEvent('cert-access-changed', { detail }))
+          if (granted.spendingAuthorization) window.dispatchEvent(new CustomEvent('spending-authorization-changed', { detail }))
         } catch (error) {
           console.error('Error granting group permission:', error)
         }
       }
 
-      advanceGroupQueue()
+      advanceGroupQueue(requestID ?? undefined)
     } finally {
       setIsGranting(false)
     }
@@ -318,159 +288,122 @@ const GroupPermissionHandler = () => {
     })
   }
 
+  const site = siteLabel(originator)
+  const insecure = isInsecureOrigin(originator)
+  // Sharing details or setting a spending limit starts on "Don't allow"; the rest on Connect.
+  const risky = certificateAccess.length > 0 || !!spendingAuthorization
+
+  /** One requested item: its checkbox, named by the item (registry name, icon, raw ID) and its reason (WCAG 1.3.1, 4.1.2). */
+  const item = (key: string, checked: boolean | undefined, onToggle: () => void, kind: RegistryKind, id: string, reasonLabel: string, reason?: string, level?: number) => {
+    // Transaction labels and data masking read as what they do; the app's reason comes first.
+    const special = kind === 'protocol' ? specialProtocolNote(t, id, level) : undefined
+    return (
+    <FormControlLabel
+      key={key}
+      sx={{ alignItems: 'flex-start', mx: 0, my: 0.25, '& .MuiFormControlLabel-label': { pt: 1, minWidth: 0 } }}
+      control={<Checkbox checked={!!checked} onChange={onToggle} disabled={isGranting} />}
+      label={<>
+        <Typography component='span' variant='body2' sx={{ display: 'block', fontWeight: 600 }}><ResolvedLabel kind={kind} id={id} level={level} fallbackName={kind === 'protocol' ? specialProtocolName(t, id, level) : undefined} /></Typography>
+        {reason && <Typography component='span' variant='caption' color='text.secondary' sx={{ display: 'block', overflowWrap: 'anywhere' }}>{reasonLabel}{reason}</Typography>}
+        {special && <Typography component='span' variant='caption' color='text.secondary' sx={{ display: 'block', overflowWrap: 'anywhere' }}>{special}</Typography>}
+      </>}
+    />
+    )
+  }
+
+  const certificateFields = [...new Set(certificateAccess.flatMap(x => x.fields ?? []))]
+  const rows: GroupRow[] = []
+  if (spendingAuthorization) {
+    rows.push({
+      key: 'spend',
+      icon: <CardOutlineIcon />,
+      label: t('perm_group_spend', { amount: amounts.text(spendingAuthorization.amount) }),
+      content: (
+        <FormControlLabel
+          sx={{ mx: 0 }}
+          control={<Checkbox
+            checked={!!spendingAuthorization.enabled}
+            onChange={() => setSpendingAuthorization(prev => ({ ...prev, enabled: !prev.enabled }))}
+            disabled={isGranting}
+          />}
+          label={<span>{t('group_spending_authorization_text', { amount: spendingAuthorization.amount })}</span>}
+        />
+      )
+    })
+  }
+  if (protocolPermissions.length > 0) {
+    rows.push({
+      key: 'protocols',
+      icon: <KeyOutlineIcon />,
+      label: t('perm_group_protocols', { count: protocolPermissions.length }),
+      content: (
+        <Stack>
+          {protocolPermissions.map((x, i) => item(`p${i}`, x.enabled, () => toggleProtocolPermission(i), 'protocol', x.protocolID[1], t('group_protocol_reason_label'), x.description, x.protocolID[0]))}
+        </Stack>
+      )
+    })
+  }
+  if (basketAccess.length > 0) {
+    rows.push({
+      key: 'baskets',
+      icon: <FileTrayOutlineIcon />,
+      label: t('perm_group_baskets', { count: basketAccess.length }),
+      content: (
+        <Stack>
+          <Typography variant='caption' component='p' color='text.secondary'>{t('group_basket_access_description')}</Typography>
+          {basketAccess.map((x, i) => item(`b${i}`, x.enabled, () => toggleBasketAccess(i), 'basket', x.basket, t('group_basket_reason_label'), x.description))}
+        </Stack>
+      )
+    })
+  }
+  if (certificateAccess.length > 0) {
+    rows.push({
+      key: 'certificates',
+      icon: <PersonCircleOutlineIcon />,
+      label: certificateFields.length
+        ? t('perm_group_details', { fields: certificateFields.join(', ') })
+        : t('perm_group_certificates', { count: certificateAccess.length }),
+      content: (
+        <Stack>
+          <Typography variant='caption' component='p' color='text.secondary'>{t('group_certificate_access_description')}</Typography>
+          {certificateAccess.map((x, i) => item(`c${i}`, x.enabled, () => toggleCertificateAccess(i), 'certificate', x.type, t('group_certificate_reason_label'), x.description))}
+        </Stack>
+      )
+    })
+  }
+
   return (
-    <CustomDialog
+    <PermissionSheet
       open={groupPermissionModalOpen && groupPermissionRequests.length > 0}
-      onClose={handleCancel}
-      maxWidth='md'
-      fullWidth
-      title={t('group_permission_dialog_title')}
+      onClose={handleCancel} // Escape, the close button and dragging the sheet down all count as "deny all"
+      // Not dismissible while the grant is in flight (the buttons are disabled too).
+      busy={isGranting}
+      originator={originator || groupPermissionRequests[0]?.originator || 'unknown'}
+      moreCount={moreCount}
+      question={t('perm_q_connect', { site })}
+      summaryId='group-permission-summary'
+      scope={duration.scope}
+      actions={
+        <PermissionActions
+          denyLabel={t('dont_allow')}
+          onDeny={handleCancel}
+          primaryLabel={insecure || lookalikeOf ? t('perm_allow_anyway') : t('perm_connect')}
+          onPrimary={handleGrant}
+          requestKey={requestID ?? undefined}
+          denyAutoFocus={risky}
+          primaryAutoFocus={!risky}
+          deliberate={!!lookalikeOf}
+          onBlock={() => void blockApp(originator || groupPermissionRequests[0]?.originator)}
+          site={site}
+          disabled={isGranting}
+          primaryBusy={isGranting}
+          busyLabel={t('group_permission_granting_button')}
+        />
+      }
     >
-      <DialogContent>
-        <DialogContentText>
-          <br />
-          {t('group_permission_intro_text')}
-        </DialogContentText>
-        <br />
-        <center>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'auto 1fr',
-            alignItems: 'center',
-            width: 'min-content',
-            gap: '2em'
-          }}>
-            {originator && <div>
-              <AppChip
-                size={2.5}
-                showDomain
-                label={originator}
-                clickable={false}
-              />
-            </div>}
-          </div>
-        </center>
-        <br />
-        {spendingAuthorization && (
-          <>
-            <Typography variant='h3'>{t('group_spending_authorization_heading')}</Typography>
-            <FormControlLabel
-              control={<Checkbox
-                checked={spendingAuthorization.enabled}
-                onChange={() => setSpendingAuthorization(prev => ({ ...prev, enabled: !prev.enabled }))}
-              />}
-              label={<span>{t('group_spending_authorization_text', { amount: spendingAuthorization.amount })}</span>}
-            />
-            <br />
-            <br />
-          </>
-        )}
-        {protocolPermissions && protocolPermissions.length > 0 && <>
-          <Typography variant='h3'>{t('group_protocol_permissions_heading')}</Typography>
-          <Typography color='textSecondary' variant='caption'>
-            {t('group_protocol_permissions_description')}
-          </Typography>
-          {protocolPermissions.map((x, i) => (
-            <div key={i} className={classes.protocol_grid}>
-              <div>
-                <Checkbox
-                  checked={x.enabled}
-                  onChange={() => toggleProtocolPermission(i)}
-                />
-              </div>
-              <div>
-                <ProtoChip
-                  protocolID={x.protocolID[1]}
-                  securityLevel={x.protocolID[0]}
-                  counterparty={x.counterparty}
-                />
-                <div className={classes.protocol_inset}>
-                  <p style={{ marginBottom: '0px' }}><b>{t('group_protocol_reason_label')}</b>{x.description}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </>}
-        {certificateAccess && certificateAccess.length > 0 && <>
-          <Typography variant='h3'>{t('group_certificate_access_heading')}</Typography>
-          <Typography color='textSecondary' variant='caption'>
-            {t('group_certificate_access_description')}
-          </Typography>
-          {certificateAccess.map((x, i) => (
-            <div key={i} className={classes.certificate_grid}>
-              <div>
-                <Checkbox
-                  checked={x.enabled}
-                  onChange={() => toggleCertificateAccess(i)}
-                />
-              </div>
-              <div className={classes.certificate_display}>
-                <div>
-                  <CertificateChip
-                    certType={x.type}
-                    certVerifier={x.verifierPublicKey}
-                  />
-                </div>
-                <div className={classes.certificate_inset}>
-                  <div className={classes.certificate_attribute_wrap}>
-                    <div style={{ minHeight: '0.5em' }} />
-                    <div></div>
-                  </div>
-                  <p style={{ marginBottom: '0px' }}><b>{t('group_certificate_reason_label')}</b>{x.description || ''}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </>}
-        {basketAccess && basketAccess.length > 0 && <>
-          <Typography variant='h3'>{t('group_basket_access_heading')}</Typography>
-          <Typography color='textSecondary' variant='caption'>
-            {t('group_basket_access_description')}
-          </Typography>
-          {basketAccess.map((x, i) => (
-            <div key={i} className={classes.basket_grid}>
-              <div>
-                <Checkbox
-                  checked={x.enabled}
-                  onChange={() => toggleBasketAccess(i)}
-                />
-              </div>
-              <div>
-                <BasketChip
-                  basketId={x.basket}
-                />
-                <div className={classes.basket_inset}>
-                  <p style={{ marginBottom: '0px' }}><b>{t('group_basket_reason_label')}</b>{x.description}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </>}
-      </DialogContent>
-      <br />
-      <DialogActions style={{
-        justifyContent: 'space-around',
-        padding: '1em',
-        flex: 'none'
-      }}
-      >
-        <Button
-          onClick={handleCancel}
-          color='primary'
-          disabled={isGranting}
-        >
-          {t('group_permission_deny_all_button')}
-        </Button>
-        <Button
-          color='primary'
-          onClick={handleGrant}
-          disabled={isGranting}
-          startIcon={isGranting ? <CircularProgress size={16} /> : undefined}
-        >
-          {isGranting ? t('group_permission_granting_button') : t('group_permission_grant_selected_button')}
-        </Button>
-      </DialogActions>
-    </CustomDialog>
+      {/* Each row opens to the items it covers, each with its own checkbox, all selected to start. */}
+      <GroupList key={requestID ?? ''} rows={rows} />
+    </PermissionSheet>
   )
 }
 

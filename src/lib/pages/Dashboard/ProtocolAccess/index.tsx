@@ -1,24 +1,22 @@
 import React, { useState, useEffect, useContext } from 'react';
-import {
-  Typography,
-  IconButton,
-  Grid,
-  Link as MuiLink, // Renamed to avoid conflict
-  Paper,
-  Box,
-  CircularProgress
-} from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import CheckIcon from '@mui/icons-material/Check';
+import { specialProtocolName, specialProtocolNote } from '../../../components/permissions/protocolKinds';
+import { Typography, Grid, Link as MuiLink, // Renamed to avoid conflict
+  Paper, Box, Stack } from '@mui/material';
+
 import { useHistory, useParams } from 'react-router-dom';
-import { toast } from 'react-toastify';
+import { toast } from '../../../utils/toast'
+import { useTranslation } from 'react-i18next';
+import { OpenOutlineIcon } from '../../../components/icons';
 import PageHeader from '../../../components/PageHeader'; // Assuming this component exists and is TSX
 // import ProtocolPermissionList from '../../../components/ProtocolPermissionList'; // Needs migration/creation
 import { WalletContext } from '../../../WalletContext';
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps';
+import { deterministicImage } from '../../../utils/deterministicImage';
 import ProtocolPermissionList from '../../../components/ProtocolPermissionList';
 import { RegistryClient, SecurityLevel } from '@bsv/sdk';
-import AppLogo from '../../../components/AppLogo';
+import CopyButton from '../../../components/CopyButton';
+import AccessPageSkeleton from '../AccessPageSkeleton';
+import { useBackCommand } from '../useBackCommand';
 // Placeholder type for protocol details - adjust based on actual SDK response
 interface ProtocolDetails {
   protocolName: string;
@@ -46,6 +44,8 @@ const ProtocolAccess: React.FC = () => {
   const protocolId = decodeURIComponent(encodedProtocolId);
   const securityLevel = Number(decodeURIComponent(encodedSecurityLevel));
   const history = useHistory<LocationState>();
+  useBackCommand(history);
+  const { t } = useTranslation();
   const { managers, settings, adminOriginator } = useContext(WalletContext);
 
   // Get passed data from navigation state
@@ -54,25 +54,17 @@ const ProtocolAccess: React.FC = () => {
   // Initialize state with passed data if available
   const [protocolDetails, setProtocolDetails] = useState<ProtocolDetails | null>(
     locationState ? {
-      protocolName: locationState.protocolName || `Protocol: ${protocolId}`,
+      // Only what was passed: the raw id as the name, and no made-up description or link.
+      protocolName: locationState.protocolName || protocolId,
       iconURL: locationState.iconURL || DEFAULT_APP_ICON,
       securityLevel,
       protocolID: protocolId,
-      description: locationState.description || 'Loading protocol description...',
-      documentationURL: locationState.documentationURL || 'https://docs.example.com/protocols'
+      description: locationState.description || '',
+      documentationURL: locationState.documentationURL
     } : null
   );
-  const [copied, setCopied] = useState<{ [key: string]: boolean }>({ id: false });
   const [loading, setLoading] = useState<boolean>(!locationState); // Don't show loading if we have data
   const [error, setError] = useState<string | null>(null);
-  // Copies the data and timeouts the checkmark icon
-  const handleCopy = (data: string, type: string) => {
-    navigator.clipboard.writeText(data);
-    setCopied(prev => ({ ...prev, [type]: true }));
-    setTimeout(() => {
-      setCopied(prev => ({ ...prev, [type]: false }));
-    }, 2000);
-  };
 
   useEffect(() => {
 
@@ -104,29 +96,28 @@ const ProtocolAccess: React.FC = () => {
             maxTrustPoints = resultTrustLevel
           }
         }
+        // Not in the registry: the raw id as the name, and no description or link.
         const trusted = results[mostTrustedIndex]
-        // Placeholder logic:
         const placeholderDetails: ProtocolDetails = {
-          protocolName: `Protocol: ${trusted.name}`,
-          iconURL: trusted.iconURL,
+          protocolName: trusted?.name ? `Protocol: ${trusted.name}` : protocolId,
+          iconURL: trusted?.iconURL,
           securityLevel,
           protocolID: protocolId,
-          description: trusted.description,
-          documentationURL: trusted.documentationURL,
+          description: trusted?.description || '',
+          documentationURL: trusted?.documentationURL,
         };
         setProtocolDetails(placeholderDetails);
 
       } catch (err: any) {
         console.error('Failed to fetch protocol details:', err);
-        setError(`Failed to load protocol details: ${err.message}`);
+        setError(`Couldn't load protocol details: ${err.message}`);
         // toast.error(`Failed to load protocol details: ${err.message}`);
         const placeholderDetails: ProtocolDetails = {
-          protocolName: `Protocol: ${protocolId}`,
+          protocolName: protocolId,
           iconURL: DEFAULT_APP_ICON,
           securityLevel,
           protocolID: protocolId,
-          description: 'default description',
-          documentationURL: 'https://docs.default.com/protocols',
+          description: '',
         };
         setProtocolDetails(placeholderDetails);
       } finally {
@@ -137,8 +128,8 @@ const ProtocolAccess: React.FC = () => {
     fetchProtocolDetails();
   }, [protocolId, securityLevel, managers.walletManager]);
 
-  if (loading) {
-    return <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={100} /></Box>;
+  if (loading && !protocolDetails) {
+    return <AccessPageSkeleton label={t('access_loading_protocol')} />;
   }
 
   // if (error) {
@@ -149,71 +140,54 @@ const ProtocolAccess: React.FC = () => {
     return <Typography sx={{ p: 2 }}>Protocol details not found for ID: {protocolId}</Typography>;
   }
 
-  const { protocolName, iconURL, protocolID, description, documentationURL } = protocolDetails;
+  const { iconURL, protocolID, documentationURL } = protocolDetails;
+  // Transaction labels and data masking read as what they do (protocolKinds.ts).
+  const protocolName = specialProtocolName(t, protocolId, securityLevel) ?? protocolDetails.protocolName;
+  const description = specialProtocolNote(t, protocolId, securityLevel) ?? protocolDetails.description;
 
   return (
-    <Grid container spacing={3} direction='column' sx={{ p: 2 }}> {/* Added padding */}
-      <Grid item>
-        <PageHeader
-          history={history}
-          title={protocolName}
-          subheading={
-            <Box>
-              <Typography variant='caption' color='textSecondary' display='block'>
-                Security Level: <Typography variant='caption' fontWeight='bold'>{securityLevel}</Typography>
-              </Typography>
-              <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', mt: -0.5 }}>
-                Protocol ID: <Typography variant='caption' fontWeight='bold' sx={{ ml: 0.5 }}>{protocolID}</Typography>
-                <IconButton size='small' onClick={() => handleCopy(protocolID, 'id')} disabled={copied.id} sx={{ ml: 0.5 }}>
-                  {copied.id ? <CheckIcon fontSize='small' /> : <ContentCopyIcon fontSize='small' />}
-                </IconButton>
-              </Typography>
-            </Box>
-          }
-          icon={iconURL || DEFAULT_APP_ICON}
-          showButton={false}
-          buttonTitle="" // Added dummy prop
-          onClick={() => { }} // Added dummy prop
-        />
-      </Grid>
-
-      <Grid item>
-        <Typography variant='h5' fontWeight='bold' gutterBottom>
-          Protocol Description
-        </Typography>
-        <Typography variant='body1' gutterBottom>
-          {description}
-        </Typography>
-      </Grid>
-
-      {documentationURL && (
-        <Grid item>
-          <Typography variant='h5' fontWeight='bold' gutterBottom>
-            Learn More
-          </Typography>
-          <Typography variant='body1'>You can learn more about how to interact with this protocol from the following URL:</Typography>
-          <MuiLink href={documentationURL} target='_blank' rel='noopener noreferrer' sx={{ display: 'block', mt: 1 }}>{documentationURL}</MuiLink>
-        </Grid>
-      )}
-
-      <Grid item sx={{ p: '1em' }}> {/* Consider adjusting padding */}
-        <Paper elevation={3} sx={{ p: 2, borderRadius: 2 }}> {/* Use sx prop */}
-          <Typography variant='h4' gutterBottom sx={{ pl: 0.5 }}> {/* Use sx prop */}
-            Apps with Access
-          </Typography>
-          <Box sx={{ p: 4 }}>
-            <ProtocolPermissionList
-              protocol={protocolID}
-              securityLevel={securityLevel}
-              // counterparty={counterparty} // Counterparty might not be relevant here, depends on list context
-              itemsDisplayed='apps'
-              canRevoke
-              showEmptyList
-            />
+    <Stack spacing={3}>
+      <PageHeader
+        history={history}
+        title={protocolName}
+        subheading={
+          <Box>
+            <Typography variant='caption' color='textSecondary' display='block'>
+              {t('proto_page_level')}: <Typography variant='caption' component='span' fontWeight={600}>{securityLevel}</Typography>
+            </Typography>
+            <Typography variant='caption' color='textSecondary' sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
+              {t('proto_page_id')}: <Typography variant='caption' component='span' sx={{ ml: 0.5, wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>{protocolID}</Typography>
+              <CopyButton value={protocolID} label={t('a11y_access_copy_protocol_id')} sx={{ ml: 0.5 }} />
+            </Typography>
           </Box>
-        </Paper>
-      </Grid>
-    </Grid>
+        }
+        icon={iconURL && iconURL !== DEFAULT_APP_ICON ? iconURL : deterministicImage(protocolID || protocolName)}
+        showButton={false}
+        buttonTitle=''
+        onClick={() => { }}
+      />
+
+      {/* What it is and where to read more, as plain sections */}
+      {(description || documentationURL) && <Box component='section' aria-labelledby='protocol-about-heading' sx={{ maxWidth: '68ch' }}>
+        <Typography id='protocol-about-heading' variant='subtitle1' component='h2' sx={{ fontWeight: 600, mb: 0.5 }}>{t('proto_page_about')}</Typography>
+        {description && <Typography variant='body2' color='textSecondary'>{description}</Typography>}
+        {documentationURL && <MuiLink href={documentationURL} target='_blank' rel='noopener noreferrer' variant='body2' sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mt: 1, overflowWrap: 'anywhere', fontWeight: 500 }}>
+          {t('proto_page_learn_more')}<OpenOutlineIcon aria-hidden='true' sx={{ fontSize: 15 }} />
+        </MuiLink>}
+      </Box>}
+
+      {/* The apps allowed to use it, each on its own card, with Revoke */}
+      <Box component='section' aria-labelledby='protocol-apps-heading'>
+        <Typography id='protocol-apps-heading' variant='subtitle1' component='h2' sx={{ fontWeight: 600, mb: 1 }}>{t('proto_page_apps')}</Typography>
+        <ProtocolPermissionList
+          protocol={protocolID}
+          securityLevel={securityLevel}
+          itemsDisplayed='apps'
+          canRevoke
+          showEmptyList
+        />
+      </Box>
+    </Stack>
   );
 };
 

@@ -49,7 +49,7 @@ export async function runWalletCheck(
     } else {
       callbacks.onStepStart?.(id)
       let timer: ReturnType<typeof setTimeout> | undefined
-      const timeout = new Promise<StepOutcome>(resolve => { timer = setTimeout(() => resolve({ status: 'error', message: 'Took too long' }), timeoutMs) })
+      const timeout = new Promise<StepOutcome>(resolve => { timer = setTimeout(() => resolve({ status: 'error', message: 'Took too long. Run the check again.' }), timeoutMs) })
       const skipped = skips ? skips.whenSkipped(id).then(() => SKIPPED) : new Promise<StepOutcome>(() => {})
       let own: Promise<StepOutcome>
       try { own = Promise.resolve(ports[id]()) } catch (error) { own = Promise.reject(error) }

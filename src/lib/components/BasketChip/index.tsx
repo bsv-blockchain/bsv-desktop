@@ -1,16 +1,17 @@
 import { useContext, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Chip, Badge, Avatar, Tooltip, Stack, Typography, Divider } from '@mui/material'
-import CloseIcon from '@mui/icons-material/Close'
+
 import { withRouter, RouteComponentProps } from 'react-router-dom'
 import makeStyles from '@mui/styles/makeStyles'
 import style from './style'
 import { generateDefaultIcon } from '../../constants/popularApps'
 import { useTheme } from '@mui/material/styles'
-import ShoppingBasket from '@mui/icons-material/ShoppingBasket'
+
 import { WalletContext } from '../../WalletContext'
-import { RegistryClient } from '@bsv/sdk'
+import { loadBasketInfo } from '../../utils/registryInfo'
 import { Img } from '@bsv/uhrp-react'
+import { BasketOutlineIcon, CloseIcon } from '../icons'
 
 const useStyles = makeStyles(style as any, {
   name: 'BasketChip'
@@ -53,8 +54,6 @@ const BasketChip: React.FC<BasketChipProps> = ({
   const classes = useStyles()
   const theme = useTheme()
 
-  // Initialize BasketMap
-  const registrant = new RegistryClient(managers.permissionsManager, undefined, adminOriginator)
 
   const [basketName, setBasketName] = useState(basketId)
   const [iconURL, setIconURL] = useState(generateDefaultIcon(basketId))
@@ -62,53 +61,23 @@ const BasketChip: React.FC<BasketChipProps> = ({
   const [documentationURL, setDocumentationURL] = useState('https://docs.bsvblockchain.org')
 
   useEffect(() => {
-    const cacheKey = `basketInfo_${basketId}`
-
+    const apply = (info: { name?: string; iconURL?: string; description?: string; documentationURL?: string }) => {
+      setBasketName(info.name)
+      setIconURL(info.iconURL)
+      setDescription(info.description)
+      setDocumentationURL(info.documentationURL)
+    }
     const fetchAndCacheData = async () => {
-      // Try to load data from cache
-      const cachedData = window.localStorage.getItem(cacheKey)
-      if (cachedData) {
-        const { name, iconURL, description, documentationURL } = JSON.parse(cachedData)
-        setBasketName(name)
-        setIconURL(iconURL)
-        setDescription(description)
-        setDocumentationURL(documentationURL)
-      }
       try {
-        // Fetch basket info by ID and trusted entities' public keys
-        const trustedEntities = settings.trustSettings.trustedCertifiers.map(x => x.identityKey)
-        const results = await registrant.resolve('basket', {
+        // The cached entry first, then the registry (the most trusted operator's answer).
+        const basket = await loadBasketInfo({
+          wallet: managers.permissionsManager,
+          adminOriginator,
+          trustedCertifiers: settings.trustSettings.trustedCertifiers,
           basketID: basketId,
-          registryOperators: trustedEntities
+          onCached: apply
         })
-
-        if (results && results.length > 0) {
-          // Compute the most trusted of the results
-          let mostTrustedIndex = 0
-          let maxTrustPoints = 0
-          for (let i = 0; i < results.length; i++) {
-            const resultTrustLevel = settings.trustSettings.trustedCertifiers.find(x => x.identityKey === results[i].registryOperator)?.trust || 0
-            if (resultTrustLevel > maxTrustPoints) {
-              mostTrustedIndex = i
-              maxTrustPoints = resultTrustLevel
-            }
-          }
-          const basket = results[mostTrustedIndex]
-
-          // Update state and cache the results
-          setBasketName(basket.name)
-          setIconURL(basket.iconURL)
-          setDescription(basket.description)
-          setDocumentationURL(basket.documentationURL)
-
-          // TODO: Store data in local storage
-          window.localStorage.setItem(cacheKey, JSON.stringify({
-            name: basket.name,
-            iconURL: basket.iconURL,
-            description: basket.description,
-            documentationURL: basket.documentationURL
-          }))
-        }
+        if (basket) apply(basket)
       } catch (error) {
         console.error(error)
       }
@@ -120,12 +89,12 @@ const BasketChip: React.FC<BasketChipProps> = ({
   return (
     <Stack direction="column" spacing={1} alignItems="flex-start">
       <Stack direction="row" alignItems="center" spacing={1} justifyContent="flex-start" sx={{
-        height: '3em', width: '100%',
+        minHeight: '3em', width: '100%', flexWrap: 'wrap',
         gap: '0.75rem' // Add a more reasonable gap between the label and chip
       }}>
-        <Typography variant="body1" fontWeight="bold">{t('basket_chip_label')}:</Typography>
+        <Typography variant="subtitle2">{t('basket_chip_label')}:</Typography>
         <Chip
-          style={theme.templates?.chip ? theme.templates.chip({ size }) : {
+          style={theme.templates?.chip ? { ...theme.templates.chip({ size }), height: 'auto' } : {
             height: `${size * 32}px`,
             minHeight: `${size * 32}px`,
             backgroundColor: 'transparent',
@@ -133,20 +102,21 @@ const BasketChip: React.FC<BasketChipProps> = ({
             padding: '8px',
             margin: '4px'
           }}
-          onDelete={onCloseClick}
-          deleteIcon={canRevoke ? <CloseIcon /> : <></>}
+          // Only revocable chips take a delete action, so the Delete/Backspace
+          // key can't revoke a grant the UI doesn't offer to revoke.
+          onDelete={canRevoke ? onCloseClick : undefined}
+          deleteIcon={canRevoke ? <CloseIcon titleAccess={t('a11y_chip_revoke', { name: basketName })} /> : undefined}
           sx={{ '& .MuiTouchRipple-root': { display: clickable ? 'block' : 'none' } }}
           label={
             <div style={theme.templates?.chipLabel || { display: 'flex', flexDirection: 'column' }}>
-              <span style={theme.templates?.chipLabelTitle ? theme.templates.chipLabelTitle({ size }) : {
-                fontSize: `${Math.max(size * 0.8, 0.8)}rem`,
-                fontWeight: '500'
-              }}>
+              <span style={theme.templates?.chipLabelTitle ? theme.templates.chipLabelTitle({ size }) : theme.typography.subtitle2}>
                 {basketName}
               </span>
-              <span style={theme.templates?.chipLabelSubtitle || {
-                fontSize: '0.7rem',
-                opacity: 0.7
+              <span style={{
+                ...(theme.templates?.chipLabelSubtitle || theme.typography.caption),
+                // Secondary ink instead of an opacity hack keeps AA contrast (1.4.3).
+                opacity: 1,
+                color: theme.palette.text.secondary
               }}>
                 {basketId}
               </span>
@@ -172,21 +142,21 @@ const BasketChip: React.FC<BasketChipProps> = ({
                   }}
                 >
                   <Avatar
+                    aria-hidden
                     sx={{
-                      backgroundColor: '#FFFFFF',
-                      color: 'green',
+                      backgroundColor: 'background.paper',
+                      color: theme.tokens.permissionBasket,
                       width: 20,
                       height: 20,
                       borderRadius: '10px',
                       display: 'flex',
                       justifyContent: 'center',
                       alignItems: 'center',
-                      fontSize: '1.2em',
                       marginRight: '0.25em',
                       marginBottom: '0.3em'
                     }}
                   >
-                    <ShoppingBasket style={{ width: 16, height: 16 }} />
+                    <BasketOutlineIcon style={{ width: 16, height: 16 }} />
                   </Avatar>
                 </Tooltip>
               }
@@ -197,19 +167,20 @@ const BasketChip: React.FC<BasketChipProps> = ({
                   width: '2.2em',
                   height: '2.2em',
                   borderRadius: '4px',
-                  backgroundColor: '#000000AF'
+                  backgroundColor: theme.tokens.fill
                 }}
               >
                 <Img
                   src={iconURL}
+                  alt=''
                   style={{ width: '75%', height: '75%' }}
                   className={classes.table_picture}
                 />
               </Avatar>
             </Badge>
           }
-          onClick={(e: React.MouseEvent<HTMLDivElement>) => {
-            if (clickable) {
+          onClick={clickable ? (e: React.MouseEvent<HTMLDivElement>) => {
+            {
               if (typeof onClick === 'function') {
                 onClick(e)
               } else {
@@ -226,14 +197,14 @@ const BasketChip: React.FC<BasketChipProps> = ({
                 })
               }
             }
-          }}
+          } : undefined}
         />
       </Stack>
       {expires &&
         <>
           <Divider />
           <Stack sx={{
-            height: '3em', width: '100%'
+            minHeight: '3em', width: '100%'
           }}>
             {t('basket_chip_expires')}: {expires}
           </Stack>

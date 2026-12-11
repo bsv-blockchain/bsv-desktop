@@ -15,13 +15,20 @@
  * the wallet's other dialogs (the ordinary permission dialogs) are not part
  * of that clock. Closing, Escape and unmounting all answer `false`.
  */
-import React from 'react'
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material'
-import { ThemeProvider } from '@mui/material/styles'
-import TokenOutlinedIcon from '@mui/icons-material/TokenOutlined'
+import React, { useMemo } from 'react'
+import { Alert, Box, Chip, Stack, Typography } from '@mui/material'
+import { createTheme, ThemeProvider } from '@mui/material/styles'
+import { useTranslation } from 'react-i18next'
+
 import type { PermissionPromptProps } from '../types'
 import { usePermissionPrompt } from '../promptShared'
 import { buildColorConsentView, type ColorConsentView } from './consentView'
+import { colorTokens } from '../../components/themeTokens'
+import { createAppTheme } from '../../components/Theme'
+import { fontMono } from '../../components/themeTypography'
+import PermissionSheet, { PermissionActions, PermissionNote } from '../../components/permissions/PermissionSheet'
+import { isInsecureOrigin, siteLabel } from '../../components/permissions/site'
+import { useSiteLookalike } from '../../components/permissions/LookalikeSiteWarning'
 
 /**
  * Builds the view for `message` and hands it to `enqueue` (the dialog queue).
@@ -58,27 +65,29 @@ export async function handleColorPromptMessage (
 
 const descriptions: Record<ColorConsentView['type'], string> = {
   color_send: 'This app wants to create a token transaction. Review every asset, output and fee before approving.',
-  color_signature: 'This app wants this wallet to sign token inputs of a transaction. Review every asset before approving. This approves these signatures only.',
+  color_signature: 'This app wants your wallet to sign token inputs of a transaction. Review every asset before approving. This approves these signatures only.',
   color_access: 'This app wants to read your token holdings. Approval lasts for 30 minutes.',
   color_relinquish: 'This app wants to remove this token holding from your wallet.'
 }
 
-const HANDOFF_NOTE = 'This wallet signs the transaction and hands it to the recipient. It is submitted to the overlay once the recipient has it.'
+const HANDOFF_NOTE = "Your wallet signs the transaction and hands it to the recipient. It's submitted to the overlay after the recipient receives it."
 
-const boxSx = { p: 2, bgcolor: 'action.hover', border: 1, borderColor: 'divider', borderRadius: 2 } as const
-const monoSx = { fontFamily: 'monospace', overflowWrap: 'anywhere' } as const
+const boxSx = { p: 2, bgcolor: 'action.hover', borderRadius: 3 } as const
+// fontMono directly (not theme.fonts): ColorConsentDetails also renders outside the app theme.
+const monoSx = { fontFamily: fontMono, overflowWrap: 'anywhere' } as const
 
 const Row: React.FC<{ label: string; value: React.ReactNode; mono?: boolean; strong?: boolean }> = ({ label, value, mono, strong }) => (
   <Stack direction="row" justifyContent="space-between" spacing={2}>
-    <Typography color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
-    <Typography fontWeight={strong ? 700 : undefined} sx={{ textAlign: 'right', overflowWrap: 'anywhere', ...(mono ? monoSx : {}) }}>{value}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
+    <Typography variant={strong ? 'subtitle2' : 'body2'} sx={{ textAlign: 'right', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums', ...(mono ? monoSx : {}) }}>{value}</Typography>
   </Stack>
 )
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <Box sx={boxSx}>
     <Stack spacing={1}>
-      <Typography fontWeight={700}>{title}</Typography>
+      {/* Section titles are headings under the dialog title (WCAG 1.3.1, 2.4.6). */}
+      <Typography component="h3" variant="h5">{title}</Typography>
       {children}
     </Stack>
   </Box>
@@ -89,7 +98,7 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
   const { satoshis, access, relinquish, deploy } = view
   return (
     <Stack spacing={2.5}>
-      <Typography id="color-permission-description" color="text.secondary">{descriptions[view.type]}</Typography>
+      <Typography id="color-permission-description" variant="body2" color="text.secondary">{descriptions[view.type]}</Typography>
       {view.handoff && <Alert severity="info">{HANDOFF_NOTE}</Alert>}
 
       {view.assets.map((asset, index) => (
@@ -177,39 +186,59 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
 
 /** FIFO prompts keep concurrent app calls from replacing an unanswered request. */
 export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) => {
-  const { theme, entry, armed, decide } = usePermissionPrompt<ColorConsentView>(props, handleColorPromptMessage)
+  const { t } = useTranslation()
+  // PermissionPromptHost is outside AppThemeProvider. Keep this portal on the
+  // app's colour tokens and honor the host's explicit light/dark preference.
+  const theme = useMemo(() => {
+    const mode = props.paletteMode === 'dark' ? 'dark' : 'light'
+    const t = colorTokens[mode]
+    // The app theme; this portal may render without the app's CssBaseline, so it carries the focus ring itself (WCAG 2.4.7).
+    return createTheme(createAppTheme(mode), {
+      components: {
+        MuiButtonBase: { styleOverrides: { root: { '&.Mui-focusVisible': { outline: `3px solid ${t.focusRing}`, outlineOffset: 3 } } } }
+      }
+    })
+  }, [props.paletteMode])
+  // The shared module-prompt queue: FIFO, a decision counts only for the request it was
+  // shown for, and an approval counts only once the request is armed (modulePromptClock).
+  const { entry, decide } = usePermissionPrompt<ColorConsentView>(props, handleColorPromptMessage)
 
+  // The app's address imitates a known site: "Allow anyway", and only by a click.
+  const lookalikeOf = useSiteLookalike(entry?.app || undefined)
   if (!entry) return null
   const { view } = entry
+  const site = siteLabel(entry.app || 'Unknown app')
 
+  // BSV Browser's token prompts: the question, then everything the approval moves. Unlike
+  // the browser, the review stays open rather than under Details: every asset, output, fee
+  // and released signature is shown before Allow (see the module notes above).
   return (
     <ThemeProvider theme={theme}>
-      <Dialog
-        key={entry.id}
+      <PermissionSheet
         open
+        // Escape, the close button and dragging the sheet down all answer "deny".
         onClose={() => decide(entry.id, false)}
-        maxWidth="sm"
-        fullWidth
-        aria-labelledby="color-permission-title"
-        aria-describedby="color-permission-description"
+        originator={entry.app || 'Unknown app'}
+        question={t('perm_q_tokens', { site })}
+        summaryId="color-permission-summary"
+        // As before, opening it reads the sentence saying what the request does.
+        describedBy="color-permission-description"
+        // The full review, under the question and outside the summary that opening announces.
+        details={<Box sx={{ mt: 2 }}><ColorConsentDetails view={view} /></Box>}
+        actions={
+          <PermissionActions
+            denyLabel={t('dont_allow')}
+            onDeny={() => decide(entry.id, false)}
+            denyAutoFocus
+            primaryLabel={isInsecureOrigin(entry.app) || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
+            onPrimary={() => decide(entry.id, true)}
+            requestKey={String(entry.id)}
+            deliberate={!!lookalikeOf}
+          />
+        }
       >
-        <DialogTitle id="color-permission-title">
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <TokenOutlinedIcon color="primary" />
-            <Typography component="span" variant="h6">{view.title}</Typography>
-          </Stack>
-        </DialogTitle>
-        <DialogContent>
-          <Stack spacing={2.5}>
-            <Chip label={entry.app || 'Unknown app'} variant="outlined" sx={{ alignSelf: 'flex-start', maxWidth: '100%', height: 'auto', '& .MuiChip-label': { py: 1, whiteSpace: 'normal', overflowWrap: 'anywhere' } }} />
-            <ColorConsentDetails view={view} />
-          </Stack>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-          <Button variant="outlined" onClick={() => decide(entry.id, false)} autoFocus>Deny</Button>
-          <Button variant="contained" disabled={!armed} onClick={() => decide(entry.id, true)}>Approve</Button>
-        </DialogActions>
-      </Dialog>
+        <PermissionNote strong>{view.title}</PermissionNote>
+      </PermissionSheet>
     </ThemeProvider>
   )
 }

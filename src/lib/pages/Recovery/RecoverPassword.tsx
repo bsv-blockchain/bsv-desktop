@@ -18,19 +18,14 @@ import {
   FormControlLabel,
   Radio
 } from '@mui/material'
-import {
-  SettingsPhone as PhoneIcon,
-  CheckCircle as CheckCircleIcon,
-  PermPhoneMsg as SMSIcon,
-  Lock as LockIcon,
-  VpnKey as KeyIcon
-} from '@mui/icons-material'
+
 import { makeStyles } from '@mui/styles'
-import { toast } from 'react-toastify'
+import { toast } from '../../utils/toast'
 import { WalletContext } from '../../WalletContext.js'
 import PhoneEntry from '../../components/PhoneEntry.js'
 import { Utils, LookupResolver, Hash } from '@bsv/sdk'
 import { derivePresentationKeyFromMnemonic } from '../../utils/keyMaterial.js'
+import { CallOutlineIcon, CheckmarkCircleIcon, KeyOutlineIcon, LockClosedOutlineIcon } from '../../components/icons'
 
 const useStyles = makeStyles(style as any, { name: 'RecoverPassword' })
 
@@ -47,6 +42,8 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [authenticated, setAuthenticated] = useState(false)
+  // Shown under the confirm field as well as in the toast (WCAG 3.3.1).
+  const [passwordMismatch, setPasswordMismatch] = useState(false)
 
   // Set authenticated status
   useEffect(() => {
@@ -139,7 +136,7 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
         setAccordianView('new-password')
         secrets.setSnapshot(saveEnhancedSnapshot())
       } else {
-        throw new Error('Not authenticated. Please check your presentation key and recovery key.')
+        throw new Error('Couldn\'t sign in. Check your presentation key and recovery key.')
       }
     } catch (e) {
       console.error(e)
@@ -153,9 +150,11 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
     e.preventDefault()
 
     if (password !== confirmPassword) {
+      setPasswordMismatch(true)
       toast.error(t('recover_password_toast_password_mismatch'))
       return
     }
+    setPasswordMismatch(false)
 
     try {
       setLoading(true)
@@ -173,9 +172,9 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
 
   if (authenticated) {
     return (
-      <div className={classes.content_wrap}>
+      <main className={classes.content_wrap}>
         <div className={classes.panel_body}>
-          <Typography paragraph>
+          <Typography sx={{ mb: 1.5 }}>
             {t('recover_password_message_logged_in')}
           </Typography>
           <Button
@@ -195,35 +194,35 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
             {t('recover_password_button_go_back')}
           </Button>
         </div>
-      </div>
+      </main>
     )
   }
 
   return (
-    <div className={classes.content_wrap}>
-      <Typography variant='h2' paragraph fontFamily='Helvetica' fontSize='2em'>
+    <main className={classes.content_wrap}>
+      <Typography variant='h1' sx={{ mb: 1 }}>
         {t('recover_password_page_title')}
       </Typography>
-      <Typography variant='body2' paragraph color='textSecondary'>
+      <Typography variant='body2' color='textSecondary' sx={{ mb: 3, maxWidth: '68ch' }}>
         {t('recover_password_page_description')}
       </Typography>
 
-      <Accordion expanded={accordianView === 'auth-method'}>
-        <AccordionSummary className={classes.panel_header}>
-          <KeyIcon className={classes.expansion_icon} />
-          <Typography className={classes.panel_heading}>
+      <Accordion slots={{ heading: 'h2' }} expanded={accordianView === 'auth-method'}>
+        <AccordionSummary tabIndex={-1} aria-disabled='true' className={classes.panel_header}>
+          <KeyOutlineIcon className={classes.expansion_icon} />
+          <Typography variant='subtitle1'>
             {t('recover_password_accordion_auth_method')}
           </Typography>
           {accordianView !== 'auth-method' && (
-            <CheckCircleIcon className={classes.complete_icon} />
+            <CheckmarkCircleIcon className={classes.complete_icon} titleAccess={t('a11y_step_complete')} />
           )}
         </AccordionSummary>
         <form onSubmit={handleConfirmAuthMethod}>
           <AccordionDetails className={classes.expansion_body}>
-            <Typography variant='body2' color='textSecondary' paragraph>
+            <Typography variant='body2' color='textSecondary' sx={{ mb: 1.5, maxWidth: '68ch' }}>
               {useWab ? t('recover_password_auth_method_description_wab') : t('recover_password_auth_method_description_mnemonic')}
             </Typography>
-            <Typography variant='body2' color='textSecondary' paragraph>
+            <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
               {useWab ? t('recover_password_auth_method_needs_wab') : t('recover_password_auth_method_needs_mnemonic')}
             </Typography>
           </AccordionDetails>
@@ -237,14 +236,14 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
 
       {useWab && (
         <>
-          <Accordion expanded={accordianView === 'phone'}>
-            <AccordionSummary className={classes.panel_header}>
-              <PhoneIcon className={classes.expansion_icon} />
-              <Typography className={classes.panel_heading}>
+          <Accordion slots={{ heading: 'h2' }} expanded={accordianView === 'phone'}>
+            <AccordionSummary tabIndex={-1} aria-disabled='true' className={classes.panel_header}>
+              <CallOutlineIcon className={classes.expansion_icon} />
+              <Typography variant='subtitle1'>
                 {t('recover_password_accordion_phone')}
               </Typography>
               {(accordianView === 'code' || accordianView === 'recovery-key-final' || accordianView === 'new-password') && (
-                <CheckCircleIcon className={classes.complete_icon} />
+                <CheckmarkCircleIcon className={classes.complete_icon} titleAccess={t('a11y_step_complete')} />
               )}
             </AccordionSummary>
             <form onSubmit={handleSubmitPhone}>
@@ -253,7 +252,7 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
               </AccordionDetails>
               <AccordionActions>
                 {loading
-                  ? <CircularProgress />
+                  ? <CircularProgress aria-label={t('a11y_working')} />
                   : (
                     <Button variant='contained' color='primary' type='submit'>
                       {t('recover_password_button_send_code')}
@@ -263,14 +262,14 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
             </form>
           </Accordion>
 
-          <Accordion expanded={accordianView === 'code'}>
-            <AccordionSummary className={classes.panel_header}>
-              <SMSIcon className={classes.expansion_icon} />
-              <Typography className={classes.panel_heading}>
+          <Accordion slots={{ heading: 'h2' }} expanded={accordianView === 'code'}>
+            <AccordionSummary tabIndex={-1} aria-disabled='true' className={classes.panel_header}>
+              <CallOutlineIcon className={classes.expansion_icon} />
+              <Typography variant='subtitle1'>
                 {t('recover_password_accordion_code')}
               </Typography>
               {(accordianView === 'recovery-key-final' || accordianView === 'new-password') && (
-                <CheckCircleIcon className={classes.complete_icon} />
+                <CheckmarkCircleIcon className={classes.complete_icon} titleAccess={t('a11y_step_complete')} />
               )}
             </AccordionSummary>
             <form onSubmit={handleSubmitCode}>
@@ -279,6 +278,8 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
                   onChange={e => setCode(e.target.value)}
                   label={t('recover_password_input_label_code')}
                   fullWidth
+                  autoComplete='one-time-code'
+                  inputProps={{ inputMode: 'numeric' }}
                 />
               </AccordionDetails>
               <AccordionActions>
@@ -290,7 +291,7 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
                   {t('recover_password_button_resend_code')}
                 </Button>
                 {loading
-                  ? <CircularProgress />
+                  ? <CircularProgress aria-label={t('a11y_working')} />
                   : (
                     <Button variant='contained' color='primary' type='submit'>
                       {t('recover_password_button_next')}
@@ -303,14 +304,14 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
       )}
 
       {!useWab && (
-        <Accordion expanded={accordianView === 'mnemonic'}>
-          <AccordionSummary className={classes.panel_header}>
-            <KeyIcon className={classes.expansion_icon} />
-            <Typography className={classes.panel_heading}>
+        <Accordion slots={{ heading: 'h2' }} expanded={accordianView === 'mnemonic'}>
+          <AccordionSummary tabIndex={-1} aria-disabled='true' className={classes.panel_header}>
+            <KeyOutlineIcon className={classes.expansion_icon} />
+            <Typography variant='subtitle1'>
               {t('recover_password_accordion_mnemonic')}
             </Typography>
             {(accordianView === 'recovery-key-final' || accordianView === 'new-password') && (
-              <CheckCircleIcon className={classes.complete_icon} />
+              <CheckmarkCircleIcon className={classes.complete_icon} titleAccess={t('a11y_step_complete')} />
             )}
           </AccordionSummary>
           <form onSubmit={handleSubmitMnemonic}>
@@ -322,12 +323,14 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
                 fullWidth
                 multiline
                 rows={3}
+                autoComplete='off'
+                inputProps={{ spellCheck: false, autoCapitalize: 'none' }}
                 placeholder={t('recover_password_input_placeholder_mnemonic')}
               />
             </AccordionDetails>
             <AccordionActions>
               {loading
-                ? <CircularProgress />
+                ? <CircularProgress aria-label={t('a11y_working')} />
                 : (
                   <Button variant='contained' color='primary' type='submit'>
                     {t('recover_password_button_next')}
@@ -338,14 +341,14 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
         </Accordion>
       )}
 
-      <Accordion expanded={accordianView === 'recovery-key-final'}>
-        <AccordionSummary className={classes.panel_header}>
-          <KeyIcon className={classes.expansion_icon} />
-          <Typography className={classes.panel_heading}>
+      <Accordion slots={{ heading: 'h2' }} expanded={accordianView === 'recovery-key-final'}>
+        <AccordionSummary tabIndex={-1} aria-disabled='true' className={classes.panel_header}>
+          <KeyOutlineIcon className={classes.expansion_icon} />
+          <Typography variant='subtitle1'>
             {t('recover_password_accordion_recovery_key')}
           </Typography>
           {accordianView === 'new-password' && (
-            <CheckCircleIcon className={classes.complete_icon} />
+            <CheckmarkCircleIcon className={classes.complete_icon} titleAccess={t('a11y_step_complete')} />
           )}
         </AccordionSummary>
         <form onSubmit={handleSubmitRecoveryKeyFinal}>
@@ -357,11 +360,13 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
               fullWidth
               helperText={t('recover_password_input_helper_recovery_key')}
               placeholder={t('recover_password_input_placeholder_recovery_key')}
+              autoComplete='off'
+              inputProps={{ spellCheck: false }}
             />
           </AccordionDetails>
           <AccordionActions>
             {loading
-              ? <CircularProgress />
+              ? <CircularProgress aria-label={t('a11y_working')} />
               : (
                 <Button variant='contained' color='primary' type='submit' disabled={!recoveryKey}>
                   {t('recover_password_button_authenticate')}
@@ -371,10 +376,10 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
         </form>
       </Accordion>
 
-      <Accordion expanded={accordianView === 'new-password'}>
-        <AccordionSummary className={classes.panel_header}>
-          <LockIcon className={classes.expansion_icon} />
-          <Typography className={classes.panel_heading}>
+      <Accordion slots={{ heading: 'h2' }} expanded={accordianView === 'new-password'}>
+        <AccordionSummary tabIndex={-1} aria-disabled='true' className={classes.panel_header}>
+          <LockClosedOutlineIcon className={classes.expansion_icon} />
+          <Typography variant='subtitle1'>
             {t('recover_password_accordion_new_password')}
           </Typography>
         </AccordionSummary>
@@ -382,23 +387,26 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
           <AccordionDetails className={classes.expansion_body}>
             <TextField
               margin='normal'
-              onChange={e => setPassword(e.target.value)}
+              onChange={e => { setPassword(e.target.value); setPasswordMismatch(false) }}
               label={t('recover_password_input_label_password')}
               fullWidth
               type='password'
+              autoComplete='new-password'
             />
-            <br />
             <TextField
               margin='normal'
-              onChange={e => setConfirmPassword(e.target.value)}
+              onChange={e => { setConfirmPassword(e.target.value); setPasswordMismatch(false) }}
               label={t('recover_password_input_label_confirm_password')}
               fullWidth
               type='password'
+              autoComplete='new-password'
+              error={passwordMismatch}
+              helperText={passwordMismatch ? t('recover_password_toast_password_mismatch') : undefined}
             />
           </AccordionDetails>
           <AccordionActions>
             {loading
-              ? <CircularProgress />
+              ? <CircularProgress aria-label={t('a11y_working')} />
               : (
                 <Button variant='contained' color='primary' type='submit'>
                   {t('recover_password_button_finish')}
@@ -414,7 +422,7 @@ const RecoverPassword: React.FC<any> = ({ history }) => {
       >
         {t('recover_password_button_go_back')}
       </Button>
-    </div>
+    </main>
   )
 }
 

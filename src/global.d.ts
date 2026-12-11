@@ -18,6 +18,58 @@ export interface TxStatusChangedEvent {
   status: string;
 }
 
+/** What the tray menu shows of the open wallet (electron/tray.ts). */
+export interface TrayWalletState {
+  unlocked: boolean
+  walletName?: string
+  network?: string
+  balance?: string
+  balanceOther?: string
+  hidden?: boolean
+  requests?: number
+  approvals?: number
+  people?: { name: string; recipient: string }[]
+  identityKey?: string
+  /** navigator.onLine */
+  online?: boolean
+  /** the last successful read of balance and activity (ms) */
+  checkedAt?: number
+  /** the last read failed for lack of a network */
+  errorKind?: 'offline' | 'unreachable'
+  /** when the idle timer locks the wallet (ms); none when it's off */
+  autoLockAt?: number
+  /** up to 5 things waiting, named; amounts formatted, left out while the balance is hidden */
+  waiting?: { kind: 'spend' | 'access' | 'request'; who: string; amount?: string }[]
+  /** the latest actions (up to 5) */
+  recent?: { txid: string; amount?: string; who?: string; at?: number; pending?: boolean }[]
+  /** the link Get paid shows (peerpay:…) */
+  paymentLink?: string
+  /** profiles, when there is more than one (id: the profile id joined with commas) */
+  profiles?: { id: string; name: string; active: boolean }[]
+  /** recent apps to open in the browser (http(s) only) */
+  apps?: { name: string; url: string }[]
+  /** notifications muted until (ms) */
+  mutedUntil?: number
+}
+
+/** What the tray menu asks the page to change (electron/tray.ts TRAY_ACTIONS). */
+export type TrayActionRequest =
+  | { action: 'hide-balance'; value: boolean }
+  | { action: 'switch-profile'; value: string }
+  | { action: 'mute'; value: '1h' | 'tomorrow' | 'off' }
+
+export interface TraySettings { openAtLogin: boolean; keepInDock: boolean; platform: string }
+
+/** Mirrors electron/globalHotkey.ts. */
+export type HotkeyId = 'off' | 'letter-b' | 'letter-w' | 'extra-b';
+export interface HotkeyState {
+  choice: HotkeyId;
+  /** each choice's keys as written on this platform ('' for off) */
+  choices: { id: HotkeyId; accelerator: string | null; label: string }[];
+  /** 'taken': another app has the keys */
+  error: 'taken' | null;
+}
+
 export interface ElectronAPI {
   walletData: {
     call: (action: string, data: Record<string, unknown>) => Promise<any>;
@@ -63,6 +115,62 @@ export interface ElectronAPI {
   isFocused: () => Promise<boolean>;
   requestFocus: () => Promise<void>;
   relinquishFocus: () => Promise<void>;
+  /** Keep the window out of screenshots and screen recordings (macOS, Windows). */
+  /** The tray icon's menu (see electron/tray.ts). */
+  tray?: {
+    update: (state: TrayWalletState) => void;
+    /** the wallet is working (opening, fetching transactions): the tray icon turns */
+    setBusy: (busy: boolean) => void;
+    /** the menu's words in the app's language (keys tray_*) */
+    setLabels?: (labels: Record<string, string>) => void;
+    onNavigate: (callback: (route: string) => void) => () => void;
+    /** Hide balance, switch profile, mute: from the menu (validate before applying) */
+    onAction?: (callback: (request: { action: string; value: unknown }) => void) => () => void;
+    getSettings: () => Promise<TraySettings>;
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
+  };
+  /** The device's own permission settings (electron/systemSettings.ts). */
+  system?: {
+    openSettings(pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean>
+    cameraAccess(): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'>
+  }
+  /** Trusting the local HTTPS bridge's certificate: the in-app explanation (electron/sslCert.ts). */
+  certTrust?: {
+    ready(): Promise<boolean>
+    answer(id: number, yes: boolean): Promise<boolean>
+    onAsk(callback: (ask: { id: number; kind: 'account' | 'admin' }) => void): () => void
+  }
+  /** Copy to phone: a pipe for encrypted frames on the local network (electron/walletCopy/listener.ts). */
+  walletCopy?: {
+    start(instance: string): Promise<{ ok: true, port: number } | { ok: false, error: 'no-network' | 'announce' }>
+    send(conn: number, data: Uint8Array): Promise<boolean>
+    accepted(conn: number): Promise<boolean>
+    reject(conn: number): Promise<void>
+    stop(): Promise<void>
+    /** hide the window from screenshots and screen sharing; false where the OS can't (Linux) */
+    protect(on: boolean): Promise<boolean>
+    deviceName(): Promise<string>
+    /** save a sealed copy file (Save dialog, .bsvcopy), then show it in the folder or delete it */
+    saveFile(name: string, data: Uint8Array): Promise<{ ok: true, fileName: string } | { ok: false, error: string }>
+    revealFile(): Promise<boolean>
+    deleteFile(): Promise<boolean>
+    on(channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void): () => void
+  }
+  /** Pause apps: while paused the local bridge refuses every app (see electron/bridgeControl.ts). */
+  bridge?: {
+    getPaused: () => Promise<boolean>;
+    setPaused: (paused: boolean) => Promise<boolean>;
+    /** Returns an unsubscribe function. */
+    onPausedChange: (callback: (paused: boolean) => void) => () => void;
+  };
+  /** The shortcut that opens the tray menu from any app (see electron/globalHotkey.ts). */
+  hotkey?: {
+    get: () => Promise<HotkeyState>;
+    set: (choice: HotkeyId) => Promise<HotkeyState & { ok: boolean }>;
+  };
+  /** Clear the clipboard if it still holds exactly this text. */
+  clearClipboardIf?: (expected: string) => Promise<void>;
+  setContentProtection?: (enabled: boolean) => Promise<void>;
   downloadFile: (fileName: string, content: number[]) => Promise<{ success: boolean; path?: string; error?: string }>;
   saveFile: (defaultPath: string, content: number[]) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
   proxyFetchManifest: (url: string) => Promise<{ status: number; headers: [string, string][]; body: string }>;
@@ -87,6 +195,14 @@ export interface ElectronAPI {
   onHttpRequestCancelled: (callback: (event: { request_id: number; reason?: string }) => void) => void;
   sendHttpResponse: (response: any) => void;
   removeHttpRequestListener: () => void;
+  /**
+   * The computer sleeping or locking its screen (onSystemLock) and waking or unlocking
+   * (onSystemResume), from Electron's powerMonitor. Each returns an unsubscribe function.
+   */
+  power?: {
+    onSystemLock: (callback: () => void) => () => void;
+    onSystemResume: (callback: () => void) => () => void;
+  };
   /** Transaction status changes seen by the monitor worker. Returns an unsubscribe function. */
   onTxStatusChanged?: (callback: (event: TxStatusChangedEvent) => void) => () => void;
   storage: {
@@ -116,9 +232,15 @@ export interface ElectronAPI {
       enableBiometrics: boolean;
       initialSecrets?: Record<string, string>;
     }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyPassphrase: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
+    enableBiometrics: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    disableBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;
+    /** Unlocked from the tray with Touch ID. Returns an unsubscribe function. */
+    onUnlockedExternally?: (callback: () => void) => () => void;
   };
   bootConfig: {
     get: () => Promise<any>;

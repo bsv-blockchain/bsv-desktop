@@ -268,6 +268,16 @@ class StorageManager {
   /**
    * Get or create a storage instance for the given identity key
    */
+  /**
+   * The chain services set on an open wallet (initializeServices), or undefined. A wallet data
+   * file merge validates its incoming proofs with them (wallet-portability/service.ts).
+   */
+  chainServices(identityKey: string, chain: 'main' | 'test' | 'ttn' | 'tstn'): sdk.WalletServices | undefined {
+    const storage = this.storages.get(walletStorageKey(identityKey, chain));
+    if (!storage) return undefined;
+    try { return storage.getServices(); } catch { return undefined; }
+  }
+
   async getOrCreateStorage(identityKey: string, chain: 'main' | 'test' | 'ttn' | 'tstn'): Promise<StorageKnex> {
     const key = walletStorageKey(identityKey, chain);
 

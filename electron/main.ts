@@ -12,8 +12,10 @@ import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
 import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
 import * as trayModule from './tray.js';
 import { buildApplicationMenu } from './appMenu.js';
+import { createOldCopyOffer } from './oldAppCopy.js';
 import { createTray, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
+import { installSessionFetch } from './sessionFetch.js';
 import { registerWalletPortabilityIpc } from './wallet-portability/ipc.js';
 import type { WalletPortabilityService } from './wallet-portability/service.js';
 import { integrateAppImageDesktopEntry } from './linuxDesktopIntegration.js';
@@ -912,6 +914,13 @@ app.whenReady().then(async () => {
     console.error('[Startup] Failed to apply persisted proxy settings, continuing startup without them:', error);
   }
 
+  // Wallet Toolbox builds its providers from @bsv/sdk's global-fetch client.
+  // Node's fetch ignores the app's proxy, so route HTTP(S) through the session
+  // after the persisted proxy has been applied and before Services are created.
+  // Installing even in direct mode keeps the same transport if the user enables
+  // the proxy later, without waiting for the wallet to rebuild its providers.
+  installSessionFetch();
+
   // Must run before the window opens: the compositor resolves the icon when
   // the toplevel is mapped, so a late-installed desktop entry is not picked up
   // until the next launch.
@@ -930,6 +939,20 @@ app.whenReady().then(async () => {
     // and installed the way update:install does (the tray marks the quit as real first).
     getUpdateState: () => updaterModule?.getUpdateState?.(),
     installUpdate: () => getUpdaterModule().quitAndInstall(),
+  });
+  // Started by a Windows taskbar task (`--tray-action=…`): do what it asks, as a second launch does.
+  handleLaunchArgs(process.argv);
+  // macOS: an older BSV-Desktop.app beside this one (oldAppCopy.ts). Offered once the wallet has
+  // opened in this copy (the page reports it unlocked to the tray), a few seconds later.
+  const offerOldCopy = createOldCopyOffer({ getWindow: () => mainWindow });
+  let oldCopyTimer: NodeJS.Timeout | null = null;
+  ipcMain.on('tray:update', (event, next: unknown) => {
+    if (process.platform !== 'darwin' || !mainWindow || event.sender !== mainWindow.webContents) return;
+    if ((next as { unlocked?: unknown } | null)?.unlocked !== true || oldCopyTimer) return;
+    oldCopyTimer = setTimeout(() => {
+      oldCopyTimer = null;
+      void offerOldCopy().catch(error => console.warn('[old-copy] offer failed:', error));
+    }, 3_000);
   });
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);

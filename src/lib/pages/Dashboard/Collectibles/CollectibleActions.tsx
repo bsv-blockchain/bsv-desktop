@@ -103,12 +103,15 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
         toast.success(t('collect_sent_toast', { name: item.name, who: target.name }))
       } else {
         const result = await sendToIdentity({ wallet, originator, item, recipient: target.recipient })
-        // On chain now: keep the delivery until their message box has it.
-        const row: PendingDelivery = { recipient: target.recipient, delivery: result.delivery, txid: result.txid, createdAt: Date.now() }
-        try {
-          await deliverCollectible(inbox!, target.recipient, result.delivery)
-          toast.success(t('collect_sent_toast', { name: item.name, who: target.name }))
-        } catch {
+        // On chain now: keep the delivery (or, if the transaction couldn't be read back, what builds
+        // it) until their message box has it. It holds the only key to the collectible.
+        const row: PendingDelivery = result.delivery
+          ? { recipient: target.recipient, delivery: result.delivery, txid: result.txid, createdAt: Date.now() }
+          : { recipient: target.recipient, draft: result.draft, txid: result.txid, createdAt: Date.now() }
+        let delivered = false
+        if (result.delivery) { try { await deliverCollectible(inbox!, target.recipient, result.delivery); delivered = true } catch { /* kept below */ } }
+        if (delivered) toast.success(t('collect_sent_toast', { name: item.name, who: target.name }))
+        else {
           addPending(row)
           toast.warning(t('collect_sent_undelivered', { who: target.name }))
         }

@@ -412,27 +412,40 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   const gateModeRef = useRef(gateMode)
   gateModeRef.current = gateMode
   const finishingExternal = useRef(false)
+  /** The tray unlocked while this was still reading the vault's state: finish on the lock screen. */
+  const externalUnlockWaiting = useRef(false)
+  const finishExternalUnlock = useCallback(() => {
+    autoPrompted.current = true
+    finishingExternal.current = true
+    void secrets.vaultStatus()
+      .then(async (s) => {
+        setStatus(s)
+        // Only when the vault really is open now.
+        if (s.hasVault && !s.locked) {
+          setError(null)
+          await finishReady()
+        }
+      })
+      .catch((err) => console.error('[VaultGate] external unlock failed:', err))
+      .finally(() => { finishingExternal.current = false })
+  }, [finishReady])
   useEffect(() => {
     const subscribe = window.electronAPI?.vault?.onUnlockedExternally
     if (typeof subscribe !== 'function') return
     return subscribe(() => {
+      // Still reading the vault's state (a start from the login item): finish once the lock
+      // screen is up, in the effect below. That status read may also see the vault open first.
+      if (gateModeRef.current === 'loading') { externalUnlockWaiting.current = true; return }
       // The lock screen's own prompt was joined by the tray's: that one finishes.
       if (gateModeRef.current !== 'unlock' || finishingExternal.current || ownBioUnlock.current) return
-      autoPrompted.current = true
-      finishingExternal.current = true
-      void secrets.vaultStatus()
-        .then(async (s) => {
-          setStatus(s)
-          // Only when the vault really is open now.
-          if (s.hasVault && !s.locked) {
-            setError(null)
-            await finishReady()
-          }
-        })
-        .catch((err) => console.error('[VaultGate] external unlock failed:', err))
-        .finally(() => { finishingExternal.current = false })
+      finishExternalUnlock()
     })
-  }, [finishReady])
+  }, [finishExternalUnlock])
+  useEffect(() => {
+    if (gateMode === 'loading' || !externalUnlockWaiting.current) return
+    externalUnlockWaiting.current = false
+    if (gateMode === 'unlock' && !finishingExternal.current && !ownBioUnlock.current) finishExternalUnlock()
+  }, [gateMode, finishExternalUnlock])
 
   // Whether the window is in front, and whether the person came back, while the unlock screen shows.
   useEffect(() => {

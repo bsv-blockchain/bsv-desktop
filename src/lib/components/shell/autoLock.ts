@@ -60,20 +60,26 @@ export function writeLockOnSleep(on: boolean, storage: WriteStorage | undefined 
   target?.dispatchEvent(new Event(LOCK_ON_SLEEP_CHANGED_EVENT))
 }
 
-/** A system lock asked for while the wallet was busy: ask again this often, this many times. */
+/**
+ * A system lock asked for while the wallet was busy: ask again this often. There is no cap on
+ * the attempts: they go on until the lock works (it reloads the window), or until the computer
+ * wakes or its screen is unlocked again (`resumed`), when the person is back.
+ */
 export const SYSTEM_LOCK_RETRY_MS = 3_000
-export const SYSTEM_LOCK_MAX_ATTEMPTS = 40
+export const SYSTEM_LOCK_MAX_ATTEMPTS = Number.POSITIVE_INFINITY
 
 export interface SystemLock {
   /** The computer is going to sleep or its screen locked. */
   locked: () => void
+  /** The computer woke or its screen was unlocked: no more attempts until the next `locked`. */
+  resumed: () => void
   stop: () => void
 }
 
 /**
  * Locks the wallet when the computer sleeps or locks, if the preference is on. A successful lock
  * reloads the window, so this keeps asking while the window is still here (the wallet was busy
- * sending a payment or answering an app) for up to two minutes. Unlike the idle timer it doesn't
+ * sending a payment or answering an app) until the person is back (`resumed`). Unlike the idle timer it doesn't
  * wait for open sheets: the person has left the computer.
  */
 export function createSystemLock(options: {
@@ -107,6 +113,10 @@ export function createSystemLock(options: {
       if (handle !== null) clearTimer(handle)
       attempts = 0
       attempt()
+    },
+    resumed() {
+      if (handle !== null) clearTimer(handle)
+      handle = null
     },
     stop() {
       stopped = true
@@ -280,4 +290,21 @@ export function createIdleLock(options: IdleLockOptions): IdleLock {
       return stopped ? null : last + limitMs
     },
   }
+}
+
+/**
+ * Whether an app command from the main process runs even over an open sheet or dialog: only a
+ * lock asked for from outside the window (the tray, the Dock or a Windows taskbar task).
+ */
+export function shouldRunOverOverlay(command: string, fromTray: unknown): boolean {
+  return command === 'lock' && fromTray === true
+}
+
+/**
+ * Whether the idle lock waits for now: while a request is waiting or a sheet is open, but only
+ * while the window can be seen. A window hidden in the tray (or minimised) has nobody to finish
+ * that sheet, so the idle lock goes ahead.
+ */
+export function idleLockWaits(state: { hidden: boolean; pending: boolean; overlay: boolean }): boolean {
+  return !state.hidden && (state.pending || state.overlay)
 }

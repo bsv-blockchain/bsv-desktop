@@ -9,7 +9,6 @@ import { useTranslation } from 'react-i18next'
 import {
   Typography,
   Button,
-  List,
   ListSubheader,
   Box,
 } from '@mui/material'
@@ -18,7 +17,10 @@ import CertificateAccessList from './CertificateAccessList'
 import ProtocolPermissionList from './ProtocolPermissionList'
 import { History } from 'history'
 import { WalletContext } from '../WalletContext'
-import AppLogo from './AppLogo'
+import { EmptyState } from './art/EmptyState'
+import { PermissionsArt } from './art/PermissionsArt'
+import { SkeletonBlock, SkeletonRegion } from './Skeleton'
+import { ROVING_LIST_SX, useRovingList } from '../pages/Dashboard/useRovingList'
 
 /* ------------------------------------------------------------------ */
 /*  Type helpers                                                      */
@@ -114,6 +116,8 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
   const [protocolIsEmpty, setProtocolIsEmpty] = useState(false)
   const [certificateIsEmpty, setCertificateIsEmpty] = useState(false)
   const [isLoadingBaskets, setIsLoadingBaskets] = useState(false)
+  // The recent baskets are one Tab stop; Up and Down move between them.
+  const basketRows = useRovingList(recentBasketAccess.length, { manageInner: true })
 
   /* ------------- Helpers ------------------------------------------ */
 
@@ -207,31 +211,45 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
 
   return (
     <div style={{ paddingTop: '1em' }}>
+      {/* Sits under the App page's h1, so it's an h2 styled as before (1.3.1). */}
       <Typography
-        variant="h3"
+        variant="h4"
+        component="h2"
         color="textPrimary"
-        gutterBottom
-        style={{ paddingBottom: '0.2em' }}
+        sx={{ mb: 1.5 }}
       >
         {t('access_at_a_glance_title')}
       </Typography>
 
       {/* ---------------------- Basket + Protocol list ---------------- */}
-      <List
+      {/* A plain region, not a <ul>: its children are chips and nested lists,
+          not list items (1.3.1). */}
+      <Box
         sx={{
           bgcolor: 'background.paper',
           borderRadius: '0.25em',
-          p: '1em',
+          p: 2.5,
           minHeight: '13em',
           position: 'relative',
         }}
       >
-        {!isLoadingBaskets && recentBasketAccess.length !== 0 && (
+        {/* First load only: a refresh keeps the baskets already shown. */}
+        {isLoadingBaskets && recentBasketAccess.length === 0 && (
+          <SkeletonRegion label={t('access_at_a_glance_loading_baskets')} sx={{ px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <SkeletonBlock width={160} height={12} />
+            <SkeletonBlock width={180} height={32} radius={16} />
+          </SkeletonRegion>
+        )}
+        {recentBasketAccess.length !== 0 && (
           <>
-            <ListSubheader>{t('access_at_a_glance_most_recent_basket')}</ListSubheader>
-            {recentBasketAccess.map(basket => (
-              <BasketChip key={basket} basketId={basket} clickable />
-            ))}
+            <ListSubheader component="h3">{t('access_at_a_glance_most_recent_basket')}</ListSubheader>
+            <Box role="list" {...basketRows.containerProps} sx={ROVING_LIST_SX}>
+              {recentBasketAccess.map((basket, index) => (
+                <Box role="listitem" key={basket} {...basketRows.itemProps(index)} aria-label={basket}>
+                  <BasketChip basketId={basket} clickable />
+                </Box>
+              ))}
+            </Box>
           </>
         )}
 
@@ -244,7 +262,7 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
           listHeaderTitle={t('access_at_a_glance_most_recent_protocol')}
           onEmptyList={() => setProtocolIsEmpty(true)}
         />
-      </List>
+      </Box>
 
       {/* ---------------------- Certificate list ---------------------- */}
       <Box
@@ -267,18 +285,11 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
         />
 
 
-        {isLoadingBaskets && <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={50} /></Box>}
-
-        {recentBasketAccess.length === 0 &&
+        {!isLoadingBaskets &&
+          recentBasketAccess.length === 0 &&
           certificateIsEmpty &&
           protocolIsEmpty && (
-            <Typography
-              color="textSecondary"
-              align="center"
-              sx={{ pt: '5em' }}
-            >
-              {t('access_at_a_glance_no_recent_access')}
-            </Typography>
+            <EmptyState compact art={<PermissionsArt scale={0.7} />} title={t('access_at_a_glance_no_recent_access')} headingComponent="h3" />
           )}
       </Box>
 
@@ -286,6 +297,8 @@ const AccessAtAGlance: React.FC<AccessAtAGlanceProps> = ({
       <Box textAlign="center" sx={{ p: '1em' }}>
         <Button
           onClick={() => history.push({ pathname: manageAppPath })}
+          // The selected state is shown by colour; expose it too (1.4.1, 4.1.2).
+          aria-current={history.location.pathname === manageAppPath ? 'page' : undefined}
           sx={{
             backgroundColor:
               history.location.pathname === manageAppPath

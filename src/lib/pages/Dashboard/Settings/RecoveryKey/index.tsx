@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Typography, Button, CircularProgress
 } from '@mui/material'
-import { toast } from 'react-toastify'
+import { toast } from '../../../../utils/toast'
 import { makeStyles } from '@mui/styles'
 import { WalletContext } from '../../../../WalletContext'
 import { Utils } from '@bsv/sdk'
@@ -56,7 +56,7 @@ const RecoveryKeySettings: React.FC<RecoveryKeySettingsProps> = ({ history, onVi
       await managers.walletManager.changeRecoveryKey()
       setRecoveryKey('')
       secrets.setSnapshot(saveEnhancedSnapshot())
-      toast.dark('Recovery key changed!')
+      toast.success(t('i18nfix_recovery_key_changed'))
     } catch (e) {
       toast.error(e.message)
     } finally {
@@ -66,18 +66,18 @@ const RecoveryKeySettings: React.FC<RecoveryKeySettingsProps> = ({ history, onVi
 
   return (
     <>
-      <Typography variant="h4" sx={{ mb: 2 }}>
+      <Typography variant="h4" component="h2" sx={{ mb: 1 }}>
         {t('settings_recovery_key_title')}
       </Typography>
-      <Typography variant="body1" color="textSecondary" sx={{ mb: 3 }}>
+      <Typography variant="body2" color="textSecondary" sx={{ mb: 3, maxWidth: '68ch' }}>
         {t('settings_recovery_key_description')}
       </Typography>
-      <br />
       <div className={classes.button_grid}>
         {showLoading
-          ? <CircularProgress />
+          ? <CircularProgress aria-label={t('a11y_settings_loading_recovery_key')} />
           : (
             <Button
+              id='recovery-key-view'
               color='primary'
               onClick={handleViewKey}
             >
@@ -86,9 +86,10 @@ const RecoveryKeySettings: React.FC<RecoveryKeySettingsProps> = ({ history, onVi
           )}
         <div />
         {changeLoading
-          ? <CircularProgress />
+          ? <CircularProgress aria-label={t('a11y_settings_changing_recovery_key')} />
           : (
             <Button
+              id='recovery-key-change'
               onClick={handleChangeKey}
               color='primary'
               variant='contained'

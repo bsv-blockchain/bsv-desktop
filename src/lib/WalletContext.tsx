@@ -1,4 +1,3 @@
-import { EcpmPrompt } from './ecpm/EcpmPrompt'
 /**
  * WalletContext — thin React provider wrapping WalletService.
  *
@@ -12,6 +11,7 @@ import { EcpmPrompt } from './ecpm/EcpmPrompt'
  * value, the provider component, and permission-module prompt rendering.
  */
 
+import { EcpmPrompt } from './ecpm/EcpmPrompt'
 import React, {
   createContext,
   useContext,
@@ -29,7 +29,6 @@ import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
 import type { DirectPaySnapshot } from './services/DirectPayManager'
 import type { ReceivedRecord } from './services/MessageBoxAutoReceiver'
 import type { DirectPaySettings } from './utils/directPaySettings'
-import 'react-toastify/dist/ReactToastify.css'
 
 import { ADMIN_ORIGINATOR, DEFAULT_SETTINGS, MESSAGEBOX_HOST } from './config'
 import { UserContext } from './UserContext'
@@ -43,6 +42,14 @@ import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './service
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
 import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
+import { isBlockedNow, setBlockedAppsScope } from './components/permissions/blockedApps'
+import { ensureSessionGrantClearing } from './components/permissions/sessionGrants'
+import { setAutoPayProfile } from './services/autoPay/autoPayStore'
+
+// Blocked apps are kept per profile: checks read the open profile's identity key when they run.
+setBlockedAppsScope(() => getWalletService().activeProfile?.identityKey)
+// Auto-pay and its ledger are kept per profile too (services/autoPay/autoPayStore.ts).
+setAutoPayProfile(() => getWalletService().activeProfile)
 
 // -----
 // Permission Configuration Types (preserved for backward compatibility)
@@ -200,17 +207,18 @@ export interface WalletContextValue {
   groupPermissionRequests: GroupPermissionRequest[];
   counterpartyPermissionRequests: CounterpartyPermissionRequest[];
   startPactCooldownForCounterparty: (originator: string, counterparty: string) => void;
-  advanceBasketQueue: () => void;
-  advanceCertificateQueue: () => void;
-  advanceProtocolQueue: () => void;
-  advanceSpendingQueue: () => void;
+  /** Drops the request answered (`requestID`), or the front one when no id is given. */
+  advanceBasketQueue: (requestID?: string) => void;
+  advanceCertificateQueue: (requestID?: string) => void;
+  advanceProtocolQueue: (requestID?: string) => void;
+  advanceSpendingQueue: (requestID?: string) => void;
   setWalletFunder: (funder: (presentationKey: number[], wallet: WalletInterface, adminOriginator: string) => Promise<void>) => void;
   setUseWab: (use: boolean) => void;
   useWab: boolean;
   loginType: LoginType;
   setLoginType: (type: LoginType) => void;
-  advanceGroupQueue: () => void;
-  advanceCounterpartyPermissionQueue: () => void;
+  advanceGroupQueue: (requestID?: string) => void;
+  advanceCounterpartyPermissionQueue: (requestID?: string) => void;
   recentApps: any[];
   /** Refresh the HTTP bridge from the current service snapshot after a profile change. */
   refreshAppWallet: () => Promise<void>;
@@ -355,6 +363,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   permissionModules = [],
 }) => {
   const { isFocused, onFocusRequested, onFocusRelinquished } = useContext(UserContext)
+  // "Until I lock" approvals are forgotten when the wallet locks.
+  useEffect(() => { ensureSessionGrantClearing() }, [])
   const prefersDarkMode = useMediaQuery('(prefers-color-scheme: dark)')
 
   // ---- Permission module registry (prop-driven, stays in React) ----
@@ -376,6 +386,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   const registerPermissionPromptHandler = useCallback((id: string, handler: PermissionPromptHandler) => {
     const pending = new Map<string, Promise<boolean>>()
     const deduped: PermissionPromptHandler = (app, message) => {
+      // A blocked app (Settings → Blocked apps) is refused without a prompt.
+      if (isBlockedNow(app)) return Promise.resolve(false)
       const key = `${app}\u0000${message}`
       let prompt = pending.get(key)
       if (prompt === undefined) {
@@ -494,9 +506,9 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
 
   return (
     <WalletContext.Provider value={contextValue}>
-      <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={onFocusRequested} />
       {children}
       <PermissionPromptHost>
+        <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={onFocusRequested} />
         {permissionModuleRegistry.map(module => {
           if (!enabledPermissionModules.includes(module.id) || !module.Prompt) return null
           const Prompt = module.Prompt

@@ -119,6 +119,10 @@ The React app uses two primary contexts:
 - Backward compatible with Version 1/2 snapshots
 - Saved on: authentication, password change, profile switch, logout
 
+### Contacts (address book)
+
+`/dashboard/contacts` (`src/lib/pages/Dashboard/Contacts/`). People (identity keys) are saved in the wallet's encrypted `contacts` basket through the SDK's contacts API (`IdentityClient.getContacts` / `saveContact` / `removeContact`; `ContactsManager` itself isn't exported), so they follow the wallet to other devices and other BRC-100 apps can show the names. Each save or removal is a small transaction (it shows in Activity as "Add Contact" / "Update Contact" / "Delete Contact"). BSV addresses can't go in that basket, so address contacts are kept in localStorage per identity and network (`contacts-addresses-v1:<identityKey>:<chain>`). Our fields (favourite, source, addedAt, certifiedName) ride in the SDK record's `metadata`. Before paying a saved person, `keyCheck.ts` looks up the identity overlay (3 s cap, never blocks); the review warns only when the saved key lost its certificate and exactly one other key now carries the certified name. Payments to an address are labelled `to-address:<hex of version byte + hash160>` (`toAddressLabel` in `components/sigil/sigilModel.ts`), because the wallet lower-cases labels and that spoils base58; older payments carry the lower-cased address. Pay and Request link to `/dashboard/payments?tab=send&to=…` / `?tab=receive&from=…`; `/dashboard/contacts?add=<recipient>&name=…` opens the add sheet filled in.
+
 ### Storage Architecture
 
 **Local Storage** (`useRemoteStorage: false`):
@@ -339,6 +343,10 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
   -d '{"args": [{"basket": "default"}]}'
 ```
 
+### Try-out wallets
+
+"Try out BSV Browser first" opens a new wallet without the backup step and marks it (`services/walletCheck/tryOutMarker.ts`, per profile). Until it's backed up, the announcement bar says so and offers "Make this my wallet" (→ Settings → Backup); once it holds money that reminder goes to the top (`homeAttention({ tryOut, hasFunds })`).
+
 ### Debugging
 
 - **Main process**: Logs in terminal where `npm run dev` runs
@@ -349,6 +357,7 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
 
 - Per-identity files: `~/.bsv-desktop/wallet-<identityKeyHex>-main.db` (mainnet) or `…-test.db` (testnet). To find your active DB, grep the wallet log for `identityKey: …`, then match the hex prefix.
 - After a wallet data file is activated as the main device copy (Settings → Wallet data files), that identity/network opens `~/.bsv-desktop/wallet-portability-v1/<archiveId>.db` instead; the mapping is in `wallet-portability-v1/bindings.json` (see `docs/wallet-data-files.md`).
+- Settings and notes (address contacts, payment notes, pinned/blocked apps, approval choices, display settings) live in localStorage; `src/lib/services/localData/` lists what's portable. Settings → Backup saves them to a file encrypted with the wallet's own key (`[2,'bsv browser settings']`), and saving a wallet data file can write a matching `<name>.bsvsettings` beside it (`electron/wallet-portability/settingsSidecar.ts`). Import merges, never wipes.
 - WAL mode files: `<wallet-file>-wal`, `<wallet-file>-shm`
 - Arcade SSE resume cursors: `~/.bsv-desktop/arcade-sse/<identityKeyHex>-<chain>.json` (safe to delete; the monitor replays the stream)
 - Delete database: `rm -rf ~/.bsv-desktop/` (forces re-initialization)
@@ -376,7 +385,7 @@ ipcMain.once(`http-response-${id}`, (event, response) => { /* ... */ })
 
 ### Error Handling
 
-- Toast errors via `react-toastify`
+- Toast errors via `sonner` (`src/lib/utils/toast.tsx`)
 - Console errors for debugging
 - Try/catch in async wallet operations
 - Permission callbacks should not throw (breaks wallet flow)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyAppIconFallback, FALLBACK_APP_ICON } from '../src/lib/utils/appIconFallback'
+import { forgetIconFailure, iconFailed, ICON_FAILURE_TTL_MS, rememberIconFailure } from '../src/lib/utils/iconFailures'
 
 describe('applyAppIconFallback', () => {
   it('uses the fallback after an app icon fails', () => {
@@ -24,5 +25,24 @@ describe('applyAppIconFallback', () => {
     applyAppIconFallback(image)
 
     expect(assignments).toBe(0)
+  })
+})
+
+describe('icon failures (a missing favicon is not asked for on every visit)', () => {
+  const memory = () => { const map = new Map<string, string>(); return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v) } } }
+  it('remembers a failed URL for a week, then asks again', () => {
+    const store = memory()
+    const url = 'https://admin.com/favicon.ico'
+    expect(iconFailed(url, store, 1000)).toBe(false)
+    rememberIconFailure(url, store, 1000)
+    expect(iconFailed(url, store, 1000 + ICON_FAILURE_TTL_MS - 1)).toBe(true)
+    expect(iconFailed(url, store, 1000 + ICON_FAILURE_TTL_MS)).toBe(false)
+    forgetIconFailure(url, store, 2000)
+    expect(iconFailed(url, store, 2000)).toBe(false)
+  })
+  it('survives a store it cannot read', () => {
+    const broken = { getItem: () => '{not json', setItem: () => { throw new Error('full') } }
+    expect(iconFailed('x', broken)).toBe(false)
+    expect(() => rememberIconFailure('x', broken)).not.toThrow()
   })
 })

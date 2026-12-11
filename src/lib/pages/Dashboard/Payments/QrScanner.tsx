@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material'
-import CameraAltOutlined from '@mui/icons-material/CameraAltOutlined'
-import UploadFileOutlined from '@mui/icons-material/UploadFileOutlined'
-import jsQR from 'jsqr'
+import { Alert, Box, Button, CircularProgress, Stack, TextField } from '@mui/material'
 
-/** Camera access starts only after the user opens this dialog; every exit stops tracks. */
+import jsQR from 'jsqr'
+import { useTranslation } from 'react-i18next'
+import BottomSheet from '../../../components/BottomSheet'
+import { CameraOutlineIcon, CloudUploadOutlineIcon } from '../../../components/icons'
+import { tonal } from './groupStyles'
+
+/** Camera access starts only after the user opens this sheet; every exit stops tracks. */
 export default function QrScanner({ open, onClose, onRead, continuous = false, progress, title = 'Scan a payment code', description }: { open: boolean; onClose: () => void; onRead: (value: string) => void; continuous?: boolean; progress?: string; title?: string; description?: string }) {
+  const { t } = useTranslation()
   const video = useRef<HTMLVideoElement>(null)
   const reader = useRef(onRead)
   const closer = useRef(onClose)
@@ -47,7 +51,7 @@ export default function QrScanner({ open, onClose, onRead, continuous = false, p
           }
         } finally { busy = false }
       }, 150)
-    }).catch(error => { if (alive) { setError(error.name === 'NotAllowedError' ? 'Camera access was denied. Enable it in system settings, import an image, or paste a payment code.' : 'The camera is unavailable. Import a QR image or paste the payment code.'); setStarting(false); setCamera(false) } })
+    }).catch(error => { if (alive) { setError(error.name === 'NotAllowedError' ? 'Camera access is blocked. Turn it on in your system settings, or import a QR image or paste the code instead.' : 'The camera is unavailable. Import a QR image or paste the payment code.'); setStarting(false); setCamera(false) } })
     return () => { alive = false; if (timer) clearInterval(timer); stream?.getTracks().forEach(track => track.stop()); if (video.current) video.current.srcObject = null }
   }, [open, camera, continuous])
 
@@ -63,20 +67,18 @@ export default function QrScanner({ open, onClose, onRead, continuous = false, p
       const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
       const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
       const code = jsQR(pixels.data, pixels.width, pixels.height)
-      if (!code) throw new Error('No QR code was found in this image. Try a clearer image.')
+      if (!code) throw new Error('Couldn\'t find a QR code in this image. Try a clearer image.')
       reader.current(code.data); if (!continuous) onClose()
-    } catch (error) { setError((error as Error).message || 'This image could not be read.') } finally { URL.revokeObjectURL(url) }
+    } catch (error) { setError((error as Error).message || 'Couldn\'t read this image. Try another image.') } finally { URL.revokeObjectURL(url) }
   }
-  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-    <DialogTitle>{title}</DialogTitle>
-    <DialogContent><Stack spacing={2}>
-      <Typography color="text.secondary">{description || (continuous ? 'Point your camera at the code. Keep scanning until all parts are collected.' : 'Scan a payment link, identity key, or BSV address.')}</Typography>
+  return <BottomSheet open={open} onClose={onClose} title={title} description={description || (continuous ? 'Point your camera at the code. Keep scanning until all parts are collected.' : 'Scan a payment link, identifier, or BSV address.')} actions={<Button onClick={onClose}>Close</Button>}>
+    <Stack spacing={2}>
       {error && <Alert severity="warning">{error}</Alert>}
-      {camera && <Box sx={{ bgcolor: '#0f172a', borderRadius: 2, overflow: 'hidden', minHeight: 180, position: 'relative' }}><video ref={video} muted playsInline style={{ width: '100%', display: 'block' }} />{starting && <CircularProgress size={28} sx={{ position: 'absolute', top: '45%', left: '45%', color: 'white' }} />}</Box>}
+      {camera && <Box sx={{ bgcolor: 'common.black', borderRadius: 2, overflow: 'hidden', minHeight: 180, position: 'relative' }}><video ref={video} muted playsInline aria-label={t('a11y_pay_camera_preview')} style={{ width: '100%', display: 'block' }} />{starting && <CircularProgress size={28} aria-label={t('a11y_pay_camera_starting')} sx={{ position: 'absolute', top: '45%', left: '45%', color: 'common.white' }} />}</Box>}
       {progress && <Alert severity="info">{progress}</Alert>}
-      <Stack direction="row" spacing={1}><Button variant="outlined" startIcon={<CameraAltOutlined />} onClick={() => setCamera(value => !value)}>{camera ? 'Stop camera' : 'Use camera'}</Button><Button component="label" startIcon={<UploadFileOutlined />}>Import QR image<input type="file" hidden accept="image/*" onChange={event => { void importImage(event.target.files?.[0]); event.target.value = '' }} /></Button></Stack>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', '& > *': { flex: '1 1 0', minWidth: 160 } }}><Button sx={tonal} startIcon={<CameraOutlineIcon />} aria-pressed={camera} onClick={() => setCamera(value => !value)}>{camera ? 'Stop camera' : 'Use camera'}</Button><Button component="label" sx={tonal} startIcon={<CloudUploadOutlineIcon />}>Import QR image<input type="file" hidden accept="image/*" onChange={event => { void importImage(event.target.files?.[0]); event.target.value = '' }} /></Button></Stack>
       <TextField fullWidth multiline minRows={2} label="Or paste a code" value={text} onChange={event => setText(event.target.value)} />
       <Button variant="contained" disabled={!text.trim()} onClick={() => { for (const value of text.trim().split(/\r?\n/).filter(Boolean)) reader.current(value.trim()); setText(''); if (!continuous) onClose() }}>Read code</Button>
-    </Stack></DialogContent><DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
-  </Dialog>
+    </Stack>
+  </BottomSheet>
 }

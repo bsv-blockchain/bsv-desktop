@@ -59,9 +59,9 @@ function canWriteResponse(res: Response): boolean {
 export class PortInUseError extends Error {
   constructor(public readonly port: number) {
     super(
-      `Port ${port} is already in use. BSV Desktop needs ports ${HTTPS_BRIDGE_PORT} and ${HTTP_BRIDGE_PORT} on `
-      + '127.0.0.1 for its local wallet bridge. This is usually another copy of '
-      + 'BSV Desktop already running, or other software holding the port.'
+      `Port ${port} is already in use. BSV Browser needs ports ${HTTPS_BRIDGE_PORT} and ${HTTP_BRIDGE_PORT} on `
+      + '127.0.0.1 to connect apps to your wallet. Another copy of BSV Browser '
+      + 'or other software is usually using the port. Close it, then restart BSV Browser.'
     );
     this.name = 'PortInUseError';
   }
@@ -103,8 +103,8 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
   // Serve manifest.json
   app.get('/manifest.json', (_req: Request, res: Response) => {
     const manifest = {
-      "short_name": "BSV Desktop",
-      "name": "BSV Desktop",
+      "short_name": "BSV Browser",
+      "name": "BSV Browser",
       "icons": [
         {
           "src": "favicon.ico",
@@ -118,7 +118,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
       "background_color": "#ffffff",
       "babbage": {
         "trust": {
-          "name": "BSV Desktop",
+          "name": "BSV Browser",
           "note": "Allows basic payments between counterparties",
           "icon": "https://localhost:2121/favicon.ico",
           "publicKey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
@@ -197,7 +197,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
           res.status(503).send(JSON.stringify({
             status: 'error',
             code: 'WALLET_LOCKED',
-            description: 'Wallet vault is locked. Unlock BSV Desktop and try again.',
+            description: 'Wallet vault is locked. Unlock BSV Browser and try again.',
           }));
           return;
         }
@@ -291,7 +291,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
     const srv = https.createServer({ cert, key }, app);
 
     // A port conflict used to call process.exit(1), killing the app instantly
-    // with nothing on screen — the user just saw BSV Desktop fail to open. That
+    // with nothing on screen — the user just saw BSV Browser fail to open. That
     // is a realistic scenario on managed machines, where security agents and
     // other software claim unusual ports, and 2121 is a common alternate FTP
     // port. Reject with something explanatory and let the caller decide.

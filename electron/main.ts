@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
@@ -20,6 +20,7 @@ import { applyUserDataOverride } from './userDataOverride.js';
 import { hideLocalAddressesFromWebRtc, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
 import { isDevMode } from './rendererSource.js';
 import { validateManifestUrl } from './manifestSecurity.js';
+import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
 
 // BSV_DESKTOP_USER_DATA moves userData so a second copy of the app (a second
 // test wallet) can run on one machine. This has to stay ahead of everything
@@ -198,9 +199,19 @@ function getIconPath(): string | undefined {
 }
 
 function createWindow() {
+  // Reopen where it was last time, moved onto a display that's still attached (windowState.ts).
+  const windowStateFile = path.join(app.getPath('userData'), WINDOW_STATE_FILE);
+  const windowState = resolveWindowState(
+    loadWindowState(windowStateFile),
+    screen.getAllDisplays().map(display => display.workArea),
+    screen.getPrimaryDisplay().workArea
+  );
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    ...(windowState.x !== undefined && windowState.y !== undefined ? { x: windowState.x, y: windowState.y } : {}),
+    width: windowState.width,
+    height: windowState.height,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     icon: getIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -208,7 +219,10 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false
     },
-    title: 'BSV Desktop',
+    title: 'BSV Browser',
+    // On macOS, no title bar: the traffic lights sit inside the sidebar's top corner (as in
+    // Raycast), and the page marks its own drag areas (-webkit-app-region, windowChrome.ts).
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 20, y: 20 } } : {}),
     show: false
   });
   // The default of the "Connect directly on the same network" setting; the page sends the
@@ -223,7 +237,10 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  trackWindowState(mainWindow, windowStateFile);
+
   mainWindow.once('ready-to-show', () => {
+    if (windowState.maximized) mainWindow?.maximize();
     mainWindow?.show();
   });
 
@@ -320,6 +337,18 @@ ipcMain.handle('webrtc:share-local-address', (event, share: unknown) => {
 
 ipcMain.handle('is-focused', () => {
   return mainWindow?.isFocused() ?? false;
+});
+
+// Keeps the window out of screenshots and screen recordings while secrets (a recovery phrase) are
+// on screen. Honoured on macOS and Windows; Linux has no such control, so it's a no-op there.
+// Clears the clipboard only if it still holds what we copied (a recovery phrase), so anything the
+// person copied since is left alone.
+ipcMain.handle('clipboard:clear-if', (_event, expected: unknown) => {
+  if (typeof expected === 'string' && expected && clipboard.readText() === expected) clipboard.clear();
+});
+
+ipcMain.handle('window:set-content-protection', (_event, enabled: unknown) => {
+  mainWindow?.setContentProtection(enabled === true);
 });
 
 // The app's own bundle ID — used to avoid capturing ourselves as prevBundleId
@@ -673,6 +702,28 @@ ipcMain.handle(
   }
 );
 
+// Re-authentication before secrets: verify only, never unlocks, locks or rewrites the vault.
+ipcMain.handle('vault:verify-passphrase', async (_event, passphrase: string) => {
+  const vault = await getVault();
+  return vault.verifyPassphrase(typeof passphrase === 'string' ? passphrase : '');
+});
+
+ipcMain.handle('vault:verify-biometrics', async () => {
+  const vault = await getVault();
+  return vault.verifyBiometrics();
+});
+
+// Touch ID after setup (Settings): on needs this computer's password once; off drops the biometric wrap.
+ipcMain.handle('vault:enable-biometrics', async (_event, passphrase: string) => {
+  const vault = await getVault();
+  return vault.enableBiometrics(typeof passphrase === 'string' ? passphrase : '');
+});
+
+ipcMain.handle('vault:disable-biometrics', async () => {
+  const vault = await getVault();
+  return vault.disableBiometrics();
+});
+
 ipcMain.handle('vault:lock', async () => {
   const vault = await getVault();
   vault.lock();
@@ -811,6 +862,16 @@ app.whenReady().then(async () => {
   createWindow();
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
+  // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and
+  // locks the wallet the way the Lock command does. Waking or unlocking the screen tells the lock
+  // screen the person is back, so it can open Touch ID / Windows Hello by itself.
+  const sendPowerEvent = (channel: 'system-lock' | 'system-resume') => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel);
+  };
+  powerMonitor.on('suspend', () => sendPowerEvent('system-lock'));
+  powerMonitor.on('lock-screen', () => sendPowerEvent('system-lock'));
+  powerMonitor.on('resume', () => sendPowerEvent('system-resume'));
+  powerMonitor.on('unlock-screen', () => sendPowerEvent('system-resume'));
 
   // Start HTTPS server on port 2121
   if (mainWindow) {
@@ -824,14 +885,14 @@ app.whenReady().then(async () => {
 
       const detail = error instanceof PortInUseError
         ? error.message
-        : `The local wallet bridge could not be started.\n\n${(error as Error)?.message ?? String(error)}`;
+        : `The local wallet bridge didn't start. Restart BSV Browser to try again.\n\n${(error as Error)?.message ?? String(error)}`;
 
       dialog.showMessageBox(mainWindow, {
         type: 'error',
-        title: 'Wallet Bridge Unavailable',
-        message: 'BSV Desktop could not start its local connection',
-        detail: `${detail}\n\nApplications will not be able to connect to your wallet until this is resolved.`,
-        buttons: ['OK']
+        title: 'Apps can\'t connect',
+        message: 'Apps can\'t connect to your wallet',
+        detail,
+        buttons: ['Close']
       }).catch((dialogError) => {
         console.error('[Startup] Failed to show bridge error dialog:', dialogError);
       });

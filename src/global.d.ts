@@ -63,6 +63,10 @@ export interface ElectronAPI {
   isFocused: () => Promise<boolean>;
   requestFocus: () => Promise<void>;
   relinquishFocus: () => Promise<void>;
+  /** Keep the window out of screenshots and screen recordings (macOS, Windows). */
+  /** Clear the clipboard if it still holds exactly this text. */
+  clearClipboardIf?: (expected: string) => Promise<void>;
+  setContentProtection?: (enabled: boolean) => Promise<void>;
   downloadFile: (fileName: string, content: number[]) => Promise<{ success: boolean; path?: string; error?: string }>;
   saveFile: (defaultPath: string, content: number[]) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
   proxyFetchManifest: (url: string) => Promise<{ status: number; headers: [string, string][]; body: string }>;
@@ -87,6 +91,14 @@ export interface ElectronAPI {
   onHttpRequestCancelled: (callback: (event: { request_id: number; reason?: string }) => void) => void;
   sendHttpResponse: (response: any) => void;
   removeHttpRequestListener: () => void;
+  /**
+   * The computer sleeping or locking its screen (onSystemLock) and waking or unlocking
+   * (onSystemResume), from Electron's powerMonitor. Each returns an unsubscribe function.
+   */
+  power?: {
+    onSystemLock: (callback: () => void) => () => void;
+    onSystemResume: (callback: () => void) => () => void;
+  };
   /** Transaction status changes seen by the monitor worker. Returns an unsubscribe function. */
   onTxStatusChanged?: (callback: (event: TxStatusChangedEvent) => void) => () => void;
   storage: {
@@ -116,6 +128,10 @@ export interface ElectronAPI {
       enableBiometrics: boolean;
       initialSecrets?: Record<string, string>;
     }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyPassphrase: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
+    enableBiometrics: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    disableBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;

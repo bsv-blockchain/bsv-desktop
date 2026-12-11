@@ -6,13 +6,10 @@ import {
   Tabs,
   Tab,
   Grid,
-  IconButton,
-  CircularProgress,
 } from '@mui/material';
-import CheckIcon from '@mui/icons-material/Check';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+
 import { useHistory, useParams } from 'react-router-dom';
-import { toast } from 'react-toastify';
+import { toast } from '../../../utils/toast'
 import PageHeader from '../../../components/PageHeader'; // Assuming this component exists and is TSX
 import CounterpartyChip from '../../../components/CounterpartyChip'; // Assuming this component exists and is TSX
 // import ProtocolPermissionList from '../../../components/ProtocolPermissionList'; // Needs migration/creation
@@ -20,7 +17,13 @@ import CounterpartyChip from '../../../components/CounterpartyChip'; // Assuming
 import { WalletContext } from '../../../WalletContext';
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps';
 import ProtocolPermissionList from '../../../components/ProtocolPermissionList';
+import { EmptyState } from '../../../components/art/EmptyState';
+import { EndorsementsArt } from '../../../components/art/EndorsementsArt';
 import { DisplayableIdentity, IdentityClient } from '@bsv/sdk';
+import CopyButton from '../../../components/CopyButton';
+import AccessPageSkeleton from '../AccessPageSkeleton';
+import { useBackCommand } from '../useBackCommand';
+import LoadFailed from '../LoadFailed';
 
 // Props for TabPanel component
 interface TabPanelProps {
@@ -36,12 +39,12 @@ const TabPanel: React.FC<TabPanelProps> = (props) => {
     <div
       role="tabpanel"
       hidden={value !== index}
-      id={`simple-tabpanel-${index}`}
-      aria-labelledby={`simple-tab-${index}`}
+      id={`counterparty-tabpanel-${index}`}
+      aria-labelledby={`counterparty-tab-${index}`}
       {...other}
     >
       {value === index && (
-        <Box sx={{ p: 3 }}>
+        <Box sx={{ p: { xs: 1, sm: 3 } }}>
           {children}
         </Box>
       )}
@@ -65,13 +68,13 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
 
   return (
     <Box>
-      <Tabs value={value} onChange={handleChange} aria-label="counterparty info tabs">
-        <Tab label={t('counterparty_tab_trust_endorsements')} />
-        <Tab label={t('counterparty_tab_protocol_access')} />
-        <Tab label={t('counterparty_tab_certificates_revealed')} />
+      <Tabs value={value} onChange={handleChange} aria-label={t('a11y_access_counterparty_tabs_label')} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
+        <Tab label={t('counterparty_tab_trust_endorsements')} id="counterparty-tab-0" aria-controls="counterparty-tabpanel-0" />
+        <Tab label={t('counterparty_tab_protocol_access')} id="counterparty-tab-1" aria-controls="counterparty-tabpanel-1" />
+        <Tab label={t('counterparty_tab_certificates_revealed')} id="counterparty-tab-2" aria-controls="counterparty-tabpanel-2" />
       </Tabs>
       <TabPanel value={value} index={0}>
-        <Typography variant="body1" sx={{ mb: 2 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_trust_endorsements_description')}
         </Typography>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
@@ -84,25 +87,27 @@ const SimpleTabs: React.FC<SimpleTabsProps> = ({ counterparty, trustEndorsements
               />
             ))
           ) : (
-            <Typography color="textSecondary">{t('counterparty_no_trust_endorsements')}</Typography>
+            <Box sx={{ width: '100%' }}>
+              <EmptyState compact art={<EndorsementsArt />} title={t('counterparty_no_trust_endorsements')} headingComponent="h2" />
+            </Box>
           )}
         </Box>
       </TabPanel>
       <TabPanel value={value} index={1}>
-        <Typography variant="body1" sx={{ mb: 2 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_protocol_access_description')}
         </Typography>
-        <Box sx={{ p: 4 }}>
+        <Box sx={{ p: { xs: 1, sm: 4 } }}>
           <ProtocolPermissionList counterparty={counterparty} itemsDisplayed='protocols' showEmptyList canRevoke />
         </Box>
       </TabPanel>
       <TabPanel value={value} index={2}>
-        <Typography variant="body1" sx={{ mb: 2 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mb: 2, maxWidth: '68ch' }}>
           {t('counterparty_certificates_revealed_description')}
         </Typography>
         {/* --- CertificateAccessList Placeholder --- */}
-        <Box sx={{ mt: 1, p: 2, border: '1px dashed grey', borderRadius: 1, textAlign: 'center' }}>
-          <Typography color="textSecondary">{t('counterparty_certificate_access_list_placeholder')}</Typography>
+        <Box sx={{ p: 2, bgcolor: theme => theme.tokens.fillTertiary, borderRadius: 3, textAlign: 'center' }}>
+          <Typography variant="body2" color="textSecondary">{t('counterparty_certificate_access_list_placeholder')}</Typography>
           {/* <CertificateAccessList counterparty={counterparty} itemsDisplayed='apps' canRevoke /> */}
         </Box>
         {/* --- End Placeholder --- */}
@@ -118,24 +123,18 @@ const CounterpartyAccess: React.FC = () => {
   const { t } = useTranslation();
   const { counterparty } = useParams<{ counterparty: string }>();
   const history = useHistory();
+  useBackCommand(history);
   const { managers, adminOriginator } = useContext(WalletContext);
 
   const [identity, setIdentity] = useState<DisplayableIdentity | null>(null);
   const [trustEndorsements, setTrustEndorsements] = useState<DisplayableIdentity[]>([]);
-  const [copied, setCopied] = useState<{ [key: string]: boolean }>({ id: false });
+  /** bumped by Try again, to run the loads once more */
+  const [attempt, setAttempt] = useState(0);
   const [loadingIdentity, setLoadingIdentity] = useState<boolean>(true);
   const [loadingTrust, setLoadingTrust] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const identityClient = new IdentityClient(managers.permissionsManager, undefined, adminOriginator)
-
-  const handleCopy = (data: string, type: string) => {
-    navigator.clipboard.writeText(data);
-    setCopied(prev => ({ ...prev, [type]: true }));
-    setTimeout(() => {
-      setCopied(prev => ({ ...prev, [type]: false }));
-    }, 2000);
-  };
 
   // Fetch Identity
   useEffect(() => {
@@ -163,14 +162,15 @@ const CounterpartyAccess: React.FC = () => {
             badgeLabel: 'Counterparty',
             badgeClickURL: '',
           });
+        } else {
+          setIdentity(identity);
         }
-
-        setIdentity(identity);
 
       } catch (err: any) {
         console.error('Failed to fetch counterparty identity:', err);
-        setError(prev => prev ? `${prev}; Failed to load identity: ${err.message}` : `Failed to load identity: ${err.message}`);
-        toast.error(`Failed to load identity: ${err.message}`);
+        setError(prev => prev ? `${prev}; Couldn't load identity: ${err.message}` : `Couldn't load identity: ${err.message}`);
+        console.error('[CounterpartyAccess] Identity failed:', err);
+        toast.error("Couldn't load identity");
         setIdentity({
           name: t('counterparty_unknown'),
           avatarURL: DEFAULT_APP_ICON,
@@ -186,7 +186,8 @@ const CounterpartyAccess: React.FC = () => {
     };
 
     fetchIdentity();
-  }, [counterparty, managers.walletManager]);
+    // The read needs the permissions manager, which can arrive after the wallet manager: run it again then.
+  }, [counterparty, managers.walletManager, managers.permissionsManager, adminOriginator, attempt]);
 
   // Fetch Trust Endorsements
   useEffect(() => {
@@ -206,45 +207,47 @@ const CounterpartyAccess: React.FC = () => {
 
       } catch (err: any) {
         console.error('Failed to fetch trust endorsements:', err);
-        setError(prev => prev ? `${prev}; Failed to load trust: ${err.message}` : `Failed to load trust: ${err.message}`);
-        toast.error(`Failed to load trust endorsements: ${err.message}`);
+        setError(prev => prev ? `${prev}; Couldn't load trust endorsements: ${err.message}` : `Couldn't load trust endorsements: ${err.message}`);
+        console.error('[CounterpartyAccess] Endorsements failed:', err);
+        toast.error("Couldn't load endorsements");
       } finally {
         setLoadingTrust(false);
       }
     };
 
     fetchTrust();
-  }, [counterparty, managers.walletManager]); // TODO: Re-evaluate dependency on trusted entities
+  }, [counterparty, managers.walletManager, attempt]); // TODO: Re-evaluate dependency on trusted entities
 
   const isLoading = loadingIdentity || loadingTrust;
+
+  // Only the first load draws skeletons; Try again keeps the page in place.
+  if (isLoading && !identity) {
+    return <AccessPageSkeleton label={t('access_loading_counterparty')} />;
+  }
 
   return (
     <Grid container spacing={3} direction="column" sx={{ p: 2 }}>
       <Grid item>
         <PageHeader
           history={history}
-          title={isLoading ? t('counterparty_loading') : (identity?.name || t('counterparty_unknown'))}
+          title={identity?.name || t('counterparty_unknown')}
           subheading={
             <Box>
               <Typography variant="caption" color="textSecondary" sx={{ display: 'flex', alignItems: 'center' }}>
-                {t('counterparty_public_key')}: <Typography variant="caption" fontWeight="bold" sx={{ ml: 0.5, wordBreak: 'break-all' }}>{counterparty}</Typography>
-                <IconButton size="small" onClick={() => handleCopy(counterparty, 'id')} disabled={copied.id} sx={{ ml: 0.5 }}>
-                  {copied.id ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
-                </IconButton>
+                {t('counterparty_public_key')}: <Typography variant="caption" sx={{ ml: 0.5, wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>{counterparty}</Typography>
+                <CopyButton value={counterparty} label={t('a11y_access_copy_public_key')} sx={{ ml: 0.5 }} />
               </Typography>
             </Box>
           }
-          icon={isLoading ? undefined : (identity?.avatarURL || DEFAULT_APP_ICON)} // Show icon only when loaded
+          icon={identity?.avatarURL || DEFAULT_APP_ICON}
           showButton={false}
           buttonTitle="" // Added dummy prop
           onClick={() => { }} // Added dummy prop
         />
       </Grid>
       <Grid item>
-        {isLoading ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}><CircularProgress /></Box>
-        ) : error ? (
-          <Typography color="error" sx={{ p: 2 }}>{error}</Typography>
+        {error ? (
+          <LoadFailed title={t('access_counterparty_load_failed')} body={error} onRetry={() => setAttempt(n => n + 1)} />
         ) : (
           <SimpleTabs counterparty={counterparty} trustEndorsements={trustEndorsements} />
         )}

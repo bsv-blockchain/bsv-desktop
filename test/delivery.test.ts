@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { liveStatus } from '../src/lib/pages/Dashboard/Payments/delivery'
 
 describe('live payments card on the Receive tab', () => {
-  const on = (via: string) => ({ tone: 'on', title: 'Open to live payments', body: `People can pay you directly while this screen is open. Connected via ${via}.` })
+  const on = (_via: string) => ({ tone: 'on', title: 'Open to live payments', body: 'People can pay you directly while this screen is open.' })
   it.each([
     [{ status: 'online', via: 'relay', error: '', notice: '' }, on('relay')],
     [{ status: 'online', via: 'relay', relayUnreachable: false, error: '', notice: '' }, on('relay')],

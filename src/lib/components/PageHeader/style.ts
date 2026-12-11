@@ -7,6 +7,17 @@ export default (theme: Theme) => ({
     alignItems: 'center',
     gridGap: theme.spacing(2),
     boxSizing: 'border-box',
+    minWidth: 0,
+    '& h1': { overflowWrap: 'anywhere' },
+    // On narrow windows the action moves to its own row instead of being hidden (WCAG 1.4.10).
+    [theme.breakpoints.down('sm')]: {
+      gridTemplateColumns: 'auto auto 1fr',
+    },
+  },
+  subheading: {
+    marginTop: theme.spacing(1),
+    // Reserves room while the subheading's content loads.
+    minHeight: '3em',
   },
   app_icon: {
     width: '5em',
@@ -14,7 +25,12 @@ export default (theme: Theme) => ({
   },
   action_button: {
     [theme.breakpoints.down('sm')]: {
-      display: 'none'
+      width: '100%',
+    }
+  },
+  action_cell: {
+    [theme.breakpoints.down('sm')]: {
+      gridColumn: '1 / -1',
     }
   }
 })

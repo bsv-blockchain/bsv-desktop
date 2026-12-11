@@ -1,6 +1,6 @@
 export default theme => ({
   icon: {
-    backgroundColor: theme.palette.primary.main
+    backgroundColor: theme.palette.info.main
   },
   gridItem: {
     marginRight: '0.4em'

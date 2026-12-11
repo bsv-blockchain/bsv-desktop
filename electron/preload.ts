@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isFocused: () => ipcRenderer.invoke('is-focused'),
   requestFocus: () => ipcRenderer.invoke('request-focus'),
   relinquishFocus: () => ipcRenderer.invoke('relinquish-focus'),
+  clearClipboardIf: (expected: string) => ipcRenderer.invoke('clipboard:clear-if', expected),
+  setContentProtection: (enabled: boolean) => ipcRenderer.invoke('window:set-content-protection', enabled),
 
   // File operations
   downloadFile: (fileName: string, content: number[]) =>
@@ -53,6 +55,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     removeOpenSettingsListener: (callback: () => void) => {
       ipcRenderer.removeListener('network-settings:open', callback);
+    }
+  },
+
+  // The computer going to sleep or locking its screen ('system-lock'), and waking or unlocking
+  // ('system-resume'): the wallet locks on the first (if the setting is on), the lock screen
+  // opens biometrics on the second. Each returns an unsubscribe function.
+  power: {
+    onSystemLock: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('system-lock', listener);
+      return () => { ipcRenderer.removeListener('system-lock', listener); };
+    },
+    onSystemResume: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('system-resume', listener);
+      return () => { ipcRenderer.removeListener('system-resume', listener); };
+    },
+  },
+
+  // Commands from the native app menu (Go, View → Command palette and Refresh, Help → Keyboard shortcuts).
+  appCommands: {
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean }) => callback(payload);
+      ipcRenderer.on('app-command', listener);
+      return () => { ipcRenderer.removeListener('app-command', listener); };
     }
   },
 
@@ -191,6 +218,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       initialSecrets?: Record<string, string>
     }): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke('vault:enroll', options),
+    // Re-authentication before secrets: checks only, the vault stays as it is.
+    verifyPassphrase: (passphrase: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:verify-passphrase', passphrase),
+    verifyBiometrics: (): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:verify-biometrics'),
+    // Touch ID after setup (Settings).
+    enableBiometrics: (passphrase: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:enable-biometrics', passphrase),
+    disableBiometrics: (): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:disable-biometrics'),
     lock: (): Promise<void> => ipcRenderer.invoke('vault:lock'),
     endSession: (): Promise<void> => ipcRenderer.invoke('vault:end-session'),
     destroy: (): Promise<void> => ipcRenderer.invoke('vault:destroy'),
@@ -246,6 +283,10 @@ export interface ElectronAPI {
     setProxySettings: (settings: { mode: 'direct' | 'fixed_servers'; proxyRules: string; lastProxyRules?: string }) => Promise<{ success: boolean; settings?: { mode: 'direct' | 'fixed_servers'; proxyRules: string; lastProxyRules?: string }; restartRequired?: boolean; error?: string }>;
     onOpenSettings: (callback: () => void) => void;
     removeOpenSettingsListener: (callback: () => void) => void;
+  };
+  /** Commands from the native app menu; `viaAccelerator` when its keyboard shortcut chose it. Returns the unsubscribe. */
+  appCommands: {
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean }) => void) => () => void;
   };
   fees: {
     get: (chain: 'main' | 'test' | 'ttn' | 'tstn') => Promise<FeeSettingsView>;
@@ -305,6 +346,10 @@ export interface ElectronAPI {
       enableBiometrics: boolean;
       initialSecrets?: Record<string, string>;
     }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyPassphrase: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
+    enableBiometrics: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    disableBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;

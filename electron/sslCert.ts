@@ -607,12 +607,12 @@ async function installCertificate(
 
   if (platform === 'darwin') {
     canAutoInstall = true;
-    instructions = `To trust the certificate, you'll be prompted to enter your password to add it to the system keychain.
+    instructions = `BSV Browser adds its certificate to your system keychain so apps can connect to your wallet securely. macOS will ask for your computer password.
 
 Certificate location: ${certPath}`;
   } else if (platform === 'win32') {
     canAutoInstall = true;
-    instructions = `To trust the certificate, you'll be prompted to add it to the Trusted Root Certification Authorities store.
+    instructions = `BSV Browser adds its certificate to your Trusted Root Certification Authorities store so apps can connect to your wallet securely. Windows will ask you to confirm.
 
 Certificate location: ${certPath}`;
   } else {
@@ -620,10 +620,10 @@ Certificate location: ${certPath}`;
     // Without either there is nothing to automate, so fall back to instructions.
     canAutoInstall = (await hasCommand('pkexec')) || (await hasCommand('certutil'));
     instructions = canAutoInstall
-      ? `To trust the certificate, you'll be prompted for your password to add it to the system trust store.
+      ? `BSV Browser adds its certificate to your system trust store so apps can connect to your wallet securely. You'll be asked for your computer password.
 
 Certificate location: ${certPath}`
-      : `To trust the certificate, please run the following commands:
+      : `To let apps connect to your wallet securely, run these commands to trust the certificate:
 
 ${linuxManualCommand(certPath)}
 
@@ -635,15 +635,15 @@ Certificate location: ${certPath}`;
   const manualLinuxFallback = platform !== 'darwin' && platform !== 'win32' && !canAutoInstall;
 
   const buttons = canAutoInstall
-    ? ['Trust Certificate', 'Not Now']
+    ? ['Trust certificate', 'Not now']
     : manualLinuxFallback
-      ? ['Copy Command', 'OK']
+      ? ['Copy commands', 'Close']
       : ['OK'];
 
   const response = await showDialog(parentWindow, {
     type: 'info',
-    title: 'SSL Certificate Trust',
-    message: 'BSV Desktop uses HTTPS for secure communication',
+    title: 'Trust certificate',
+    message: 'Trust the BSV Browser certificate',
     detail: instructions,
     buttons,
     defaultId: 0,
@@ -658,7 +658,7 @@ Certificate location: ${certPath}`;
     return 'declined';
   }
 
-  // User clicked "Not Now" or dismissed
+  // User clicked "Not now" or dismissed
   if (response.response !== 0) {
     return 'declined';
   }
@@ -742,12 +742,12 @@ Certificate location: ${certPath}`;
 
     const failure = await showDialog(parentWindow, {
       type: 'error',
-      title: 'Certificate Installation Failed',
-      message: 'Failed to install the certificate automatically.',
+      title: 'Certificate not installed',
+      message: "BSV Browser couldn't install its certificate.",
       detail: isLinux
-        ? `Run these commands to trust it manually:\n\n${manualCommand}\n\nError: ${error}`
-        : `Please manually trust the certificate at:\n${certPath}\n\nError: ${error}`,
-      buttons: isLinux ? ['Copy Command', 'OK'] : ['OK'],
+        ? `Run these commands to trust it yourself:\n\n${manualCommand}\n\nError: ${error}`
+        : `Trust the certificate yourself. It's saved at:\n${certPath}\n\nError: ${error}`,
+      buttons: isLinux ? ['Copy commands', 'Close'] : ['Close'],
       defaultId: 0,
       cancelId: isLinux ? 1 : 0
     });
@@ -856,22 +856,22 @@ async function explainVerificationFailure(
   const policyRestricted = process.platform === 'win32' && await hasUserRootRestrictionPolicy();
 
   const detail = policyRestricted
-    ? 'The certificate was installed, but this device has a policy that prevents '
-      + 'user-installed root certificates from being trusted, so it is being ignored.\n\n'
-      + 'An administrator will need to deploy the certificate for you, or allow '
+    ? 'The certificate is installed, but a policy on this device blocks '
+      + 'root certificates that users install themselves, so Windows ignores it.\n\n'
+      + 'Ask your administrator to deploy the certificate for you, or to allow '
       + 'user-installed root certificates.\n\n'
       + `Certificate location: ${certPath}`
-    : 'The certificate was installed, but the secure local connection is still '
-      + 'being rejected. This is usually caused by security software or device '
-      + 'management policy on this machine.\n\n'
+    : 'The certificate is installed, but this computer still rejects the secure '
+      + 'local connection. Security software or a device management policy '
+      + 'usually causes this.\n\n'
       + `Certificate location: ${certPath}`;
 
   await showDialog(parentWindow, {
     type: 'warning',
-    title: 'Certificate Not Trusted',
-    message: 'BSV Desktop could not establish a trusted local connection',
+    title: 'Certificate not trusted',
+    message: "Apps can't connect to your wallet securely",
     detail,
-    buttons: ['OK']
+    buttons: ['Close']
   });
 }
 

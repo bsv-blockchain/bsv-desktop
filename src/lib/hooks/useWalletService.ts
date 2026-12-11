@@ -279,12 +279,12 @@ export function useWalletService() {
   // Stable callbacks for context value
   // ------------------------------------------------------------------
 
-  const advanceBasketQueue = useCallback(() => svc.permissionQueue.advanceBasketQueue(), [svc])
-  const advanceCertificateQueue = useCallback(() => svc.permissionQueue.advanceCertificateQueue(), [svc])
-  const advanceProtocolQueue = useCallback(() => svc.permissionQueue.advanceProtocolQueue(), [svc])
-  const advanceSpendingQueue = useCallback(() => svc.permissionQueue.advanceSpendingQueue(), [svc])
-  const advanceGroupQueue = useCallback(() => svc.permissionQueue.advanceGroupQueue(), [svc])
-  const advanceCounterpartyPermissionQueue = useCallback(() => svc.permissionQueue.advanceCounterpartyPermissionQueue(), [svc])
+  const advanceBasketQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceBasketQueue(requestID), [svc])
+  const advanceCertificateQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceCertificateQueue(requestID), [svc])
+  const advanceProtocolQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceProtocolQueue(requestID), [svc])
+  const advanceSpendingQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceSpendingQueue(requestID), [svc])
+  const advanceGroupQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceGroupQueue(requestID), [svc])
+  const advanceCounterpartyPermissionQueue = useCallback((requestID?: string) => svc.permissionQueue.advanceCounterpartyPermissionQueue(requestID), [svc])
   const startPactCooldownForCounterparty = useCallback(
     (originator: string, counterparty: string) => svc.permissionQueue.startPactCooldownForCounterparty(originator, counterparty),
     [svc]

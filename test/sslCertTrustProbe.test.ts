@@ -198,7 +198,7 @@ describe('certificate trust verification', () => {
 
   it('does not warn when the user declines the install', async () => {
     probeBehaviour = 'reject-cert'
-    showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false }) // "Not Now"
+    showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false }) // "Not now"
 
     await sslCert.ensureCertTrusted(certPath, new FakeWindow() as never)
 
@@ -212,14 +212,14 @@ describe('certificate trust verification', () => {
     stubPlatform('win32')
     probeBehaviour = 'reject-cert'
     execBehaviour = 'install-succeeds'
-    showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false }) // "Trust Certificate"
+    showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false }) // "Trust certificate"
 
     await sslCert.ensureCertTrusted(certPath, new FakeWindow() as never)
 
     expect(showMessageBox).toHaveBeenCalledTimes(2)
 
     const warning = showMessageBox.mock.calls[1][1] as unknown as Electron.MessageBoxOptions
-    expect(warning.title).toBe('Certificate Not Trusted')
+    expect(warning.title).toBe('Certificate not trusted')
     expect(warning.detail).toContain('policy')
   })
 
@@ -237,7 +237,7 @@ describe('certificate trust verification', () => {
 
     expect(showMessageBox).toHaveBeenCalledTimes(1)
     const prompt = showMessageBox.mock.calls[0][1] as unknown as Electron.MessageBoxOptions
-    expect(prompt.title).toBe('SSL Certificate Trust')
+    expect(prompt.title).toBe('Trust certificate')
   })
 
   it('trusts the macOS keychain even when the cert is not in the login keychain', async () => {
@@ -253,7 +253,7 @@ describe('certificate trust verification', () => {
 
     expect(showMessageBox.mock.calls.map(([, options]) => (
       options as Electron.MessageBoxOptions
-    ).title)).not.toContain('Certificate Not Trusted')
+    ).title)).not.toContain('Certificate not trusted')
   })
 
   it('adds the macOS cert to the user trust domain before asking for admin', async () => {

@@ -1,17 +1,10 @@
-import './styles.css'
+import PolicyLayout from './PolicyLayout'
 
 export default function Privacy() {
-    return <>
-        <section className="privacy">
-            <div className="back-button">
-                <a href="javascript:history.back()">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="feather feather-arrow-left"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-                </a>
-            </div>
-            <div className="container">
+    return <PolicyLayout className="privacy">
                 <h1>Privacy Policy</h1>
-                <h3>Last Updated: October 3, 2025</h3>
-                <p>This Privacy Policy (the “Policy”) explains how BSV Association (“BSV Association”, the “Company”, “we”, “us” or “our”) collects, uses, and shares data in connection with the BSV Association web browser app <a href="mobile.bsvb.tech">mobile.bsvb.tech</a>, <a href="desktop.bsvb.tech">desktop.bsvb.tech</a> and all of our other related properties, products, and services (the “Services”). Your use of the Services is subject to this Policy as well as our Terms of Service.</p>
+                <p className="last-updated">Last Updated: October 3, 2025</p>
+                <p>This Privacy Policy (the “Policy”) explains how BSV Association (“BSV Association”, the “Company”, “we”, “us” or “our”) collects, uses, and shares data in connection with the BSV Association web browser app <a href="https://mobile.bsvb.tech">mobile.bsvb.tech</a>, <a href="https://desktop.bsvb.tech">desktop.bsvb.tech</a> and all of our other related properties, products, and services (the “Services”). Your use of the Services is subject to this Policy as well as our Terms of Service.</p>
 
                 <h2>Data We Collect</h2>
                 <p>We do not maintain user accounts and do not collect and store personal data, such as your name or internet protocol (“IP”) address. When you interact with the Services, we collect only:</p>
@@ -71,7 +64,5 @@ export default function Privacy() {
                 <h2>Contact Us</h2>
                 <p>If you have any questions about this Policy or how we collect, use, or share your information, please contact us at support@bsvassociation.org.</p>
 
-            </div>
-        </section>
-   </>
+            </PolicyLayout>
 }

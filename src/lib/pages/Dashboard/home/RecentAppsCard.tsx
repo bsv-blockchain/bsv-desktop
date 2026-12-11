@@ -1,0 +1,48 @@
+import { Link as RouterLink } from 'react-router-dom'
+import { EmptyState } from '../../../components/art/EmptyState'
+import { ConnectedAppsArt } from '../../../components/art/ConnectedAppsArt'
+import { Box, Button, ButtonBase, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { useTranslation } from 'react-i18next'
+import AppTile from '../../../components/AppTile'
+import { openUrl } from '../../../utils/openUrl'
+import { ArrowForwardIcon, OpenOutlineIcon, SettingsOutlineIcon } from '../../../components/icons'
+import type { RecentApp } from '../Apps/getApps'
+
+/** Pinned first, then the most recently used. */
+export function homeApps(apps: RecentApp[], limit = 5): RecentApp[] {
+  return [...apps].sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned) || (b.timestamp || 0) - (a.timestamp || 0)).slice(0, limit)
+}
+
+/**
+ * The apps used last, one click to open (like Raycast's favourites), with their access a click
+ * further. Nothing connected yet: a way to find apps.
+ */
+export default function RecentAppsCard({ apps }: { apps: RecentApp[] }) {
+  const { t } = useTranslation()
+  const shown = homeApps(apps)
+  // The list only: the home screen's tabs (Activity | App connections) give it its heading and link.
+  return (
+    <Paper sx={{ borderRadius: 4, overflow: 'hidden' }}>
+      {shown.length
+        ? <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>{shown.map((app, index) => {
+          const name = app.name || app.domain
+          return <Stack component="li" key={app.domain} direction="row" alignItems="center"
+            sx={{ position: 'relative', pr: 1, transition: 'background-color 120ms', '&:hover': { bgcolor: theme => theme.tokens.fillTertiary },
+              // Hairlines between rows start at the text, as in Recent activity.
+              ...(index > 0 ? { '&::before': { content: '""', position: 'absolute', top: 0, left: 68, right: 0, height: '1px', bgcolor: 'divider' } } : {}) }}>
+            <ButtonBase onClick={() => void openUrl(`https://${app.domain}`)} sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1.5, pl: 2.5, pr: 1, py: 1.5, textAlign: 'left', '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
+              <AppTile name={name} icon={app.iconImageUrl} domain={app.domain} size={36} />
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Typography variant="subtitle2" noWrap title={name}>{name}</Typography>
+                {name !== app.domain && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>{app.domain}</Typography>}
+              </Box>
+              <OpenOutlineIcon aria-hidden="true" sx={{ fontSize: 15, color: 'text.secondary' }} />
+            </ButtonBase>
+            <Tooltip title={t('home_manage_access')}><IconButton component={RouterLink} to={`/dashboard/manage-app/${encodeURIComponent(app.domain)}`} size="small" aria-label={t('home_manage_access_for', { name })} sx={{ color: 'text.secondary' }}><SettingsOutlineIcon sx={{ fontSize: 17 }} /></IconButton></Tooltip>
+          </Stack>
+        })}</Box>
+        // Nothing used yet: the same animated picture as Apps' Connected tab, and the way to find apps.
+        : <EmptyState compact art={<ConnectedAppsArt scale={0.8} />} title={t('home_apps_empty_title')} body={t('home_apps_empty')} action={{ label: t('home_explore_apps'), to: '/dashboard/apps' }} />}
+    </Paper>
+  )
+}

@@ -1,6 +1,6 @@
 import type React from 'react'
 import type { PaletteMode } from '@mui/material'
-import type { WalletInterface } from '@bsv/sdk'
+import type { KeyDeriverApi, WalletInterface } from '@bsv/sdk'
 import type { NetworkSettings, WalletNetwork } from '../networkConfig'
 
 export type PermissionPromptHandler = (app: string, message: string) => Promise<boolean>
@@ -14,6 +14,8 @@ export type PermissionPromptProps = {
   onRegister: (id: string, handler: PermissionPromptHandler) => void
   onUnregister?: (id: string) => void
 }
+
+export type PermissionModuleKeyDeriver = Pick<KeyDeriverApi, 'derivePrivateKey'>
 
 /** The open wallet a module is built for; it changes on every wallet build. */
 export type PermissionModuleContext = {
@@ -57,12 +59,20 @@ export type PermissionModuleFactoryArgs = {
   adminOriginator: string
   promptHandler?: PermissionPromptHandler
   context?: PermissionModuleContext
+  /**
+   * The wallet's ordinary BRC-42/43 key deriver, limited to the module's own `p <id> …`
+   * protocols. Given only to modules that set `needsKeyDeriver`, and only when the wallet has one;
+   * such modules must fail closed without it.
+   */
+  keyDeriver?: PermissionModuleKeyDeriver
 }
 
 export type PermissionModuleDefinition = {
   id: string
   label: string
   enabledByDefault?: boolean
+  /** Semantic modules that derive keys inside the wallet (e.g. `p rabin`) set this. */
+  needsKeyDeriver?: boolean
   createModule: (args: PermissionModuleFactoryArgs) => unknown
   /**
    * Releases what `createModule` started (timers, listeners, grants). Called

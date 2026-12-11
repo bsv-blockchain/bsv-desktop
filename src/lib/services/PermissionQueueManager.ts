@@ -26,6 +26,7 @@ import {
 import type {
   PermissionModuleContext,
   PermissionModuleDefinition,
+  PermissionModuleKeyDeriver,
   PermissionPromptHandler,
 } from '../permissionModules/types'
 import {
@@ -154,6 +155,22 @@ const MAX_LOG_PENDING = 500
 type LogPending = { draft: RequestDraft; sessionKey: string | null; override?: RequestOutcome | 'skip' }
 const GROUP_COOLDOWN_MS = 5 * 60 * 1000
 const PACT_COOLDOWN_MS = 5 * 60 * 1000
+
+/**
+ * Limits a module's key deriver to its own BRC-98 namespace (`p <moduleId> …`), so a semantic
+ * module cannot derive keys of other protocols even through a bug.
+ */
+function scopedKeyDeriver(keyDeriver: PermissionModuleKeyDeriver, moduleId: string): PermissionModuleKeyDeriver {
+  const prefix = `p ${moduleId} `
+  return {
+    derivePrivateKey: (protocolID, keyID, counterparty) => {
+      if (typeof protocolID?.[1] !== 'string' || !protocolID[1].startsWith(prefix)) {
+        throw new Error(`Key derivation outside p ${moduleId} is not permitted for the ${moduleId} module`)
+      }
+      return keyDeriver.derivePrivateKey(protocolID, keyID, counterparty)
+    }
+  }
+}
 
 /**
  * `queue` with `requeued` appended, skipping any request already in it (same requestID).
@@ -1237,7 +1254,11 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
    * Creates a WalletPermissionsManager with all callbacks bound to this queue.
    * Also monkey-patches grant/deny/dismiss to auto-release the group gate.
    */
-  createPermissionsManager(wallet: WalletInterface, context?: PermissionModuleContext): WalletPermissionsManager {
+  createPermissionsManager(
+    wallet: WalletInterface,
+    context?: PermissionModuleContext,
+    keyDeriver?: PermissionModuleKeyDeriver,
+  ): WalletPermissionsManager {
     // A rebuild (network/profile switch) never leaves the previous wallet's
     // modules running: their timers, listeners and grants go first.
     this.disposePermissionModules()
@@ -1268,6 +1289,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
           // theme change. Resolve the current handler at the time of the call.
           promptHandler: (app: string, message: string) => this._promptHandlers.get(moduleId)?.(app, message) ?? Promise.resolve(false),
           context: moduleContext,
+          ...(descriptor.needsKeyDeriver && keyDeriver ? { keyDeriver: scopedKeyDeriver(keyDeriver, moduleId) } : {}),
         })
         this._permissionModuleInstances.push({ definition: descriptor, module })
         permissionModulesMap[moduleId] = module

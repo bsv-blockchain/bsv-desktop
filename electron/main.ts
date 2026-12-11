@@ -922,6 +922,8 @@ app.whenReady().then(async () => {
     getUpdateState: () => updaterModule?.getUpdateState?.(),
     installUpdate: () => getUpdaterModule().quitAndInstall(),
   });
+  // Started by a Windows taskbar task (`--tray-action=…`): do what it asks, as a second launch does.
+  handleLaunchArgs(process.argv);
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
   // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and

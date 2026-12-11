@@ -267,7 +267,13 @@ export default function Settings() {
           {supportedLanguages.map(language => <MenuItem key={language} value={language}>{languageNames[language] || language}</MenuItem>)}
         </Select> },
       { kind: 'control', id: 'notifications', title: t('notify_setting_label'), description: t('notify_setting_description'), text: ['notifications alerts notify payment request approval background'], render: ({ titleId, hintId }) =>
-        <Switch checked={notificationsOn} onChange={event => setNotificationsOn(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },
+        <Switch checked={notificationsOn} onChange={event => {
+          setNotificationsOn(event.target.checked)
+          // Turning them on sends one now: the system asks then, while it's clear why, and you see what they look like.
+          if (event.target.checked) { try { new Notification(t('notify_test_title'), { body: t('notify_test_body'), silent: true }) } catch { /* not supported here */ } }
+        }} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },
+      ...(notificationsOn && window.electronAPI?.system && !/Linux/i.test(navigator.platform) ? [{ kind: 'control' as const, id: 'notifications-system', title: t('notify_missing_title'), description: t('notify_missing_hint'), text: ['notifications not showing blocked system settings permission allow'], render: () =>
+        <Button size="small" onClick={() => void window.electronAPI?.system?.openSettings('notifications')} sx={{ whiteSpace: 'nowrap' }}>{t('notify_missing_open')}</Button> }] : []),
       // Payment sounds (utils/paymentSounds.ts): BSV Browser's tones when a payment goes out or arrives; the tray's mute silences them too.
       { kind: 'control', id: 'payment-sounds', title: t('settings_payment_sounds_title'), description: t('settings_payment_sounds_hint'), text: ['payment sounds sound audio tone chime beep volume quiet silent mute notifications received sent'], render: ({ titleId, hintId }) =>
         <Switch checked={paymentSoundsOn} onChange={event => setPaymentSoundsOn(event.target.checked)} inputProps={{ 'aria-labelledby': titleId, 'aria-describedby': hintId }} /> },

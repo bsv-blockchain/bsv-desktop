@@ -42,9 +42,11 @@ import { useWalletRefresh } from '../useWalletRefresh'
 import LoadFailed from '../LoadFailed'
 import RevokeSheet from './RevokeSheet'
 import RecentRequests from '../../../components/permissions/RecentRequests'
+import { DEVICE_GRANTS_CHANGED } from '../../../components/permissions/deviceGrants'
+import { forgetRememberedApprovals } from '../Apps/disconnectApps'
 import { usePermissions } from './usePermissions'
 import {
-  PERMISSION_FILTERS, appOf, canRenew, countByFilter, expiryState, groupByApp, matchesFilter, matchesSearch, relativeWhen, revokePlan, planRevoke, summarize,
+  PERMISSION_FILTERS, appOf, appsRevoked, canRenew, countByFilter, expiryState, groupByApp, matchesFilter, matchesSearch, relativeWhen, revokePlan, planRevoke, summarize,
   type PermissionFilter, type PermissionRow,
 } from './permissionsModel'
 
@@ -173,6 +175,11 @@ export default function Permissions() {
     if (!manager) return
     const plan = planRevoke(chosen)
     const result = await revokePlan(manager, plan, onProgress)
+    // Approvals this page can't list (kept on this computer, or "Until I lock") would still let
+    // the app in: forget them for every app something was revoked for. It asks again next time.
+    const apps = appsRevoked(plan, result.revoked)
+    for (const app of apps) forgetRememberedApprovals(manager, app)
+    if (apps.length) window.dispatchEvent(new Event(DEVICE_GRANTS_CHANGED))
     forget(result.revoked)
     setSelected(current => new Set([...current].filter(id => !result.revoked.has(id))))
     if (!result.failed.length) {

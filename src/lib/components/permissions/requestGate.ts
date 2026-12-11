@@ -14,6 +14,7 @@
  */
 import { currentBlockScope, isBlockedNow } from './blockedApps'
 import { groupSessionKeys, sessionGrants as defaultSessions, sessionKey, type SessionGrants, type SessionKind, type SessionRequest } from './sessionGrants'
+import { hasDeviceGrant } from './deviceGrants'
 
 export type GateKind = SessionKind | 'spending' | 'group' | 'counterparty'
 export type GateDecision = 'deny' | 'grant-session' | 'ask'
@@ -22,9 +23,11 @@ export interface GateDeps {
   isBlocked: (originator: string | undefined) => boolean
   scope: () => string
   sessions: SessionGrants
+  /** approvals kept on this computer when their token couldn't be saved (deviceGrants.ts) */
+  onDevice?: (key: string) => boolean
 }
 
-const defaults: GateDeps = { isBlocked: isBlockedNow, scope: currentBlockScope, sessions: defaultSessions }
+const defaults: GateDeps = { isBlocked: isBlockedNow, scope: currentBlockScope, sessions: defaultSessions, onDevice: key => hasDeviceGrant(key) }
 
 export function gatePermissionRequest (
   kind: GateKind,
@@ -32,10 +35,11 @@ export function gatePermissionRequest (
   deps: GateDeps = defaults
 ): GateDecision {
   if (!request?.requestID) return 'ask'
+  // (blocked first: blocking an app outranks anything remembered for it)
   if (deps.isBlocked(request.originator)) return 'deny'
   if (kind === 'protocol' || kind === 'basket' || kind === 'certificate') {
     const key = sessionKey(kind, request, deps.scope())
-    if (key && deps.sessions.has(key)) return 'grant-session'
+    if (key && (deps.sessions.has(key) || deps.onDevice?.(key))) return 'grant-session'
     deps.sessions.note(request.requestID, key)
   }
   if (kind === 'group' && request.permissions && !request.permissions.spendingAuthorization) {

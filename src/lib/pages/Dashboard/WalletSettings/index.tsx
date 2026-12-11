@@ -20,7 +20,7 @@ import WalletAvatar from '../../../components/WalletAvatar'
 import ProfileColorPicker from './ProfileColorPicker'
 import { ProfileAutoLockControl, ProfileNotificationsControl } from './ProfileOverrides'
 import { getWalletBackupTime } from '../../../services/walletCheck/backupMarker'
-import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, IdCardOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, ShieldCheckmarkOutlineIcon, OptionsOutlineIcon } from '../../../components/icons'
+import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, IdCardOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, ShieldCheckmarkOutlineIcon, OptionsOutlineIcon, PhonePortraitOutlineIcon } from '../../../components/icons'
 import { usePageCommands } from '../../../components/shell/commands'
 import { parseBackupTime } from '../Settings/settingsHub'
 import { SettingsSection, shortKey, TONAL_BUTTON_SX, type SectionSpec } from '../Settings/settingsRows'
@@ -82,6 +82,7 @@ export default function WalletSettings() {
     { id: 'wallet-settings.identity', title: t('cmd_go_identity'), section: 'page', icon: IdCardOutlineIcon, keywords: ['certificates'], perform: () => history.push('/dashboard/settings/identity') },
     { id: 'wallet-settings.trust', title: t('cmd_go_trust'), section: 'page', icon: PeopleOutlineIcon, keywords: ['certifiers'], perform: () => history.push('/dashboard/settings/trust') },
     { id: 'wallet-settings.message-box', title: t('msgbox_title'), section: 'page', icon: ChatbubbleOutlineIcon, keywords: ['inbox', 'messages'], perform: () => history.push(advanced('message-box')) },
+    { id: 'wallet-settings.devices', title: t('copy_to_phone'), section: 'page', icon: PhonePortraitOutlineIcon, keywords: ['phone', 'mobile', 'copy', 'device', 'transfer', 'qr'], perform: () => history.push('/dashboard/settings/devices') },
     { id: 'wallet-settings.advanced', title: t('wallet_settings_advanced_title'), section: 'page', icon: OptionsOutlineIcon, keywords: ['storage', 'backup server', 'permissions', 'diagnosis', 'troubleshoot'], perform: () => history.push('/dashboard/wallet-settings/advanced') },
   ], [t, history, profileName])
 
@@ -89,6 +90,7 @@ export default function WalletSettings() {
   const sections: SectionSpec[] = [
     { id: 'wallet-backup', title: t('wallet_settings_section_backup'), rows: [
       { kind: 'link', id: 'backup', to: '/dashboard/settings/backup', title: t('settings_v2_backup_title'), description: t('settings_v2_backup_hint'), value: backedUp ? t('settings_v2_value_backed_up') : t('settings_v2_value_not_backed_up'), valueTone: backedUp ? 'default' : 'warning', text: [] },
+      { kind: 'link', id: 'devices', to: '/dashboard/settings/devices', title: t('copy_devices_title'), description: t('copy_settings_row_hint'), text: ['phone mobile copy device transfer scan qr'] },
       { kind: 'link', id: 'wallet-data', to: '/recovery/wallet-data', title: t('settings_v2_wallet_data_title'), description: t('settings_v2_wallet_data_hint'), text: [] },
     ] },
     { id: 'wallet-identity', title: t('settings_v2_section_identity'), rows: [

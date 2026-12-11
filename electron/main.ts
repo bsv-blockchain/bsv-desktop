@@ -7,6 +7,7 @@ import { createRequire } from 'module';
 import fs from 'fs';
 import { startHttpServer, PortInUseError } from './httpServer.js';
 import { registerBridgeControlIpc } from './bridgeControl.js';
+import { registerWalletCopyIpc } from './walletCopy/listener.js';
 import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
 import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
 import * as trayModule from './tray.js';
@@ -23,9 +24,10 @@ import { ColorStoreService, MANDALA_STORE_CHANNELS, MANDALA_STORE_KEY_PREFIX, de
 import { COLOR_GUARD_CHANNELS, createColorHeldSweeper, registerColorGuardIpc, sharedColorGuardJournal, sweepColorGuard } from './colorBroadcastGuard.js';
 import { arcadeUrl } from './endpoints.js';
 import { getBootConfig } from './bootConfig.js';
-import { checkAndRepairCertTrust } from './sslCert.js';
+import { checkAndRepairCertTrust, registerCertTrustUi } from './sslCert.js';
 import { applyUserDataOverride } from './userDataOverride.js';
-import { hideLocalAddressesFromWebRtc, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
+import { hideLocalAddressesFromWebRtc, limitMediaToCamera, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
+import { registerSystemSettingsIpc } from './systemSettings.js';
 import { isDevMode } from './rendererSource.js';
 import { validateManifestUrl } from './manifestSecurity.js';
 import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
@@ -619,6 +621,10 @@ ipcMain.handle('proxy-fetch-manifest', async (event, inputUrl: string) => {
 });
 
 ipcMain.handle('cert:check-and-repair', async () => checkAndRepairCertTrust(mainWindow));
+// The certificate trust prompt's in-app sheet (CertTrustSheet): explained in the app, then macOS asks.
+registerCertTrustUi(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
+// The device's permission settings (Local Network, firewall, camera, notifications), from where one is missing.
+registerSystemSettingsIpc(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
 
 // Process exits in this handler; the invoke Promise is not observed by the renderer.
 ipcMain.handle('app:restart', async () => {
@@ -772,6 +778,8 @@ ipcMain.handle('vault:destroy', async () => {
 
 // Pause apps (bridgeControl.ts): Settings and the dashboard's announcement read and change it.
 registerBridgeControlIpc({ ipcMain, getMainWindow: () => mainWindow });
+// Copy to phone (docs/copy-to-phone.md): a local listener while a copy screen is open.
+registerWalletCopyIpc({ ipcMain, getMainWindow: () => mainWindow, log: message => console.log(message) });
 
 // Touch ID from the tray (trayUnlock.ts), and the shortcut that opens the tray menu from any
 // app (globalHotkey.ts, off by default). After ready: globalShortcut needs it.
@@ -920,6 +928,7 @@ app.whenReady().then(async () => {
 
   // Before any page loads: WebRTC (direct payments) must not see raw local addresses.
   hideLocalAddressesFromWebRtc(session.defaultSession);
+  limitMediaToCamera(session.defaultSession as unknown as Parameters<typeof limitMediaToCamera>[0]);
 
   buildApplicationMenu({ getMainWindow: () => mainWindow });
   createWindow();

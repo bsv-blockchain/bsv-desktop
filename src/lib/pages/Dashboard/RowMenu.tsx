@@ -31,6 +31,8 @@ export interface RowMenuItem {
   copy?: () => string
   /** a link to open instead (http(s) only, in the system browser) */
   href?: string
+  /** destructive (Disconnect…): set apart by a divider, in the error colour, last in the menu */
+  danger?: boolean
 }
 
 type Opened<T> = { item: T; position?: { top: number; left: number }; anchorEl?: HTMLElement }
@@ -101,7 +103,9 @@ export function RowMenu<T>({ menu, label, items }: {
       {list.map((entry, index) => (
         <MenuItem
           key={entry.label}
+          divider={!!list[index + 1]?.danger && !entry.danger}
           onClick={() => void choose(entry, index)}
+          sx={entry.danger ? { color: 'error.main', '& .MuiListItemIcon-root': { color: 'error.main' } } : undefined}
           {...(entry.href ? { component: 'a', href: entry.href, target: '_blank', rel: 'noopener noreferrer' } : {})}
         >
           {(entry.icon || copied === index) && <ListItemIcon sx={{ color: copied === index ? 'success.main' : 'inherit' }}>{copied === index ? <CheckmarkIcon fontSize="small" /> : entry.icon}</ListItemIcon>}

@@ -129,6 +129,33 @@ export interface ElectronAPI {
     getSettings: () => Promise<TraySettings>;
     setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
   };
+  /** The device's own permission settings (electron/systemSettings.ts). */
+  system?: {
+    openSettings(pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean>
+    cameraAccess(): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'>
+  }
+  /** Trusting the local HTTPS bridge's certificate: the in-app explanation (electron/sslCert.ts). */
+  certTrust?: {
+    ready(): Promise<boolean>
+    answer(id: number, yes: boolean): Promise<boolean>
+    onAsk(callback: (ask: { id: number; kind: 'account' | 'admin' }) => void): () => void
+  }
+  /** Copy to phone: a pipe for encrypted frames on the local network (electron/walletCopy/listener.ts). */
+  walletCopy?: {
+    start(instance: string): Promise<{ ok: true, port: number } | { ok: false, error: 'no-network' | 'announce' }>
+    send(conn: number, data: Uint8Array): Promise<boolean>
+    accepted(conn: number): Promise<boolean>
+    reject(conn: number): Promise<void>
+    stop(): Promise<void>
+    /** hide the window from screenshots and screen sharing; false where the OS can't (Linux) */
+    protect(on: boolean): Promise<boolean>
+    deviceName(): Promise<string>
+    /** save a sealed copy file (Save dialog, .bsvcopy), then show it in the folder or delete it */
+    saveFile(name: string, data: Uint8Array): Promise<{ ok: true, fileName: string } | { ok: false, error: string }>
+    revealFile(): Promise<boolean>
+    deleteFile(): Promise<boolean>
+    on(channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void): () => void
+  }
   /** Pause apps: while paused the local bridge refuses every app (see electron/bridgeControl.ts). */
   bridge?: {
     getPaused: () => Promise<boolean>;

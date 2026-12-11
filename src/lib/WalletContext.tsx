@@ -192,6 +192,9 @@ export interface WalletContextValue {
   chain: WalletNetwork;
   networkSettings: NetworkSettingsMap;
   switchingNetwork: boolean;
+  /** while switching networks: where from and where to */
+  switchingFrom?: WalletNetwork;
+  switchingTo?: WalletNetwork;
   applyNetworkSettings: (network: WalletNetwork, settings: NetworkSettings) => Promise<void>;
   activeProfile: WalletProfile | null;
   setActiveProfile: (profile: WalletProfile | null) => void;

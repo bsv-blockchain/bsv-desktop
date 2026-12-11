@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useContext } from 'react';
-import SessionAccessList from '../../../components/SessionAccessList';
 import { Typography, Grid, Stack, Tab, Tabs, Box } from '@mui/material';
 import { useHistory, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +23,7 @@ import AccessPageSkeleton from '../AccessPageSkeleton';
 import { useBackCommand } from '../useBackCommand';
 import LoadFailed from '../LoadFailed';
 import AutoPaySiteControl from '../../../components/autoPay/AutoPaySiteControl';
+import AppAccessManage from './AppAccessManage';
 
 // Placeholder type for App Data - adjust based on actual SDK response
 interface AppData {
@@ -157,8 +157,6 @@ const AppAccess: React.FC = () => {
           <Typography variant='body2' color='textSecondary' sx={{ maxWidth: '68ch' }}>
             {t('i18nfix_app_access_intro')}
           </Typography>
-          {/* Approvals that hold until the wallet locks, with nothing saved (shown only when there are some). */}
-          <SessionAccessList originator={appData.domain} sx={{ mx: 0 }} />
       </Stack>
 
       {/* The app's pill tabs, as elsewhere in the app; they scroll sideways when the window is narrow. */}
@@ -235,6 +233,9 @@ const AppAccess: React.FC = () => {
           </Box>
         )
       }
+
+      {/* approvals saved only on this computer, and Disconnect */}
+      <AppAccessManage domain={appData.domain} name={known?.name || appData.name} />
     </Box >
   );
 };

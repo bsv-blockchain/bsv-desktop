@@ -10,7 +10,7 @@
  * its title (role="dialog", aria-modal). On desktop there is no swipe, so there is a close
  * button; the handle can still be dragged down to close.
  */
-import { forwardRef, useId, useRef, useState, type ReactElement, type ReactNode, type Ref } from 'react'
+import { forwardRef, useCallback, useId, useRef, useState, type ReactElement, type ReactNode, type Ref } from 'react'
 import { Box, Dialog, IconButton, Slide, Typography, type DialogProps } from '@mui/material'
 import type { TransitionProps } from '@mui/material/transitions'
 
@@ -79,6 +79,22 @@ export default function BottomSheet({ open, onClose, title, description, onBack,
     setEdges(prev => (prev.top === next.top && prev.bottom === next.bottom ? prev : next))
   }
   const start = useRef<number | null>(null)
+  /**
+   * The scroller, measured when it mounts, when it scrolls, and when its content changes size; not
+   * on every render (an inline ref re-ran each render, e.g. every second under a countdown).
+   */
+  const observer = useRef<ResizeObserver | null>(null)
+  const scrollRef = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (!el) return
+    requestAnimationFrame(() => measure(el))
+    if (typeof ResizeObserver !== 'undefined') {
+      observer.current = new ResizeObserver(() => measure(el))
+      observer.current.observe(el)
+      if (el.firstElementChild) observer.current.observe(el.firstElementChild)
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = () => { if (!busy) onClose() }
   const onPointerDown = (event: React.PointerEvent) => { start.current = event.clientY; (event.target as Element).setPointerCapture?.(event.pointerId) }
@@ -133,11 +149,15 @@ export default function BottomSheet({ open, onClose, title, description, onBack,
       {description && <Typography id={descriptionId} variant="body2" color="text.secondary" sx={{ px: 3, pb: 1.5, textAlign: 'center', textWrap: 'balance' }}>{description}</Typography>}
 
       <Box
-        ref={(el: HTMLDivElement | null) => { if (el) requestAnimationFrame(() => measure(el)) }}
+        ref={scrollRef}
         onScroll={event => measure(event.currentTarget)}
         sx={{
           flex: 1, overflowY: 'auto', px: 3, pt: 1, pb: actions ? 2 : 3,
-          maskImage: `linear-gradient(to bottom, ${edges.top ? 'transparent' : '#000'} 0, #000 ${edges.top ? 20 : 0}px, #000 calc(100% - ${edges.bottom && fadeBottom ? 24 : 0}px), ${edges.bottom && fadeBottom ? 'transparent' : '#000'} 100%)`,
+          // Only while an edge fades: a standing mask makes Chromium repaint the whole scroller on
+          // every frame of an animated picture inside it, which flickers.
+          maskImage: edges.top || (edges.bottom && fadeBottom)
+            ? `linear-gradient(to bottom, ${edges.top ? 'transparent' : '#000'} 0, #000 ${edges.top ? 20 : 0}px, #000 calc(100% - ${edges.bottom && fadeBottom ? 24 : 0}px), ${edges.bottom && fadeBottom ? 'transparent' : '#000'} 100%)`
+            : 'none',
         }}
       >{children}</Box>
 

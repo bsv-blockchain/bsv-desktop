@@ -95,9 +95,25 @@ function entryOf (key: string, host: string, scope: string): SessionEntry | null
 export function createSessionGrants () {
   const pending = new Map<string, string>()
   const granted = new Set<string>()
+  /** lasting approvals ("For 30 days", "Always") on their way to being saved: key and expiry */
+  const lasting = new Map<string, { key: string, expiry: number }>()
   const listeners = new Set<() => void>()
   const changed = () => listeners.forEach(listener => { try { listener() } catch { /* a listener's own problem */ } })
   return {
+    /** A lasting approval is being saved as a token: keep its key, in case saving fails (deviceGrants.ts). */
+    holdLasting (requestID: string, expiry: number) {
+      const key = pending.get(requestID)
+      pending.delete(requestID)
+      if (key) lasting.set(requestID, { key, expiry })
+      if (lasting.size > MAX_PENDING) lasting.delete(lasting.keys().next().value as string)
+    },
+    /** The token's save finished: hand back what was held (to keep on this computer if it failed). */
+    takeLasting (requestID: string | undefined): { key: string, expiry: number } | undefined {
+      if (!requestID) return undefined
+      const held = lasting.get(requestID)
+      lasting.delete(requestID)
+      return held
+    },
     /** Remembers keys directly: the items of a grouped request approved "Until I lock". */
     add (keys: Array<string | null>) {
       let added = false
@@ -144,7 +160,7 @@ export function createSessionGrants () {
     /** The request was answered another way. */
     forget (requestID: string) { pending.delete(requestID) },
     has (key: string | null): boolean { return !!key && granted.has(key) },
-    clear () { const had = granted.size > 0; granted.clear(); pending.clear(); if (had) changed() },
+    clear () { const had = granted.size > 0; granted.clear(); pending.clear(); lasting.clear(); if (had) changed() },
     get size () { return granted.size },
   }
 }

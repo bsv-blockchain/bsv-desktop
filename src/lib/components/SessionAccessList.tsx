@@ -67,23 +67,24 @@ export default function SessionAccessList ({ originator, sx }: { originator: str
     setTick(n => n + 1)
   }
 
+  // Laid out as the page's other lists ("Kept on this computer"): a heading, one line, the rows.
   return (
-    <Box component="section" aria-labelledby="session-access-title" sx={[{ mx: 2, p: 2, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }, ...(Array.isArray(sx) ? sx : [sx])]}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={2}>
+    <Box component="section" aria-labelledby="session-access-title" sx={sx}>
+      <Stack direction="row" alignItems="flex-end" justifyContent="space-between" gap={2} sx={{ mb: 1.5 }}>
         <Box sx={{ minWidth: 0 }}>
-          <Typography id="session-access-title" variant="subtitle1" component="h2" sx={{ fontWeight: 700, textWrap: 'balance' }}>{t('app_access_session_title')}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>{t('app_access_session_desc')}</Typography>
+          <Typography id="session-access-title" variant="h3" component="h2" sx={{ mb: 0.5, textWrap: 'balance' }}>{t('app_access_session_title')}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ maxWidth: '64ch', textWrap: 'pretty' }}>{t('app_access_session_desc')}</Typography>
         </Box>
-        <Button variant="outlined" size="small" onClick={endNow} sx={{ flexShrink: 0 }}>{t('app_access_session_end')}</Button>
+        <Button variant="outlined" onClick={endNow} sx={{ flexShrink: 0 }}>{t('app_access_session_end')}</Button>
       </Stack>
-      <Stack component="ul" gap={0.75} sx={{ listStyle: 'none', m: 0, mt: 1.5, p: 0 }}>
-        {entries.map(entry => (
-          <Box component="li" key={entryKey(entry)} sx={{ typography: 'body2', fontWeight: 600, minWidth: 0 }}>
+      <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, bgcolor: 'background.paper', borderRadius: 4, overflow: 'hidden' }}>
+        {entries.map((entry, i) => (
+          <Box component="li" key={entryKey(entry)} sx={{ px: 2.5, py: 1.75, typography: 'subtitle1', minWidth: 0, borderTop: i ? theme => `1px solid ${theme.tokens.hairline}` : 'none' }}>
             <ResolvedLabel kind={entry.kind} id={entry.name} level={entry.kind === 'protocol' ? entry.level : undefined}
               fallbackName={entry.kind === 'protocol' ? specialProtocolName(t, entry.name, entry.level) : undefined} />
           </Box>
         ))}
-      </Stack>
+      </Box>
     </Box>
   )
 }

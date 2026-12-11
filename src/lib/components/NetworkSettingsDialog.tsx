@@ -13,7 +13,7 @@ import BottomSheet from './BottomSheet'
 import { useSubmitShortcut } from './shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../pages/Dashboard/SubmitHint'
 import { defaultNetworkSettings, NETWORKS, normalizeNetworkSettings, type NetworkSettings, type WalletNetwork } from '../networkConfig'
-import { CheckmarkCircleIcon, ChevronDownIcon } from './icons'
+import { CheckmarkIcon, ChevronDownIcon } from './icons'
 import NetworkIcon from './NetworkIcon'
 import { focusSettingsTarget, OPEN_NETWORK_SETTINGS_EVENT, type OpenNetworkSettingsDetail } from '../pages/Dashboard/Settings/useFocusTarget'
 
@@ -170,12 +170,15 @@ const NetworkSettingsDialog: React.FC = () => {
                   // Selection is shown by fill plus the check icon, not by an outline.
                   bgcolor: theme => selected === network.id ? alpha(theme.palette.info.main, 0.12) : theme.tokens.fillTertiary,
                   '&:hover': { bgcolor: theme => selected === network.id ? alpha(theme.palette.info.main, 0.16) : theme.tokens.fillSecondary } }}>
-                <Box aria-hidden="true" sx={{ width: 40, height: 40, mr: 1.75, flexShrink: 0, borderRadius: 2.5, display: 'grid', placeItems: 'center', bgcolor: theme => selected === network.id ? alpha(theme.palette.info.main, 0.16) : theme.tokens.fillSecondary, color: selected === network.id ? 'info.main' : network.id === 'main' ? 'text.primary' : 'warning.main' }}><NetworkIcon network={network.id} sx={{ fontSize: 21 }} /></Box>
+                <Box aria-hidden="true" sx={{ width: 40, height: 40, mr: 1.75, flexShrink: 0, borderRadius: 2.5, display: 'grid', placeItems: 'center', // Test networks wear their orange tile always (as their icon does); Mainnet's tile turns blue when picked.
+                  bgcolor: theme => network.id !== 'main' ? alpha(theme.palette.warning.main, 0.16) : selected === network.id ? alpha(theme.palette.info.main, 0.16) : theme.tokens.fillSecondary,
+                  color: network.id !== 'main' ? 'warning.main' : selected === network.id ? 'info.main' : 'text.primary' }}><NetworkIcon network={network.id} sx={{ fontSize: 21 }} /></Box>
                 <Stack sx={{ flex: 1 }} spacing={0.5}>
                   <Typography variant="subtitle1" color="text.primary" sx={{ fontWeight: selected === network.id ? 600 : undefined }}>{network.label}</Typography>
                   <Typography variant="caption" color="text.secondary">{network.description}</Typography>
                 </Stack>
-                {selected === network.id && <CheckmarkCircleIcon fontSize="small" aria-hidden="true" sx={{ color: 'info.main' }} />}
+                {/* the picked one: a solid ink circle with the check cut out of it (white on dark, black on light) */}
+                {selected === network.id && <Box aria-hidden="true" sx={{ width: 26, height: 26, ml: 1, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: 'text.primary', color: 'background.paper' }}><CheckmarkIcon sx={{ fontSize: 17 }} /></Box>}
               </Button>
               </Tooltip>
             ))}

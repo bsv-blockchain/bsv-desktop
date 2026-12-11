@@ -166,6 +166,11 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
     await this.openProfile(keys)
   }
 
+  /** The profiles' indices, names and identity keys (wallet copy offers them by index). */
+  profileRecords(): Array<{ index: number, name: string, identityKey: string, active: boolean }> {
+    return this._profiles.profiles.map(record => ({ index: record.index, name: record.name, identityKey: this.identityKeyOf(record), active: record.index === this._profiles.active }))
+  }
+
   listProfiles(): WalletProfile[] {
     return this._profiles.profiles.map(record => {
       const identityKey = this.identityKeyOf(record)
@@ -177,6 +182,29 @@ export class MnemonicProfileWalletManager extends SimpleWalletManager {
         identityKey,
       }
     })
+  }
+
+  /**
+   * Take on profiles copied from another device (wallet copy): each at its own index, with its
+   * name. Indices stay dense from 0, so a gap (profiles 0 and 2 copied) gets a default-named
+   * profile 1, as adding them in order would. A name already in use gets " (2)". Profile 0 opens.
+   * For a wallet not yet opened: the caller unlocks profile 0 next and saves the snapshot.
+   */
+  adoptProfiles(copied: Array<{ index: number, name: string }>, { keepNames = false, keepActive = false }: { keepNames?: boolean, keepActive?: boolean } = {}): void {
+    const byIndex = new Map(copied.filter(p => Number.isInteger(p.index) && p.index >= 0 && p.index < MAX_MNEMONIC_PROFILES).map(p => [p.index, p.name]))
+    const top = Math.max(0, ...byIndex.keys(), this._profiles.profiles.length - 1)
+    const profiles: MnemonicProfileRecord[] = []
+    const taken = new Set<string>()
+    for (let index = 0; index <= top; index++) {
+      const existing = this._profiles.profiles[index]
+      // Copying again into a wallet here: its own names stay; only new profiles take the phone's.
+      const preferred = keepNames && existing ? existing.name : (byIndex.get(index) ?? existing?.name)
+      let name = (preferred ?? defaultName(index)).trim().slice(0, MAX_PROFILE_NAME_LENGTH) || defaultName(index)
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${(byIndex.get(index) ?? defaultName(index)).trim().slice(0, MAX_PROFILE_NAME_LENGTH - 5)} (${n})`
+      taken.add(name.toLowerCase())
+      profiles.push({ index, name, ...(existing?.identityKey ? { identityKey: existing.identityKey } : {}) })
+    }
+    this._profiles = withLayout({ active: keepActive ? this._profiles.active : 0, profiles }, this._profiles.order ?? [], this._profiles.hidden ?? [])
   }
 
   /** Append the next profile. Does not switch to it, like CWIStyleWalletManager. */

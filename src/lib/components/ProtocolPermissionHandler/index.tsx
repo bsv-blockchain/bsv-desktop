@@ -44,7 +44,7 @@ const ProtocolPermissionHandler = () => {
       ? getWalletService().permissionQueue.approveColorLinkage(requestID)
         .catch(() => managers.permissionsManager?.grantPermission({ requestID, ephemeral: true }))
         .catch(() => {})
-      : catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) }), 'protocol grant')
+      : catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) }), 'protocol grant', requestID)
     p?.finally(() => {
       window.dispatchEvent(new CustomEvent('protocol-permissions-changed', {
         detail: {

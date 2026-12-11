@@ -31,3 +31,16 @@ export function createContentProtection (set: SetProtection = defaultSet) {
 
 /** The app's one shared counter. */
 export const holdContentProtection = createContentProtection()
+
+/**
+ * The copy screens' one hold (Settings → Your devices, Copy from phone): their codes carry the
+ * wallet. `on` takes the hold if it isn't held, `off` gives it back; repeated calls change nothing.
+ * Returns whether this platform can keep the window out of captures (`supported`, the main
+ * process's answer), for the screen to say so.
+ */
+let copyHold: (() => void) | null = null
+export async function copyScreenProtection (on: boolean, supported?: () => Promise<boolean>): Promise<boolean> {
+  if (on) copyHold ??= holdContentProtection()
+  else { copyHold?.(); copyHold = null }
+  try { return supported ? await supported() : false } catch { return false }
+}

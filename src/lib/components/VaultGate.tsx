@@ -34,6 +34,7 @@ import {
   ListItemIcon,
   Menu,
   MenuItem,
+  Modal,
   Stack,
   TextField,
   ThemeProvider,
@@ -44,6 +45,7 @@ import {
 import type { PaletteMode } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { keyframes } from '@emotion/react'
+import packageJson from '../../../package.json'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import WalletAvatar from './WalletAvatar'
@@ -124,6 +126,9 @@ function readProfileName(): string {
 function isWindowActive(): boolean {
   try { return document.visibilityState === 'visible' && document.hasFocus() } catch { return false }
 }
+
+/** the app version that last unlocked here: a different one means the app was updated */
+const LAST_UNLOCKED_VERSION_KEY = 'bsv-last-unlocked-version'
 
 /**
  * The password fields' pill: text and label set in from the round ends, hidden characters as
@@ -268,6 +273,20 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   const [profileMenu, setProfileMenu] = useState<HTMLElement | null>(null)
   const chooseOtherProfile = (next: boolean) => { setOtherProfile(next); askProfilesAfterUnlock(next); setProfileMenu(null) }
   const isUnlock = gateMode === 'unlock'
+  /**
+   * After an update on a Mac, macOS may ask whether BSV Browser can use its saved key (the
+   * keychain's "Safe Storage" item). Said before it happens, on the unlock screen, only then.
+   */
+  const [updatedSinceUnlock] = useState(() => {
+    try {
+      const last = localStorage.getItem(LAST_UNLOCKED_VERSION_KEY)
+      return /Mac/i.test(navigator.platform) && !!last && last !== packageJson.version
+    } catch { return false }
+  })
+  useEffect(() => {
+    if (gateMode !== 'ready') return
+    try { localStorage.setItem(LAST_UNLOCKED_VERSION_KEY, packageJson.version) } catch { /* the note may show again; harmless */ }
+  }, [gateMode])
   const showGate = isEnroll || isUnlock || gateMode === 'loading'
   const showBioUnlock =
     isUnlock &&
@@ -788,7 +807,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
               </Stack>
             )}
             {isUnlock && profileName && hasProfiles && <>
-              <Menu anchorEl={profileMenu} open={!!profileMenu} onClose={() => setProfileMenu(null)}>
+              <Menu data-vault-gate="1" anchorEl={profileMenu} open={!!profileMenu} onClose={() => setProfileMenu(null)}>
                 <MenuItem selected={!otherProfile} onClick={() => chooseOtherProfile(false)}>
                   <ListItemIcon>{!otherProfile ? <CheckmarkIcon fontSize="small" /> : <Box sx={{ width: 18 }} />}</ListItemIcon>{profileName}
                 </MenuItem>
@@ -803,6 +822,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
             </Typography>
 
             {form}
+            {isUnlock && updatedSinceUnlock && <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 2, maxWidth: '44ch', mx: { xs: 'auto', md: 0 }, textWrap: 'pretty' }}>{t('vault_gate_keychain_note')}</Typography>}
             {/* More than one profile: the name above offers to choose which to open, in the Profiles sheet,
                 straight after unlocking. Nothing about the profiles is shown before then. */}
             </Box>
@@ -817,7 +837,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
         busy={resetBusy}
         width="xs"
         // Above the gate's own overlay.
-        DialogProps={{ sx: { zIndex: (z) => z.zIndex.modal + 20 } }}
+        DialogProps={{ sx: { zIndex: (z) => z.zIndex.modal + 20 }, ...({ 'data-vault-gate': '1' } as object) }}
         actions={
           // Two equal buttons across the row, as on the app's other sheets: Cancel, then the reset.
           <Stack direction="row" gap={1} sx={{ width: '100%' }}>
@@ -851,22 +871,49 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     </Stack>
   )
 
-  // Fully unlocked: don't wrap the app in our theme — AppThemeProvider owns that.
-  if (gateMode === 'ready' && !showGate) {
-    return <>{children}</>
-  }
+  // The app's tree sits in the same place whether or not a gate shows over it: the enroll overlay
+  // (the first secret write asks for a password) must not remount the app beneath it, or a flow in
+  // progress (opening a wallet, a copy from a phone) starts over. Our theme wraps only the gate;
+  // the app's own AppThemeProvider owns the app's.
+  const appTree = gateMode === 'ready' || isEnroll ? children : null
+
+  // Over the mounted app (enroll), a sheet the app opens beneath (What's new, a prompt) would be the
+  // newest modal, and its focus trap would pull focus back from these fields. Whenever one appears,
+  // the gate is opened again, so it is the top modal once more. The gate's own sheets and menus
+  // carry data-vault-gate and don't count.
+  const [raise, setRaise] = useState(0)
+  useEffect(() => {
+    if (!showGate || typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of Array.from(record.addedNodes)) {
+          if (node instanceof HTMLElement && node.classList.contains('MuiModal-root') && !node.hasAttribute('data-vault-gate')) {
+            setRaise(n => n + 1)
+            return
+          }
+        }
+      }
+    })
+    observer.observe(document.body, { childList: true })
+    return () => observer.disconnect()
+  }, [showGate])
+
+  if (!showGate) return <>{appTree}</>
 
   return (
-    <ThemeProvider theme={theme}>
+    <>
+      {appTree}
+      <ThemeProvider theme={theme}>
       <CssBaseline />
-      {/* Keep wallet tree mounted under enroll overlay so subscriptions survive. */}
-      {isEnroll && children}
+      {/* A modal, so it is the top one: a sheet left open in the app beneath (enroll keeps the app
+          mounted) can't pull focus back from these fields, and the app is hidden from screen readers. */}
       {showGate && (
+        <Modal key={raise} data-vault-gate="1" open hideBackdrop disableAutoFocus disableEscapeKeyDown disableRestoreFocus sx={{ zIndex: (z) => z.zIndex.modal + 10 }}>
         <Box
           sx={{
             position: 'fixed',
             inset: 0,
-            zIndex: (z) => z.zIndex.modal + 10,
+            outline: 'none',
             overflowY: 'auto',
             bgcolor: 'background.default',
             backgroundImage: `linear-gradient(180deg, ${theme.tokens.canvasTop} 0%, ${theme.tokens.canvasBase} 60%)`,
@@ -877,8 +924,10 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
           {/* Full height, so the panel (and its unlock form) centres in the window. */}
           <Box sx={{ position: 'relative', zIndex: 1, minHeight: '100%', display: 'flex', flexDirection: 'column', '& > *': { flex: 1 } }}>{gatePanel}</Box>
         </Box>
+        </Modal>
       )}
-    </ThemeProvider>
+      </ThemeProvider>
+    </>
   )
 }
 

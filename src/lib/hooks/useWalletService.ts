@@ -419,6 +419,8 @@ export function useWalletService() {
     chain: walletState.selectedNetwork,
     networkSettings: walletState.networkSettings,
     switchingNetwork: walletState.switchingNetwork,
+    switchingFrom: walletState.switchingFrom,
+    switchingTo: walletState.switchingTo,
     applyNetworkSettings,
     // Profile
     activeProfile: walletState.activeProfile,

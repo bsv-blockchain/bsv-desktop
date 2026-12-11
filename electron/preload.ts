@@ -90,6 +90,44 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
+  // The device's own permission settings, opened from where a permission is missing (electron/systemSettings.ts).
+  system: {
+    openSettings: (pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean> => ipcRenderer.invoke('system:open-settings', pane),
+    cameraAccess: (): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'> => ipcRenderer.invoke('system:camera-access'),
+  },
+
+  // Trusting the local HTTPS bridge's certificate (electron/sslCert.ts): the page explains it in a
+  // sheet (CertTrustSheet), then macOS asks for the password.
+  certTrust: {
+    ready: (): Promise<boolean> => ipcRenderer.invoke('cert-ui:ready'),
+    answer: (id: number, yes: boolean): Promise<boolean> => ipcRenderer.invoke('cert-ui:answer', { id, yes }),
+    onAsk: (callback: (ask: { id: number; kind: 'account' | 'admin' }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ask: { id: number; kind: 'account' | 'admin' }) => callback(ask);
+      ipcRenderer.on('cert-ui:ask', listener);
+      return () => { ipcRenderer.removeListener('cert-ui:ask', listener); };
+    },
+  },
+
+  // Copy to phone (electron/walletCopy/listener.ts): a pipe for encrypted frames; the page runs the protocol.
+  walletCopy: {
+    start: (instance: string) => ipcRenderer.invoke('walletCopy:start', { instance }),
+    send: (conn: number, data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('walletCopy:send', { conn, data }),
+    accepted: (conn: number): Promise<boolean> => ipcRenderer.invoke('walletCopy:accepted', conn),
+    reject: (conn: number): Promise<void> => ipcRenderer.invoke('walletCopy:reject', conn),
+    stop: (): Promise<void> => ipcRenderer.invoke('walletCopy:stop'),
+    protect: (on: boolean): Promise<boolean> => ipcRenderer.invoke('walletCopy:protect', on),
+    deviceName: (): Promise<string> => ipcRenderer.invoke('walletCopy:device-name'),
+    saveFile: (name: string, data: Uint8Array): Promise<{ ok: true, fileName: string } | { ok: false, error: string }> => ipcRenderer.invoke('walletCopy:save-file', { name, data }),
+    revealFile: (): Promise<boolean> => ipcRenderer.invoke('walletCopy:reveal-file'),
+    deleteFile: (): Promise<boolean> => ipcRenderer.invoke('walletCopy:delete-file'),
+    on: (channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void) => {
+      const name = `walletCopy:${channel}`
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+      ipcRenderer.on(name, listener);
+      return () => { ipcRenderer.removeListener(name, listener); };
+    },
+  },
+
   // The shortcut that opens the tray menu from any app (electron/globalHotkey.ts).
   hotkey: {
     get: () => ipcRenderer.invoke('hotkey:get'),

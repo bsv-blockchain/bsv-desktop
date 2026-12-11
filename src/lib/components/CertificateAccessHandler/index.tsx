@@ -82,7 +82,7 @@ const CertificateAccessHandler = () => {
       duration.commit()
       window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } }))
     } catch (error) {
-      void catchPermissionSave(Promise.reject(error), 'certificate grant')
+      void catchPermissionSave(Promise.reject(error), 'certificate grant', requestID)
     } finally {
       setGranting(false)
       advanceCertificateQueue(requestID)
@@ -94,12 +94,9 @@ const CertificateAccessHandler = () => {
     markGranted(others.map(r => r.requestID))
     for (const { requestID, originator } of others) {
       approve(originator)
-      managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) })
+      // the app is answered either way; a lasting choice that can't be saved is kept on this computer
+      void catchPermissionSave(managers.permissionsManager?.grantPermission({ requestID, ...duration.argsFor(requestID) }), 'certificate grant', requestID)
         ?.then(() => { window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { op: 'grant', originator } })) })
-        ?.catch(error => {
-          console.error('Error granting certificate access:', error)
-          unmark(requestID)
-        })
     }
     await handleGrant()
   }

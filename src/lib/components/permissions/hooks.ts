@@ -201,9 +201,12 @@ export function usePromptDuration (kind: PromptKind, requestID: string | undefin
   const options = offered.map(key => ({ key, label: t(DURATION_LABEL_KEYS[key]) }))
 
   const argsFor = useCallback((id: string) => {
+    const args = grantArgs(duration)
     if (duration === 'session') sessionGrants.remember(id)
+    // a lasting choice: held until its token is saved, kept on this computer if that fails
+    else if (!args.ephemeral) sessionGrants.holdLasting(id, args.expiry ?? 0)
     else sessionGrants.forget(id)
-    return grantArgs(duration)
+    return args
   }, [duration])
 
   /** After the answer: remember the choice for the next prompt of this kind. */

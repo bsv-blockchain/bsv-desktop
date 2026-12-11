@@ -154,7 +154,7 @@ detects the display server and uses it:
 
   ```bash
   export GDK_BACKEND=x11
-  ./BSV-Desktop-*.AppImage
+  ./BSV-Browser-*.AppImage
   ```
 
 The application disables the GPU sandbox so AppImages and containerized
@@ -480,10 +480,10 @@ npm run package:linux    # Linux (AppImage, DEB, and RPM)
 Built packages land in `release/` with versioned filenames. For version
 `3.3.1` those names are:
 
-- `BSV-Desktop-3.3.1-arm64-mac.dmg` and `BSV-Desktop-3.3.1-x64-mac.dmg`
-- `BSV-Desktop-3.3.1-arm64-mac.zip` and `BSV-Desktop-3.3.1-x64-mac.zip`
-- `BSV-Desktop-Setup-3.3.1.exe`
-- `BSV-Desktop-3.3.1.AppImage`
+- `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
+- `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
+- `BSV-Browser-Setup-3.3.1.exe`
+- `BSV-Browser-3.3.1-x86_64.AppImage`
 - `bsv-desktop-electron_3.3.1_amd64.deb`
 - `bsv-desktop-electron-3.3.1.x86_64.rpm`
 
@@ -610,10 +610,10 @@ npm run package
 1. Go to [GitHub Releases](https://github.com/bsv-blockchain/bsv-desktop/releases)
 2. Open the draft for tag `v3.3.1` (or click **Draft a new release** and select that tag)
 3. Confirm the files from `release/`, named as in [Package](#package):
-   - `BSV-Desktop-3.3.1-arm64-mac.dmg` and `BSV-Desktop-3.3.1-x64-mac.dmg`
-   - `BSV-Desktop-3.3.1-arm64-mac.zip` and `BSV-Desktop-3.3.1-x64-mac.zip`
-   - `BSV-Desktop-Setup-3.3.1.exe`
-   - `BSV-Desktop-3.3.1.AppImage`
+   - `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
+   - `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
+   - `BSV-Browser-Setup-3.3.1.exe`
+   - `BSV-Browser-3.3.1-x86_64.AppImage`
    - `bsv-desktop-electron_3.3.1_amd64.deb`
    - `bsv-desktop-electron-3.3.1.x86_64.rpm`
 4. Write release notes

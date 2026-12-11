@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isFocused: () => ipcRenderer.invoke('is-focused'),
   requestFocus: () => ipcRenderer.invoke('request-focus'),
   relinquishFocus: () => ipcRenderer.invoke('relinquish-focus'),
+  clearClipboardIf: (expected: string) => ipcRenderer.invoke('clipboard:clear-if', expected),
+  setContentProtection: (enabled: boolean) => ipcRenderer.invoke('window:set-content-protection', enabled),
 
   // File operations
   downloadFile: (fileName: string, content: number[]) =>
@@ -53,6 +55,107 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     removeOpenSettingsListener: (callback: () => void) => {
       ipcRenderer.removeListener('network-settings:open', callback);
+    }
+  },
+
+  // The tray (menu bar / notification area): the wallet state its menu shows, its route requests,
+  // and the "start with your computer" / "keep in Dock" settings.
+  tray: {
+    update: (state: unknown) => ipcRenderer.send('tray:update', state),
+    setBusy: (busy: boolean) => ipcRenderer.send('tray:busy', busy),
+    setLabels: (labels: Record<string, string>) => ipcRenderer.send('tray:labels', labels),
+    onNavigate: (callback: (route: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, route: string) => callback(route);
+      ipcRenderer.on('tray:navigate', listener);
+      return () => { ipcRenderer.removeListener('tray:navigate', listener); };
+    },
+    // What the menu asks the page to change (hide-balance, switch-profile, mute); main sends only those.
+    onAction: (callback: (request: { action: string; value: unknown }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, request: { action: string; value: unknown }) => callback(request);
+      ipcRenderer.on('tray:action', listener);
+      return () => { ipcRenderer.removeListener('tray:action', listener); };
+    },
+    getSettings: () => ipcRenderer.invoke('tray:get-settings'),
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => ipcRenderer.invoke('tray:set-settings', next),
+  },
+
+  // Pause apps (electron/bridgeControl.ts): while paused, the local bridge refuses every app.
+  bridge: {
+    getPaused: (): Promise<boolean> => ipcRenderer.invoke('bridge:get-paused'),
+    setPaused: (paused: boolean): Promise<boolean> => ipcRenderer.invoke('bridge:set-paused', paused),
+    onPausedChange: (callback: (paused: boolean) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, paused: boolean) => callback(paused === true);
+      ipcRenderer.on('bridge:paused-changed', listener);
+      return () => { ipcRenderer.removeListener('bridge:paused-changed', listener); };
+    },
+  },
+
+  // The device's own permission settings, opened from where a permission is missing (electron/systemSettings.ts).
+  system: {
+    openSettings: (pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean> => ipcRenderer.invoke('system:open-settings', pane),
+    cameraAccess: (): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'> => ipcRenderer.invoke('system:camera-access'),
+  },
+
+  // Trusting the local HTTPS bridge's certificate (electron/sslCert.ts): the page explains it in a
+  // sheet (CertTrustSheet), then macOS asks for the password.
+  certTrust: {
+    ready: (): Promise<boolean> => ipcRenderer.invoke('cert-ui:ready'),
+    answer: (id: number, yes: boolean): Promise<boolean> => ipcRenderer.invoke('cert-ui:answer', { id, yes }),
+    onAsk: (callback: (ask: { id: number; kind: 'account' | 'admin' }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ask: { id: number; kind: 'account' | 'admin' }) => callback(ask);
+      ipcRenderer.on('cert-ui:ask', listener);
+      return () => { ipcRenderer.removeListener('cert-ui:ask', listener); };
+    },
+  },
+
+  // Copy to phone (electron/walletCopy/listener.ts): a pipe for encrypted frames; the page runs the protocol.
+  walletCopy: {
+    start: (instance: string) => ipcRenderer.invoke('walletCopy:start', { instance }),
+    send: (conn: number, data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('walletCopy:send', { conn, data }),
+    accepted: (conn: number): Promise<boolean> => ipcRenderer.invoke('walletCopy:accepted', conn),
+    reject: (conn: number): Promise<void> => ipcRenderer.invoke('walletCopy:reject', conn),
+    stop: (): Promise<void> => ipcRenderer.invoke('walletCopy:stop'),
+    protect: (on: boolean): Promise<boolean> => ipcRenderer.invoke('walletCopy:protect', on),
+    deviceName: (): Promise<string> => ipcRenderer.invoke('walletCopy:device-name'),
+    saveFile: (name: string, data: Uint8Array): Promise<{ ok: true, fileName: string } | { ok: false, error: string }> => ipcRenderer.invoke('walletCopy:save-file', { name, data }),
+    revealFile: (): Promise<boolean> => ipcRenderer.invoke('walletCopy:reveal-file'),
+    deleteFile: (): Promise<boolean> => ipcRenderer.invoke('walletCopy:delete-file'),
+    on: (channel: 'connection' | 'frame' | 'closed' | 'window-closed', callback: (payload: any) => void) => {
+      const name = `walletCopy:${channel}`
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+      ipcRenderer.on(name, listener);
+      return () => { ipcRenderer.removeListener(name, listener); };
+    },
+  },
+
+  // The shortcut that opens the tray menu from any app (electron/globalHotkey.ts).
+  hotkey: {
+    get: () => ipcRenderer.invoke('hotkey:get'),
+    set: (choice: string) => ipcRenderer.invoke('hotkey:set', choice),
+  },
+
+  // The computer going to sleep or locking its screen ('system-lock'), and waking or unlocking
+  // ('system-resume'): the wallet locks on the first (if the setting is on), the lock screen
+  // opens biometrics on the second. Each returns an unsubscribe function.
+  power: {
+    onSystemLock: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('system-lock', listener);
+      return () => { ipcRenderer.removeListener('system-lock', listener); };
+    },
+    onSystemResume: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('system-resume', listener);
+      return () => { ipcRenderer.removeListener('system-resume', listener); };
+    },
+  },
+
+  // Commands from the native app menu (Go, View → Command palette and Refresh, Help → Keyboard shortcuts).
+  appCommands: {
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => callback(payload);
+      ipcRenderer.on('app-command', listener);
+      return () => { ipcRenderer.removeListener('app-command', listener); };
     }
   },
 
@@ -191,9 +294,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
       initialSecrets?: Record<string, string>
     }): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke('vault:enroll', options),
+    // Re-authentication before secrets: checks only, the vault stays as it is.
+    verifyPassphrase: (passphrase: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:verify-passphrase', passphrase),
+    verifyBiometrics: (): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:verify-biometrics'),
+    // Touch ID after setup (Settings).
+    enableBiometrics: (passphrase: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:enable-biometrics', passphrase),
+    disableBiometrics: (): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('vault:disable-biometrics'),
     lock: (): Promise<void> => ipcRenderer.invoke('vault:lock'),
     endSession: (): Promise<void> => ipcRenderer.invoke('vault:end-session'),
     destroy: (): Promise<void> => ipcRenderer.invoke('vault:destroy'),
+    // Unlocked from the tray with Touch ID (electron/trayUnlock.ts). Returns the unsubscribe.
+    onUnlockedExternally: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('vault:unlocked-externally', listener);
+      return () => { ipcRenderer.removeListener('vault:unlocked-externally', listener); };
+    },
   },
 
   bootConfig: {
@@ -246,6 +365,10 @@ export interface ElectronAPI {
     setProxySettings: (settings: { mode: 'direct' | 'fixed_servers'; proxyRules: string; lastProxyRules?: string }) => Promise<{ success: boolean; settings?: { mode: 'direct' | 'fixed_servers'; proxyRules: string; lastProxyRules?: string }; restartRequired?: boolean; error?: string }>;
     onOpenSettings: (callback: () => void) => void;
     removeOpenSettingsListener: (callback: () => void) => void;
+  };
+  /** Commands from the native app menu; `viaAccelerator` when its keyboard shortcut chose it. Returns the unsubscribe. */
+  appCommands: {
+    onCommand: (callback: (payload: { command: string; viaAccelerator?: boolean; fromTray?: boolean }) => void) => () => void;
   };
   fees: {
     get: (chain: 'main' | 'test' | 'ttn' | 'tstn') => Promise<FeeSettingsView>;
@@ -305,6 +428,10 @@ export interface ElectronAPI {
       enableBiometrics: boolean;
       initialSecrets?: Record<string, string>;
     }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyPassphrase: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    verifyBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
+    enableBiometrics: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    disableBiometrics: () => Promise<{ ok: true } | { ok: false; error: string }>;
     lock: () => Promise<void>;
     endSession: () => Promise<void>;
     destroy: () => Promise<void>;

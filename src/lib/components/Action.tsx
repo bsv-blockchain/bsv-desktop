@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState, FC } from 'react';
+import React, { useId, useState, FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Accordion,
@@ -18,51 +18,36 @@ import {
 import Grid from '@mui/material/Grid';
 import { makeStyles } from '@mui/styles';
 import { Theme } from '@mui/material/styles';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import FileCopyIcon from '@mui/icons-material/FileCopy';
-import CheckIcon from '@mui/icons-material/Check';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import CallReceivedIcon from '@mui/icons-material/CallReceived';
-import CallMadeIcon from '@mui/icons-material/CallMade';
+
 import AmountDisplay from './AmountDisplay';
 import { WalletActionInput, WalletActionOutput } from '@bsv/sdk';
+import { ArrowDownIcon, ArrowUpIcon, CheckmarkIcon, ChevronDownIcon, CopyOutlineIcon, InformationCircleOutlineIcon } from './icons'
+import { toastCopied } from '../utils/toast'
 
-const useStyles = makeStyles({
+// Colours come from the theme tokens so both modes stay readable (WCAG 1.4.3, 1.4.11).
+const useStyles = makeStyles((theme: Theme) => ({
+  // Transaction IDs: the theme's footnote size in its monospace face.
   txid: {
-    fontFamily: '"Roboto Mono", "SFMono-Regular", "Menlo", "Monaco", "Consolas", "Liberation Mono", "Courier New", monospace',
-    fontSize: '0.875rem',
-    letterSpacing: 0,
-    lineHeight: '1.4',
-    fontWeight: 400,
-    fontFeatureSettings: '"tnum"',
+    fontSize: theme.typography.caption.fontSize,
+    lineHeight: theme.typography.caption.lineHeight,
+    fontFamily: theme.fonts.mono,
+    display: 'block',
     fontVariantNumeric: 'tabular-nums',
     userSelect: 'all',
     whiteSpace: 'pre-wrap',
     overflowWrap: 'break-word',
     wordBreak: 'break-all',
-    '@media (max-width: 1000px) and (min-width: 401px)': {
-      fontSize: '0.75rem',
-    },
-    '@media (max-width: 400px) and (min-width: 0px)': {
-      fontSize: '0.7rem',
-    },
   },
-  txidLight: {
-    color: 'rgba(0, 0, 0, 0.87)',
-  },
-  txidDark: {
-    color: 'rgba(255, 255, 255, 0.87)',
+  txidText: {
+    color: theme.palette.text.primary,
   },
   txidContainer: {
-    backgroundColor: 'rgba(0, 0, 0, 0.04)',
+    backgroundColor: theme.tokens.surfaceSunken,
     borderRadius: '4px',
     padding: '12px 16px',
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
-  },
-  txidContainerDark: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
   },
   sectionTitle: {
     display: 'flex',
@@ -73,32 +58,27 @@ const useStyles = makeStyles({
   detailCard: {
     padding: '16px',
     marginBottom: '16px',
-    backgroundColor: 'rgba(0, 0, 0, 0.02)',
-    borderRadius: '8px',
+    backgroundColor: theme.tokens.fillTertiary,
+    borderRadius: '18px',
     '&:hover': {
-      backgroundColor: 'rgba(0, 0, 0, 0.04)',
+      backgroundColor: theme.tokens.fillSecondary,
     },
   },
   amountChip: {
     padding: '4px 8px',
     borderRadius: '4px',
-    backgroundColor: 'rgba(0, 0, 0, 0.05)',
+    backgroundColor: theme.tokens.fill,
     display: 'inline-block',
   },
   divider: {
     margin: '24px 0',
   },
   infoIcon: {
+    // Icon size, not text.
     fontSize: '1rem',
-    cursor: 'help',
+    color: theme.palette.text.secondary,
   },
-  infoIconLight: {
-    color: 'rgba(0, 0, 0, 0.54)',
-  },
-  infoIconDark: {
-    color: 'rgba(255, 255, 255, 0.7)',
-  },
-}, {
+}), {
   name: 'RecentActions',
 });
 
@@ -128,16 +108,15 @@ const Action: FC<ActionProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const theme = useTheme();
   const classes = useStyles();
+  const uid = useId();
 
+  // Incoming amounts are green; the +/- sign carries the meaning, not the colour (WCAG 1.4.1).
   const determineAmountColor = (amount: string | number): string => {
     const amountAsString = amount.toString()[0];
     if (amountAsString !== '-' && !isNaN(Number(amountAsString))) {
-      return 'green';
-    } else if (amountAsString === '-') {
-      return 'red';
-    } else {
-      return 'black';
+      return theme.palette.success.main;
     }
+    return theme.palette.text.primary;
   };
 
   const handleExpand = () => {
@@ -152,7 +131,7 @@ const Action: FC<ActionProps> = ({
   };
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(txid);
+    navigator.clipboard.writeText(txid).then(() => toastCopied(true, t), () => toastCopied(false, t));
     setCopied(true);
     setTimeout(() => {
       setCopied(false);
@@ -176,16 +155,17 @@ const Action: FC<ActionProps> = ({
   return (
     <Accordion expanded={expanded} onChange={handleExpand}>
       <AccordionSummary
-        style={{ boxShadow: '0 4px 8px rgba(0, 0, 0, 0.1)' }}
-        expandIcon={<ExpandMoreIcon />}
-        aria-controls="transaction-details-content"
-        id="transaction-details-header"
+        sx={{ boxShadow: theme.shadows[2] }}
+        expandIcon={<ChevronDownIcon />}
+        aria-controls={`${uid}-content`}
+        id={`${uid}-header`}
       >
         <Grid container direction="column">
           <Grid>
             <Typography
               variant="h5"
-              style={{ color: 'textPrimary', wordBreak: 'break-all' }}
+              component="span"
+              sx={{ display: 'block', color: 'text.primary', wordBreak: 'break-all' }}
             >
               {description}
             </Typography>
@@ -193,7 +173,7 @@ const Action: FC<ActionProps> = ({
           <Grid>
             <Grid container justifyContent="space-between">
               <Grid>
-                <Typography variant="h6" style={{ color: determineAmountColor(amount) }}>
+                <Typography variant="h6" component="span" sx={{ display: 'block', color: determineAmountColor(amount) }}>
                   <AmountDisplay showPlus>{amount}</AmountDisplay>
                 </Typography>
               </Grid>
@@ -207,67 +187,52 @@ const Action: FC<ActionProps> = ({
           <Paper elevation={0} className={classes.detailCard}>
             <div className={classes.sectionTitle}>
               <Typography variant="h6">{t('action_transaction_id')}</Typography>
+              {/* A button so keyboard users can reach the tooltip (WCAG 2.1.1, 1.4.13). */}
               <Tooltip title={t('action_transaction_id_tooltip')}>
-                <InfoOutlinedIcon
-                  className={`${classes.infoIcon} ${theme.palette.mode === 'dark'
-                    ? classes.infoIconDark
-                    : classes.infoIconLight
-                    }`}
-                />
+                <IconButton size="small" aria-label={t('action_transaction_id_tooltip')} sx={{ p: 0.5 }}>
+                  <InformationCircleOutlineIcon className={classes.infoIcon} />
+                </IconButton>
               </Tooltip>
             </div>
-            <div className={`${classes.txidContainer} ${theme.palette.mode === 'dark' ? classes.txidContainerDark : ''}`}>
+            <div className={classes.txidContainer}>
               <Box sx={{ flex: 1, overflow: 'hidden' }}>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   <pre style={{
                     margin: 0,
-                    fontFamily: 'inherit',
-                    fontSize: 'inherit',
                     overflow: 'visible',
                     whiteSpace: 'pre'
                   }}>
-                    <code className={`${classes.txid} ${theme.palette.mode === 'dark'
-                      ? classes.txidDark
-                      : classes.txidLight
-                      }`}>
+                    <code className={`${classes.txid} ${classes.txidText}`}>
                       {firstLine}
                     </code>
                   </pre>
                   {secondLine && (
                     <pre style={{
                       margin: 0,
-                      fontFamily: 'inherit',
-                      fontSize: 'inherit',
                       overflow: 'visible',
                       whiteSpace: 'pre'
                     }}>
-                      <code className={`${classes.txid} ${theme.palette.mode === 'dark'
-                        ? classes.txidDark
-                        : classes.txidLight
-                        }`}>
+                      <code className={`${classes.txid} ${classes.txidText}`}>
                         {secondLine}
                       </code>
                     </pre>
                   )}
                 </div>
               </Box>
+              {/* Not disabled after copying, so keyboard focus is not lost (WCAG 2.4.3). */}
               <IconButton
                 onClick={handleCopy}
-                disabled={copied}
+                aria-label={copied ? t('action_transaction_id_copied') : t('a11y_copy_txid')}
                 size="small"
                 sx={{
                   flexShrink: 0,
-                  backgroundColor: theme.palette.mode === 'dark'
-                    ? 'rgba(255, 255, 255, 0.08)'
-                    : 'rgba(0, 0, 0, 0.08)',
+                  backgroundColor: theme.tokens.fillSecondary,
                   '&:hover': {
-                    backgroundColor: theme.palette.mode === 'dark'
-                      ? 'rgba(255, 255, 255, 0.12)'
-                      : 'rgba(0, 0, 0, 0.12)',
+                    backgroundColor: theme.tokens.fill,
                   }
                 }}
               >
-                {copied ? <CheckIcon /> : <FileCopyIcon />}
+                {copied ? <CheckmarkIcon /> : <CopyOutlineIcon />}
               </IconButton>
             </div>
           </Paper>
@@ -285,20 +250,16 @@ const Action: FC<ActionProps> = ({
               <Box sx={{
                 p: 2,
                 bgcolor: 'background.paper',
-                border: '1px solid',
-                borderColor: 'divider',
-                borderRadius: 1,
+                borderRadius: 2,
                 textAlign: 'center'
               }}>
-                <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
+                <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 1 }}>
                   {t('action_total_input')}
                 </Typography>
                 <Typography
                   variant="h6"
                   sx={{
-                    fontFamily: 'monospace',
-                    fontWeight: 600,
-                    color: 'success.main'
+                    color: 'info.main'
                   }}
                 >
                   <AmountDisplay>{totalInputAmount}</AmountDisplay>
@@ -308,20 +269,16 @@ const Action: FC<ActionProps> = ({
               <Box sx={{
                 p: 2,
                 bgcolor: 'background.paper',
-                border: '1px solid',
-                borderColor: 'divider',
-                borderRadius: 1,
+                borderRadius: 2,
                 textAlign: 'center'
               }}>
-                <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
+                <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 1 }}>
                   {t('action_total_output')}
                 </Typography>
                 <Typography
                   variant="h6"
                   sx={{
-                    fontFamily: 'monospace',
-                    fontWeight: 600,
-                    color: 'primary.main'
+                    color: 'text.primary'
                   }}
                 >
                   <AmountDisplay>{totalOutputAmount}</AmountDisplay>
@@ -331,19 +288,15 @@ const Action: FC<ActionProps> = ({
               <Box sx={{
                 p: 2,
                 bgcolor: 'background.paper',
-                border: '1px solid',
-                borderColor: 'divider',
-                borderRadius: 1,
+                borderRadius: 2,
                 textAlign: 'center'
               }}>
-                <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
+                <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 1 }}>
                   {t('action_network_fees')}
                 </Typography>
                 <Typography
                   variant="h6"
                   sx={{
-                    fontFamily: 'monospace',
-                    fontWeight: 600,
                     color: 'warning.main'
                   }}
                 >
@@ -357,7 +310,7 @@ const Action: FC<ActionProps> = ({
           {inputs && inputs.length > 0 && (
             <Paper elevation={0} className={classes.detailCard}>
               <div className={classes.sectionTitle}>
-                <CallReceivedIcon color="primary" />
+                <ArrowDownIcon color="primary" />
                 <Typography variant="h6">{t('action_inputs')}</Typography>
                 <Typography variant="body2" color="textSecondary">
                   ({inputs.length})
@@ -373,32 +326,25 @@ const Action: FC<ActionProps> = ({
                       alignItems: 'center',
                       p: 2,
                       bgcolor: 'background.paper',
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: 1,
+                      borderRadius: 2,
                     }}
                   >
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Typography
-                        variant="body2"
+                        variant="caption"
                         color="textSecondary"
-                        sx={{ fontSize: '0.75rem', mb: 0.5 }}
+                        sx={{ display: 'block', mb: 0.5 }}
                       >
                         {t('action_input_number', { number: index + 1 })}
                       </Typography>
-                      <Typography>
+                      <Typography variant="body2">
                         {input.inputDescription}
                       </Typography>
                     </Box>
                     <Box sx={{ ml: 2, flexShrink: 0 }}>
                       <Typography
-                        variant="body1"
-                        sx={{
-                          fontWeight: 500,
-                          fontFamily: 'monospace',
-                          fontSize: '0.875rem',
-                          color: 'text.primary'
-                        }}
+                        variant="subtitle2"
+                        sx={{ color: 'text.primary' }}
                       >
                         <AmountDisplay description={input.inputDescription}>
                           {input.sourceSatoshis}
@@ -415,7 +361,7 @@ const Action: FC<ActionProps> = ({
           {outputs && outputs.length > 0 && (
             <Paper elevation={0} className={classes.detailCard}>
               <div className={classes.sectionTitle}>
-                <CallMadeIcon color="primary" />
+                <ArrowUpIcon color="primary" />
                 <Typography variant="h6">{t('action_outputs')}</Typography>
                 <Typography variant="body2" color="textSecondary">
                   ({outputs.length})
@@ -431,21 +377,20 @@ const Action: FC<ActionProps> = ({
                       alignItems: 'center',
                       p: 2,
                       bgcolor: 'background.paper',
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: 1,
+                      borderRadius: 2,
                     }}
                   >
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Typography
-                        variant="body2"
+                        variant="caption"
                         color="textSecondary"
-                        sx={{ fontSize: '0.75rem', mb: 0.5 }}
+                        sx={{ display: 'block', mb: 0.5 }}
                       >
                         {t('action_output_number', { number: index + 1 })}
                       </Typography>
                       <Typography
                         variant="body2"
+                        title={output.outputDescription}
                         sx={{
                           wordBreak: 'break-word',
                           overflow: 'hidden',
@@ -460,13 +405,8 @@ const Action: FC<ActionProps> = ({
                     </Box>
                     <Box sx={{ ml: 2, flexShrink: 0 }}>
                       <Typography
-                        variant="body1"
-                        sx={{
-                          fontWeight: 500,
-                          fontFamily: 'monospace',
-                          fontSize: '0.875rem',
-                          color: 'text.primary'
-                        }}
+                        variant="subtitle2"
+                        sx={{ color: 'text.primary' }}
                       >
                         <AmountDisplay description={output.outputDescription}>
                           {output.satoshis}
@@ -489,7 +429,7 @@ const Action: FC<ActionProps> = ({
           horizontal: 'right',
         }}
       >
-        <Alert severity="success">{t('action_transaction_id_copied')}</Alert>
+        <Alert severity="success" role="status">{t('action_transaction_id_copied')}</Alert>
       </Snackbar>
     </Accordion>
   );

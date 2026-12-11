@@ -35,3 +35,16 @@ describe('spotlightRect', () => {
     expect(spotlightRect({ top: 0, left: 0, width: 0, height: 0 }, 8, viewport)).toBeNull()
   })
 })
+
+import { markTourDone, readTourDone } from '../src/lib/components/tour/autoTour'
+
+describe('tour done', () => {
+  it('is remembered once finished, and blocked storage never throws', () => {
+    const store = new Map<string, string>()
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) } }
+    expect(readTourDone(storage)).toBe(false)
+    markTourDone(storage)
+    expect(readTourDone(storage)).toBe(true)
+    expect(readTourDone({ getItem: () => { throw new Error('blocked') } })).toBe(false)
+  })
+})

@@ -16,7 +16,7 @@ vi.mock('../src/lib/services/secrets', () => ({
 }))
 vi.mock('../src/lib/WalletContext', () => ({ DEFAULT_PERMISSIONS_CONFIG: {} }))
 vi.mock('../src/onWalletReady', () => ({ clearWalletForHttpRoute: vi.fn() }))
-vi.mock('react-toastify', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }))
+vi.mock('../src/lib/utils/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() } }))
 
 import { WalletService } from '../src/lib/services/WalletService'
 import { BACKGROUND_RETRY_BUSY, beginBackgroundWalletOperation, beginHttpBridgeSession, beginUserWalletOperation, isHttpBridgePaused, walletChangeRequests, _test_resetHttpBridgeSessions } from '../src/lib/services/httpBridgeSession'
@@ -129,7 +129,7 @@ describe('removeWalletFromDevice', () => {
   it('keeps local state when the vault cannot be wiped', async () => {
     const { service } = readyService()
     vault.endSession.mockRejectedValue(new Error('VAULT_LOCKED'))
-    await expect(service.removeWalletFromDevice()).rejects.toThrow('could not be removed')
+    await expect(service.removeWalletFromDevice()).rejects.toThrow("couldn't be removed")
     expect(local.has('permissionsConfig')).toBe(true)
     expect(vault.clearCache).not.toHaveBeenCalled()
     expect(service.lifecycle).not.toBe('unconfigured')

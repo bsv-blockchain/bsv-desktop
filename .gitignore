@@ -38,3 +38,6 @@ docs/superpowers
 .claude/
 openspec/
 /.env
+
+# Copy to phone's macOS helper, built by scripts/build-copy-helper.sh
+build/bin/

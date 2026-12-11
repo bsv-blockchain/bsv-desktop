@@ -17,7 +17,8 @@ import os from 'os';
 import { createRequire } from 'module';
 import { fork, ChildProcess } from 'child_process';
 import { fileURLToPath } from 'url';
-import { StorageKnex, KnexMigrations, Monitor, WalletStorageManager, sdk } from '@bsv/wallet-toolbox';
+import { StorageKnex, KnexMigrations, Monitor, WalletStorageManager, EntityProvenTxReq, sdk } from '@bsv/wallet-toolbox';
+import { Beef } from '@bsv/sdk';
 import { assertArcadeCallbackToken, createArcadeServices } from './arcade.js';
 import { normalizeNetworkSettings, type NetworkSettings } from './networkConfig.js';
 import { arcadeSseCursorPath } from './arcadeSse.js';
@@ -95,6 +96,25 @@ const ALLOWED_STORAGE_METHODS: ReadonlySet<string> = new Set([
 const NO_SEND_EXPIRY_METHODS: ReadonlySet<string> = new Set([
   'prepareNoSendExpiry', 'activateNoSendExpiry', 'armNoSendExpiry',
 ]);
+
+/**
+ * Not a StorageKnex method: "Send again" in Activity's details sheet, served by
+ * {@link StorageManager.rebroadcastAction} through the same `storage:call-method`
+ * channel (src/lib/pages/Dashboard/activity/ActivityDetails.tsx).
+ */
+export const REBROADCAST_METHOD = 'rebroadcastAction';
+/** Statuses Send again takes: signed and outgoing, not yet in a block (stuckPayment.ts RESEND_AFTER_MS). */
+const REBROADCASTABLE_STATUSES: ReadonlySet<string> = new Set(['unprocessed', 'sending', 'unproven']);
+export type RebroadcastOutcome = 'sent' | 'doubleSpend' | 'refused' | 'offline' | 'unavailable';
+
+/** One txid's outcome across every broadcaster's answer, in the toolbox's order of precedence. */
+export function rebroadcastOutcomeOf(results: sdk.PostBeefResult[] | undefined, txid: string): RebroadcastOutcome {
+  const answers = (results ?? []).flatMap(r => (r.txidResults ?? []).filter(tr => tr.txid === txid));
+  if (answers.some(tr => tr.doubleSpend)) return 'doubleSpend';
+  if (answers.some(tr => tr.status === 'success')) return 'sent';
+  if (answers.length > 0 && answers.some(tr => !tr.serviceError)) return 'refused';
+  return 'offline';
+}
 
 // Lazy-load knex to avoid loading better-sqlite3 until actually needed
 let createKnex: any = null;
@@ -642,6 +662,10 @@ class StorageManager {
     method: string,
     args: any[]
   ): Promise<any> {
+    // Send again: served here, not by StorageKnex (see rebroadcastAction).
+    if (method === REBROADCAST_METHOD) {
+      return await this.rebroadcastAction(identityKey, chain, args?.[0]);
+    }
     // Only methods the renderer's StorageElectronIPC wrapper actually calls are
     // permitted. This prevents a compromised renderer from invoking arbitrary
     // methods (or prototype members) on the StorageKnex instance via IPC.
@@ -681,6 +705,52 @@ class StorageManager {
       console.error(`[Storage] Error calling ${method}:`, error);
       throw error;
     }
+  }
+
+  /**
+   * Send one of the wallet's own signed payments to the network again ("Send again").
+   * The same signed transaction, so it can never pay twice. Posted through this
+   * storage's own (Arcade, colour-guarded) services. Waiting to be sent or being
+   * sent: the toolbox's own posting path, which records the outcome as the monitor
+   * would. Already accepted (unproven): posted as-is, its status left alone, so a
+   * failed attempt never sets an accepted payment back. Only on an open storage
+   * (never creates one), and only for outgoing payments in those three statuses.
+   */
+  async rebroadcastAction(
+    identityKey: string,
+    chain: 'main' | 'test' | 'ttn' | 'tstn',
+    txid: unknown
+  ): Promise<{ txid: string; outcome: RebroadcastOutcome }> {
+    if (typeof txid !== 'string' || !/^[0-9a-f]{64}$/i.test(txid)) {
+      throw new Error('WERR_INVALID_PARAMETER: The txid parameter must be a transaction ID');
+    }
+    const id = txid.toLowerCase();
+    const storage = this.storages.get(walletStorageKey(identityKey, chain));
+    if (!storage) throw new Error('Storage manager not available');
+    let services: sdk.WalletServices;
+    try { services = storage.getServices(); } catch { throw new Error('Services not set'); }
+
+    const tx = (await storage.findTransactions({ partial: { txid: id }, noRawTx: true }))
+      .find(t => t.isOutgoing && REBROADCASTABLE_STATUSES.has(t.status));
+    if (!tx) return { txid: id, outcome: 'unavailable' };
+    const req = await EntityProvenTxReq.fromStorageTxid(storage, id);
+    if (!req || !req.rawTx || !req.inputBEEF) return { txid: id, outcome: 'unavailable' };
+
+    console.log(`[Storage] Sending ${id.slice(0, 16)}… (${tx.status}) to the network again`);
+    if (tx.status === 'unproven') {
+      const beef = new Beef();
+      await storage.mergeReqToBeefToShareExternally(req.api, beef, []);
+      const results = await services.postBeef(beef, [id]);
+      return { txid: id, outcome: rebroadcastOutcomeOf(results, id) };
+    }
+    const r = await storage.attemptToPostReqsToNetwork([req]);
+    const detail = r.details.find(d => d.txid === id);
+    const outcome: RebroadcastOutcome =
+      detail?.status === 'success' ? 'sent'
+        : detail?.status === 'doubleSpend' ? 'doubleSpend'
+          : detail?.status === 'invalidTx' || detail?.status === 'invalid' ? 'refused'
+            : 'offline';
+    return { txid: id, outcome };
   }
 
   /**

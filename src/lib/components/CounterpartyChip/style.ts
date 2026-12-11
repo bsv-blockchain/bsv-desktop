@@ -1,7 +1,9 @@
 export default (theme: any) => ({
+  // The picture fills the round avatar (no grey ring of the avatar's own fill around it).
   table_picture: {
-    maxWidth: '2.5em'
-    // borderRadius: '5em' /* was 3em */
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover' as const
   },
   expiryHoverText: {
     ...theme.templates.expiryHoverText

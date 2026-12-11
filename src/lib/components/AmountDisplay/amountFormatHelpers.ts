@@ -39,7 +39,7 @@ export const satoshisOptions = {
       // string to insert every three digits from decimal, null for locale default
       group: null,
       // full unit label
-      label: 'satoshis',
+      label: 'sats',
       // abbreviated unit label
       abbrev: 'sats'
     },
@@ -48,7 +48,7 @@ export const satoshisOptions = {
       unit: 'SATS',
       decimal: '.',
       group: '_',
-      label: 'satoshis',
+      label: 'sats',
       abbrev: 'sats'
     },
     {
@@ -87,6 +87,12 @@ export const satoshisOptions = {
   isFiatPreferred: false // If true, fiat format is preferred, else satsFormat
 }
 
+/** Under a cent (but not zero): too small to show in money without a string of zeros. */
+export const tinyFiat = (value: number) => value !== 0 && Math.abs(value) < 0.01
+/** A tiny money amount as "< US$0.01" (in the locale's currency format), its sign kept in front. */
+export const lessThanCent = (value: number, locale: string | undefined, currency: string) =>
+  `${value < 0 ? '-' : ''}< ${new Intl.NumberFormat(locale, { currency, style: 'currency', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(0.01)}`
+
 export const formatSatoshisAsFiat = (
   satoshis = NaN,
   satoshisPerUSD = null,
@@ -112,9 +118,7 @@ export const formatSatoshisAsFiat = (
   let minDigits = 2
   let maxDigits
   const v = Math.abs(usd)
-  if (v < 0.001) minDigits = 6
-  else if (v < 0.01) minDigits = 5
-  else if (v < 0.1) minDigits = 4
+  if (v < 0.1) minDigits = 4
   else if (v < 1) minDigits = 3
 
   if (showFiatAsInteger) {
@@ -123,17 +127,20 @@ export const formatSatoshisAsFiat = (
   }
 
   if (!format || format.currency === 'USD') {
+    if (tinyFiat(usd) && !showFiatAsInteger) return lessThanCent(usd, locale, 'USD')
     const usdFormat = new Intl.NumberFormat(locale, { currency: 'USD', style: 'currency', minimumFractionDigits: minDigits, maximumFractionDigits: maxDigits })
     return usdFormat.format(usd)
     // return (Math.abs(usd) >= 1) ? usdFormat.format(usd) : `${(usd * 100).toFixed(3)} ¢`
   } else if (format.currency === 'EUR') {
     const eur = usd * eurPerUSD
     if (isNaN(eur)) return '...'
+    if (tinyFiat(eur) && !showFiatAsInteger) return lessThanCent(eur, locale, 'EUR')
     const eurFormat = new Intl.NumberFormat(locale, { currency: 'EUR', style: 'currency', minimumFractionDigits: minDigits })
     return eurFormat.format(eur)
   } else if (format.currency === 'GBP') {
     const gbp = usd * gbpPerUSD
     if (isNaN(gbp)) return '...'
+    if (tinyFiat(gbp) && !showFiatAsInteger) return lessThanCent(gbp, locale, 'GBP')
     const gbpFormat = new Intl.NumberFormat(locale, { currency: 'GBP', style: 'currency', minimumFractionDigits: minDigits })
     return gbpFormat.format(gbp)
   }

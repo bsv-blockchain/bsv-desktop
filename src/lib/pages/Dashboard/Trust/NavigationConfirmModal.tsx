@@ -17,22 +17,24 @@ const NavigationConfirmModal = ({ open, onConfirm, onCancel, children, loading }
     >
       <DialogTitle id="alert-dialog-title">{t('trust_dialog_unsaved_title')}</DialogTitle>
       <DialogContent>
-        <DialogContentText id="alert-dialog-description">
-          {children || 'You have unsaved changes. Do you want to save them before leaving?'}
+        <DialogContentText id="alert-dialog-description" component="div" role={loading ? 'status' : undefined}>
+          {children || t('trust_dialog_unsaved_message')}
         </DialogContentText>
       </DialogContent>
       {!loading
         ? <DialogActions>
           <Button onClick={onCancel} color="primary">
-            Don't Save
+            {t('a11y_trust_dont_save')}
           </Button>
-          <Button onClick={onConfirm} color="primary" autoFocus>
-            Save
+          <Button onClick={onConfirm} color="primary" variant="contained" autoFocus>
+            {t('trust_button_save')}
           </Button>
         </DialogActions>
-        : <Button onClick={onCancel} color="primary">
-          Close
-        </Button>
+        : <DialogActions>
+          <Button onClick={onCancel} color="primary">
+            {t('sync_progress_close_button')}
+          </Button>
+        </DialogActions>
       }
 
     </Dialog>

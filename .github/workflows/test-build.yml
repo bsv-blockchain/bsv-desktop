@@ -42,6 +42,11 @@ jobs:
       - name: install frontend dependencies
         run: npm install
 
+      # Wallet copy (docs/copy-to-phone.md) on each desktop OS: the protocol, the TCP listener, and
+      # on Windows and Linux our own Bonjour announcer answering a phone's query.
+      - name: wallet copy tests
+        run: npx vitest run --config vitest.config.electron.ts test/walletCopyNoise.test.ts test/walletCopySession.test.ts test/walletCopyNetwork.test.ts test/walletCopyMdns.test.ts test/walletCopyFile.test.ts test/walletCopyFromPhone.test.ts
+
       # === macOS: signed and notarized, so Gatekeeper opens it ===
       - name: import Apple Developer Certificate
         if: matrix.platform == 'macos-latest'

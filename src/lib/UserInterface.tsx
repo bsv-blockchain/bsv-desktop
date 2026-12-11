@@ -176,6 +176,7 @@ function pageTitleKey(pathname: string): string {
   if (['apps', 'app-catalog', 'app', 'manage-app'].includes(area)) return 'a11y_page_apps'
   if (area === 'contacts') return 'contacts_title'
   if (area === 'collectibles') return 'collect_title'
+  if (area === 'messages') return 'msg_title'
   if (area === 'permissions') return 'perms_title'
   if (area === 'wallet-settings') return 'wallet_settings_title'
   if (['settings', 'basket', 'protocol', 'counterparty', 'certificate'].includes(area)) return 'a11y_page_settings'

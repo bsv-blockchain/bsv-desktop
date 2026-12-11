@@ -154,7 +154,7 @@ function profilesOf (manager: any, openName: string, openKey: string): ProfileCh
 function artFor (state: CopyToPhoneState | null): CopyArtMode {
   switch (state?.phase) {
     case 'showing': case 'starting': case 'approve': return 'searching'
-    case 'confirming': case 'copying': return 'copying'
+    case 'confirming': case 'copying': case 'messages': return 'copying'
     case 'done': return 'done'
     case 'error': return 'offline'
     default: return 'intro'
@@ -321,6 +321,14 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
       {state.phase === 'confirming'
         ? <Typography variant="body2" color="text.secondary">{t('copy_fingerprint_hint')}</Typography>
         : <CopyProgress key={state.profile ?? -1} records={state.records} total={state.total} />}
+    </Stack>
+    actions = <Button fullWidth onClick={close}>{t('copy_cancel')}</Button>
+  } else if (state.phase === 'messages') {
+    body = <Stack alignItems="center" gap={2} sx={{ textAlign: 'center', py: 1 }}>
+      <CopyArt mode="copying" />
+      <Typography variant="h3" component="p" aria-live="polite" sx={{ textWrap: 'balance' }}>{t('copy_messages_sending', { device: keepTogether(state.peer.name) })}</Typography>
+      <Typography variant="body2" color="text.secondary">{t('copy_messages_title', { count: state.chats })}</Typography>
+      <LinearProgress sx={{ width: 240, borderRadius: 2 }} aria-label={t('copy_messages_sending', { device: state.peer.name })} />
     </Stack>
     actions = <Button fullWidth onClick={close}>{t('copy_cancel')}</Button>
   } else if (state.phase === 'done') {

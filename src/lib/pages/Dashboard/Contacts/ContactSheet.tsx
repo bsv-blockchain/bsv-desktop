@@ -1,5 +1,5 @@
 /**
- * One contact: who they are, Pay and Request, star, rename, copy their key or address, the
+ * One contact: who they are, Pay, Request and Message (people only), star, rename, copy their key or address, the
  * payments between you (with what they add up to), and Remove (with Undo). What people come for
  * first (paying them) is the first button; removing is last and quiet.
  *
@@ -8,11 +8,12 @@
  */
 import { useContext, useEffect, useState } from 'react'
 import { Box, Button, ButtonBase, IconButton, Stack, Switch, TextField, Tooltip, Typography } from '@mui/material'
+import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import type { WalletAction } from '@bsv/sdk'
 
 import BottomSheet from '../../../components/BottomSheet'
-import { CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon } from '../../../components/icons'
+import { ChatbubbleOutlineIcon, CheckmarkIcon, CloseIcon, CopyOutlineIcon, PencilOutlineIcon, StarIcon, StarOutlineIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { toast } from '../../../utils/toast'
 import { WalletContext } from '../../../WalletContext'
@@ -29,11 +30,15 @@ import { canFindReceived, contactTotals, readContactPayments, receivedLabels, se
 /** The labels a payment to them carries (kept for callers of the older name). */
 export const paymentLabels = sentLabels
 
-export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
+export default function ContactSheet({ contact, onClose, onPay, onRequest, onMessage, messagesReady = false }: {
   contact: Contact | null
   onClose: () => void
   onPay: (contact: Contact) => void
   onRequest: (contact: Contact) => void
+  /** Opens their chat in Messages (people only). */
+  onMessage?: (contact: Contact) => void
+  /** Whether Messages is running (Message is off until it is). */
+  messagesReady?: boolean
 }) {
   const { t } = useTranslation()
   const { managers, adminOriginator } = useContext(WalletContext)
@@ -102,6 +107,14 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
     <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 2.5 }}>
       <Button variant="contained" startIcon={<ArrowUpRightIcon />} onClick={() => { onClose(); onPay(view) }} sx={{ minWidth: 120 }}>{t('contacts_pay')}</Button>
       {view.kind === 'identity' && <Button variant="outlined" startIcon={<ArrowDownLeftIcon />} onClick={() => { onClose(); onRequest(view) }} sx={{ minWidth: 120 }}>{t('contacts_request')}</Button>}
+      {view.kind === 'identity' && onMessage && <Tooltip title={messagesReady ? '' : t('contacts_message_unavailable')}>
+        {/* A span so the tooltip still shows on the disabled button. */}
+        <Box component="span" sx={{ display: 'inline-flex' }}>
+          <Button variant="outlined" startIcon={<ChatbubbleOutlineIcon />} disabled={!messagesReady} onClick={() => { onClose(); onMessage(view) }} sx={{ minWidth: 120 }}
+            aria-describedby={messagesReady ? undefined : 'contact-sheet-message-off'}>{t('contacts_message')}</Button>
+          {!messagesReady && <Box component="span" id="contact-sheet-message-off" sx={visuallyHidden}>{t('contacts_message_unavailable')}</Box>}
+        </Box>
+      </Tooltip>}
       <Tooltip title={view.favourite ? t('contacts_unfavourite') : t('contacts_favourite')}>
         <IconButton aria-label={t('contacts_favourite')} aria-pressed={view.favourite} onClick={() => void star()} disabled={busy} sx={{ bgcolor: theme => theme.tokens.fillTertiary, color: view.favourite ? 'text.primary' : 'text.secondary', '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
           {view.favourite ? <StarIcon /> : <StarOutlineIcon />}

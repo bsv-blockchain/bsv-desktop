@@ -13,6 +13,8 @@ import { WalletStorageManager } from '@bsv/wallet-toolbox-client'
 import { secp256k1Suite, webCryptoAead } from './suite'
 import { acceptAsResponder, encodeInvite, makeInvite, QR_LIFETIME_MS, type CopyInvite, type CopyMessage, type DeviceInfo, type ProfileOffer } from './protocol'
 import { CopyError, runReceiver, type CopyErrorCode, type CopySyncReader, type SenderResult } from './session'
+import { joinOverLink, setPendingJoin, type JoinProgress, type LinkReply } from '../messaging/link'
+import { deviceLabel } from '../messaging/deviceLabel'
 import { connectionPipe, isActiveCopy, PLATFORM, takeOverCopy } from './desktopSender'
 import { deriveMnemonicWallet } from '../../utils/mnemonicRecovery'
 import { StorageElectronIPC } from '../../StorageElectronIPC'
@@ -37,6 +39,8 @@ export type CopyFromPhoneState =
   | { phase: 'code', code: string, peer: DeviceInfo }
   | { phase: 'confirm', offer: CopyOffer, peer: DeviceInfo }
   | { phase: 'copying', peer: DeviceInfo, profile: ProfileOffer, of: number, at: number, records: number, total?: number }
+  /** joining the phone's chats (Messages), then bringing their history */
+  | { phase: 'messages', peer: DeviceInfo, progress: JoinProgress }
   | { phase: 'received', wallet: ReceivedWallet }
   | { phase: 'error', code: CopyErrorCode | 'no-network' | 'no-bridge' | 'mismatch' | 'other-wallet' | 'other-network', detail?: string }
 
@@ -172,6 +176,14 @@ export async function startCopyFromPhone (opts: CopyFromPhoneOptions): Promise<C
           }
         },
         applyLocal: async b => { bundle = b },
+        joinMessages: async (offer, talk) => {
+          const w = offer.messages?.w
+          if (!w || !offer.profiles.some(p => p.identityKey === w)) return
+          const progress: JoinProgress = { stage: 'joining', chats: offer.messages?.chats ?? 0, joined: 0, parts: 0, got: 0 }
+          opts.onState({ phase: 'messages', peer, progress })
+          const join = await joinOverLink({ w, label: deviceLabel(), talk: request => talk(request) as Promise<LinkReply>, onProgress: p => opts.onState({ phase: 'messages', peer, progress: p }) })
+          setPendingJoin(join)
+        },
         onStage: (stage, detail) => {
           if (stage !== 'copying' || !copying || detail?.profile !== copying.profile.index) return
           copying = { ...copying, records: detail.records ?? copying.records, total: detail.total ?? copying.total }

@@ -170,3 +170,51 @@ describe('wallet copy: the wire format of binary fields', () => {
     expect(back.chunk.transactions[0].satoshis).toBe(1000)
   })
 })
+
+describe('wallet copy: Messages come along', () => {
+  async function run (offerMessages: boolean, linkFails = false) {
+    const { invite, staticKeyPair } = makeInvite(suite, 'pull', 'MacBook Pro')
+    const parsed = parseInvite(encodeInvite(invite))
+    if (parsed.kind !== 'live') throw new Error('parse')
+    const [desk, phone] = pipePair()
+    const handled: unknown[] = []
+    let closed = 0
+    const deps = senderDeps({
+      offer: async () => ({ identityKey: PROFILES[0].identityKey, chain: 'main', profiles: PROFILES, includes: ['records'], ...(offerMessages ? { messages: { w: PROFILES[0].identityKey, chats: 2 } } : {}) }),
+      linkMessages: () => ({ handle: async request => { handled.push(request); return { k: 'echo', request } }, close: () => { closed++ } }),
+    })
+    const replies: unknown[] = []
+    let local: unknown = null
+    const sender = (async () => runSender(await acceptAsResponder(suite, desk, invite, staticKeyPair, { name: 'MacBook Pro', platform: 'macos' }), deps))()
+    const receiver = (async () => runReceiver(await connectAsInitiator(suite, phone, parsed.invite, { name: 'iPhone', platform: 'ios' }), {
+      showCode: () => {},
+      confirmWallet: async () => true,
+      createWallet: async () => {},
+      syncProfile: async () => ({ inserts: 0, updates: 0 }),
+      applyLocal: async bundle => { local = bundle },
+      joinMessages: async (offer, talk) => {
+        expect(offer.messages).toEqual({ w: PROFILES[0].identityKey, chats: 2 })
+        for (let i = 0; i < 3; i++) replies.push(await talk({ k: 'pump', i }))
+        if (linkFails) throw new Error('chats failed')
+      },
+    }))()
+    const [sent, got] = await Promise.all([sender, receiver])
+    return { sent, got, handled, replies, closed, local }
+  }
+
+  it('the receiver joins over the same link after the records, and the copy finishes as before', async () => {
+    const { got, handled, replies, closed, local } = await run(true)
+    expect(handled).toEqual([{ k: 'pump', i: 0 }, { k: 'pump', i: 1 }, { k: 'pump', i: 2 }])
+    expect(replies).toEqual(handled.map(request => ({ k: 'echo', request })))
+    expect(closed).toBe(1)
+    expect(local).toEqual({ v: 1, notes: { tx1: 'lunch' } })
+    expect(got.profiles.length).toBe(2)
+  })
+
+  it('without Messages in the offer nothing is asked; a failed join does not fail the copy', async () => {
+    const none = await run(false)
+    expect(none.handled).toEqual([])
+    const failed = await run(true, true)
+    expect(failed.got.profiles.length).toBe(2)
+  })
+})

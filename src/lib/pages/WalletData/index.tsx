@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
+import { withMessages } from '../../services/messaging/backup'
 import InfoPopover from '../../components/InfoPopover'
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, Link as MuiLink, Paper, Stack, TextField, Typography, alpha } from '@mui/material'
 import { ArrowBackIcon, DocumentTextOutlineIcon, DownloadOutlineIcon } from '../../components/icons'
@@ -79,7 +80,7 @@ export default function WalletData() {
     const { scope, wallet, originator } = localData
     if (!scope || !wallet) return t('localdata_beside_failed')
     try {
-      const text = await sealLocalData(collectLocalData(scope.identityKey, scope.chain, { profileId: scope.profileId }), wallet, originator)
+      const text = await sealLocalData(await withMessages(collectLocalData(scope.identityKey, scope.chain, { profileId: scope.profileId })), wallet, originator)
       const name = await walletDataCall<string>('saveSettings', { text })
       return t('localdata_beside_saved', { name })
     } catch { return t('localdata_beside_failed') }

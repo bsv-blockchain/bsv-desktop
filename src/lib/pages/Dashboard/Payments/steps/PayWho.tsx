@@ -34,8 +34,10 @@ function ListHead({ id, title, aside }: { id: string; title: string; aside?: str
  * list: favourites as faces, recent people with their last amount, then contacts. Choosing someone
  * from a list goes straight on (onPick).
  */
-export default function PayWho({ headingRef, search, offer, chosen, lists, onPick, onForget, pasteProblem, now, step, total }: {
+export default function PayWho({ headingRef, notice, search, offer, chosen, lists, onPick, onForget, pasteProblem, now, step, total }: {
   headingRef: Ref<HTMLHeadingElement>
+  /** said before anything is filled in (an empty wallet, with Get paid) */
+  notice?: ReactNode
   /** the recipient field */
   search: ReactNode
   /** the clipboard offer under the field, if any */
@@ -54,6 +56,7 @@ export default function PayWho({ headingRef, search, offer, chosen, lists, onPic
   const empty = !lists.favourites.length && !lists.recents.length && !lists.contacts.length
   return <Stack spacing={2.5}>
     <StepHeader ref={headingRef} id="paystep-who-title" title={t('paystep_who_title')} step={step} total={total} />
+    {notice}
     <Box>
       {search}
       {/* Scan sits inside the search field while it's empty; the clipboard offer, when there is one, under it. */}

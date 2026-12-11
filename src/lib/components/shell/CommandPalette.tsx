@@ -92,6 +92,7 @@ export default function CommandPalette() {
     contacts: t('contacts_title'),
     appResults: t('a11y_page_apps'),
     activity: t('a11y_page_activity'),
+    messages: t('msg_title'),
   })[section], [t])
   const contentGroups = useMemo(() => (open ? groupContent(content.items, query, (section, text, total): ContentItem => ({
     id: `more:${section}`, section, more: true,

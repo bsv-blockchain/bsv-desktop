@@ -633,10 +633,10 @@ function buildMenu(now = Date.now()): Menu {
       items.push({ label: L('tray_activity', 'Activity'), icon: menuIcon('activity'), submenu: [
         ...recent.map(entry => ({ label: recentLabel(entry, now), click: () => navigate(`/dashboard/activity?txid=${entry.txid}`) })),
         sep,
-        { label: L('tray_all_activity', 'Show all activity'), ...shortcut('CmdOrCtrl+4'), click: () => navigate('/dashboard/activity') },
+        { label: L('tray_all_activity', 'Show all activity'), ...shortcut('CmdOrCtrl+5'), click: () => navigate('/dashboard/activity') },
       ] });
     } else {
-      items.push({ label: L('tray_activity', 'Activity'), icon: menuIcon('activity'), ...shortcut('CmdOrCtrl+4'), click: () => navigate('/dashboard/activity') });
+      items.push({ label: L('tray_activity', 'Activity'), icon: menuIcon('activity'), ...shortcut('CmdOrCtrl+5'), click: () => navigate('/dashboard/activity') });
     }
     const apps = (state.apps || []).slice(0, 5);
     if (apps.length) items.push({ label: L('tray_recent_apps', 'Open an app'), icon: menuIcon('apps'), submenu: apps.map(entry => ({ label: entry.name, click: () => openApp(entry.url) })) });

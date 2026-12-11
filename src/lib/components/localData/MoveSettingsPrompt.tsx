@@ -75,7 +75,7 @@ export default function MoveSettingsPrompt () {
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} alignItems={{ xs: 'flex-start', sm: 'center' }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography id="localdata-move-heading" variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>{t('localdata_move_title')}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'pretty' }}>{offer.waiting ? t('localdata_move_body_waiting') : t('localdata_move_body')}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'balance' }}>{offer.waiting ? t('localdata_move_body_waiting') : t('localdata_move_body')}</Typography>
         </Box>
         <Stack direction="row" gap={1} sx={{ flexShrink: 0 }}>
           <Button onClick={dismiss} sx={{ borderRadius: 999 }}>{t('localdata_move_not_now')}</Button>

@@ -7,6 +7,7 @@ import { toast } from '../utils/toast'
 import { Trans, useTranslation } from 'react-i18next'
 import { useTour } from '../components/tour/TourContext'
 import { WalletContext } from '../WalletContext'
+import { useMessagesSelector } from '../services/messaging/messagingStore'
 import AppLogo from '../components/AppLogo'
 import WalletAvatar from '../components/WalletAvatar'
 import { TRAFFIC_LIGHT_INSET, dragRegion, macWindowChrome } from '../components/shell/windowChrome'
@@ -30,17 +31,18 @@ import { buildProfileCommands, profileForShortcut, profileShortcuts } from '../c
 import { WALLET_PROFILES_CHANGED_EVENT } from './useProfileCount'
 import { readProfileColor, rememberLastOpenProfileColor, WALLET_COLOR_CHANGED_EVENT } from '../services/walletColors'
 import { OPEN_WALLET_PROFILES_EVENT, SIDEBAR_DURATION_MS, SIDEBAR_EASE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, type SidebarLayout } from './sidebarState'
-import { TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, DiamondOutlineIcon, ArrowUpIcon, ArrowDownIcon, EyeOutlineIcon, EyeOffOutlineIcon, TrashOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
+import { ChatbubbleOutlineIcon, TimeOutlineIcon, AddIcon, CheckmarkCircleIcon, ChevronForwardIcon, AppsOutlineIcon, CheckmarkIcon, ChevronUpIcon, CloseIcon, DiamondOutlineIcon, ArrowUpIcon, ArrowDownIcon, EyeOutlineIcon, EyeOffOutlineIcon, TrashOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, PencilOutlineIcon, ReceiptOutlineIcon, SettingsOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon } from '../components/icons'
 
 /** Each page's shortcut is shown in its tooltip (shell/shortcuts.ts). `id` names the tour anchor; `labelKey` is the translated label. */
 const items = [
   { id: 'wallet', labelKey: 'home_title', path: '/dashboard', icon: WalletOutlineIcon, exact: true, shortcut: 'mod+1' },
   { id: 'payments', labelKey: 'a11y_page_payments', path: '/dashboard/payments', icon: SwapHorizontalOutlineIcon, shortcut: 'mod+2' },
-  { id: 'contacts', labelKey: 'contacts_title', path: '/dashboard/contacts', icon: PeopleOutlineIcon, shortcut: 'mod+3' },
-  { id: 'activity', labelKey: 'a11y_page_activity', path: '/dashboard/activity', icon: TimeOutlineIcon, shortcut: 'mod+4' },
-  { id: 'apps', labelKey: 'a11y_page_apps', path: '/dashboard/apps', icon: AppsOutlineIcon, shortcut: 'mod+5' },
-  { id: 'collectibles', labelKey: 'collect_title', path: '/dashboard/collectibles', icon: DiamondOutlineIcon, shortcut: 'mod+6' },
-  { id: 'settings', labelKey: 'a11y_page_settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+7' },
+  { id: 'messages', labelKey: 'msg_title', path: '/dashboard/messages', icon: ChatbubbleOutlineIcon, shortcut: 'mod+3' },
+  { id: 'contacts', labelKey: 'contacts_title', path: '/dashboard/contacts', icon: PeopleOutlineIcon, shortcut: 'mod+4' },
+  { id: 'activity', labelKey: 'a11y_page_activity', path: '/dashboard/activity', icon: TimeOutlineIcon, shortcut: 'mod+5' },
+  { id: 'apps', labelKey: 'a11y_page_apps', path: '/dashboard/apps', icon: AppsOutlineIcon, shortcut: 'mod+6' },
+  { id: 'collectibles', labelKey: 'collect_title', path: '/dashboard/collectibles', icon: DiamondOutlineIcon, shortcut: 'mod+7' },
+  { id: 'settings', labelKey: 'a11y_page_settings', path: '/dashboard/settings', icon: SettingsOutlineIcon, shortcut: 'mod+8' },
 ]
 
 /** The motion every part of the sidebar shares, so labels, width and page move as one. */
@@ -61,6 +63,9 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   const { activeProfile, loginType, managers, saveEnhancedSnapshot, setActiveProfile, switchingNetwork, basketRequests, protocolRequests, certificateRequests, spendingRequests, groupPermissionRequests, counterpartyPermissionRequests, refreshAppWallet } = useContext(WalletContext)
   // Payment requests and saved or kept payments waiting on the open wallet.
   const waiting = usePaymentsWaiting()
+  // Unread messages and requests (services/messaging): a badge on Messages.
+  const unreadMessages = useMessagesSelector(s => s.unread)
+  const badgeFor = (path: string) => (path === '/dashboard/payments' ? waiting : path === '/dashboard/messages' ? unreadMessages : 0)
   const [profileOpen, setProfileOpen] = useState(false)
   const [profiles, setProfiles] = useState<WalletProfile[]>([])
   const [name, setName] = useState('')
@@ -382,13 +387,13 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   const navItem = ({ id, labelKey, path, icon: Icon, exact, shortcut }: (typeof items)[number]) => <ListItem key={path} disablePadding><ShortcutTooltip shortcut={shortcut} placement="right"><ListItemButton data-tour={`nav-${id}`} component={NavLink} exact={exact} to={path} activeClassName="wallet-nav-active" onClick={() => { setMenuOpen(false); if (floating) onPeekClose() }} sx={{ borderRadius: 2.5, my: 0.25, py: 1, px: 1.5, minHeight: 40, color: 'text.secondary', overflow: 'hidden', transition: 'background-color 120ms ease, color 120ms ease', '& .MuiListItemIcon-root': { color: 'inherit', transition: 'inherit' }, '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.04), color: 'text.primary' }, '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, '&.Mui-focusVisible': { bgcolor: theme => alpha(theme.palette.text.primary, 0.06), outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }, /* Current page: a soft fill and heavier label (NavLink also sets aria-current), no edge accent. */ '&.wallet-nav-active': { bgcolor: 'transparent', color: 'text.primary', '& .MuiListItemText-primary': { fontWeight: 600 } }, '&.wallet-nav-active:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.02) } }}>
           <ListItemIcon sx={{ minWidth: 38, color: 'inherit', position: 'relative' }}><Icon sx={{ fontSize: 21 }} />
             {/* On the rail the count has no room: a dot on the icon stands in for it. */}
-            {path === '/dashboard/payments' && waiting > 0 && <Box component="span" aria-hidden="true" sx={{ position: 'absolute', top: -2, left: 15, width: 9, height: 9, borderRadius: '50%', bgcolor: theme => theme.tokens.warning, boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`, opacity: expanded ? 0 : 1, ...motion('opacity') }} />}
+            {badgeFor(path) > 0 && <Box component="span" aria-hidden="true" sx={{ position: 'absolute', top: -2, left: 15, width: 9, height: 9, borderRadius: '50%', bgcolor: theme => (path === '/dashboard/messages' ? theme.palette.text.primary : theme.tokens.warning), boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`, opacity: expanded ? 0 : 1, ...motion('opacity') }} />}
           </ListItemIcon>
           <ListItemText primary={t(labelKey)} sx={fade} />
           {/* Named "Payments, 2 waiting": the count is read from the hidden text, not the pill. */}
-          {path === '/dashboard/payments' && waiting > 0 && <>
-            <Box component="span" sx={visuallyHidden}>, {t('nav_badge_waiting', { count: waiting })}</Box>
-            <Box component="span" aria-hidden="true" sx={{ ml: 1, minWidth: 22, height: 22, px: 0.75, borderRadius: 11, display: 'inline-grid', placeItems: 'center', flexShrink: 0, typography: 'caption', fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums', bgcolor: theme => theme.tokens.warning, color: theme => theme.tokens.textOnAccent, ...fade }}>{waiting > 99 ? '99+' : waiting}</Box>
+          {badgeFor(path) > 0 && <>
+            <Box component="span" sx={visuallyHidden}>, {t(path === '/dashboard/messages' ? 'msg_badge_unread' : 'nav_badge_waiting', { count: badgeFor(path) })}</Box>
+            <Box component="span" aria-hidden="true" sx={{ ml: 1, minWidth: 22, height: 22, px: 0.75, borderRadius: 11, display: 'inline-grid', placeItems: 'center', flexShrink: 0, typography: 'caption', fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums', bgcolor: theme => (path === '/dashboard/messages' ? theme.palette.text.primary : theme.tokens.warning), color: theme => (path === '/dashboard/messages' ? theme.palette.background.default : theme.tokens.textOnAccent), ...fade }}>{badgeFor(path) > 99 ? '99+' : badgeFor(path)}</Box>
           </>}
         </ListItemButton></ShortcutTooltip></ListItem>
 

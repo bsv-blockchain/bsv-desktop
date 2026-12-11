@@ -147,6 +147,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
           denyLabel={t('dont_allow')}
           onDeny={handleCancel}
           primaryLabel={primaryLabel}
+          compactPrimaryLabel={limitRequest ? undefined : insecure || lookalikeOf ? t('perm_pay_anyway_short') : t('perm_pay_short')}
           onPrimary={onPrimary}
           requestKey={currentPerm.requestID}
           denyAutoFocus

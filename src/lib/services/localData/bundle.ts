@@ -16,7 +16,7 @@ import { LOCAL_DATA_ITEMS, localDataItem, PERSONAL_ITEM_IDS, type LocalDataGroup
 export const LOCAL_DATA_FORMAT = 'bsv-browser-local-data'
 export const LOCAL_DATA_VERSION = 1
 /** Largest bundle read back, in characters of JSON. */
-export const MAX_BUNDLE_CHARS = 8 * 1024 * 1024
+export const MAX_BUNDLE_CHARS = 48 * 1024 * 1024
 
 export interface LocalDataBundle {
   format: typeof LOCAL_DATA_FORMAT
@@ -27,7 +27,14 @@ export interface LocalDataBundle {
   chain: string
   profileId?: string
   items: Record<string, Record<string, string>>
+  /** Messages' history for this profile: gzipped parts (messaging/history.ts), base64 */
+  messages?: LocalDataMessages
 }
+
+export interface LocalDataMessages { w: string; chats: number; parts: string[] }
+
+/** The id the Messages history row uses in a summary and in a choice of items. */
+export const MESSAGES_ITEM = 'messages'
 
 export interface LocalDataSummaryRow {
   id: string
@@ -78,7 +85,7 @@ export function summarizeLocalData (bundle: LocalDataBundle): LocalDataSummaryRo
     if (!slots) return []
     const count = Object.entries(slots).reduce((sum, [slot, raw]) => sum + item.count(raw, slot), 0)
     return count > 0 ? [{ id: item.id, label: item.label, group: item.group, count }] : []
-  })
+  }).concat(bundle.messages && bundle.messages.parts.length ? [{ id: MESSAGES_ITEM, label: 'localdata_item_messages', group: 'people' as LocalDataGroup, count: bundle.messages.chats }] : [])
 }
 
 /** Reads a bundle back (after decryption); throws on anything that isn't one. Unknown items are kept, and skipped when applied. */
@@ -101,7 +108,14 @@ export function parseLocalDataBundle (text: string): LocalDataBundle {
     chain: value.chain,
     ...(typeof value.profileId === 'string' && value.profileId ? { profileId: value.profileId } : {}),
     items,
+    ...(parseMessages(value.messages) ? { messages: parseMessages(value.messages)! } : {}),
   }
+}
+
+function parseMessages (value: any): LocalDataMessages | undefined {
+  if (!value || typeof value.w !== 'string' || !/^0[23][0-9a-f]{64}$/i.test(value.w) || !Array.isArray(value.parts)) return undefined
+  const parts = value.parts.filter((p: unknown): p is string => typeof p === 'string' && /^[A-Za-z0-9+/=]+$/.test(p)).slice(0, 100_000)
+  return parts.length ? { w: value.w, chats: Number.isSafeInteger(value.chats) && value.chats >= 0 ? value.chats : 0, parts } : undefined
 }
 
 const RESTART_KEYS = new Set(['userTheme', 'bsv-desktop-language', 'bsv-desktop-currency', 'autoLockMinutes', 'lockOnSystemSleep', 'bsv-desktop-direct-pay-v3'])
@@ -155,7 +169,8 @@ export function hasLocalDataFor (identityKey: string, chain: string, storage: Lo
 
 /** Only the chosen items of a bundle (for saving part of it). */
 export function pickLocalData (bundle: LocalDataBundle, ids: string[]): LocalDataBundle {
-  return { ...bundle, items: Object.fromEntries(Object.entries(bundle.items).filter(([id]) => ids.includes(id))) }
+  const { messages, ...rest } = bundle
+  return { ...rest, items: Object.fromEntries(Object.entries(bundle.items).filter(([id]) => ids.includes(id))), ...(messages && ids.includes(MESSAGES_ITEM) ? { messages } : {}) }
 }
 
 /** Window events that make open screens read their lists again after a bundle is brought in. */

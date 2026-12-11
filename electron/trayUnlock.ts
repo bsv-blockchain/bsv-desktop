@@ -51,7 +51,8 @@ export function createTrayUnlock(deps: TrayUnlockDeps) {
     }
   };
 
-  const unlock = async (): Promise<boolean> => {
+  /** `show: false` leaves the window where it is (the approval popup unlocks for a waiting request). */
+  const unlock = async ({ show = true }: { show?: boolean } = {}): Promise<boolean> => {
     if (!can()) return false;
     const result = await sharedBiometricUnlock(deps.unlockWithBiometrics);
     if (!result.ok) {
@@ -63,11 +64,11 @@ export function createTrayUnlock(deps: TrayUnlockDeps) {
     // Tell the page first (see above), then bring the window up.
     const win = deps.getWindow();
     if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(UNLOCKED_EXTERNALLY_CHANNEL);
-    deps.showWindow();
+    if (show) deps.showWindow();
     return true;
   };
 
-  return { canUnlockFromTray: async () => can(), unlockFromTray: unlock };
+  return { canUnlockFromTray: async () => can(), unlockFromTray: () => unlock(), unlockInBackground: () => unlock({ show: false }) };
 }
 
 let configured: Promise<ReturnType<typeof createTrayUnlock> | null> = Promise.resolve(null);
@@ -99,4 +100,10 @@ export async function canUnlockFromTray(): Promise<boolean> {
 export async function unlockFromTray(): Promise<boolean> {
   const unlocker = await configured;
   return unlocker ? unlocker.unlockFromTray() : false;
+}
+
+/** Touch ID, then the wallet opens without bringing its window forward (the approval popup). */
+export async function unlockInBackground(): Promise<boolean> {
+  const unlocker = await configured;
+  return unlocker ? unlocker.unlockInBackground() : false;
 }

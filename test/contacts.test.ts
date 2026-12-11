@@ -121,3 +121,22 @@ describe('wallet label on this computer', () => {
     expect(readWalletLabel(key('a'), storage)).toBe('')
   })
 })
+
+describe('people kept on this device (no money for the save)', () => {
+  const key = '02' + 'ab'.repeat(32)
+  it('round-trips, marks them localOnly and keeps only valid identity rows', async () => {
+    const { parseLocalBook, serializeLocalBook, localBookKey } = await import('../src/lib/pages/Dashboard/Contacts/contactsModel')
+    const raw = serializeLocalBook([{ kind: 'identity', recipient: key.toUpperCase().replace(/^02/, '02'), name: ' Alice ', favourite: true, source: 'manual', addedAt: 5 }])
+    const rows = parseLocalBook(raw)
+    expect(rows).toEqual([{ kind: 'identity', recipient: key, name: 'Alice', favourite: true, source: 'manual', addedAt: 5, localOnly: true }])
+    expect(parseLocalBook(JSON.stringify([{ recipient: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }, { recipient: key }, { recipient: key }, null]))).toHaveLength(1)
+    expect(parseLocalBook('not json')).toEqual([])
+    expect(localBookKey('02aa', 'main')).toBe('contacts-local-v1:02aa:main')
+  })
+  it('only a lack of money falls back to this device', async () => {
+    const { isInsufficientFunds } = await import('../src/lib/utils/walletErrors')
+    expect(isInsufficientFunds('Storage method createAction failed: Insufficient funds in the available inputs')).toBe(true)
+    expect(isInsufficientFunds('WERR_INSUFFICIENT_FUNDS')).toBe(true)
+    expect(isInsufficientFunds('WERR_UNAUTHORIZED')).toBe(false)
+  })
+})

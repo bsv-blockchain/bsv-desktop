@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
+import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography, type PopperProps } from '@mui/material'
 
 import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
@@ -95,6 +95,15 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, message: string) => ne
   const timer = setTimeout(() => reject(new Error(message)), ms)
   promise.then(value => { clearTimeout(timer); resolve(value) }, error => { clearTimeout(timer); reject(error) })
 })
+/**
+ * The recipient field's suggestions, in the page's flow under the field rather than floating over it:
+ * step 1 shows the chosen recipient and the lists right below the field, and a floating popup covered
+ * part of them, leaving a cut-off row (and its button) peeking out under it. In flow they push down instead.
+ */
+function InlineSuggestions({ open, children, className, role }: PopperProps) {
+  if (!open) return null
+  return <Box className={className} role={role} sx={{ position: 'static', width: '100%' }}>{typeof children === 'function' ? null : children}</Box>
+}
 /** Payment requests already announced in a toast this session, so opening Payments again doesn't repeat them. */
 const announcedRequests = new Set<string>()
 
@@ -311,8 +320,8 @@ export default function Payments() {
   const recipientOptions = useMemo(() => {
     const key = recipient.trim().toLowerCase()
     const listed = recipientLabel || !key ? [] : identitySearch.identities.filter(option => !findContact(contacts, option.identityKey))
-    if (recipientLabel || !IDENTITY_KEY.test(key) || listed.some(option => option.identityKey.toLowerCase() === key) || findContact(contacts, key)) return listed
-    return [...listed, { name: '', avatarURL: '', abbreviatedKey: '', identityKey: key, badgeIconURL: '', badgeLabel: '', badgeClickURL: '' }]
+    // A bare identifier needs no suggestion of itself: the card under the field already offers it.
+    return listed
   }, [identitySearch.identities, recipient, recipientLabel, contacts])
   /** Step 1's lists, filtered by what is typed (not by a chosen person's name). */
   const lists = useMemo(() => whoLists(contacts, recents, recipientLabel ? '' : recipient, { locale: i18n.language }), [contacts, recents, recipient, recipientLabel, i18n.language])
@@ -496,6 +505,8 @@ export default function Payments() {
       setPaid({ recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
       setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setMaxFound(null); setPayNote(''); setNoteOpen(false); setPayStep('sent'); setNotice(sent)
       setCelebrate(noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
+      // A payment started from a chat gets its card there (services/messaging/messagingStore.tsx).
+      window.dispatchEvent(new CustomEvent('payment-sent', { detail: { recipient: review.target.recipient, amount: review.amount, txid: sentTxid } }))
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)
@@ -545,8 +556,8 @@ export default function Payments() {
       notify(t('payy_request_sent')); setRequestRecipient(''); setRequestDescription('')
     } catch (error) { setError((error as Error).message || t('payy_request_failed')) } finally { release?.(); setBusy(false) }
   }
-  /** Review payment: opens the review only. Pay in the review stays a click. */
-  const canReview = !!target && !ownIdentity && validAmount(sendAmount) && !busy && !switchingNetwork && !!identity && !(target.kind === 'identity' && !!identityIssue)
+  /** Review payment: opens the review only. Pay in the review stays a click. An empty wallet stays on How much, which says so. */
+  const canReview = !!target && !ownIdentity && validAmount(sendAmount) && !busy && !switchingNetwork && !!identity && !(target.kind === 'identity' && !!identityIssue) && overview.balance !== 0
   const openReview = () => {
     if (!target || !canReview) return
     setWantReview(false); setNotice(''); setError(''); setReview({ target, amount: sendAmount!, name: recipientLabel || short(target.recipient) })
@@ -597,7 +608,7 @@ export default function Payments() {
     // This wallet itself (it can't be paid; step 1 says so): its own name, not its id.
     if (ownIdentity) return { recipient: target.recipient, kind: target.kind, name: activeProfile?.name || t('home_my_wallet'), detail: t('paystep_own_wallet_detail'), photo: undefined }
     const named = [recipientLabel, targetContact?.name].find(name => !!name && name !== shortId && name !== target.recipient)
-    return { recipient: target.recipient, kind: target.kind, name: named || shortId, detail: named ? shortId : t(target.kind === 'identity' ? 'payy_to_identity' : 'payy_to_address'), photo: targetContact?.avatarURL }
+    return { recipient: target.recipient, kind: target.kind, name: named || shortId, detail: named ? shortId : t(target.kind === 'identity' ? 'contacts_kind_identity_key' : 'contacts_kind_address'), photo: targetContact?.avatarURL }
   })()
   // This wallet itself can't be paid: whatever the link or address asked, it stays on step 1 with the warning.
   const step = clampStep(payStep, { target: !!target && !ownIdentity, review: !!review, sent: !!paid })
@@ -716,6 +727,32 @@ export default function Payments() {
   const savedForReview = review?.target.kind === 'identity' ? pending.find(row => row.recipient === review.target.recipient) : undefined
   /** Said as soon as it is typed, not only in the review (which still holds Pay back); with the fee, once typing pauses. */
   const overBalance = !review && validAmount(sendAmount) && overview.balance !== null && (sendAmount! > overview.balance || (sendAmount === settledAmount && !!preview?.over))
+  /** Nothing to spend at all: steps 1 and 2 say so up front, with Get paid. */
+  const walletEmpty = overview.balance === 0
+  /**
+   * The most that can be sent now, after the network fee (Max's answer when it has one, else the same
+   * estimate the fee line uses); null while the balance or the fee rate is still loading.
+   */
+  const spendable = useMemo(() => {
+    if (overview.balance === null) return null
+    if (overview.balance === 0) return 0
+    if (max) return max.amount
+    if (!feeRate) return null
+    return maxSendable(coins && coins.length ? coins : [overview.balance], rate).amount
+  }, [overview.balance, max, feeRate, coins, rate])
+  /** Get paid, from the empty-wallet notice: focus goes to the Get paid tab, as the notice leaves. */
+  const goGetPaid = () => { setTab('receive'); setError(''); requestAnimationFrame(() => document.getElementById('payments-tab-receive')?.focus()) }
+  const walletEmptyAlert = <Alert severity="info" id="paystep-wallet-empty" action={<Button color="inherit" size="small" onClick={goGetPaid}>{t('home_get_paid')}</Button>}>{t('paystep_wallet_empty')}</Alert>
+  /**
+   * Why the amount can't be sent, in the words that fit: more than the wallet holds (and the most it
+   * can send), more than it can send once the fee is added, or (with money in it) not even enough for the fee.
+   */
+  const amountProblem = (() => {
+    if (!overBalance || walletEmpty) return null
+    if (spendable === 0) return { text: t('payx_nothing_to_send'), useMax: false }
+    if (sendAmount! > overview.balance!) return spendable === null ? { text: t('pay_insufficient_funds'), useMax: false } : { text: t('payx_more_than_you_have', { max: formatAmount(spendable) }), useMax: true }
+    return preview?.over && preview.max > 0 ? { text: t('payx_over_max', { max: formatAmount(preview.max) }), useMax: true } : { text: t('pay_insufficient_funds'), useMax: false }
+  })()
   /** What this person was paid last time (a quick amount on step 2). */
   const lastPaidTarget = target ? recents.find(row => sameRecipient(row.recipient, target.recipient))?.lastAmount ?? null : null
   /** Someone this wallet never paid (and who imitates no one): step 1 says so, quietly. */
@@ -768,8 +805,8 @@ export default function Payments() {
             label={<Stack alignItems="center" gap={0.25} component="span"><Box className="tab-art" component="span" sx={{ display: 'block', maxWidth: '100%', overflow: 'hidden' }}><GetPaidTabArt active={tab === 'receive'} /></Box>{t('home_get_paid')}</Stack>} />
         </Tabs>
         {tab === 'send' && <Box ref={sendPanel} role="tabpanel" id="payments-panel-send" aria-labelledby="payments-tab-send" onKeyDown={onPanelKeyDown}>
-          {step === 'who' && <PayWho headingRef={headings.who} step={1} total={PAY_STEPS.length} now={now} lists={lists} onPick={pickRow} onForget={row => forgetRecent({ ...row, lastAmount: row.lastAmount ?? 0, lastPaidAt: row.lastPaidAt ?? 0 })} pasteProblem={pasteProblem}
-            search={<Autocomplete freeSolo options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || short(option.identityKey)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') pickRow({ recipient: value.identityKey, kind: IDENTITY_KEY.test(value.identityKey) ? 'identity' : 'address', name: value.name }); else if (typeof value === 'string') continueWho() }} noOptionsText={t('payy_no_options')} renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ marginInlineEnd: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{option.name || short(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, option.name ? short(option.identityKey) : ''].filter(Boolean).join(' · ') || t('contacts_kind_identity_key')}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label={t('payy_recipient')} placeholder={t('payy_recipient_placeholder')} error={!!recipient && !target && looksLikeCode} helperText={target ? undefined /* the card below says who it is */ : recipient ? looksLikeCode ? targetError : <Trans i18nKey="payy_recipient_choose" components={{ id: <IdentifierTerm about="theirs" /> }} /> : <Trans i18nKey="payy_recipient_help" components={{ id: <IdentifierTerm about="theirs" /> }} />} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}{/* Empty: scan a code from here (the clear button takes its place once something is typed). */}{!recipient && <Button size="small" onClick={() => setScan(true)} startIcon={<QrCodeOutlineIcon sx={{ fontSize: '18px !important' }} />} sx={{ ...tonal, marginInlineEnd: 0.5, flexShrink: 0, borderRadius: 99, px: 1.5, color: 'text.primary', whiteSpace: 'nowrap' }}>{t('paystep_scan')}</Button>}</> }} />} />}
+          {step === 'who' && <PayWho headingRef={headings.who} step={1} total={PAY_STEPS.length} now={now} lists={lists} onPick={pickRow} onForget={row => forgetRecent({ ...row, lastAmount: row.lastAmount ?? 0, lastPaidAt: row.lastPaidAt ?? 0 })} pasteProblem={pasteProblem} notice={walletEmpty ? walletEmptyAlert : undefined}
+            search={<Autocomplete freeSolo PopperComponent={InlineSuggestions} slotProps={{ paper: { elevation: 0, sx: theme => ({ mt: 1, border: `1px solid ${theme.tokens.hairline}`, borderRadius: 2.5, '&:empty': { display: 'none' } }) } }} options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || short(option.identityKey)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') pickRow({ recipient: value.identityKey, kind: IDENTITY_KEY.test(value.identityKey) ? 'identity' : 'address', name: value.name }); else if (typeof value === 'string') continueWho() }} noOptionsText={t('payy_no_options')} renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ marginInlineEnd: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{option.name || short(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, option.name ? short(option.identityKey) : ''].filter(Boolean).join(' · ') || t('contacts_kind_identity_key')}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label={t('payy_recipient')} placeholder={t('payy_recipient_placeholder')} error={!!recipient && !target && looksLikeCode} helperText={target ? undefined /* the card below says who it is */ : recipient ? looksLikeCode ? targetError : <Trans i18nKey="payy_recipient_choose" components={{ id: <IdentifierTerm about="theirs" /> }} /> : <Trans i18nKey="payy_recipient_help" components={{ id: <IdentifierTerm about="theirs" /> }} />} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}{/* Empty: scan a code from here (the clear button takes its place once something is typed). */}{!recipient && <Button size="small" onClick={() => setScan(true)} startIcon={<QrCodeOutlineIcon sx={{ fontSize: '18px !important' }} />} sx={{ ...tonal, marginInlineEnd: 0.5, flexShrink: 0, borderRadius: 99, px: 1.5, color: 'text.primary', whiteSpace: 'nowrap' }}>{t('paystep_scan')}</Button>}</> }} />} />}
             offer={clipOffer && !recipient && <Chip sx={tonal} icon={<CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 16 }} />} label={t('pay_clipboard_offer', { value: short(clipOffer) })} title={clipOffer} onClick={() => { const value = clipOffer; setClipOffer(null); changeRecipient(undefined as never, value, 'input'); recipientInput.current?.focus() }} />}
             chosen={target ? <Stack spacing={1.5}>
               <Box sx={{ ...row, py: 1.5, display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -787,11 +824,11 @@ export default function Payments() {
             who={recipientChip}
             amountField={<AmountInput inputRef={amountInput} valueSats={sendAmount} onChangeSats={changeAmount} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) { event.preventDefault(); openReview() } }} label={t('activity_filters_amount')} fullWidth disabled={fixedAmount !== undefined} error={overBalance} helperText={fixedAmount !== undefined ? t('payy_amount_fixed') : undefined} sx={bigAmount}
               InputProps={fixedAmount !== undefined ? undefined : { endAdornment: <InputAdornment position="end"><Button size="small" sx={[tonal, { minWidth: 56, fontWeight: 600 }]} onClick={() => void fillMax()} disabled={maxBusy || busy || switchingNetwork || overview.balance === 0} aria-busy={maxBusy} title={t('payx_max_hint')} aria-describedby="payments-max-hint">{maxBusy ? <CircularProgress size={16} aria-label={t('payx_max_working')} /> : t('payx_max')}</Button><Box component="span" id="payments-max-hint" sx={visuallyHidden}>{t('payx_max_hint')}</Box></InputAdornment> }} />}
-            quick={fixedAmount !== undefined ? [] : quickAmounts(lastPaidTarget).map(row => ({ sats: row.sats, label: row.last ? t('payments_v2_same_as_last', { amount: formatAmount(row.sats) }) : formatAmount(row.sats) }))} onQuick={sats => { changeAmount(sats); amountInput.current?.focus() }}
+            quick={fixedAmount !== undefined ? [] : quickAmounts(lastPaidTarget).filter(row => spendable === null || row.sats <= spendable).map(row => ({ sats: row.sats, label: row.last ? t('payments_v2_same_as_last', { amount: formatAmount(row.sats) }) : formatAmount(row.sats) }))} onQuick={sats => { changeAmount(sats); amountInput.current?.focus() }}
             feeLine={preview && !preview.over && validAmount(sendAmount) && sendAmount === settledAmount ? <>{t(preview.exact ? 'payx_fee' : 'payx_fee_about')} <AmountDisplay>{preview.fee}</AmountDisplay> · {t('paystep_left_after')} <AmountDisplay>{preview.after}</AmountDisplay></> : overview.balance === null ? '\u00a0' : <>{t('payments_v2_available')} <AmountDisplay>{overview.balance}</AmountDisplay></>}
             linkNote={target.note} note={payNote} onNote={setPayNote} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} noteAllowed={target.kind === 'identity'} onEnter={openReview}
-            alerts={<>{maxProblem && <Alert severity="warning">{maxProblem}</Alert>}{issueAlerts}{keyChangedAlert}{overBalance && <Alert severity="warning" action={fixedAmount === undefined && preview?.over && preview.max > 0 ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{preview?.over && preview.max > 0 ? t('payx_over_max', { max: formatAmount(preview.max) }) : preview?.over ? t('payx_nothing_to_send') : t('pay_insufficient_funds')}</Alert>}</>}
-            next={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>{t('paystep_next')}</Button><SubmitHint /></Box>} />}
+            alerts={<>{walletEmpty && walletEmptyAlert}{maxProblem && <Alert severity="warning">{maxProblem}</Alert>}{issueAlerts}{keyChangedAlert}{amountProblem && <Alert severity="warning" id="paystep-amount-problem" action={fixedAmount === undefined && amountProblem.useMax ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{amountProblem.text}</Alert>}</>}
+            next={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} aria-describedby={walletEmpty ? 'paystep-wallet-empty' : amountProblem ? 'paystep-amount-problem' : undefined} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue || walletEmpty} onClick={openReview}>{t('paystep_next')}</Button><SubmitHint /></Box>} />}
           {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
           {step === 'sent' && paid && <PaySent headingRef={headings.sent} sent={paid} first={celebrate} onDone={startOver} onPayAgain={payAgain} onSave={saveSent} />}
         </Box>}

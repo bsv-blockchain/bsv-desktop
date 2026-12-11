@@ -134,7 +134,7 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
     if (decoded.prefix[0] !== expected) throw new Error('network')
   } catch (error) {
     if ((error as Error).message === 'network') throw new Error(chain === 'main' ? say('payproto_address_testnet', 'This address is for a test network. Switch networks in Settings first.') : say('payproto_address_mainnet', 'This address is for mainnet. Switch networks in Settings first.'))
-    throw new Error(say('payproto_invalid_target', "Enter a valid wallet identifier, peerpay link, or BSV address."))
+    throw new Error(say('payproto_invalid_target', "That isn’t an identifier, payment link or BSV address. Check it and try again."))
   }
   return { kind: 'address', recipient: address, ...(amount === undefined ? {} : { amount }), ...(note ? { note } : {}) }
 }

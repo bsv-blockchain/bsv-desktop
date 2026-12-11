@@ -30,6 +30,7 @@ import {
   type SendWithResult,
   type TXIDHexString
 } from '@bsv/sdk';
+import { ADMIN_ORIGINATOR } from './lib/config';
 import { parseWalletPayload, stringifyWalletPayload } from './walletByteJson';
 import {
   beginHttpBridgeSession,
@@ -199,6 +200,12 @@ function parseOrigin(headers: Record<string, string>): string | null {
   return null;
 }
 
+/** True when `origin` (a host, maybe with a port) names the wallet's own admin originator. */
+export function isAdminOrigin (origin: string): boolean {
+  const host = origin.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/:\d+$/, '').replace(/\.$/, '')
+  return host === ADMIN_ORIGINATOR.toLowerCase()
+}
+
 // Module-level wallet ref — survives React effect cleanup/re-runs
 let _currentWallet: WalletInterface | null = null;
 let _listenerRegistered = false;
@@ -229,6 +236,8 @@ export const onWalletReady = async (
 ): Promise<(() => void) | undefined> => {
   _currentWallet = wallet;
   console.log('[onWalletReady] wallet ref updated, listenerRegistered:', _listenerRegistered);
+  // An app's request that waited while the wallet was locked can go through now (approvalPanel.ts).
+  try { window.electronAPI.approvals?.bridgeReady() } catch { /* older main */ }
 
   if (_listenerRegistered) return undefined;
   _listenerRegistered = true;
@@ -272,6 +281,17 @@ export const onWalletReady = async (
           request_id: req.request_id,
           status: 400,
           body: stringifyWalletPayload({ message: 'Origin header is required' })
+        };
+        window.electronAPI.sendHttpResponse(response);
+        return;
+      }
+
+      // The wallet's own name is never an app's: an app claiming it would skip every prompt.
+      if (isAdminOrigin(origin)) {
+        response = {
+          request_id: req.request_id,
+          status: 403,
+          body: stringifyWalletPayload({ message: 'This origin is reserved for the wallet itself' })
         };
         window.electronAPI.sendHttpResponse(response);
         return;

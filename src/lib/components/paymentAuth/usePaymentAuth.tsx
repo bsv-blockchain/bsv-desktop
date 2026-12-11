@@ -14,6 +14,8 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
+import { UserContext } from '../../UserContext'
+import { moveApprovalsToApp } from '../permissions/approvalSurface'
 import ReauthSheet from '../ReauthSheet'
 import { useAmountFormat } from '../permissions/hooks'
 import { siteLabel } from '../permissions/site'
@@ -28,6 +30,7 @@ const localStore = () => {
 export function usePaymentAuth() {
   const { t } = useTranslation()
   const { activeProfile } = useContext(WalletContext)
+  const { onFocusRequested } = useContext(UserContext)
   const amounts = useAmountFormat()
   const [ask, setAsk] = useState<Ask | null>(null)
   const pending = useRef<((ok: boolean) => void) | null>(null)
@@ -51,11 +54,14 @@ export function usePaymentAuth() {
     let plan = paymentAuthPlan(null, false)
     try { plan = paymentAuthPlan(await api.status()) } catch { /* unreadable: ask for the password */ }
     if (!plan.ask) return true
+    // The check needs the keyboard (and Touch ID's own sheet): a prompt in the popup by the tray
+    // icon moves into the app's window, which comes forward (approvalSurface.ts).
+    try { await moveApprovalsToApp(onFocusRequested) } catch { /* the check still opens */ }
     return new Promise<boolean>(resolve => {
       pending.current = resolve
       setAsk({ title, description, biometrics: plan.biometrics })
     })
-  }, [])
+  }, [onFocusRequested])
 
   /** Asks when Touch ID for payments covers `satoshis`; true right away otherwise. */
   const confirm = useCallback(async ({ satoshis, originator }: { satoshis: number; originator?: string }): Promise<boolean> => {

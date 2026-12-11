@@ -7,7 +7,7 @@
  * each one is also reachable without the keyboard.
  */
 
-export type AppCommand = 'go-wallet' | 'go-payments' | 'go-contacts' | 'go-activity' | 'go-apps' | 'go-collectibles' | 'go-settings' | 'open-settings' | 'refresh' | 'shortcuts' | 'palette' | 'lock' | 'new-payment' | 'request-payment' | 'toggle-sidebar'
+export type AppCommand = 'go-wallet' | 'go-payments' | 'go-messages' | 'go-contacts' | 'go-activity' | 'go-apps' | 'go-collectibles' | 'go-settings' | 'open-settings' | 'refresh' | 'shortcuts' | 'palette' | 'lock' | 'new-payment' | 'request-payment' | 'toggle-sidebar'
 
 /** Pages listen for this to reload their data (Cmd/Ctrl+R, or View → Refresh). */
 export const WALLET_REFRESH_EVENT = 'wallet-refresh'
@@ -15,6 +15,7 @@ export const WALLET_REFRESH_EVENT = 'wallet-refresh'
 export const COMMAND_PATHS: Partial<Record<AppCommand, string>> = {
   'go-wallet': '/dashboard',
   'go-payments': '/dashboard/payments',
+  'go-messages': '/dashboard/messages',
   'go-contacts': '/dashboard/contacts',
   'go-activity': '/dashboard/activity',
   'go-apps': '/dashboard/apps',
@@ -34,7 +35,7 @@ export const COMMAND_PATHS: Partial<Record<AppCommand, string>> = {
  */
 export const RUNS_WHILE_TYPING: ReadonlySet<AppCommand> = new Set<AppCommand>([
   'palette', 'lock', 'new-payment', 'request-payment',
-  'go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings',
+  'go-wallet', 'go-payments', 'go-messages', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings',
 ])
 
 /** Opens the keyboard shortcuts sheet (the palette's "Keyboard shortcuts" command). */
@@ -50,11 +51,12 @@ export const TOGGLE_PALETTE_EVENT = 'toggle-command-palette'
 export const SHORTCUTS: { command: AppCommand; labelKey: string; key: string }[] = [
   { command: 'go-wallet', labelKey: 'shortcuts_go_wallet', key: '1' },
   { command: 'go-payments', labelKey: 'shortcuts_go_payments', key: '2' },
-  { command: 'go-contacts', labelKey: 'shortcuts_go_contacts', key: '3' },
-  { command: 'go-activity', labelKey: 'shortcuts_go_activity', key: '4' },
-  { command: 'go-apps', labelKey: 'shortcuts_go_apps', key: '5' },
-  { command: 'go-collectibles', labelKey: 'collect_go', key: '6' },
-  { command: 'go-settings', labelKey: 'shortcuts_go_settings', key: '7' },
+  { command: 'go-messages', labelKey: 'shortcuts_go_messages', key: '3' },
+  { command: 'go-contacts', labelKey: 'shortcuts_go_contacts', key: '4' },
+  { command: 'go-activity', labelKey: 'shortcuts_go_activity', key: '5' },
+  { command: 'go-apps', labelKey: 'shortcuts_go_apps', key: '6' },
+  { command: 'go-collectibles', labelKey: 'collect_go', key: '7' },
+  { command: 'go-settings', labelKey: 'shortcuts_go_settings', key: '8' },
   { command: 'open-settings', labelKey: 'shortcuts_open_settings', key: ',' },
   { command: 'new-payment', labelKey: 'shortcuts_new_payment', key: 'N' },
   { command: 'request-payment', labelKey: 'shortcuts_request_payment', key: 'shift+N' },
@@ -90,8 +92,8 @@ export function isMacPlatform(platform: string = typeof navigator === 'undefined
 export function matchShortcut(event: KeyLike, mac: boolean): AppCommand | null {
   const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if (!modifier || event.altKey) return null
-  const digit = /^(?:Digit|Numpad)([1-7])$/.exec(event.code || '')?.[1] ?? (/^[1-7]$/.test(event.key) && !event.shiftKey ? event.key : null)
-  if (digit) return (['go-wallet', 'go-payments', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings'] as const)[Number(digit) - 1]
+  const digit = /^(?:Digit|Numpad)([1-8])$/.exec(event.code || '')?.[1] ?? (/^[1-8]$/.test(event.key) && !event.shiftKey ? event.key : null)
+  if (digit) return (['go-wallet', 'go-payments', 'go-messages', 'go-contacts', 'go-activity', 'go-apps', 'go-collectibles', 'go-settings'] as const)[Number(digit) - 1]
   // Shift is allowed for "/" (it needs Shift on many layouts); the others take no Shift,
   // so Shift+Cmd+R (force reload) and Shift+Cmd+, keep their own meanings.
   if (event.key === '/' || (event.key === '?' && event.code === 'Slash')) return 'shortcuts'

@@ -58,7 +58,7 @@ export type TrayActionRequest =
   | { action: 'switch-profile'; value: string }
   | { action: 'mute'; value: '1h' | 'tomorrow' | 'off' }
 
-export interface TraySettings { openAtLogin: boolean; keepInDock: boolean; platform: string }
+export interface TraySettings { openAtLogin: boolean; keepInDock: boolean; approvalPopup: boolean; approvalPopupAvailable: boolean; platform: string }
 
 /** Mirrors electron/globalHotkey.ts. */
 export type HotkeyId = 'off' | 'letter-b' | 'letter-w' | 'extra-b';
@@ -127,7 +127,25 @@ export interface ElectronAPI {
     /** Hide balance, switch profile, mute: from the menu (validate before applying) */
     onAction?: (callback: (request: { action: string; value: unknown }) => void) => () => void;
     getSettings: () => Promise<TraySettings>;
-    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean }) => Promise<TraySettings>;
+    setSettings: (next: { openAtLogin?: boolean; keepInDock?: boolean; approvalPopup?: boolean }) => Promise<TraySettings>;
+  };
+  /** The approval popup by the tray icon (electron/approvalPanel.ts; the page side is permissions/approvalSurface.ts). */
+  approvals?: {
+    /** where a new request is answered: the popup ('panel') or the window's bottom sheet */
+    route: (kind: 'permission' | 'typing') => Promise<'sheet' | 'panel'>;
+    /** the popup's content height (and background colour): main sizes it, and shows it the first time */
+    panelSize: (size: { height: number; background?: string }) => void;
+    hidePanel: () => void;
+    /** nothing left to show: main fades the popup out, then closes it */
+    closePanel?: () => void;
+    /** bring the app's window forward (the request moves to its bottom sheet) */
+    openApp: () => void;
+    /** Touch ID for a request waiting while locked; false when it opened the lock screen instead */
+    unlock: () => Promise<boolean>;
+    /** the app bridge listens again (the wallet opened): a request that waited can go through */
+    bridgeReady: () => void;
+    onUseSheet: (callback: () => void) => () => void;
+    onLocked: (callback: (request: { site: string } | null) => void) => () => void;
   };
   /** The device's own permission settings (electron/systemSettings.ts). */
   system?: {

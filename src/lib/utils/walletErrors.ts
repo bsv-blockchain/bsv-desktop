@@ -40,6 +40,9 @@ const RULES: Array<[RegExp, string]> = [
   [/WERR_INTERNAL|An internal error has occurred|WERR_NOT_IMPLEMENTED|^Not implemented\.?$|WERR_INVALID_OPERATION|An invalid operation was requested/i, 'wallet_err_generic'],
 ]
 
+/** Whether the wallet refused for lack of money (the one failure a contact save can fall back from). */
+export const isInsufficientFunds = (message: string) => /WERR_INSUFFICIENT_FUNDS|insufficient funds/i.test(message)
+
 export function plainWalletError(message: string, t: Translate = (key, options) => i18n.t(key, options) as string): string {
   const text = message.replace(STORAGE_WRAPPER, '')
   if (/WERR_INSUFFICIENT_FUNDS|insufficient funds/i.test(text)) {

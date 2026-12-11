@@ -47,6 +47,8 @@ import PrivacyPolicy from './pages/Policies/privacy'
 import UsagePolicy from './pages/Policies/usage'
 import NetworkSettingsDialog from './components/NetworkSettingsDialog'
 import CertTrustSheet from './components/CertTrustSheet'
+import ApprovalPanelHost from './components/permissions/ApprovalPanel'
+import SavedEverywhereNotice from './components/permissions/SavedEverywhereNotice'
 
 interface UserInterfaceProps {
   onWalletReady: (wallet: WalletInterface) => Promise<(() => void) | undefined>;
@@ -90,6 +92,8 @@ const UserInterface: React.FC<UserInterfaceProps> = ({ onWalletReady, nativeHand
                 <SystemNotifications />
                 <GroupPermissionHandler />
                 <CounterpartyPermissionHandler />
+                <ApprovalPanelHost />
+                <SavedEverywhereNotice />
                 <UpdateNotificationWrapper />
                 <NetworkSettingsDialog />
                 <CertTrustSheet />
@@ -172,6 +176,7 @@ function pageTitleKey(pathname: string): string {
   if (['apps', 'app-catalog', 'app', 'manage-app'].includes(area)) return 'a11y_page_apps'
   if (area === 'contacts') return 'contacts_title'
   if (area === 'collectibles') return 'collect_title'
+  if (area === 'messages') return 'msg_title'
   if (area === 'permissions') return 'perms_title'
   if (area === 'wallet-settings') return 'wallet_settings_title'
   if (['settings', 'basket', 'protocol', 'counterparty', 'certificate'].includes(area)) return 'a11y_page_settings'

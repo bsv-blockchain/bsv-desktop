@@ -33,11 +33,11 @@ test('registry: a saved mandala id becomes color', () => {
   expect(r.getPermissionModuleById('color')).toBe(colorPermissionModule)
 })
 
-test('main.tsx registers btms and color', async () => {
+test('main.tsx registers btms, color and rabin', async () => {
   const fs = await import('node:fs')
   const path = await import('node:path')
   const main = fs.readFileSync(path.resolve(__dirname, '../src/main.tsx'), 'utf8')
-  expect(main).toMatch(/permissionModules=\{\[btmsPermissionModule, colorPermissionModule\]\}/)
+  expect(main).toMatch(/permissionModules=\{\[btmsPermissionModule, colorPermissionModule, rabinPermissionModule\]\}/)
 })
 
 test('the Mandala module source is gone', async () => {

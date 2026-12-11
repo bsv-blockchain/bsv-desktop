@@ -23,6 +23,7 @@ import BackupCheck from './BackupCheck'
 import { requestedCheck } from './backupCheckModel'
 import { useFocusTarget } from '../Settings/useFocusTarget'
 import LocalDataBackupCard from '../../../components/localData/LocalDataBackupCard'
+import { holdContentProtection } from '../../../utils/contentProtection'
 
 export default function Security() {
   const { t } = useTranslation()
@@ -30,6 +31,8 @@ export default function Security() {
   const location = useLocation()
   const { loginType, activeProfile, managers } = useContext(WalletContext)
   const [revealed, setRevealed] = useState(false)
+  // The phrase or key on screen: out of screenshots and screen sharing until it's hidden again.
+  useEffect(() => revealed ? holdContentProtection() : undefined, [revealed])
   const [shares, setShares] = useState<string[]>([])
   const [error, setError] = useState('')
   /** The one quiet moment when a backup is made: a recovery file saved, or a set of shares created. */

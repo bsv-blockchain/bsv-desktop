@@ -13,6 +13,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 
 import { emergencyKitHtml, type KitLabels } from './emergencyKitModel'
+import { holdContentProtection } from '../../utils/contentProtection'
 
 /** How long an unanswered print window may keep the kit in the page before it is cleared anyway. */
 const FALLBACK_CLEAR_MS = 5 * 60_000
@@ -113,7 +114,7 @@ export function useEmergencyKit({ walletName, identityKey }: { walletName: strin
     busy.current = true
     setPrinting(true)
     // Out of screenshots and screen sharing while the kit exists.
-    void window.electronAPI?.setContentProtection?.(true)
+    const release = holdContentProtection()
     try {
       let created: string
       try { created = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long' }).format(new Date()) } catch { created = new Date().toDateString() }
@@ -130,7 +131,7 @@ export function useEmergencyKit({ walletName, identityKey }: { walletName: strin
       })
       await printInHiddenFrame(html)
     } finally {
-      void window.electronAPI?.setContentProtection?.(false)
+      release()
       busy.current = false
       if (mounted.current) setPrinting(false)
     }

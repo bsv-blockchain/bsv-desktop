@@ -8,7 +8,7 @@ import {
   autoPayKey, autoPayThreshold, parseLedger, parseSiteLimits, readAutoPay, saveLedger, setAutoPayThreshold, setSiteLimit, siteLimit,
   type AutoPayStorage,
 } from '../src/lib/services/autoPay/autoPaySettings'
-import { decideAutoPay, paymentWarns, type AutoPayInput } from '../src/lib/services/autoPay/autoPayDecision'
+import { decideAutoPay, isFirstPayment, paymentWarns, type AutoPayInput } from '../src/lib/services/autoPay/autoPayDecision'
 import type { SiteHistory } from '../src/lib/components/permissions/approvalHistory'
 
 const memory = (seed: Record<string, string> = {}): AutoPayStorage & { data: Record<string, string> } => {
@@ -86,7 +86,7 @@ describe('auto-pay settings, per profile', () => {
 const history = (over: Partial<SiteHistory> = {}): SiteHistory => ({ asks: 3, approvals: 3, spendApprovals: 3, largestSpend: 5_000, updatedAt: 0, ...over })
 const yes = () => ({ approve: true, reason: null })
 const base = (over: Partial<AutoPayInput> = {}): AutoPayInput => ({
-  satoshis: 500, blocked: false, paused: false, warns: false, paymentAuthRequired: false, policy: yes, ...over,
+  satoshis: 500, blocked: false, paused: false, firstPayment: false, warns: false, paymentAuthRequired: false, policy: yes, ...over,
 })
 
 describe('decideAutoPay: when a payment asks instead', () => {
@@ -105,6 +105,14 @@ describe('decideAutoPay: when a payment asks instead', () => {
     expect(decideAutoPay(base({ blocked: true })).reason).toBe('blocked')
     expect(decideAutoPay(base({ paused: true })).reason).toBe('paused')
     expect(decideAutoPay(base({ paused: null })).reason).toBe('paused')
+  })
+
+  it('asks for the first payment the person approves for a site', () => {
+    expect(decideAutoPay(base({ firstPayment: true }))).toEqual({ pay: false, reason: 'first-payment' })
+    expect(isFirstPayment(null)).toBe(true)
+    expect(isFirstPayment(history({ spendApprovals: 0, largestSpend: 0 }))).toBe(true)
+    expect(isFirstPayment(history({ spendApprovals: 0, largestSpend: 0, knownBefore: true }))).toBe(true)
+    expect(isFirstPayment(history())).toBe(false)
   })
 
   it('asks when the prompt would warn, and when Touch ID for payments covers the amount', () => {

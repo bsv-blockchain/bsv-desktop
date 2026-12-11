@@ -12,7 +12,7 @@ import {
   AUTO_PAY_CHANGED_EVENT, AUTO_PAY_COOLDOWN_MS, AUTO_PAY_DAILY_CAP_SATS, autoPayHost, autoPayThreshold,
   readAutoPay, saveLedger, setAutoPayThreshold, setSiteLimit, siteLimit, type AutoPayStorage,
 } from './autoPaySettings'
-import { decideAutoPay, paymentWarns, type AutoPayReason } from './autoPayDecision'
+import { decideAutoPay, isFirstPayment, paymentWarns, type AutoPayReason } from './autoPayDecision'
 import { approvedSites, getSiteHistory } from '../../components/permissions/approvalHistory'
 import { findLookalikeSite, knownSiteHosts } from '../../components/permissions/lookalikeSite'
 import { isBlockedNow } from '../../components/permissions/blockedApps'
@@ -116,6 +116,7 @@ export function tryAutoPay (request: AutoPayRequest): { pay: boolean; reason: Au
       renewal: request.renewal,
       blocked: isBlockedNow(request.originator),
       paused: bridgePaused,
+      firstPayment: isFirstPayment(history),
       warns: paymentWarns({ history, satoshis, insecure: isInsecureOrigin(request.originator), lookalike, lineItems: request.spending?.lineItems }),
       paymentAuthRequired: requiresPaymentAuth({ ...auth, satoshis }),
       policy: () => policy.shouldAutoApprove({ originator: host, satoshis }),

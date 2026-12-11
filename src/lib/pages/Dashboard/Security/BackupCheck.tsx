@@ -13,6 +13,7 @@ import { makePhraseCheck, phraseCheckPassed } from '../../Greeter/phraseCheckMod
 import { CheckmarkCircleIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
 import { backupCheckDue, formatBackupAge } from '../Settings/settingsHub'
 import { checkShares, type BackupCheckMethod } from './backupCheckModel'
+import { holdContentProtection } from '../../../utils/contentProtection'
 
 interface Props {
   /** this wallet's recovery phrase, from the vault; never rendered */
@@ -52,8 +53,7 @@ export default function BackupCheck({ phrase, sharesAvailable, backedUpAt, initi
   // Words and shares on screen: kept out of screenshots and screen sharing while the check is open.
   useEffect(() => {
     if (!method) return
-    void window.electronAPI?.setContentProtection?.(true)
-    return () => { void window.electronAPI?.setContentProtection?.(false) }
+    return holdContentProtection()
   }, [method])
 
   // Opened from a link: bring the check into view and put focus on it.

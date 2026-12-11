@@ -61,13 +61,20 @@ export async function appPermissionTokens(manager: PermissionsRevoker, domain: s
   })
 }
 
+/**
+ * Forgets what lets an app in without a token: approvals kept on this computer (when their token
+ * couldn't be saved) and "Until I lock" approvals, ours and the toolbox's. Disconnect does it, and
+ * so does revoking on the Permissions page (which lists tokens only). Never throws.
+ */
+export function forgetRememberedApprovals(manager: Pick<PermissionsRevoker, 'revokeSessionPermissions'> | null | undefined, domain: string): void {
+  try { forgetDeviceGrantsFor(domain) } catch { /* nothing kept */ }
+  try { sessionGrants.forgetApp(blockHost(originatorOf(domain)), currentBlockScope()) } catch { /* nothing held */ }
+  try { manager?.revokeSessionPermissions?.(originatorOf(domain)) } catch { /* nothing held */ }
+}
+
 /** Revokes everything one app holds. Never throws: a failure shows as `done: false`. */
 export async function disconnectApp(manager: PermissionsRevoker, domain: string): Promise<DisconnectResult> {
-  // approvals kept on this computer (when their token couldn't be saved) go too, and so do
-  // "Until I lock" approvals, ours and the toolbox's
-  forgetDeviceGrantsFor(domain)
-  sessionGrants.forgetApp(blockHost(originatorOf(domain)), currentBlockScope())
-  try { manager.revokeSessionPermissions?.(originatorOf(domain)) } catch { /* nothing held */ }
+  forgetRememberedApprovals(manager, domain)
   let tokens: PermissionToken[]
   try { tokens = await appPermissionTokens(manager, domain) }
   catch (problem) {

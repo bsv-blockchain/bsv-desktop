@@ -15,6 +15,8 @@ import { listRequestLog } from '../src/lib/components/permissions/requestLog'
 import { setRequestLogScope } from '../src/lib/components/permissions/requestLogStore'
 import { AUTO_PAID_EVENT, autoPaidLast24h, setAutoPayProfile, writeSiteLimitNow } from '../src/lib/services/autoPay/autoPayStore'
 import { writePaymentAuth } from '../src/lib/services/paymentAuth/paymentAuth'
+import { recordApproval } from '../src/lib/components/permissions/approvalHistory'
+import { Utils } from '@bsv/sdk'
 
 const ALICE = '02' + 'aa'.repeat(32)
 const SCOPE = { identityKey: ALICE, chain: 'main' }
@@ -45,6 +47,8 @@ beforeEach(async () => {
   vi.stubGlobal('localStorage', storage)
   setBlockedAppsScope(() => ALICE)
   setAutoPayProfile(() => ({ identityKey: ALICE, id: [1, 2, 3] }))
+  // The person approved a payment for shop.example before: auto-pay never answers a site's first.
+  recordApproval(storage, Utils.toBase64([1, 2, 3]), 'shop.example', { spend: 1_000 }, clock - 120_000)
   await new Promise(resolve => setTimeout(resolve, 0))
   pausedListener?.(false)
   for (const name of ['grantPermission', 'denyPermission'] as const) {
@@ -126,7 +130,25 @@ describe('auto-pay wiring', () => {
     expect(vi.mocked((WalletPermissionsManager.prototype as any).denyPermission)).toHaveBeenCalledWith('s2')
   })
 
-  it('asks for a payment the prompt would warn about (a large first payment)', async () => {
+  it('asks for the first payment to a site the person never paid, however small', async () => {
+    const { queue } = build()
+    await queue.spendingAuthorizationCallback(pay('n1', 1, { originator: 'new.example' }))
+    await flush()
+    expect(queued(queue)).toEqual(['n1'])
+    expect(grants()).toEqual([])
+  })
+
+  it('denies the request when the automatic grant fails, so the app is not left waiting', async () => {
+    const { queue } = build()
+    vi.mocked((WalletPermissionsManager.prototype as any).grantPermission).mockRejectedValueOnce(new Error('request gone'))
+    await queue.spendingAuthorizationCallback(pay('s1', 500))
+    await flush()
+    await flush()
+    expect(queued(queue)).toEqual([])
+    expect(vi.mocked((WalletPermissionsManager.prototype as any).denyPermission)).toHaveBeenCalledWith('s1')
+  })
+
+  it('asks for a payment the prompt would warn about (much larger than before)', async () => {
     const { queue } = build()
     await queue.spendingAuthorizationCallback(pay('s1', 50_000))
     await flush()

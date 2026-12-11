@@ -133,6 +133,17 @@ describe('re-authentication and Touch ID in the vault', () => {
     expect(vault.getSecret('snap')).toBe('S')
   })
 
+  it('verifyBiometrics failures share the rate limit with the lock screen', async () => {
+    vault.enroll({ passphrase: PASS, enableBiometrics: true, initialSecrets: { snap: 'S' } })
+    touch.pass = false
+    expect((await vault.verifyBiometrics() as any).error).toMatch(/cancelled/)
+    // A failure, as on the lock screen: the next attempt has to wait.
+    touch.pass = true
+    expect((await vault.verifyBiometrics() as any).error).toMatch(/Too many attempts/)
+    expect((await vault.verifyPassphrase(PASS) as any).error).toMatch(/Too many attempts/)
+    expect(vault.isUnlocked()).toBe(true)
+  })
+
   it('turns Touch ID off: the wrap and the key go, the password keeps working', async () => {
     vault.enroll({ passphrase: PASS, enableBiometrics: true, initialSecrets: { snap: 'S' } })
     expect(vault.status().methods).toEqual(['passphrase', 'se'])

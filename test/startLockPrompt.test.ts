@@ -112,8 +112,36 @@ describe('lock when the computer sleeps or locks: the lock', () => {
     expect(lock).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS)
     expect(lock).toHaveBeenCalledTimes(2)
-    vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * SYSTEM_LOCK_MAX_ATTEMPTS * 2)
-    expect(lock).toHaveBeenCalledTimes(SYSTEM_LOCK_MAX_ATTEMPTS)
+    // No cap by default: a busy wallet is still locked after two minutes away.
+    expect(SYSTEM_LOCK_MAX_ATTEMPTS).toBe(Number.POSITIVE_INFINITY)
+    vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 100)
+    expect(lock).toHaveBeenCalledTimes(102)
+    expect(vi.getTimerCount()).toBe(1)
+    system.stop()
+  })
+
+  it('stops asking once the computer wakes or its screen is unlocked; the next sleep starts again', () => {
+    const lock = vi.fn()
+    const system = createSystemLock({ enabled: () => true, lock })
+    system.locked()
+    vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 3)
+    expect(lock).toHaveBeenCalledTimes(4)
+    system.resumed()
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 10)
+    expect(lock).toHaveBeenCalledTimes(4)
+    system.locked()
+    expect(lock).toHaveBeenCalledTimes(5)
+    expect(vi.getTimerCount()).toBe(1)
+    system.stop()
+  })
+
+  it('still honours an explicit attempt cap', () => {
+    const lock = vi.fn()
+    const system = createSystemLock({ enabled: () => true, lock, maxAttempts: 3 })
+    system.locked()
+    vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 10)
+    expect(lock).toHaveBeenCalledTimes(3)
     expect(vi.getTimerCount()).toBe(0)
   })
 

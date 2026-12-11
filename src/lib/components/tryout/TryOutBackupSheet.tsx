@@ -25,6 +25,7 @@ import { markWalletBackedUp } from '../../services/walletCheck/backupMarker'
 import * as secrets from '../../services/secrets'
 import { toast } from '../../utils/toast'
 import { WalletContext } from '../../WalletContext'
+import { holdContentProtection } from '../../utils/contentProtection'
 
 type Step = 'save' | 'check'
 
@@ -52,11 +53,11 @@ export default function TryOutBackupSheet({ open, onClose }: { open: boolean; on
   // Secrets on screen: out of screenshots, and blurred while the window is in the background.
   useEffect(() => {
     if (!open) return
-    void window.electronAPI?.setContentProtection?.(true)
+    const release = holdContentProtection()
     const blur = () => setAway(true)
     const focus = () => setAway(false)
     window.addEventListener('blur', blur); window.addEventListener('focus', focus)
-    return () => { void window.electronAPI?.setContentProtection?.(false); window.removeEventListener('blur', blur); window.removeEventListener('focus', focus); setAway(false) }
+    return () => { release(); window.removeEventListener('blur', blur); window.removeEventListener('focus', focus); setAway(false) }
   }, [open])
 
   const identity = useMemo(() => { try { return phrase ? new PrivateKey(Utils.toArray(deriveMnemonicWallet(phrase).keyHex, 'hex')).toPublicKey().toString() : '' } catch { return activeProfile?.identityKey || '' } }, [phrase, activeProfile?.identityKey])

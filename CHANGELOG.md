@@ -4,6 +4,8 @@
 
 ### Breaking Changes
 
+- **BSV Desktop is now BSV Browser (4.0.0).** The app, its Dock and Start menu entries, its installers and its release files are named BSV Browser (`BSV-Browser-<version>-…`). The wallet's data folder and keychain entry keep their internal name (`bsv-desktop-electron`), so existing wallets open as before. An auto-update keeps the installed app where it is. On macOS, if an older `BSV-Desktop.app` is still installed beside the new app, the new app offers once, after the wallet opens, to move the old copy to the Trash. The Homebrew cask picks the new names from 4.0.0.
+
 - **1Color tokens (BRC-207) replace the `p mandala` permission module.** The desktop now hosts the upstream `@bsv/color-permission-module` 0.2.2, registered under the scheme id `color`, with the attested issuer profile and the Mandala issuer profile from `@bsv/mandala` 0.5.0. The old `p mandala` module, its prompts and its tests are deleted. Holdings in the `p mandala` basket and keys under `[2, 'p mandala token']` are not migrated.
 - Dependencies move to `@bsv/sdk` 4.2.2, `@bsv/wallet-toolbox` and `@bsv/wallet-toolbox-client` 2.18.2, `@bsv/templates` 2.3.0 and `@bsv/mandala` 0.5.x. All are npm releases; nothing is vendored. The `@bsv/auth-express-middleware` and `@bsv/payment-express-middleware` pins are dropped (toolbox 2.18 resolves 2.4.0 and 2.2.0). `listOutputs` `totalOutputs` (number or decimal string in sdk 4.0) is read as an exact count.
 

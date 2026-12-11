@@ -11,6 +11,7 @@ import { configureTrayUnlock, sharedBiometricUnlock } from './trayUnlock.js';
 import { createHotkeyController, registerHotkeyIpc } from './globalHotkey.js';
 import * as trayModule from './tray.js';
 import { buildApplicationMenu } from './appMenu.js';
+import { createOldCopyOffer } from './oldAppCopy.js';
 import { createTray, getTraySettings, handleLaunchArgs, keepRunningOnClose, launchedHidden, markQuitting, resetTrayState, showMainWindow } from './tray.js';
 import { applyPersistedProxySettings, registerNetworkIpc } from './networkSettings.js';
 import { installSessionFetch } from './sessionFetch.js';
@@ -932,6 +933,18 @@ app.whenReady().then(async () => {
   });
   // Started by a Windows taskbar task (`--tray-action=…`): do what it asks, as a second launch does.
   handleLaunchArgs(process.argv);
+  // macOS: an older BSV-Desktop.app beside this one (oldAppCopy.ts). Offered once the wallet has
+  // opened in this copy (the page reports it unlocked to the tray), a few seconds later.
+  const offerOldCopy = createOldCopyOffer({ getWindow: () => mainWindow });
+  let oldCopyTimer: NodeJS.Timeout | null = null;
+  ipcMain.on('tray:update', (event, next: unknown) => {
+    if (process.platform !== 'darwin' || !mainWindow || event.sender !== mainWindow.webContents) return;
+    if ((next as { unlocked?: unknown } | null)?.unlocked !== true || oldCopyTimer) return;
+    oldCopyTimer = setTimeout(() => {
+      oldCopyTimer = null;
+      void offerOldCopy().catch(error => console.warn('[old-copy] offer failed:', error));
+    }, 3_000);
+  });
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
   // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and

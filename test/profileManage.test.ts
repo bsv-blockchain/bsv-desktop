@@ -153,8 +153,8 @@ function makeManager(state?: unknown) {
 const three = { active: 0, profiles: [{ index: 0, name: 'Default' }, { index: 1, name: 'Work' }, { index: 2, name: 'Savings' }] }
 
 describe('recovery-phrase profile layout (snapshot config)', () => {
-  it('reads older configs unchanged, with no order or hidden fields', () => {
-    expect(parseMnemonicProfiles(three)).toEqual(three)
+  it('reads older configs: same indices and names, the default name dropped, the network added', () => {
+    expect(parseMnemonicProfiles(three)).toEqual({ active: 0, profiles: [{ index: 0, network: 'main' }, { index: 1, name: 'Work', network: 'main' }, { index: 2, name: 'Savings', network: 'main' }] })
     expect(Object.keys(parseMnemonicProfiles(three))).toEqual(['active', 'profiles'])
   })
 
@@ -192,7 +192,7 @@ describe('recovery-phrase profile layout (snapshot config)', () => {
     expect(manager.profileState.order).toEqual([1, 0])
     expect(manager.profileState.hidden).toEqual([2])
     // The new profile follows the ordered ones.
-    expect(arrangeProfiles(manager.listProfiles(), manager.getProfileLayout()).map(p => p.name)).toEqual(['Business', 'Default', 'Savings', 'Travel'])
+    expect(arrangeProfiles(manager.listProfiles(), manager.getProfileLayout()).map(p => p.name)).toEqual(['Business', 'Profile 1', 'Savings', 'Travel'])
   })
 })
 

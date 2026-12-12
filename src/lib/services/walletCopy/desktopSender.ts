@@ -30,6 +30,8 @@ export interface CopyToPhoneOptions {
   profiles: Array<Omit<ProfileOffer, 'settings'>>
   includes: string[]
   getMnemonic(): string | null
+  /** indices of removed profiles: the receiver keeps them removed (optional) */
+  removed?: number[]
   /** the settings-and-notes to carry, per profile index */
   localBundle(): unknown
   onState(state: CopyToPhoneState): void
@@ -146,7 +148,10 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
             if (!made.success || !made.settings) throw new CopyError('storage', made.error)
             profiles.push({ ...p, settings: made.settings })
           }
-          return { identityKey: opts.identityKey, chain: opts.chain, profiles, includes: opts.includes }
+          // `removed` is not in the shared protocol file (it is pinned to the phone's copy): an optional
+          // extra field that rides in the offer message, which older receivers ignore.
+          const offer = { identityKey: opts.identityKey, chain: opts.chain, profiles, includes: opts.includes, ...(opts.removed?.length ? { removed: [...opts.removed] } : {}) }
+          return offer
         },
         mnemonic: async () => {
           const phrase = opts.getMnemonic()?.trim()

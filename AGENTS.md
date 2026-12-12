@@ -224,6 +224,24 @@ Worker Process
 - Isolates errors (worker crash doesn't affect app)
 - Concurrent SQLite access via WAL mode
 
+### Encrypted History Backup (backup cache)
+
+A recovery-phrase wallet on local storage saves an encrypted copy of its transaction history to the BSV backup service (`https://backup.bsvblockchain.tech`, `DEFAULT_BACKUP_URL`). This is the same service and the same log format that BSV Wallet and the BSV Wallet app use. A phone that imports the desktop recovery phrase finds each profile's history there, and the desktop does the same for the phone. The code is in `src/lib/services/backupCache/`. Most files are ports of the phone's `core/backup/` files in `bsv-wallet` (`packages/expo-wallet-toolbox`) and keep their file names and export names.
+
+**Frozen values.** These must stay equal to the phone's, byte for byte. A change cuts off every backup that exists, and the phone and the desktop stop reading each other:
+- protocol `[2, 'wallet backup log']`, keyID `` `1 ${chain}` ``, counterparty `'self'` (`constants.ts`, `derive.ts`);
+- the key is derived from each profile's primary key `m/0'/n'`, so each profile and each network has its own account (pseudonym) on the service;
+- the encrypted envelope and the chunk format (`codec.ts`). `test/backupCacheDerive.test.ts` holds the phone's three derivation vectors. `test/backupCacheCodec.test.ts` reads blobs that the phone's own codec wrote (`test/fixtures/backupCachePhone.json`).
+- chain names are the phone's: desktop `ttn` is `teratest` in the log (`toBackupChain`). `tstn` has no backup.
+
+**Push** (`push.ts`, `pushScheduler.ts`, `walletBackup.ts`). `WalletService._buildWallet` starts a `WalletBackup` for the open profile. The primary key stays inside it. The scheduler pushes at most one chunk per call, with a pause between chunks. A pass starts after a quiet period (`noteChanged`), after the monitor worker's `tx-status-changed` event, and on a five-minute timer. `StorageElectronIPC` signals every successful write (`changeSignal.ts`). A chunk is read with `getSyncChunk` straight through `window.electronAPI.storage.callMethod` (`storageAdapter.ts`), with no storage-manager lock. The cursor (`cursor.ts`) is kept in `localStorage` and holds the identity of the database file it describes (`storageIdentityKey`). If that file changes, the push starts a new generation. The desktop writes no `appData`: the phone's pending-payment queues and contacts have no desktop tables. The desktop reads `appData` from a phone blob and drops it.
+
+**Restore** (`firstOpen.ts`, `restoreOnImport.ts`, `restore.ts`, `RemoteSyncReader.ts`). `WalletService._buildWallet` calls `restoreOnFirstOpen` before the storage services (and so the monitor worker) start. A profile is looked at until it is settled (`backupRestoreChecked-<network>-<identityKey>`). With no marker, it restores only when the local database holds no transaction and the service lists a log for the profile. A new phrase made in Greeter is marked settled at once. An unreachable service (8 second limit) leaves the profile pending (`backupRestorePending-…`) and the wallet opens; the next open looks again, even if a payment arrived. A restore that began and failed stops the wallet from opening, as on the phone, and the next open replays the log again. After three failures in a row the wallet opens without its history, so a bad log never locks a wallet out of its coins. Profile discovery can call `markRestoreChecked` for a profile it restored itself. Logout and wallet removal keep every backup key (`BACKUP_LOCAL_KEY_PREFIXES`): the database files stay on disk, so the cursor and restore state stay true for them.
+
+**Setting.** On by default, per profile (key `backupPushEnabled-<identityKey>`). The switch, the status line, "Back up now" and "Delete the backup" are on Wallet settings, Back up your wallet (`pages/Dashboard/Security/HistoryBackup.tsx`). Turning it off stops pushes only. Restore never reads it.
+
+**Network.** The service answers CORS with `*`, so the renderer calls it with `fetch`. `client.ts` limits each request to 30 seconds and a response to 64 MiB.
+
 ## Important Implementation Patterns
 
 ### Preventing Duplicate Wallet Managers

@@ -49,6 +49,9 @@ import { PermissionQueueManager } from './PermissionQueueManager'
 import { PeerPayManager } from './PeerPayManager'
 import { MessageBoxAutoReceiver, RECEIVED_RECORDS_PREFIX } from './MessageBoxAutoReceiver'
 import { DirectPayManager } from './DirectPayManager'
+import { WalletBackup, canBackUp } from './backupCache/walletBackup'
+import { restoreOnFirstOpen } from './backupCache/firstOpen'
+import { BACKUP_LOCAL_KEY_PREFIXES } from './backupCache/constants'
 import { StorageElectronIPC } from '../StorageElectronIPC'
 import { WalletDataStorageManager } from '../walletPortability/WalletDataStorageManager'
 import { isLocalStoreActive } from './localStoreActive'
@@ -94,7 +97,8 @@ function isPaymentStateKey(key: string): boolean {
 // Not kept, on purpose: address contacts (`contacts-addresses-v1:`) and private transaction notes
 // (`activity-notes-v1:`, activity/actionNotes.ts) are the wallet's own data on this computer and
 // go with the rest of it.
-const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX, 'autoLockMinutes', 'lockOnSystemSleep', SKIP_BACKUP_CHECK_KEY]
+// Also kept: the encrypted history backup's device id, cursors, restore state and opt-out (backupCache/constants.ts).
+const ALWAYS_KEPT_KEY_PREFIXES = ['payReq_', KEPT_DIRECT_PAYMENTS_PREFIX, 'autoLockMinutes', 'lockOnSystemSleep', SKIP_BACKUP_CHECK_KEY, ...BACKUP_LOCAL_KEY_PREFIXES]
 
 /**
  * Forget this computer's wallet state in local storage. Payment requests and kept direct
@@ -226,6 +230,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
   private _activeProfile: WalletProfile | null = null
   private _snapshotLoaded = false
   private _initializingBackendServices = false
+  /** The open profile's encrypted backup (services/backupCache); undefined when it cannot back up. */
+  private _backup?: WalletBackup
 
   // ---- Callbacks provided by React UI ----
   private _passwordRetriever?: (reason: string, test: (pw: string) => boolean) => Promise<string>
@@ -259,6 +265,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
   get backupStorageUrls() { return this._backupStorageUrls }
   get adminOriginator() { return this._adminOriginator }
   get managers() { return this._managers }
+  /** The open profile's backup, or undefined (not a recovery-phrase wallet, remote storage, or no backup network). */
+  get backup() { return this._backup }
   get wallet() { return this._wallet }
   get settings() { return this._effectiveSettings }
   get displayPreferences() { return this._displayPrefs }
@@ -840,6 +848,12 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       if (this._useRemoteStorage) {
         activeStorage = null // Created after wallet
       } else {
+        // History from the backup service, for a profile this install has not opened before.
+        // Before the storage services start, so the monitor never sees a replayed request.
+        if (canBackUp(this._loginType, this._useRemoteStorage, chain)) {
+          await this._restoreBackupOnFirstOpen(keyDeriver.identityKey, primaryKey, chain)
+          if (generation !== this._walletDataGeneration) throw new Error('Wallet profile changed while restoring backup')
+        }
         const electronStorage = new StorageElectronIPC(keyDeriver.identityKey, chain, serviceSettings, callbackToken)
         electronStorage.setServices(services as any)
         openedLocal = { identityKey: keyDeriver.identityKey, chain }
@@ -889,6 +903,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
       if (generation !== this._walletDataGeneration) throw new Error('Wallet profile changed while opening storage')
       this.walletData = candidate
+      this._startBackup(candidate, keyDeriver.identityKey, primaryKey, chain)
       const permissionsManager = this.permissionQueue.createPermissionsManager(wallet, {
         identityKey: keyDeriver.identityKey,
         chain,
@@ -979,6 +994,56 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._lifecycle = 'error'
       this._emitState()
       return null
+    }
+  }
+
+  /**
+   * Restore this profile's history from its backup the first time it opens here. An unreachable
+   * service, or no backup, never keeps the wallet from opening. A restore that began and failed
+   * does: the wallet must not run its monitor on a half-replayed database (backupCache/firstOpen.ts).
+   */
+  private async _restoreBackupOnFirstOpen(identityKey: string, primaryKey: number[], chain: WalletNetwork): Promise<void> {
+    let notice: ReturnType<typeof toast.loading> | undefined
+    let outcome: Awaited<ReturnType<typeof restoreOnFirstOpen>>
+    try {
+      outcome = await restoreOnFirstOpen({
+        identityKey,
+        primaryKey,
+        network: chain,
+        onRestoreStart: () => { notice = toast.loading('Restoring your wallet history from its backup…') }
+      })
+    } catch (error) {
+      // Not a restore failure: something unexpected before or after it. Open the wallet.
+      console.warn('[WalletService] Backup restore error:', error)
+      return
+    } finally {
+      if (notice !== undefined) toast.dismiss(notice)
+    }
+    if (outcome.outcome === 'restored') toast.success('Your wallet history is restored.')
+    else if (outcome.outcome === 'unreachable') console.warn('[WalletService] Backup service not reached:', outcome.error)
+    else if (outcome.outcome === 'gave-up') {
+      console.warn('[WalletService] Backup restore gave up:', outcome.error)
+      toast.warning("Couldn't restore the wallet history from its backup. This wallet opens without it.")
+    } else if (outcome.outcome === 'failed') {
+      console.warn('[WalletService] Backup restore failed:', outcome.error)
+      throw new Error("Couldn't restore your wallet history from its backup. Check your connection and try again.")
+    }
+  }
+
+  /** Start the encrypted backup of the profile just opened; it ends with the session. */
+  private _startBackup(session: WalletDataSession, identityKey: string, primaryKey: number[], chain: WalletNetwork): void {
+    this._backup = undefined
+    if (!canBackUp(this._loginType, this._useRemoteStorage, chain)) return
+    try {
+      const backup = new WalletBackup({ identityKey, primaryKey, network: chain })
+      this._backup = backup
+      session.onClose(async () => {
+        await backup.stop()
+        if (this._backup === backup) this._backup = undefined
+      })
+      backup.start()
+    } catch (error) {
+      console.warn('[WalletService] Backup could not start:', error)
     }
   }
 

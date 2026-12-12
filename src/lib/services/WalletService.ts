@@ -55,6 +55,7 @@ import { isLocalStoreActive } from './localStoreActive'
 import { WalletDataSession, walletDataCall } from '../walletPortability/session'
 import * as secrets from './secrets'
 import { deriveMnemonicWallet, verifyMnemonicWallet } from '../utils/mnemonicRecovery'
+import { profileLabel } from './profileLabel'
 import { MnemonicProfileWalletManager, defaultMnemonicProfiles, parseMnemonicProfiles, type MnemonicProfilesState } from './MnemonicProfileWalletManager'
 import { DEFAULT_CHAIN, ADMIN_ORIGINATOR, DEFAULT_SETTINGS, MESSAGEBOX_HOST } from '../config'
 import {
@@ -424,7 +425,10 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         : !!config.storageUrl
       this._useMessageBox = config.useMessageBox ?? this._networkSettings[this._selectedNetwork].useMessageBox ?? true
       this._backupStorageUrls = config.backupStorageUrls || []
-      this._mnemonicProfiles = parseMnemonicProfiles(config.mnemonicProfiles)
+      // Profiles saved before each had its own network run on the wallet's network. The open
+      // profile always runs on the network the snapshot opens (config.network), as older versions expect.
+      const profiles = parseMnemonicProfiles(config.mnemonicProfiles, this._selectedNetwork)
+      this._mnemonicProfiles = { ...profiles, profiles: profiles.profiles.map(p => p.index === profiles.active ? { ...p, network: this._selectedNetwork } : p) }
       this._captureSelectedNetworkSettings()
       setWocEndpoints(this._networkSettings)
 
@@ -498,12 +502,69 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     if (isHttpBridgePaused() || this._switchingNetwork || this._lifecycle !== 'ready' || this._wallet !== identityWallet) throw new Error('The wallet is already changing. Try again when it is ready.')
     const pending = this._pendingWalletWork('changing networks')
     if (pending) throw new Error(pending)
+    await this._reopenOnNetwork({
+      network,
+      settings: { ...this._networkSettings, [network]: resolved },
+      identityKey,
+      previousIdentity: identityKey,
+      // A recovery-phrase wallet: only the open profile moves to the new network.
+      prepare: manager => { if (manager instanceof MnemonicProfileWalletManager) manager.setActiveProfileNetwork(network) },
+    })
+  }
 
+  /**
+   * Open another recovery-phrase profile. A profile on the wallet's network opens in place; one
+   * on another network reopens the wallet on that network, as a network change does, and a
+   * failure reopens the previous profile on the previous network. The caller (the profile
+   * sheet) has checked that the wallet is idle, holds a user operation and pauses apps.
+   */
+  async switchMnemonicProfile(profileId: number[]): Promise<void> {
+    const manager = this._managers.walletManager
+    if (!(manager instanceof MnemonicProfileWalletManager)) {
+      await manager?.switchProfile(profileId)
+      return
+    }
+    const network = manager.networkOf(profileId)
+    if (network === this._selectedNetwork) {
+      await manager.switchProfile(profileId)
+      return
+    }
+    if (this._switchingNetwork || this._initInFlight || this._lifecycle !== 'ready' || !this._wallet) {
+      throw new Error('Wait for the wallet to finish opening before changing profiles.')
+    }
+    if (this._pendingDecisions()) throw new Error('Finish the current app request or payment approval before changing profiles.')
+    const openKey = manager.openPrimaryKey
+    if (!openKey) throw new Error('Wait for the wallet to finish opening before changing profiles.')
+    await this._reopenOnNetwork({
+      network,
+      settings: this._networkSettings,
+      identityKey: Utils.toHex(profileId),
+      previousIdentity: new PrivateKey(openKey).toPublicKey().toString(),
+      prepare: current => { if (current instanceof MnemonicProfileWalletManager) current.selectProfile(profileId) },
+    })
+  }
+
+  /**
+   * Rebuild from the same authenticated snapshot against another chain's data: select `network`
+   * with `settings`, let `prepare` change the profile list, save, reopen and check that
+   * `identityKey` opened. If anything fails, restore the previous configuration and wallet.
+   * App requests and pending permission decisions must finish before this runs.
+   */
+  private async _reopenOnNetwork({ network, settings, identityKey, previousIdentity, prepare }: {
+    network: WalletNetwork
+    settings: NetworkSettingsMap
+    identityKey: string
+    /** The identity open now: a failure reopens it. */
+    previousIdentity: string
+    prepare?: (manager: any) => void
+  }): Promise<void> {
     // Pause synchronously so another app cannot start between the guard and
     // snapshot capture. Storage close drains already-running in-app operations.
     const previousNetwork = this._selectedNetwork
     const previousSnapshot = this.saveEnhancedSnapshot()
     const previousSettings = this._networkSettings
+    // A profile switch arrives with apps already paused by its caller: leave them as found.
+    const wasPaused = isHttpBridgePaused()
     this._switchingNetwork = true
     this._switchingFrom = previousNetwork
     this._switchingTo = network
@@ -511,14 +572,14 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     this._emitState()
 
     const closeCurrentWallet = () => this._closeOpenWallet()
-    const reopen = async () => {
+    const reopen = async (expected: string) => {
       await closeCurrentWallet()
       await this.initialize()
       if (this.getSnapshot().lifecycle !== 'ready' || !this._wallet) {
         throw new Error(this._startupError || "The wallet couldn't connect to this network's services. Check the service URLs and try again.")
       }
       const reopenedIdentity = (await this._wallet.getPublicKey({ identityKey: true })).publicKey
-      if (reopenedIdentity !== identityKey) throw new Error("The wallet identity changed unexpectedly, so you're still on the previous network.")
+      if (reopenedIdentity !== expected) throw new Error("The wallet identity changed unexpectedly, so you're still on the previous network.")
     }
     const select = (chain: WalletNetwork, map: NetworkSettingsMap) => {
       this._selectedNetwork = chain
@@ -532,11 +593,12 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     }
 
     try {
-      select(network, { ...previousSettings, [network]: resolved })
+      select(network, settings)
+      prepare?.(this._managers.walletManager)
       // Persist the target configuration with the current identity snapshot
       // before the old manager is detached. Secrets stay inside the vault.
       await secrets.persistSnapshot(this.saveEnhancedSnapshot())
-      await reopen()
+      await reopen(identityKey)
       await secrets.persistSnapshot(this.saveEnhancedSnapshot())
       window.dispatchEvent(new CustomEvent('balance-changed'))
       window.dispatchEvent(new CustomEvent('wallet-network-changed', { detail: { chain: network } }))
@@ -544,7 +606,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       select(previousNetwork, previousSettings)
       try {
         await secrets.persistSnapshot(previousSnapshot)
-        await reopen()
+        await reopen(previousIdentity)
         // Also restore the nonsecret boot configuration after a failed switch.
         await secrets.persistSnapshot(this.saveEnhancedSnapshot())
       } catch (restoreError) {
@@ -560,7 +622,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._switchingNetwork = false
       this._switchingFrom = undefined
       this._switchingTo = undefined
-      setHttpBridgePaused(false)
+      setHttpBridgePaused(wasPaused)
       this._emitState()
     }
   }
@@ -608,9 +670,13 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
    * '' when nothing holds the wallet.
    */
   private _pendingWalletWork(action: string): string {
+    return walletChangeBlocker(`Finish the current app request or payment approval before ${action}.`, this._pendingDecisions())
+  }
+
+  /** An app request or permission decision is waiting. */
+  private _pendingDecisions(): boolean {
     const queues = this.permissionQueue.getSnapshot()
-    const decisions = queues.groupPhase === 'pending' || Object.entries(queues).some(([key, value]) => key.endsWith('Requests') && Array.isArray(value) && value.length > 0)
-    return walletChangeBlocker(`Finish the current app request or payment approval before ${action}.`, decisions)
+    return queues.groupPhase === 'pending' || Object.entries(queues).some(([key, value]) => key.endsWith('Requests') && Array.isArray(value) && value.length > 0)
   }
 
   /**
@@ -662,7 +728,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           this._adminOriginator,
           this._buildWallet.bind(this),
           () => secrets.getMnemonic(),
-          this._mnemonicProfiles
+          this._mnemonicProfiles,
+          () => this._selectedNetwork
         )
       } else if (directKeyMode) {
         walletManager = new SimpleWalletManager(
@@ -702,9 +769,13 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
           }
           const profiles = walletManager as MnemonicProfileWalletManager
           const material = profiles.activeProfileIndex === 0 ? anchor : profiles.deriveProfile(profiles.activeProfileIndex)
-          // The snapshot holds the key of the profile that was open when it was saved.
+          // The snapshot holds the key of the profile that was open when it was saved. A switch to a
+          // profile on another network saves the new open profile before it reopens, so the key can
+          // be another profile's of this phrase: still this wallet. It must derive from this phrase.
           if (walletManager.primaryKey) {
-            verifyMnemonicWallet(material.mnemonic, Utils.toHex(walletManager.primaryKey), undefined, material.profileIndex)
+            const snapshotHex = Utils.toHex(walletManager.primaryKey)
+            const savedIndex = profiles.profileIndexOfKey(snapshotHex)
+            verifyMnemonicWallet(material.mnemonic, snapshotHex, undefined, savedIndex ?? material.profileIndex)
           }
           if (!storedHex) secrets.setKeyHex(anchor.keyHex)
           await profiles.unlockActiveProfile(material)
@@ -1000,7 +1071,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       const record = walletManager.activeProfileRecord
       this._activeProfile = {
         id: Utils.toArray(identityKey, 'hex'),
-        name: record.identityKey === identityKey ? record.name : 'Default',
+        name: record.identityKey === identityKey ? profileLabel(record) : profileLabel({ index: 0 }),
         createdAt: null,
         active: true,
         identityKey,

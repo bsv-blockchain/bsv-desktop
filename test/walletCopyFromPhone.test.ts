@@ -50,7 +50,7 @@ describe('copy from phone: the profiles', () => {
   it('land at their own indices with their names; a gap gets a default profile', () => {
     const manager = new MnemonicProfileWalletManager('admin', async () => null, () => PHRASE)
     manager.adoptProfiles([{ index: 0, name: 'Everyday' }, { index: 2, name: 'Savings' }])
-    expect(manager.profileRecords().map(p => [p.index, p.name, p.identityKey === key(p.index)])).toEqual([[0, 'Everyday', true], [1, 'Profile 2', true], [2, 'Savings', true]])
+    expect(manager.profileRecords().map(p => [p.index, p.name, p.label, p.identityKey === key(p.index)])).toEqual([[0, 'Everyday', 'Everyday', true], [1, '', 'Profile 2', true], [2, 'Savings', 'Savings', true]])
     expect(manager.activeProfileIndex).toBe(0)
   })
   it('keeps names unique', () => {

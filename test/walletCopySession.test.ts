@@ -54,10 +54,11 @@ async function copy (deps = senderDeps(), receiverOver: { confirm?: boolean } = 
   const synced: Array<{ index: number, pages: unknown[] }> = []
   let created = ''
   let local: unknown = null
+  let offered: any = null
   const sender = (async () => runSender(await acceptAsResponder(suite, desk, invite, staticKeyPair, { name: 'MacBook Pro', platform: 'macos' }), deps))()
   const receiver = (async () => runReceiver(await connectAsInitiator(suite, phone, parsed.invite, { name: 'iPhone', platform: 'ios' }), {
     showCode: code => shown.push(code),
-    confirmWallet: async offer => { expect(offer.profiles.map(p => p.index)).toEqual([0, 2]); return receiverOver.confirm ?? true },
+    confirmWallet: async offer => { offered = offer; expect(offer.profiles.map(p => p.index)).toEqual([0, 2]); return receiverOver.confirm ?? true },
     createWallet: async m => { created = m },
     syncProfile: async (profile, reader) => {
       expect(await reader.makeAvailable()).toEqual(profile.settings)
@@ -70,8 +71,16 @@ async function copy (deps = senderDeps(), receiverOver: { confirm?: boolean } = 
   }))()
   // the tests await these later; mark them handled so an early rejection isn't reported as unhandled
   sender.catch(() => {}); receiver.catch(() => {})
-  return { sender, receiver, shown, deps, synced, get created () { return created }, get local () { return local } }
+  return { sender, receiver, shown, deps, synced, get created () { return created }, get local () { return local }, get offered () { return offered } }
 }
+
+describe('wallet copy: removed profiles', () => {
+  it('the offer carries the sender\'s removed indices to the receiver (an optional field)', async () => {
+    const run = await copy(senderDeps({ offer: async () => ({ identityKey: PROFILES[0].identityKey, chain: 'main', profiles: PROFILES, includes: ['records'], removed: [1] }) as any }))
+    await run.sender; await run.receiver
+    expect(run.offered.removed).toEqual([1])
+  })
+})
 
 describe('wallet copy: QR link', () => {
   it('round-trips, and refuses anything else', () => {

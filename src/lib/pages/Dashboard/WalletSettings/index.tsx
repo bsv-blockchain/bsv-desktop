@@ -26,7 +26,7 @@ import { parseBackupTime } from '../Settings/settingsHub'
 import { SettingsSection, shortKey, TONAL_BUTTON_SX, type SectionSpec } from '../Settings/settingsRows'
 import { useFocusTarget } from '../Settings/useFocusTarget'
 import { OPEN_WALLET_PROFILES_EVENT } from '../../../navigation/sidebarState'
-import { MnemonicProfileWalletManager } from '../../../services/MnemonicProfileWalletManager'
+import { MAX_PROFILE_NAME_LENGTH, MnemonicProfileWalletManager } from '../../../services/MnemonicProfileWalletManager'
 import * as secrets from '../../../services/secrets'
 import { writeWalletLabel } from '../../../services/walletLabels'
 import { toast } from '../../../utils/toast'
@@ -49,13 +49,16 @@ export default function WalletSettings() {
     setSavingName(true)
     try {
       const manager = managers.walletManager as unknown
+      let saved = name
       if (manager instanceof MnemonicProfileWalletManager) {
         await manager.renameProfile(activeProfile.id, name)
         await secrets.persistSnapshot(saveEnhancedSnapshot())
+        // The profile keeps at most 24 characters, as on the phone.
+        saved = manager.listProfiles().find(p => p.identityKey === activeProfile.identityKey)?.name || name
       } else writeWalletLabel(activeProfile.identityKey, name)
-      setActiveProfile({ ...activeProfile, name })
+      setActiveProfile({ ...activeProfile, name: saved })
       setRenaming(null)
-      toast.success(t('wallet_renamed_toast', { name }))
+      toast.success(t('wallet_renamed_toast', { name: saved }))
     } catch (error) { toast.error((error as Error)?.message || t('wallet_rename_failed')) } finally { setSavingName(false) }
   }
   const { t } = useTranslation()
@@ -129,7 +132,7 @@ export default function WalletSettings() {
           <Box sx={{ flex: 1, minWidth: 0 }}>
             {renaming !== null
               ? <Box component="form" onSubmit={event => { event.preventDefault(); void saveName() }} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, maxWidth: 420 }}>
-                  <TextField size="small" autoFocus fullWidth value={renaming} onChange={event => setRenaming(event.target.value)} disabled={savingName} inputProps={{ maxLength: 60, 'aria-label': t('wallet_rename_label') }}
+                  <TextField size="small" autoFocus fullWidth value={renaming} onChange={event => setRenaming(event.target.value)} disabled={savingName} inputProps={{ maxLength: managers.walletManager instanceof MnemonicProfileWalletManager ? MAX_PROFILE_NAME_LENGTH : 60, 'aria-label': t('wallet_rename_label') }}
                     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} />
                   <IconButton type="submit" aria-label={t('wallet_rename_save')} disabled={!renaming.trim() || savingName}><CheckmarkIcon /></IconButton>
                   <IconButton aria-label={t('wallet_rename_cancel')} onClick={() => setRenaming(null)} disabled={savingName}><CloseIcon /></IconButton>

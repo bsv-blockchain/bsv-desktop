@@ -23,7 +23,8 @@ import { PeerPayManager } from '../src/lib/services/PeerPayManager'
 import { createServices } from '../src/lib/services/createServices'
 import { defaultNetworkSettings, type NetworkSettings, type WalletNetwork } from '../src/lib/networkConfig'
 import { deriveMnemonicWallet } from '../src/lib/utils/mnemonicRecovery'
-import { _test_resetHttpBridgeSessions, isHttpBridgePaused } from '../src/lib/services/httpBridgeSession'
+import { _test_resetHttpBridgeSessions, beginUserWalletOperation, isHttpBridgePaused, setHttpBridgePaused } from '../src/lib/services/httpBridgeSession'
+import { MnemonicProfileWalletManager } from '../src/lib/services/MnemonicProfileWalletManager'
 import { colorPermissionModule } from '../src/lib/permissionModules/color'
 
 /** Registers the 1Color module as WalletContext does, so every build makes one. */
@@ -223,6 +224,53 @@ describe.skipIf(!sqliteAvailable)('runtime network changes with real wallet-tool
     expect(await colorCapability(restored)).toBe(true)
     await colorReachesModule(restored)
     expect([...stores.keys()]).toEqual(['main', 'test', 'ttn'])
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled()
+  })
+  it('opens a recovery-phrase profile on its own network, then back, and keeps it across a restart', async () => {
+    const service = await returningWallet('mnemonic')
+    const keyOf = (n: number) => deriveMnemonicWallet(phrase, n).identityKey
+    const idOf = (n: number) => Utils.toArray(keyOf(n), 'hex')
+    const identity = async (s: WalletService) => (await s.wallet!.getPublicKey({ identityKey: true })).publicKey
+    const profiles = () => service.managers.walletManager as MnemonicProfileWalletManager
+    // As the profile sheet calls it: a user operation held and apps paused around the switch.
+    const switchTo = async (n: number) => {
+      const release = beginUserWalletOperation()
+      setHttpBridgePaused(true)
+      try {
+        await service.switchMnemonicProfile(idOf(n))
+        expect(isHttpBridgePaused()).toBe(true)
+      } finally { setHttpBridgePaused(false); release() }
+    }
+    await profiles().addProfile('Trying')
+    // Same network: opens in place.
+    await switchTo(1)
+    expect(await identity(service)).toBe(keyOf(1))
+    // A network change moves only the open profile.
+    await service.applyNetworkSettings('test', defaultNetworkSettings('test'))
+    expect(service.selectedNetwork).toBe('test')
+    expect(profiles().profileState.profiles.map(p => p.network)).toEqual(['main', 'test'])
+
+    // Profile 0 is still on mainnet: opening it reopens the wallet there. Apps stay paused as the caller left them.
+    await switchTo(0)
+    expect(service.lifecycle, service.startupError).toBe('ready')
+    expect(service.selectedNetwork).toBe('main')
+    expect(await identity(service)).toBe(keyOf(0))
+
+    await switchTo(1)
+    expect(service.lifecycle, service.startupError).toBe('ready')
+    expect(service.selectedNetwork).toBe('test')
+    expect(await identity(service)).toBe(keyOf(1))
+
+    await service.walletData!.close()
+    service.managers.walletManager.destroy()
+    const restored = withColorModule(new WalletService())
+    liveWallets.push(restored)
+    restored.restoreConfigFromSnapshot()
+    await restored.initialize()
+    expect(restored.lifecycle, restored.startupError).toBe('ready')
+    expect(restored.selectedNetwork).toBe('test')
+    expect(await identity(restored)).toBe(keyOf(1))
+    expect((restored.managers.walletManager as MnemonicProfileWalletManager).profileState.profiles.map(p => p.network)).toEqual(['main', 'test'])
     expect(vi.mocked(fetch)).not.toHaveBeenCalled()
   })
 })

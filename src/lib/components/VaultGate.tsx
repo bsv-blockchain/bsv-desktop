@@ -11,8 +11,8 @@
  * its own ThemeProvider using the same palette tokens as Theme.tsx.
  *
  * Biometrics come first: with biometrics enrolled the prompt opens once by itself, like
- * 1Password: on a cold start when the window is shown and focused, and after the idle timer or
- * the computer sleeping or locking when the person comes back. Not after the person locked the
+ * 1Password: on a cold start when the window is shown and focused, and after the computer slept
+ * or locked its screen, when the person comes back. Not after the person locked the
  * app themselves, and never again after a cancel or a failure (shell/biometricAutoPrompt.ts).
  *
  * A forgotten device password has a way out: reset this computer's lock and restore the
@@ -179,7 +179,7 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
   const autoPrompted = useRef(false)
   // Why the vault locked: handed over by the page that locked (it reloads), null on a cold start.
   const [lockReason, setLockReason] = useState<LockReason | null>(() => takeLockReason())
-  // The last lock asked for with a reason (idle timer, system sleep or lock), to tell a lock that
+  // The last lock asked for with a reason (system sleep or screen lock), to tell a lock that
   // lands now apart from one the person asked for.
   const lastLockRequest = useRef<LockRequest | null>(null)
   // The window is on screen and focused; the person came back since the lock (focus, wake, pointer).

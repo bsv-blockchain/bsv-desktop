@@ -307,7 +307,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
 
   // "Lock wallet" and "Wallet profiles" in the command palette run the same code as this menu,
   // and, like its Lock button, not while a profile switch or lock is already under way. So do
-  // Cmd/Ctrl+L, File → Lock wallet and the idle timer, through LOCK_WALLET_EVENT.
+  // Cmd/Ctrl+L, File → Lock wallet and the computer's screen lock, through LOCK_WALLET_EVENT.
   const palette = {
     lockWallet: (detail?: LockWalletDetail) => { if (!busy) void lockWallet(detail) },
     openProfiles: () => setProfileOpen(true),

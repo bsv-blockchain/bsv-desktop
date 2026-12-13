@@ -124,7 +124,7 @@ export default function Dashboard() {
   }, [peek])
   const area = location.pathname.split('/')[2]
   const { t } = useTranslation()
-  // Settings → Lock automatically (off unless chosen).
+  // Locks the wallet when the computer locks its screen or sleeps (no wallet setting).
   useSystemLock()
   // Access pages sit under Apps or Settings, as Esc's "back" does (shell/routes.ts). Backup,
   // identity and trust keep their /dashboard/settings/… addresses but sit under Wallet settings.

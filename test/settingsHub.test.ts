@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appsReviewPath, BACKUP_CHECK_PATH, backupAge, backupCheckDue, filterSettings, formatBackupAge, groupRuns, monthsBetween, normalizeSettingsText, parseBackupTime, RECOMMENDED_AUTO_LOCK_MINUTES, reviewApps, securityOverview, settingMatches } from '../src/lib/pages/Dashboard/Settings/settingsHub'
-import { AUTO_LOCK_OPTIONS } from '../src/lib/components/shell/autoLock'
+import { appsReviewPath, BACKUP_CHECK_PATH, backupAge, backupCheckDue, filterSettings, formatBackupAge, groupRuns, monthsBetween, normalizeSettingsText, parseBackupTime, reviewApps, securityOverview, settingMatches } from '../src/lib/pages/Dashboard/Settings/settingsHub'
 
 describe('settings filter', () => {
   it('ignores case, accents and extra spaces', () => {
@@ -43,50 +42,45 @@ describe('security overview', () => {
 
   const NOW = new Date('2026-12-07T12:00:00.000Z')
 
-  it('is all done with a recent backup and auto-lock on', () => {
-    const overview = securityOverview({ backedUpAt: '2026-10-10T12:00:00.000Z', autoLockMinutes: 15, now: NOW })
-    expect(overview).toMatchObject({ done: 3, total: 3, next: null })
-    expect(overview.checks.map(check => check.id)).toEqual(['backup', 'backup-check', 'auto-lock'])
+  it('is all done with a recent backup', () => {
+    const overview = securityOverview({ backedUpAt: '2026-10-10T12:00:00.000Z', now: NOW })
+    expect(overview).toMatchObject({ done: 2, total: 2, next: null })
+    expect(overview.checks.map(check => check.id)).toEqual(['backup', 'backup-check'])
     expect(overview.backedUpAt?.toISOString()).toBe('2026-10-10T12:00:00.000Z')
   })
 
-  it('puts the backup first when both are missing, and has no backup to check yet', () => {
-    const overview = securityOverview({ backedUpAt: null, autoLockMinutes: 0, now: NOW })
-    expect(overview).toMatchObject({ done: 0, total: 2, next: 'backup' })
-    expect(overview.checks.map(check => check.id)).toEqual(['backup', 'auto-lock'])
+  it('puts the backup first, has no backup to check yet, and never asks for a lock timer', () => {
+    const overview = securityOverview({ backedUpAt: null, now: NOW })
+    expect(overview).toMatchObject({ done: 0, total: 1, next: 'backup' })
+    expect(overview.checks.map(check => check.id)).toEqual(['backup'])
+    expect(securityOverview({ backedUpAt: 'garbage', now: NOW })).toMatchObject({ done: 0, total: 1, next: 'backup' })
   })
 
-  it('suggests auto-lock once the wallet is backed up', () => {
-    expect(securityOverview({ backedUpAt: '2026-01-01T00:00:00.000Z', autoLockMinutes: 0, now: NOW })).toMatchObject({ done: 2, total: 3, next: 'auto-lock' })
-    expect(securityOverview({ backedUpAt: 'garbage', autoLockMinutes: 30, now: NOW })).toMatchObject({ done: 1, total: 2, next: 'backup' })
-    expect(securityOverview({ backedUpAt: null, autoLockMinutes: Number.NaN, now: NOW }).next).toBe('backup')
-  })
-
-  it('asks for a check of a backup more than a year old, before auto-lock', () => {
-    const overview = securityOverview({ backedUpAt: '2025-10-01T09:00:00.000Z', autoLockMinutes: 0, now: NOW })
-    expect(overview).toMatchObject({ done: 1, total: 3, next: 'backup-check' })
+  it('asks for a check of a backup more than a year old', () => {
+    const overview = securityOverview({ backedUpAt: '2025-10-01T09:00:00.000Z', now: NOW })
+    expect(overview).toMatchObject({ done: 1, total: 2, next: 'backup-check' })
     expect(overview.checks.find(check => check.id === 'backup-check')?.ok).toBe(false)
   })
 
   it('counts apps that can still spend but are unused, and never makes identity or biometrics the next step', () => {
-    const overview = securityOverview({ backedUpAt: '2026-10-10T12:00:00.000Z', autoLockMinutes: 15, now: NOW, apps: { staleSpending: 2, identity: 3 }, biometrics: { available: true, on: false } })
-    expect(overview.checks.map(check => check.id)).toEqual(['backup', 'backup-check', 'auto-lock', 'stale-spending', 'identity-apps', 'biometrics'])
-    expect(overview).toMatchObject({ done: 3, total: 4, next: 'stale-spending' })
+    const overview = securityOverview({ backedUpAt: '2026-10-10T12:00:00.000Z', now: NOW, apps: { staleSpending: 2, identity: 3 }, biometrics: { available: true, on: false } })
+    expect(overview.checks.map(check => check.id)).toEqual(['backup', 'backup-check', 'stale-spending', 'identity-apps', 'biometrics'])
+    expect(overview).toMatchObject({ done: 2, total: 3, next: 'stale-spending' })
     expect(overview.checks.find(check => check.id === 'stale-spending')).toMatchObject({ ok: false, count: 2 })
     expect(overview.checks.find(check => check.id === 'identity-apps')).toMatchObject({ ok: false, count: 3, advisory: true })
-    const calm = securityOverview({ backedUpAt: '2026-10-10T12:00:00.000Z', autoLockMinutes: 15, now: NOW, apps: { staleSpending: 0, identity: 1 }, biometrics: { available: true, on: false } })
-    expect(calm).toMatchObject({ done: 4, total: 4, next: null })
+    const calm = securityOverview({ backedUpAt: '2026-10-10T12:00:00.000Z', now: NOW, apps: { staleSpending: 0, identity: 1 }, biometrics: { available: true, on: false } })
+    expect(calm).toMatchObject({ done: 3, total: 3, next: null })
   })
 
   it('leaves biometrics out where this computer has none, and apps out until they are known', () => {
-    const ids = securityOverview({ backedUpAt: null, autoLockMinutes: 5, now: NOW, biometrics: { available: false, on: false }, apps: null }).checks.map(check => check.id)
-    expect(ids).toEqual(['backup', 'auto-lock'])
-    expect(securityOverview({ backedUpAt: null, autoLockMinutes: 5, now: NOW, biometrics: { available: true, on: true } }).checks.at(-1)).toMatchObject({ id: 'biometrics', ok: true })
+    const ids = securityOverview({ backedUpAt: null, now: NOW, biometrics: { available: false, on: false }, apps: null }).checks.map(check => check.id)
+    expect(ids).toEqual(['backup'])
+    expect(securityOverview({ backedUpAt: null, now: NOW, biometrics: { available: true, on: true } }).checks.at(-1)).toMatchObject({ id: 'biometrics', ok: true })
   })
 
   it('has no yearly check for wallets whose backup cannot be checked here', () => {
-    const overview = securityOverview({ backedUpAt: '2025-01-01T00:00:00.000Z', autoLockMinutes: 15, now: NOW, canCheckBackup: false })
-    expect(overview.checks.map(check => check.id)).toEqual(['backup', 'auto-lock'])
+    const overview = securityOverview({ backedUpAt: '2025-01-01T00:00:00.000Z', now: NOW, canCheckBackup: false })
+    expect(overview.checks.map(check => check.id)).toEqual(['backup'])
     expect(overview.next).toBeNull()
   })
 
@@ -94,11 +88,6 @@ describe('security overview', () => {
     expect(BACKUP_CHECK_PATH).toBe('/dashboard/settings/backup?check=phrase')
     expect(appsReviewPath('stale')).toBe('/dashboard/apps?tab=connected&filter=stale')
     expect(appsReviewPath('identity')).toBe('/dashboard/apps?tab=connected&filter=identity')
-  })
-
-  it('recommends one of the auto-lock choices Settings offers', () => {
-    expect((AUTO_LOCK_OPTIONS as readonly number[]).includes(RECOMMENDED_AUTO_LOCK_MINUTES)).toBe(true)
-    expect(RECOMMENDED_AUTO_LOCK_MINUTES).toBeGreaterThan(0)
   })
 })
 

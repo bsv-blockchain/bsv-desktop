@@ -96,7 +96,7 @@ export default function WalletHome() {
       <TryOutCard />
       {/* A wallet restored here with nothing local yet: offer to bring settings and notes along. */}
       <MoveSettingsPrompt />
-      {/* To-dos (payments waiting, backing up, auto-lock) are in the announcement bar at the top. */}
+      {/* To-dos (payments waiting, backing up, discovery) are in the announcement bar at the top. */}
       {/* What just happened, and the apps to go back to: one section with tabs, as elsewhere in the app. */}
       <Box component="section" aria-label={t('home_recent_title')}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mb: 1.5 }}>

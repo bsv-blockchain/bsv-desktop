@@ -4,7 +4,7 @@ import path from 'path'
 import { describe, expect, test } from 'vitest'
 import { homeAttention } from '../src/lib/pages/Dashboard/home/homeState'
 
-const base = { paymentsWaiting: 0, backedUpAt: new Date().toISOString(), autoLockMinutes: 15, autoLockDismissed: false }
+const base = { paymentsWaiting: 0, backedUpAt: new Date().toISOString() }
 
 describe('apps paused', () => {
   test('not shown unless paused', () => {

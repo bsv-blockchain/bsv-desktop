@@ -2,7 +2,7 @@
  * Keeps the tray menu (electron/tray.ts) in step with the open wallet: its balance as the app shows
  * it (and the counterpart), its name and network and whether that network answers, what's waiting
  * (approvals and payment requests, by name), the latest actions, the people to pay in one click,
- * the payment link, profiles, recent apps, the auto-lock timer and the notification mute. Mounted
+ * the payment link, profiles, recent apps and the notification mute. Mounted
  * inside the dashboard, so it only runs while the wallet is unlocked; going away (lock, profile
  * switch) tells the tray the wallet is locked. It also follows the tray's "go to" requests (Pay,
  * Get paid, Settings…) and applies its actions (Hide balance, Switch profile, Mute), checked first.
@@ -32,13 +32,10 @@ import { muteDeadline, readMutedUntil, writeMutedUntil, NOTIFICATIONS_MUTED_EVEN
 import { getCommands } from './commands'
 import { profileCommandId } from './profileCommands'
 import { readProfileLayout, visibleProfiles } from '../../services/profileOrder'
-import { autoLockAt } from './useAutoLock'
 import { appUrl, errorKindOf, parseTrayAction, recentItems, requesterName, trayProfileId, waitingItems } from './trayModel'
 import type { TrayWalletState } from '../../../global'
 
 const FIAT = ['USD', 'EUR', 'GBP']
-/** How often the auto-lock deadline is looked at (it moves with every key press). */
-const LOCK_TIMER_MS = 30_000
 
 export default function TraySync() {
   const tray = typeof window === 'undefined' ? undefined : window.electronAPI?.tray
@@ -58,7 +55,6 @@ export default function TraySync() {
   const [checkedAt, setCheckedAt] = useState<number | null>(null)
   const [readError, setReadError] = useState('')
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false)
-  const [lockAt, setLockAt] = useState<number | null>(null)
   const [mutedUntil, setMutedUntil] = useState(() => readMutedUntil())
   const [profiles, setProfiles] = useState<{ id: string; name: string; active: boolean }[]>([])
 
@@ -99,15 +95,6 @@ export default function TraySync() {
     window.addEventListener('online', up)
     window.addEventListener('offline', down)
     return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down) }
-  }, [])
-
-  // The auto-lock deadline, to the minute (so key presses don't resend the state).
-  useEffect(() => {
-    const look = () => { const at = autoLockAt(); setLockAt(at ? Math.ceil(at / 60_000) * 60_000 : null) }
-    look()
-    const timer = window.setInterval(look, LOCK_TIMER_MS)
-    window.addEventListener('auto-lock-changed', look)
-    return () => { window.clearInterval(timer); window.removeEventListener('auto-lock-changed', look) }
   }, [])
 
   // The notification mute (set here from the tray, or anywhere else).
@@ -194,7 +181,6 @@ export default function TraySync() {
     online,
     checkedAt: checkedAt || undefined,
     errorKind: errorKindOf(readError, online),
-    autoLockAt: lockAt || undefined,
     waiting,
     recent,
     paymentLink: paymentLink || undefined,

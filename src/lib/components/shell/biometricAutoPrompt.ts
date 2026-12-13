@@ -3,7 +3,7 @@
  *
  * - Cold start (the app opened, or the window first shown from the tray): once the window is
  *   on screen and focused.
- * - Locked by the idle timer or because the computer slept or locked: not straight away (nobody
+ * - Locked because the computer slept or locked its screen: not straight away (nobody
  *   is there), but when the person comes back: the window gains focus, the screen is unlocked or
  *   the computer wakes, or the pointer moves over the window.
  * - Locked by the person (the Lock button, Cmd/Ctrl+L, the palette, logging out): never; they
@@ -15,20 +15,19 @@
  * Locking reloads the window, so why it locked is handed to the next page in sessionStorage.
  */
 
-/** Why the vault locked: the person, the idle timer, or the computer sleeping or locking. */
-export type LockReason = 'user' | 'idle' | 'system'
+/** Why the vault locked: the person, or the computer sleeping or locking its screen. */
+export type LockReason = 'user' | 'system'
 
 /** sessionStorage: the reason for the lock that is about to reload the window. Read once. */
 export const LOCK_REASON_KEY = 'vaultLockReason'
 
-/** A lock request for idle or system counts for a lock that lands within this long of it. */
+/** A system lock request counts for a lock that lands within this long of it. */
 export const LOCK_REQUEST_WINDOW_MS = 15_000
 
 export interface LockRequest { reason: LockReason; at: number }
 
 /**
- * Which reason the vault lock that just happened had. Only the idle timer and the system lock
- * ask with a reason; every other lock (the menu button, the palette, Cmd/Ctrl+L, logout) is
+ * Which reason the vault lock that just happened had. Only the system lock asks with a reason; every other lock (the menu button, the palette, Cmd/Ctrl+L, logout) is
  * the person's own.
  */
 export function lockReasonFor(lastRequest: LockRequest | null | undefined, now: number, windowMs = LOCK_REQUEST_WINDOW_MS): LockReason {
@@ -37,7 +36,7 @@ export function lockReasonFor(lastRequest: LockRequest | null | undefined, now: 
   return age >= 0 && age <= windowMs ? lastRequest.reason : 'user'
 }
 
-const isReason = (value: unknown): value is LockReason => value === 'user' || value === 'idle' || value === 'system'
+const isReason = (value: unknown): value is LockReason => value === 'user' || value === 'system'
 
 const session = (): Storage | undefined => {
   try { return typeof sessionStorage === 'undefined' ? undefined : sessionStorage } catch { return undefined }

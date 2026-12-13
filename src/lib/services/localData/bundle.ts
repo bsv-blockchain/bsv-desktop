@@ -104,7 +104,7 @@ export function parseLocalDataBundle (text: string): LocalDataBundle {
   }
 }
 
-const RESTART_KEYS = new Set(['userTheme', 'bsv-desktop-language', 'bsv-desktop-currency', 'autoLockMinutes', 'lockOnSystemSleep', 'bsv-desktop-direct-pay-v3'])
+const RESTART_KEYS = new Set(['userTheme', 'bsv-desktop-language', 'bsv-desktop-currency', 'bsv-desktop-direct-pay-v3'])
 
 /**
  * Brings a bundle into this computer for `scope`'s wallet. Merge never removes anything here.

@@ -22,7 +22,6 @@ import { blockedAppsKey, blockHost, MAX_BLOCKED_APPS, type BlockedApp } from '..
 import { HISTORY_KEY_PREFIX, MAX_SITES } from '../../components/permissions/approvalHistory'
 import { DURATION_KEY_PREFIX, durationsFor, type PromptKind } from '../../components/permissions/promptDuration'
 import { forgottenStorageKey, parseRecents, RECENT_LIMIT, recentsStorageKey, type RecentRecipient } from '../../pages/Dashboard/Payments/recentRecipients'
-import { AUTO_LOCK_KEY, LOCK_ON_SLEEP_KEY } from '../../components/shell/autoLock'
 import { NOTIFICATIONS_KEY } from '../../utils/notificationSettings'
 import { DIRECT_PAY_SETTINGS_KEY } from '../../utils/directPaySettings'
 import { HIDE_BALANCE_KEY } from '../../pages/Dashboard/home/homeState'
@@ -289,11 +288,6 @@ const display = settings('display', 'localdata_item_display', {
   [SIDEBAR_COLLAPSED_KEY]: oneOf('1'),
 })
 
-const locking = settings('locking', 'localdata_item_locking', {
-  [AUTO_LOCK_KEY]: raw => /^\d{1,4}$/.test(raw) && Number(raw) > 0 ? raw : null,
-  [LOCK_ON_SLEEP_KEY]: oneOf('0'),
-})
-
 const approvalChoices = settings('approvalChoices', 'localdata_item_approval_choices', Object.fromEntries(
   PROMPT_KINDS.map(kind => [`${DURATION_KEY_PREFIX}:${kind}`, (raw: string) => (durationsFor(kind) as string[]).includes(raw) ? raw : null])
 ))
@@ -327,7 +321,7 @@ const walletLook: LocalDataItem = {
 export const LOCAL_DATA_ITEMS: readonly LocalDataItem[] = [
   addressContacts, notes, recentPeople,
   recentApps, blockedApps, approvalHistory, approvalChoices,
-  display, locking, notifications, directPay, walletLook,
+  display, notifications, directPay, walletLook,
 ]
 
 export const localDataItem = (id: string): LocalDataItem | undefined => LOCAL_DATA_ITEMS.find(item => item.id === id)

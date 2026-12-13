@@ -24,7 +24,7 @@ import { WALLET_REFRESH_EVENT, hasOpenOverlay } from '../../components/shell/sho
 import WhatsNew from '../../components/shell/WhatsNew'
 import AnnouncementBar from '../../components/shell/AnnouncementBar'
 import { dragRegion } from '../../components/shell/windowChrome'
-import { useAutoLock } from '../../components/shell/useAutoLock'
+import { useSystemLock } from '../../components/shell/useSystemLock'
 import WalletHome from './WalletHome'
 import Activity from './Activity'
 import Contacts from './Contacts'
@@ -125,7 +125,7 @@ export default function Dashboard() {
   const area = location.pathname.split('/')[2]
   const { t } = useTranslation()
   // Settings → Lock automatically (off unless chosen).
-  useAutoLock()
+  useSystemLock()
   // Access pages sit under Apps or Settings, as Esc's "back" does (shell/routes.ts). Backup,
   // identity and trust keep their /dashboard/settings/… addresses but sit under Wallet settings.
   // A page under Wallet settings gets its own last step: Wallet / Wallet settings / Identity.

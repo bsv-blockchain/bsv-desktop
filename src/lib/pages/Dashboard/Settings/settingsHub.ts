@@ -35,7 +35,7 @@ export function filterSettings<T extends SearchableSetting>(settings: readonly T
  * others appear when the page knows enough to judge them (a backup to age, biometrics this computer
  * has, apps that have been connected).
  */
-export type SecurityCheckId = 'backup' | 'backup-check' | 'auto-lock' | 'biometrics' | 'stale-spending' | 'identity-apps'
+export type SecurityCheckId = 'backup' | 'backup-check' | 'biometrics' | 'stale-spending' | 'identity-apps'
 
 export interface SecurityCheck {
   id: SecurityCheckId
@@ -56,9 +56,6 @@ export interface SecurityOverview {
   /** when the recovery phrase was last saved, copied, split or checked, if it was */
   backedUpAt: Date | null
 }
-
-/** The choice "Turn on" makes when auto-lock is off: long enough not to get in the way. */
-export const RECOMMENDED_AUTO_LOCK_MINUTES = 15
 
 /** A backup older than this is worth checking: paper fades, drawers move, shares get lost. */
 export const BACKUP_CHECK_MONTHS = 12
@@ -131,7 +128,6 @@ export function reviewApps(apps: readonly { domain: string; lastUsed?: number }[
 
 export interface SecurityInputs {
   backedUpAt: string | null | undefined
-  autoLockMinutes: number
   now?: Date
   /** this computer's biometrics (Touch ID, Windows Hello); leave out when there are none */
   biometrics?: { available: boolean; on: boolean } | null
@@ -144,16 +140,15 @@ export interface SecurityInputs {
 /**
  * The security status, after 1Password's Watchtower: each item a plain status with one fix. A
  * backup matters most (without one, losing this computer loses the wallet), then checking an old
- * backup still works, then locking, then apps that can still spend but aren't used. Two items are
+ * backup still works, then apps that can still spend but aren't used. Two items are
  * for information only, shown but never counted or offered as the next step: apps that can see
  * who you are (often on purpose), and biometrics (a convenience, not a fix: its row is a switch
  * that turns Touch ID on or off at any time, as is the one under Settings → Security).
  */
-export function securityOverview({ backedUpAt, autoLockMinutes, now = new Date(), biometrics, apps, canCheckBackup = true }: SecurityInputs): SecurityOverview {
+export function securityOverview({ backedUpAt, now = new Date(), biometrics, apps, canCheckBackup = true }: SecurityInputs): SecurityOverview {
   const backupDate = parseBackupTime(backedUpAt)
   const checks: SecurityCheck[] = [{ id: 'backup', ok: backupDate !== null }]
   if (backupDate && canCheckBackup) checks.push({ id: 'backup-check', ok: !backupCheckDue(backupDate, now) })
-  checks.push({ id: 'auto-lock', ok: Number.isFinite(autoLockMinutes) && autoLockMinutes > 0 })
   if (apps) {
     checks.push({ id: 'stale-spending', ok: apps.staleSpending === 0, count: apps.staleSpending })
     checks.push({ id: 'identity-apps', ok: apps.identity === 0, count: apps.identity, advisory: true })

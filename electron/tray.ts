@@ -59,8 +59,6 @@ export interface TrayWalletState {
   checkedAt?: number;
   /** the last read failed: the network couldn't be reached */
   errorKind?: 'offline' | 'unreachable';
-  /** when the idle timer will lock the wallet (ms); none when "Lock automatically" is off */
-  autoLockAt?: number;
   /** what's waiting, named (at most 5); amounts already formatted, left out while hidden */
   waiting?: TrayWaitingItem[];
   /** the latest actions (at most 5) */
@@ -491,15 +489,6 @@ export function statusLine(view: TrayWalletState, now: number): string {
   return `${network} · ${L('tray_status_up_to_date', 'Up to date')} · ${checked}`;
 }
 
-/** "Locks in 12 min" under Lock, or nothing when the timer is off or already due. */
-export function lockTimerLine(view: TrayWalletState, now: number): string {
-  if (!view.autoLockAt) return '';
-  const left = view.autoLockAt - now;
-  if (left <= 0) return '';
-  if (left < 60_000) return L('tray_locks_soon', 'Locks in less than a minute');
-  return L('tray_locks_in', 'Locks in {{count}} min', { count: Math.ceil(left / 60_000) });
-}
-
 function waitingLabel(item: TrayWaitingItem): string {
   if (item.kind === 'request') {
     const who = item.who || L('tray_someone', 'Someone');
@@ -626,8 +615,6 @@ function buildMenu(now = Date.now()): Menu {
     }
     if (state.identityKey) items.push({ label: L('tray_copy_key', 'Copy identifier'), icon: menuIcon('copy'), click: () => clipboard.writeText(state.identityKey!) });
     items.push({ label: L('tray_lock', 'Lock wallet'), icon: menuIcon('lock'), ...shortcut('CmdOrCtrl+L'), click: lockWallet });
-    const timer = lockTimerLine(state, now);
-    if (timer) items.push({ label: timer, enabled: false });
     items.push(
       sep,
       { label: L('tray_open', `Open ${DISPLAY_NAME}`), icon: menuIcon('open'), click: () => showMainWindow() },
@@ -801,7 +788,6 @@ export function sanitizeState(value: Record<string, any>): TrayWalletState {
     online: value.online !== false,
     checkedAt: when(value.checkedAt),
     errorKind: value.errorKind === 'offline' || value.errorKind === 'unreachable' ? value.errorKind : undefined,
-    autoLockAt: when(value.autoLockAt),
     waiting: list(value.waiting, 5).filter(entry => entry.kind === 'spend' || entry.kind === 'access' || entry.kind === 'request')
       .map(entry => ({ kind: entry.kind as TrayWaitingItem['kind'], who: str(entry.who, 60) || '', amount: str(entry.amount, 40) })),
     recent: list(value.recent, 5).filter(entry => typeof entry.txid === 'string' && TXID.test(entry.txid))

@@ -36,8 +36,6 @@ export interface TrayWalletState {
   checkedAt?: number
   /** the last read failed for lack of a network */
   errorKind?: 'offline' | 'unreachable'
-  /** when the idle timer locks the wallet (ms); none when it's off */
-  autoLockAt?: number
   /** up to 5 things waiting, named; amounts formatted, left out while the balance is hidden */
   waiting?: { kind: 'spend' | 'access' | 'request'; who: string; amount?: string }[]
   /** the latest actions (up to 5) */

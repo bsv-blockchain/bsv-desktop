@@ -230,12 +230,12 @@ const VaultGate: React.FC<Props> = ({ children, onReady, appName = 'BSV Browser'
     }
     const onLockRequested = (event: Event) => {
       const detail = (event as CustomEvent<LockWalletDetail>).detail
-      lastLockRequest.current = { reason: detail?.reason || (detail?.auto ? 'idle' : 'user'), at: Date.now() }
+      lastLockRequest.current = { reason: detail?.reason || 'user', at: Date.now() }
     }
     const onLocked = () => {
       // Locked: show unlock, never re-enroll. The person locked it (or logged out): don't open
-      // the biometric prompt by itself; they're right here and chose to lock. The idle timer or
-      // the computer sleeping: open it when they come back. Locking reloads the window, so the
+      // the biometric prompt by itself; they're right here and chose to lock. The computer
+      // sleeping or locking its screen: open it when they come back. Locking reloads the window, so the
       // reason goes to the next page too.
       const reason = lockReasonFor(lastLockRequest.current, Date.now())
       lastLockRequest.current = null

@@ -2,13 +2,15 @@
  * Faces in Messages. Other people wear what Contacts gives them (ContactAvatar: their certificate's
  * photo when they're saved with one, else their sigil); you wear your own profile's avatar
  * (WalletAvatar, with the profile's name and colour, as in the profile menu). A group is up to
- * three of its members' faces overlapping. All decorative: the name is written beside them.
+ * three of its members' faces overlapping. An agent's face has a sparkles badge (agents.tsx).
+ * All decorative: the name is written beside them.
  */
 import { useCallback, useContext } from 'react'
 import { Box } from '@mui/material'
 import WalletAvatar from '../../../components/WalletAvatar'
 import { WalletContext } from '../../../WalletContext'
 import ContactAvatar from '../Contacts/ContactAvatar'
+import { AgentBadge, useAgent } from './agents'
 import { useContacts } from '../Contacts/useContacts'
 import { findContact } from '../Contacts/contactsModel'
 
@@ -31,8 +33,11 @@ function SelfAvatar ({ size }: { size: number }) {
 }
 
 export function PersonAvatar ({ person, me, size = 40, faceOf }: { person: string; me?: string; size?: number; faceOf?: FaceOf }) {
+  const agent = useAgent(person)
   if (me && person === me) return <SelfAvatar size={size} />
-  return <ContactAvatar contact={{ name: '', recipient: person, kind: 'identity', avatarURL: faceOf?.(person) }} size={size} />
+  const face = <ContactAvatar contact={{ name: '', recipient: person, kind: 'identity', avatarURL: faceOf?.(person) }} size={size} />
+  // An agent wears a small sparkles badge at the bottom right.
+  return agent ? <Box sx={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>{face}<AgentBadge size={size} /></Box> : face
 }
 
 /**

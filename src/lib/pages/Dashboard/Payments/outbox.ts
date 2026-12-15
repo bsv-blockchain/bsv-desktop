@@ -51,6 +51,17 @@ export const addToOutbox = (key: string, row: OutgoingPayment) => updateOutbox(k
 export const markOutboxDelivered = (key: string, txid: string) =>
   updateOutbox(key, rows => rows.map(row => (row.txid === txid ? { ...row, delivered: true } : row)))
 
+/** A chat payment's card is in its chat (or can never go): it isn't posted again. */
+export const markOutboxCarded = (key: string, txid: string) =>
+  updateOutbox(key, rows => rows.map(row => (row.txid === txid && row.chat ? { ...row, chat: { ...row.chat, carded: true } } : row)))
+
+/**
+ * A saved payment to `recipient` for at least `sats` that hasn't been delivered yet: paying them
+ * again for the same thing would pay twice (a chat's request asks for it once).
+ */
+export const undeliveredTo = (rows: readonly OutgoingPayment[] | null, recipient: string, sats: number): OutgoingPayment | undefined =>
+  (rows ?? []).find(row => !row.delivered && row.recipient.toLowerCase() === recipient.toLowerCase() && row.amount >= sats)
+
 /** Calls `fn` with the outbox key after every write in this window; returns the unsubscribe. */
 export function subscribeOutbox(fn: (key: string) => void): () => void {
   const listener = (event: Event) => fn((event as CustomEvent<{ key: string }>).detail.key)

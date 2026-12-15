@@ -298,7 +298,9 @@ describe('join-me', () => {
     await bob.m.addPeople(chat, [mallory.w])
     await bob.m.rename(chat, 'Plans')
     await settle(alice.m, bob.m)
-    expect(alice.m.chat(chat)?.persons).toContain(mallory.w)
+    // A member's list can't add people for everyone: only the group's own members count (security
+    // audit M1), so Mallory, never in the group, isn't listed on Alice's side at all.
+    expect(alice.m.chat(chat)?.persons).not.toContain(mallory.w)
     expect(alice.m.chat(chat)?.asked ?? []).not.toContain(mallory.w)
 
     const target = { w: alice.w, d: alice.d }

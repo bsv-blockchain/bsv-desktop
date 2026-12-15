@@ -2,6 +2,11 @@ import { PeerPayClient } from '@bsv/message-box-client'
 import { P2PKH, PublicKey, Random, Transaction, Utils, WalletInterface } from '@bsv/sdk'
 import { PAYMENT_PROTOCOL } from './broadcast'
 import { identityKey, validAmount } from './paymentProtocol'
+/**
+ * A payment made from a chat (services/messaging/chatPayments.ts): its chat, and for a command what
+ * the card says. `ctx`: the Pay screen's nonce it was armed with. `carded`: its card is in the chat.
+ */
+export interface ChatPaymentRef { chat: string; ctx: string; verb?: 'pay' | 'tip'; bound?: string; for?: string; memo?: string; label?: string; carded?: boolean }
 export interface OutgoingPayment {
   txid: string
   recipient: string
@@ -12,6 +17,8 @@ export interface OutgoingPayment {
   request?: { requestId: string; messageId: string }
   /** How it was first sent; rows saved before direct payments existed are message box rows. */
   via?: 'messagebox' | 'direct'
+  /** Paid from a chat: its card goes there once the payment is delivered, however late. */
+  chat?: ChatPaymentRef
   token: { transaction: number[]; amount: number; outputIndex: number; customInstructions: { derivationPrefix: string; derivationSuffix: string } }
 }
 /** Persist the signed token before any broadcast or delivery, so retry never pays twice. */

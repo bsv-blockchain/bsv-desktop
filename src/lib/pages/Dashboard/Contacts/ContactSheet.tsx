@@ -23,6 +23,7 @@ import { useHideBalance } from '../activity/useHideBalance'
 import ContactAvatar from './ContactAvatar'
 import { cleanName, contactLabel, NAME_MAX, type Contact } from './contactsModel'
 import { useContacts } from './useContacts'
+import { InCommon } from '../Messages/InCommon'
 import { permissionFor, useRequestPermissions } from '../Payments/useRequestPermissions'
 import AmountDisplay from '../../../components/AmountDisplay'
 import { canFindReceived, contactTotals, readContactPayments, receivedLabels, sentLabels } from './contactPayments'
@@ -135,6 +136,9 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest, onMes
       </Box>
       <CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 18, color: 'text.secondary' }} />
     </ButtonBase>
+
+    {/* The workspaces and channels you share with them, as Messages knows them. */}
+    {view.kind === 'identity' && <InCommon person={view.recipient} onNavigate={onClose} sx={{ mt: 3 }} />}
 
     {/* Whether they may send you payment requests (the message box's allow / block), for people only. */}
     {view.kind === 'identity' && requests.available && <Stack component="label" direction="row" alignItems="center" gap={2} sx={{ mt: 1.5, px: 2, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, cursor: 'pointer' }}>

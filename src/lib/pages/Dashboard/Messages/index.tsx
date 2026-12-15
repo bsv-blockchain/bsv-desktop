@@ -1,47 +1,75 @@
 /**
- * Messages: end-to-end encrypted chats with people, one to one or in groups, over the app's
- * MessageBox server (services/messaging). Nothing goes on chain.
+ * Messages: end-to-end encrypted chats with people over the app's MessageBox server
+ * (services/messaging). Nothing goes on chain. Laid out like Slack, in BSV Browser's style:
  *
- * Two panes: the conversations (requests from people who aren't contacts first, under their own
- * heading; then chats, latest first) and the open one (Thread.tsx). On a narrow window, one at a
- * time. New chat picks people from Contacts (or a pasted identity key); several make a group.
- * The details sheet renames a group, lists the people (one entry each, with their devices),
- * adds people, mutes, requests money, and leaves. The ⋯ menu marks everything read, checks for
- * messages, and opens this profile's devices (with how to link another) and how long this
- * computer keeps messages. Each chat in the list has its own menu (⋯ on hover, or right-click):
- * mark as read, mute, leave. Leaving always asks first.
+ * - the rail (Rail.tsx): Direct messages, Threads, one tile per workspace, and "+" to start or
+ *   join one. The picked item is remembered per profile, and opening a chat (a notification, a
+ *   link) picks the item it lives under;
+ * - the list beside it (Sidebar.tsx): the DMs and Requests, or the picked workspace's channels;
+ * - the open chat (Thread.tsx), the Threads view (ThreadsView.tsx), or what to do next;
+ * - a thread (ThreadPanel.tsx) in a panel on the right that can be closed. On a narrower window
+ *   the thread takes the chat's place; on a narrow one the rail and list are one pane and the
+ *   chat (or thread) the other.
+ *
+ * The address keeps what's open, so notifications and other screens can link to it:
+ * `?chat=<id>` a chat, `&thread=<message id>` a thread in it, `?view=threads` the Threads view,
+ * `?ws=<id>` a workspace, `?to=<identifier>` starts a chat (Contacts' "Message").
+ *
+ * Sheets: New chat, a DM's details, devices and how long this computer keeps messages (below);
+ * workspaces' (WorkspaceSheets.tsx) and channels' (ChannelSheets.tsx). Leaving anything, and
+ * archiving a channel, asks first.
  *
  * Faces: other people wear what Contacts gives them, you wear your profile's avatar, a group its
- * first members' (PersonAvatar.tsx). While history arrives from another of your devices, a card
- * at the top of the list says so, with how far along it is. People who aren't saved get "Add to
- * contacts" (in the thread header, a request and the details sheet), which opens Contacts' Add
- * sheet filled in.
+ * first members' (PersonAvatar.tsx). Names come from names.ts; a person's name or face says who
+ * they are on hover and opens a popover on click (PersonName.tsx). People who aren't saved get
+ * "Add to contacts" (a bar under a DM's header, a request, the details sheet, the members lists),
+ * which opens "Name this person" here.
  */
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useHistory, useLocation } from 'react-router-dom'
-import { Box, Button, ButtonBase, Checkbox, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, IconButton, InputAdornment, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography, useMediaQuery } from '@mui/material'
+import { Box, Button, ButtonBase, Checkbox, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, IconButton, InputAdornment, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography, useMediaQuery } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 import BottomSheet from '../../../components/BottomSheet'
 import { EmptyState } from '../../../components/art/EmptyState'
-import { CopyArt } from '../../../components/art/CopyArt'
+import { ContactsArt } from '../../../components/art/ContactsArt'
 import { MessagesArt } from '../../../components/art/MessagesArt'
-import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
-import { AddIcon, CheckmarkCircleIcon, CheckmarkDoneOutlineIcon, CheckmarkIcon, ChevronForwardIcon, CloseIcon, EllipsisHorizontalIcon, LaptopOutlineIcon, LinkOutlineIcon, LogOutOutlineIcon, NotificationsOffOutlineIcon, NotificationsOutlineIcon, PersonAddOutlineIcon, PhonePortraitOutlineIcon, SearchIcon, SyncOutlineIcon, TimeOutlineIcon, UnlinkOutlineIcon } from '../../../components/icons'
+import { NoMatchArt } from '../../../components/art/NoMatchArt'
+import { AddIcon, CheckmarkCircleIcon, CheckmarkDoneOutlineIcon, CheckmarkIcon, ChevronForwardIcon, CloseIcon, EllipsisHorizontalIcon, LaptopOutlineIcon, LinkOutlineIcon, LogOutOutlineIcon, NotificationsOffOutlineIcon, NotificationsOutlineIcon, PersonAddOutlineIcon, PhonePortraitOutlineIcon, SearchIcon, SyncOutlineIcon, TimeOutlineIcon, UnlinkOutlineIcon, LockClosedOutlineIcon, PersonOutlineIcon } from '../../../components/icons'
 import { ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { toast } from '../../../utils/toast'
 import ContactAvatar from '../Contacts/ContactAvatar'
 import { RowMenu, useRowMenu, type RowMenuItem } from '../RowMenu'
 import { useContacts } from '../Contacts/useContacts'
 import { findContact } from '../Contacts/contactsModel'
-import { useMessages } from '../../../services/messaging/messagingStore'
+import { abandonPayInChat, useMessages } from '../../../services/messaging/messagingStore'
 import type { ChatSummary, Messenger } from '../../../services/messaging/messenger'
+import ConfirmDialog from './ConfirmDialog'
+import { ChosenNameHint, NamePrompt, YourNameSheet, askForNameOnce } from './YourName'
 import Thread from './Thread'
+import ThreadPanel from './ThreadPanel'
+import ThreadsView from './ThreadsView'
+import Sidebar from './Sidebar'
+import Rail, { THREADS } from './Rail'
+import { BrowseChannelsSheet, ChannelDetailsSheet, CreateChannelSheet, type DetailsSection } from './ChannelSheets'
+import { HashIcon } from './messageIcons'
+import { channelName } from '../../../services/messaging/spaces'
+import { InvitePeopleSheet, InviteWorkspaceSheet, JoinLinkSheet, StartWorkspaceSheet, WorkspaceSettingsSheet, useDraft } from './WorkspaceSheets'
 import { ChatAvatar, PersonAvatar, usePersonFaces, type FaceOf } from './PersonAvatar'
-import { EndedState } from './StateScreens'
-import { addContactPath, chatTitle, formatWith, shortKey, usePersonNames, waitingForOtherDevice } from './names'
+import { EndedState, RemovedState, WorkspaceWaitingState } from './StateScreens'
+import { chatTitle, formatWith, usePersonNames, type NameOf } from './names'
+import { PersonCardProvider, PersonLabel, PersonTrigger, usePersonCard } from './PersonName'
+import { DMS, pickRail, railCounts, railOf, sortChats, workspaceOf } from './messagesModel'
+import { friendlyError } from './errors'
+import { LinkConfirmHost } from './RichText'
 
 const IDENTITY_KEY = /^0[23][0-9a-f]{64}$/i
+
+/** What leaving asks about: a DM or group chat, a channel or a workspace. */
+interface Leaving { id: string; title: string; kind: 'dm' | 'channel' | 'workspace' }
+
+/** Channels left from this window (so a channel that ends while open, and wasn't left here, reads as "removed"). */
+const leftHere = new Set<string>()
 
 export default function Messages () {
   const { t, i18n } = useTranslation()
@@ -51,70 +79,113 @@ export default function Messages () {
   const nameOf = usePersonNames()
   const faceOf = usePersonFaces()
   const narrow = useMediaQuery('(max-width: 900px)')
+  const wide = useMediaQuery('(min-width: 1360px)')
   const [query, setQuery] = useState('')
   const [newOpen, setNewOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [detailsFocus, setDetailsFocus] = useState<'name' | 'add' | undefined>()
   const [devicesOpen, setDevicesOpen] = useState(false)
   const [keepOpen, setKeepOpen] = useState(false)
+  const [nameOpen, setNameOpen] = useState(false)
   const [menu, setMenu] = useState<HTMLElement | null>(null)
-  /** A chat about to be left, until the dialog is answered. */
-  const [leaving, setLeaving] = useState<{ id: string; title: string } | null>(null)
+  /** A chat, channel or workspace about to be left, until the dialog is answered. */
+  const [leaving, setLeaving] = useState<Leaving | null>(null)
+  /** A channel about to be archived, until the dialog is answered. */
+  const [archiving, setArchiving] = useState<{ id: string; name: string } | null>(null)
+  const [sheet, setSheet] = useState<'' | 'start-ws' | 'join-link' | 'ws-settings' | 'invite-ws' | 'invite-link' | 'invite-chat' | 'browse' | 'create-channel'>('')
+  const [channelDetails, setChannelDetails] = useState<DetailsSection | null>(null)
   const rowMenu = useRowMenu<string>()
 
-  const selected = new URLSearchParams(location.search).get('chat') ?? ''
-  const select = useCallback((chat: string) => history.replace(chat ? `/dashboard/messages?chat=${chat}` : '/dashboard/messages'), [history])
-  const all = [...snapshot.requests, ...snapshot.chats]
-  const current = all.find(c => c.id === selected)
-  /** The open chat is one you left or turned down (a stale link): say so, rather than an empty pane. */
-  const endedMeta = selected && !current ? messenger?.chat(selected) : undefined
-  const ended = endedMeta && (endedMeta.state === 'left' || endedMeta.state === 'declined') ? endedMeta.state : undefined
+  const params = new URLSearchParams(location.search)
+  const selected = params.get('chat') ?? ''
+  const threadParent = params.get('thread') ?? ''
+  const threadsView = params.get('view') === 'threads'
+  /** a message to scroll to (from search) */
+  const focusMessage = params.get('msg') ?? ''
+  const go = useCallback((search: string) => history.replace(search ? `/dashboard/messages?${search}` : '/dashboard/messages'), [history])
+  const select = useCallback((chat: string) => go(chat ? `chat=${chat}` : ''), [go])
+  const openThread = useCallback((parent: string) => go(`chat=${selected}&thread=${encodeURIComponent(parent)}`), [go, selected])
+  const closeThread = useCallback(() => select(selected), [select, selected])
+
   const me = snapshot.me?.w ?? ''
+  const all = [...snapshot.requests, ...snapshot.chats]
+  const found = all.find(c => c.id === selected)
+  // An accepted workspace isn't a chat to read: it opens in the sidebar instead.
+  const current = found && !(found.kind === 'workspace' && found.state !== 'request') ? found : undefined
+  /** The open chat is one you left or turned down (a stale link): say so, rather than an empty pane. */
+  const endedMeta = selected && !found ? messenger?.chat(selected) : undefined
+  const ended = endedMeta && (endedMeta.state === 'left' || endedMeta.state === 'declined') ? endedMeta.state : undefined
+  const removed = ended === 'left' && endedMeta?.x?.kind === 'channel' && endedMeta.removed === true
   const unreadChats = snapshot.chats.filter(c => c.unread > 0)
-  const fail = (error: unknown) => toast.error((error as Error).message)
+  const fail = (error: unknown) => toast.error(friendlyError(error))
+
+  // What the rail has picked (Direct messages or a workspace): the open chat's, else the one
+  // picked last on this computer (per profile), else Direct messages. Threads is a view, not a pick.
+  const storeKey = `messages-rail-v1:${me || 'default'}`
+  const [storedRail, setStoredRail] = useState<string | null>(null)
+  useEffect(() => {
+    try { setStoredRail(localStorage.getItem(storeKey) ?? localStorage.getItem(`messages-workspace-v1:${me || 'default'}`)) } catch { setStoredRail(null) }
+  }, [storeKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sorted = useMemo(() => sortChats(snapshot.chats), [snapshot.chats])
+  const workspaceIds = useMemo(() => sorted.workspaces.map(w => w.id), [sorted.workspaces])
+  const openRail = railOf(current, workspaceIds)
+  const rail = pickRail(workspaceIds, storedRail, openRail)
+  const ws = rail === DMS ? undefined : sorted.workspaces.find(w => w.id === rail)
+  const wsTitle = ws?.x?.name ?? ws?.name ?? ''
+  const counts = useMemo(() => railCounts(snapshot.chats, snapshot.requests.length, workspaceIds), [snapshot.chats, snapshot.requests.length, workspaceIds])
+  const remember = useCallback((item: string) => {
+    setStoredRail(item)
+    try { localStorage.setItem(storeKey, item) } catch { /* storage unavailable */ }
+  }, [storeKey])
+  // A chat opened from elsewhere (a notification, a link, Contacts) picks its rail item, and stays picked after it closes.
+  useEffect(() => { if (openRail && openRail !== storedRail) remember(openRail) }, [openRail]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The chat last open under each rail item, so going back to an item opens it again (as Slack does).
+  const lastChat = useRef(new Map<string, string>())
+  useEffect(() => { if (current && openRail) lastChat.current.set(openRail, current.id) }, [current?.id, openRail]) // eslint-disable-line react-hooks/exhaustive-deps
+  const pickRailItem = (item: string) => {
+    if (item === THREADS) { go('view=threads'); return }
+    remember(item)
+    if (!threadsView && openRail === item) return
+    const last = lastChat.current.get(item)
+    const reopen = !narrow && last && railOf(all.find(c => c.id === last), workspaceIds) === item ? last : ''
+    select(reopen)
+  }
+  const pickWs = remember
 
   // A request from a sheet elsewhere (Contacts' "Message"): /dashboard/messages?to=<key>
   useEffect(() => {
-    const to = new URLSearchParams(location.search).get('to')
+    const to = params.get('to')
     if (!to || !messenger || !IDENTITY_KEY.test(to)) return
-    void messenger.startChat([to]).then(select).catch(error => toast.error((error as Error).message))
+    // Started, then left Messages before it was ready: don't pull you back here.
+    let alive = true
+    void messenger.startChat([to]).then(chat => { if (alive) select(chat) }, error => { if (alive) toast.error(friendlyError(error)) })
+    return () => { alive = false }
   }, [location.search, messenger]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Back in Messages (shown again, or the window in front again) with no payment come back: a Pay
+  // screen opened from a chat was left, so a later payment to that person mustn't post a card here.
+  useEffect(() => {
+    abandonPayInChat()
+    window.addEventListener('focus', abandonPayInChat)
+    return () => window.removeEventListener('focus', abandonPayInChat)
+  }, [])
+  // A workspace named in the address (a notification about it), or an accepted workspace invitation that's open.
+  useEffect(() => {
+    const named = params.get('ws')
+    if (named) { pickWs(named); select('') } else if (found && found.kind === 'workspace' && found.state !== 'request') { pickWs(found.id); select('') }
+  }, [location.search, found?.state]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filter = (list: ChatSummary[]) => {
-    const q = query.trim().toLowerCase()
-    if (!q) return list
-    return list.filter(c => chatTitle(c, nameOf, t('msg_just_you')).toLowerCase().includes(q) || (c.last?.body ?? '').toLowerCase().includes(q))
-  }
-  const requests = filter(snapshot.requests)
-  const chats = filter(snapshot.chats)
   // One formatter each (as toLocaleTimeString / toLocaleDateString with these options), not one per row.
   const formats = useMemo(() => ({
     time: new Intl.DateTimeFormat(i18n.language, { hour: 'numeric', minute: '2-digit' }),
     date: new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short' }),
   }), [i18n.language])
   const today = new Date().toDateString()
-  const when = (iso: string) => {
+  const when = useCallback((iso: string) => {
     const d = new Date(iso)
     return formatWith(d.toDateString() === today ? formats.time : formats.date, d)
-  }
-  // No chats yet (and none loading): on a wide window the empty list column only repeats the empty state, so the right pane takes the whole card.
-  const noChats = !!messenger && all.length === 0
-  const showList = narrow ? !current : !noChats
-  const showThread = narrow ? !!current : true
+  }, [formats, today])
 
-  // The row's text is worked out here; the row itself (ChatRow) renders again only when it changes.
-  const row = (c: ChatSummary) => {
-    const title = chatTitle(c, nameOf, t('msg_just_you'))
-    const group = c.others.length > 1 || !!c.name
-    const preview = c.state === 'request' ? t('msg_request_preview')
-      : waitingForOtherDevice(c, snapshot.me?.d) && !c.last ? t('msg_waiting_other_device')
-      : (c.state === 'waiting' && !waitingForOtherDevice(c, snapshot.me?.d)) || c.state === 'joining' ? t('msg_waiting_preview')
-      : c.last ? `${c.last.own ? `${t('msg_you')}: ` : group ? `${nameOf(c.last.person)}: ` : ''}${c.last.kind === 'payment' ? t('msg_payment_preview') : c.last.body}` : t('msg_no_messages_preview')
-    return <ChatRow key={c.id} id={c.id} title={title} group={group} members={c.others.slice(0, 3).join(',')} me={me} faceOf={faceOf} preview={preview} time={when(c.lastAt)}
-      unread={c.unread} muted={!!c.muted} active={c.id === selected} menuOpen={rowMenu.opened?.item === c.id} onSelect={select} rowProps={rowMenu.rowProps} openMenu={rowMenu.openFrom} />
-  }
-
-  /** A chat's menu in the list. A request can only be answered; a chat can be read, muted or left. */
+  /** A row's menu in the sidebar. A request can only be answered; a chat or channel can be read, muted or left. */
   const rowItems = (id: string): RowMenuItem[] => {
     const c = all.find(x => x.id === id)
     if (!c || !messenger) return []
@@ -122,13 +193,16 @@ export default function Messages () {
       { label: t('msg_accept'), icon: <CheckmarkIcon />, onClick: () => { void messenger.accept(id).catch(fail) } },
       { label: t('msg_decline'), icon: <CloseIcon />, danger: true, onClick: () => { void messenger.decline(id).catch(fail) } },
     ]
+    const channel = c.kind === 'channel'
     return [
       ...(c.unread > 0 ? [{ label: t('msg_mark_read'), icon: <CheckmarkDoneOutlineIcon />, onClick: () => { void messenger.markRead(id).catch(fail) } }] : []),
       { label: c.muted ? t('msg_unmute') : t('msg_mute'), icon: c.muted ? <NotificationsOutlineIcon /> : <NotificationsOffOutlineIcon />, onClick: () => { void messenger.setMuted(id, !c.muted).catch(fail) } },
-      { label: t('msg_leave'), icon: <LogOutOutlineIcon />, danger: true, onClick: () => setLeaving({ id, title: chatTitle(c, nameOf, t('msg_just_you')) }) },
+      { label: channel ? t('msg_ch_leave') : t('msg_leave'), icon: <LogOutOutlineIcon />, danger: true, onClick: () => askLeave(c) },
     ]
   }
   const rowChat = all.find(c => c.id === rowMenu.opened?.item)
+  const titleOf = (c: ChatSummary) => (c.kind === 'channel' ? `#${c.x?.name ?? c.name ?? ''}` : c.kind === 'workspace' ? (c.x?.name ?? c.name ?? '') : chatTitle(c, nameOf, t('msg_just_you')))
+  const askLeave = (c: ChatSummary) => setLeaving({ id: c.id, title: titleOf(c), kind: c.kind })
   const markAllRead = () => {
     if (!messenger) return
     void Promise.all(unreadChats.map(c => messenger.markRead(c.id))).then(() => toast.success(t('msg_all_read')), fail)
@@ -136,13 +210,64 @@ export default function Messages () {
   const check = () => { void messenger?.refresh().then(() => toast.success(t('msg_check_done')), fail) }
   const confirmLeave = async () => {
     if (!leaving || !messenger) return
-    const { id } = leaving
+    const { id, kind } = leaving
+    leftHere.add(id)
     await messenger.leave(id)
     setLeaving(null)
-    if (id === selected) { setDetailsOpen(false); select('') }
+    setChannelDetails(null)
+    setSheet('')
+    if (kind === 'workspace') {
+      if (current && workspaceOf(current) === id) select('')
+      remember(DMS)
+    } else if (id === selected) { setDetailsOpen(false); select('') }
+  }
+  const confirmArchive = async () => {
+    if (!archiving || !messenger) return
+    await messenger.updateSpace(archiving.id, { archived: true })
+    setArchiving(null)
+  }
+  const archive = (chat: ChatSummary, on: boolean) => {
+    if (on) setArchiving({ id: chat.id, name: chat.x?.name ?? chat.name ?? '' })
+    else void messenger?.updateSpace(chat.id, { archived: false }).catch(fail)
   }
 
-  return <Box sx={{ maxWidth: 1180 }}>
+  // Panes: the sidebar, the main pane (a chat, Threads, or what to do), and the thread.
+  const threadOpen = !!threadParent && !!current && current.state !== 'request'
+  const mainOpen = !!current || threadsView || !!ended
+  const showSidebar = narrow ? !mainOpen && !threadOpen : true
+  const showThreadPanel = threadOpen
+  const showMain = narrow ? mainOpen && !threadOpen : wide || !threadOpen
+  const columns = [showSidebar ? '64px' : null, showSidebar ? (narrow ? 'minmax(0, 1fr)' : '272px') : null, showMain ? 'minmax(0, 1fr)' : null, showThreadPanel ? (showMain ? '380px' : 'minmax(0, 1fr)') : null].filter(Boolean).join(' ')
+  const separator = { borderRight: '1px solid', borderColor: (theme: any) => theme.tokens.separator }
+
+  const main = () => {
+    if (threadsView && messenger) return <ThreadsView messenger={messenger} nameOf={nameOf} faceOf={faceOf} onBack={narrow ? () => select('') : undefined} onOpen={(chat, parent) => go(`chat=${chat}&thread=${encodeURIComponent(parent)}`)} />
+    if (current && messenger) {
+      const wsOfChat = sorted.workspaces.find(w => w.id === (current.x?.ws ?? current.space?.ws))
+      return <Thread chat={current} messenger={messenger} nameOf={nameOf} faceOf={faceOf} workspaceName={wsOfChat ? (wsOfChat.x?.name ?? wsOfChat.name) : undefined} onBack={narrow ? () => select('') : undefined}
+        onDetails={focus => { setDetailsFocus(focus); setDetailsOpen(true) }} onLeave={() => askLeave(current)} onNewChat={() => setNewOpen(true)}
+        onOpenThread={openThread} onChannelDetails={section => setChannelDetails(section)} onInvite={() => setSheet('invite-chat')} onArchive={on => archive(current, on)}
+        focusMessage={focusMessage} onFocused={() => go(`chat=${current.id}${threadParent ? `&thread=${encodeURIComponent(threadParent)}` : ''}`)} />
+    }
+    const pane = (child: ReactNode) => <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', overflowY: 'auto', p: 3 }}><Box sx={{ my: 'auto', display: 'flex', justifyContent: 'center' }}>{child}</Box></Box>
+    if (removed) return pane(<RemovedState name={endedMeta?.x?.name ?? endedMeta?.name ?? ''} onBrowse={ws?.state === 'active' ? () => { select(''); setSheet('browse') } : undefined} />)
+    if (ended) return pane(<EndedState kind={ended} onNewChat={() => setNewOpen(true)} />)
+    if (ws && ws.state !== 'active') {
+      const maker = ws.knockedTo ?? ws.createdBy
+      return pane(<WorkspaceWaitingState workspace={wsTitle || t('msg_ws_workspaces')} name={nameOf(maker)} approval={ws.knockApproval} onCheck={check}
+        you={<PersonAvatar person={me} me={me} size={56} />} them={<PersonAvatar person={maker} me={me} size={56} faceOf={faceOf} />} />)
+    }
+    // Nothing yet: chat with someone, or start or join a workspace (the sidebar only has quiet rows).
+    const noWorkspaces = !sorted.workspaces.length
+    return pane(<EmptyState art={<MessagesArt />} title={all.length ? t('msg_pick_title') : t('msg_empty_title')} body={all.length ? t('msg_pick_body') : t('msg_empty_body')}
+      action={all.length ? undefined : { label: t('msg_new_chat'), onClick: () => setNewOpen(true) }}
+      extra={noWorkspaces && messenger ? <Stack direction="row" gap={1} justifyContent="center" flexWrap="wrap">
+        <Button size="small" onClick={() => setSheet('start-ws')} sx={{ borderRadius: 999, px: 1.5, color: 'text.secondary' }}>{t('msg_ws_start')}</Button>
+        <Button size="small" onClick={() => setSheet('join-link')} sx={{ borderRadius: 999, px: 1.5, color: 'text.secondary' }}>{t('msg_ws_join_link')}</Button>
+      </Stack> : undefined} />)
+  }
+
+  return <PersonCardProvider me={me}><Box sx={{ maxWidth: 1640 }}>
     <Stack direction="row" alignItems="flex-start" gap={2} sx={{ mb: 3 }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="h1">{t('msg_title')}</Typography>
@@ -157,6 +282,10 @@ export default function Messages () {
         <MenuItem disabled={!messenger || !unreadChats.length} onClick={() => { setMenu(null); markAllRead() }}><ListItemIcon><CheckmarkDoneOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_mark_all_read')}</ListItemText></MenuItem>
         <MenuItem disabled={!messenger} onClick={() => { setMenu(null); check() }}><ListItemIcon><SyncOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_check_now')}</ListItemText></MenuItem>
         <Divider component="li" role="separator" />
+        <MenuItem disabled={!messenger} onClick={() => { setMenu(null); setSheet('start-ws') }}><ListItemIcon><AddIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_ws_start')}</ListItemText></MenuItem>
+        <MenuItem disabled={!messenger} onClick={() => { setMenu(null); setSheet('join-link') }}><ListItemIcon><LinkOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_ws_join_link')}</ListItemText></MenuItem>
+        <Divider component="li" role="separator" />
+        <MenuItem disabled={!messenger} onClick={() => { setMenu(null); setNameOpen(true) }}><ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_your_name')}</ListItemText></MenuItem>
         <MenuItem onClick={() => { setMenu(null); setDevicesOpen(true) }}><ListItemIcon><LaptopOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_your_devices')}</ListItemText></MenuItem>
         <MenuItem onClick={() => { setMenu(null); history.push('/dashboard/settings/devices') }}><ListItemIcon><LinkOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_link_device')}</ListItemText></MenuItem>
         <MenuItem disabled={!messenger} onClick={() => { setMenu(null); setKeepOpen(true) }}><ListItemIcon><TimeOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_keep_messages')}</ListItemText></MenuItem>
@@ -166,113 +295,61 @@ export default function Messages () {
     {snapshot.status === 'error' && <Typography color="error" sx={{ mb: 2 }}>{t('msg_error', { message: snapshot.error ?? '' })}</Typography>}
     {snapshot.status === 'removed' && <Typography color="text.secondary" sx={{ mb: 2 }}>{t('msg_device_unlinked')}</Typography>}
 
-    <Paper elevation={0} sx={{ borderRadius: 4, overflow: 'hidden', display: 'grid', gridTemplateColumns: narrow || !showList ? '1fr' : '320px 1fr', height: 'max(480px, calc(100vh - 250px - var(--announcement-height, 0px)))', bgcolor: 'background.paper' }}>
-      {showList && <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: narrow ? 'none' : '1px solid', borderColor: theme => theme.tokens.separator }}>
-        <Box sx={{ p: 1.5 }}>
-          <TextField size="small" fullWidth value={query} onChange={event => setQuery(event.target.value)} placeholder={t('msg_search')} inputProps={{ 'aria-label': t('msg_search') }}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-            sx={{ '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: theme => theme.tokens.fillTertiary, '& fieldset': { border: 'none' } } }} />
-        </Box>
-        {/* History coming from another of your devices: how far along. */}
-        <Box aria-live="polite" sx={{ px: 1.5 }}>
-          {snapshot.incoming && <IncomingCard incoming={snapshot.incoming} />}
-        </Box>
-        <Box sx={{ flex: 1, overflowY: 'auto', px: 1, pb: 1.5 }}>
-          {snapshot.status === 'starting' && !messenger
-            ? <SkeletonRegion label={t('msg_loading')}><SkeletonList count={5} icon /></SkeletonRegion>
-            : <>
-              {requests.length > 0 && <>
-                <Typography variant="caption" color="text.secondary" fontWeight={700} component="h2" sx={{ px: 1.5, pt: 1, pb: 0.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{t('msg_requests', { count: requests.length })}</Typography>
-                <Box component="ul" sx={{ m: 0, p: 0 }}>{requests.map(row)}</Box>
-              </>}
-              {requests.length > 0 && chats.length > 0 && <Typography variant="caption" color="text.secondary" fontWeight={700} component="h2" sx={{ px: 1.5, pt: 1.5, pb: 0.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{t('msg_chats')}</Typography>}
-              <Box component="ul" sx={{ m: 0, p: 0 }}>{chats.map(row)}</Box>
-              {!requests.length && !chats.length && (query
-                ? <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 4 }}>{t('msg_no_match')}</Typography>
-                : narrow
-                  ? <EmptyState compact art={<MessagesArt scale={0.8} />} title={t('msg_empty_title')} body={t('msg_empty_body')} action={{ label: t('msg_new_chat'), onClick: () => setNewOpen(true) }} />
-                  : <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 4, px: 2, textWrap: 'balance' }}>{t('msg_list_empty')}</Typography>)}
-            </>}
-        </Box>
+    <Paper elevation={0} sx={{ borderRadius: 4, overflow: 'hidden', display: 'grid', gridTemplateColumns: columns || '1fr', height: 'max(520px, calc(100vh - 250px - var(--announcement-height, 0px)))', bgcolor: 'background.paper' }}>
+      {showSidebar && <Box sx={{ minHeight: 0, borderRight: '1px solid', borderColor: theme => theme.tokens.separator }}>
+        <Rail selected={threadsView ? THREADS : rail} dmsUnread={counts.dms} threadsUnread={snapshot.threadUnread} disabled={!messenger}
+          workspaces={sorted.workspaces.map(w => ({ id: w.id, name: w.x?.name ?? w.name ?? '', icon: w.x?.icon, waiting: w.state !== 'active', unread: counts.workspaces.get(w.id) ?? 0 }))}
+          onPick={pickRailItem} onStartWorkspace={() => setSheet('start-ws')} onJoinLink={() => setSheet('join-link')} />
       </Box>}
-      {showThread && <Box sx={{ minWidth: 0, minHeight: 0 }}>
-        {current && messenger
-          ? <Thread chat={current} messenger={messenger} nameOf={nameOf} faceOf={faceOf} onBack={narrow ? () => select('') : undefined}
-              onDetails={focus => { setDetailsFocus(focus); setDetailsOpen(true) }} onLeave={() => setLeaving({ id: current.id, title: chatTitle(current, nameOf, t('msg_just_you')) })} onNewChat={() => setNewOpen(true)} />
-          : <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', p: 3 }}>
-              {ended
-                ? <EndedState kind={ended} onNewChat={() => setNewOpen(true)} />
-                : <EmptyState art={<MessagesArt />} title={all.length ? t('msg_pick_title') : t('msg_empty_title')} body={all.length ? t('msg_pick_body') : t('msg_empty_body')} action={all.length ? undefined : { label: t('msg_new_chat'), onClick: () => setNewOpen(true) }} />}
-            </Box>}
+      {showSidebar && <Box sx={{ minHeight: 0, minWidth: 0, ...(narrow ? {} : separator) }}>
+        <Sidebar messenger={messenger} snapshot={snapshot} nameOf={nameOf} faceOf={faceOf} query={query} onQuery={setQuery} rail={rail}
+          selected={selected} onSelect={select}
+          onWorkspaceSettings={() => setSheet('ws-settings')} onInviteWorkspace={() => setSheet('invite-ws')} onInviteLink={() => setSheet('invite-link')}
+          onLeaveWorkspace={() => ws && askLeave(ws)} onBrowse={() => setSheet('browse')} onCreateChannel={() => setSheet('create-channel')} onNewChat={() => setNewOpen(true)}
+          rowMenu={rowMenu} when={when} />
+      </Box>}
+      {showMain && <Box id="msg-main" sx={{ minWidth: 0, minHeight: 0, ...(showThreadPanel ? separator : {}) }}>{main()}</Box>}
+      {showThreadPanel && current && messenger && <Box sx={{ minWidth: 0, minHeight: 0 }}>
+        <ThreadPanel chat={current} parent={threadParent} messenger={messenger} nameOf={nameOf} faceOf={faceOf} onClose={closeThread} back={!showMain} />
       </Box>}
     </Paper>
 
     {messenger && <NewChatSheet open={newOpen} onClose={() => setNewOpen(false)} messenger={messenger} onStarted={chat => { setNewOpen(false); select(chat) }} />}
-    {messenger && current && <ChatDetailsSheet open={detailsOpen} onClose={() => setDetailsOpen(false)} chat={current} messenger={messenger} nameOf={nameOf} faceOf={faceOf} focus={detailsFocus} onLeft={() => { setDetailsOpen(false); select('') }} />}
+    {messenger && current && current.kind !== 'channel' && <ChatDetailsSheet open={detailsOpen} onClose={() => setDetailsOpen(false)} chat={current} messenger={messenger} nameOf={nameOf} faceOf={faceOf} focus={detailsFocus} onLeft={() => { setDetailsOpen(false); select('') }} onConverted={id => remember(id)} />}
     {messenger && <DevicesSheet open={devicesOpen} onClose={() => setDevicesOpen(false)} messenger={messenger} />}
     {messenger && <KeepSheet open={keepOpen} onClose={() => setKeepOpen(false)} messenger={messenger} />}
-    <RowMenu menu={rowMenu} label={t('msg_chat_actions', { name: rowChat ? chatTitle(rowChat, nameOf, t('msg_just_you')) : '' })} items={rowItems} />
-    <LeaveDialog chat={leaving} onClose={() => setLeaving(null)} onConfirm={confirmLeave} />
-  </Box>
-}
+    {messenger && <YourNameSheet open={nameOpen} onClose={() => setNameOpen(false)} messenger={messenger} />}
+    {messenger && <NamePrompt messenger={messenger} />}
 
-// ── A chat in the list ───────────────────────────────────────────────────────
+    {/* Workspaces and channels */}
+    {messenger && <StartWorkspaceSheet open={sheet === 'start-ws'} onClose={() => setSheet('')} messenger={messenger} onStarted={id => {
+      setSheet(''); pickWs(id); select(''); askForNameOnce(messenger)
+      // #general is made with the workspace; it's in the list a moment later.
+      setTimeout(() => { const general = messenger.channelsOf(id)[0]; if (general) select(general.id) }, 120)
+    }} />}
+    {messenger && <JoinLinkSheet open={sheet === 'join-link'} onClose={() => setSheet('')} messenger={messenger}
+      onJoined={id => { setSheet(''); pickWs(id); select(''); askForNameOnce(messenger) }} onOpenChannel={(chat, id) => { setSheet(''); pickWs(id); select(chat); askForNameOnce(messenger) }} />}
+    {messenger && ws && <WorkspaceSettingsSheet open={sheet === 'ws-settings'} onClose={() => setSheet('')} messenger={messenger} ws={ws} me={me} nameOf={nameOf} faceOf={faceOf}
+      onInvite={() => setSheet('invite-ws')} onInviteLink={() => setSheet('invite-link')} onLeave={() => askLeave(ws)} />}
+    {messenger && ws && <InviteWorkspaceSheet open={sheet === 'invite-ws' || sheet === 'invite-link'} onClose={() => setSheet('')} messenger={messenger} ws={ws} me={me} faceOf={faceOf} tab={sheet === 'invite-link' ? 'link' : 'people'} />}
+    {messenger && current && <InvitePeopleSheet open={sheet === 'invite-chat'} onClose={() => setSheet('')} messenger={messenger} chat={current}
+      nearby={current.kind === 'channel' ? sorted.workspaces.find(w => w.id === workspaceOf(current))?.persons.filter(p => p !== me) : undefined} />}
+    {messenger && ws && <BrowseChannelsSheet open={sheet === 'browse'} onClose={() => setSheet('')} messenger={messenger} ws={ws.id} workspace={wsTitle}
+      onOpen={chat => { setSheet(''); select(chat) }} onCreate={() => setSheet('create-channel')} />}
+    {messenger && ws && <CreateChannelSheet open={sheet === 'create-channel'} onClose={() => setSheet('')} messenger={messenger} ws={ws.id} people={ws.persons.filter(p => p !== me)} onCreated={chat => { setSheet(''); select(chat) }} />}
+    {messenger && current?.kind === 'channel' && <ChannelDetailsSheet open={!!channelDetails} onClose={() => setChannelDetails(null)} chat={current} messenger={messenger} me={me} nameOf={nameOf} faceOf={faceOf}
+      section={channelDetails ?? 'about'} isDefault={!!sorted.workspaces.find(w => w.id === workspaceOf(current))?.x?.defaults?.includes(current.id)} onInvite={() => { setChannelDetails(null); setSheet('invite-chat') }} onLeave={() => askLeave(current)} />}
 
-const ChatRow = memo(function ChatRow ({ id, title, group, members, me, faceOf, preview, time, unread, muted, active, menuOpen, onSelect, rowProps, openMenu }: {
-  id: string; title: string; group: boolean; members: string; me: string; faceOf: FaceOf; preview: string; time: string; unread: number; muted: boolean; active: boolean; menuOpen: boolean
-  onSelect: (chat: string) => void; rowProps: (id: string) => object; openMenu: (id: string, anchor: HTMLElement) => void
-}) {
-  const { t } = useTranslation()
-  return <Box component="li" {...rowProps(id)} sx={{
-    listStyle: 'none', position: 'relative',
-    // The time gives way to the ⋯ button on hover, focus or while its menu is open.
-    '&:hover .chat-time, &:has(.chat-more:focus-visible) .chat-time': { opacity: 0 },
-    '&:hover .chat-more, & .chat-more:focus-visible': { opacity: 1 },
-    '@media (hover: none)': { '& .chat-time': { opacity: 0 }, '& .chat-more': { opacity: 1 } },
-    ...(menuOpen && { '& .chat-time': { opacity: 0 }, '& .chat-more': { opacity: 1 } }),
-  }}>
-    <Box component="button" type="button" onClick={() => onSelect(id)} aria-current={active ? 'true' : undefined}
-      sx={{ all: 'unset', boxSizing: 'border-box', width: '100%', display: 'flex', alignItems: 'center', gap: 1.5, px: 1.5, py: 1.25, borderRadius: 3, cursor: 'pointer',
-        bgcolor: theme => active ? theme.tokens.fillSecondary : 'transparent', '&:hover': { bgcolor: theme => active ? theme.tokens.fillSecondary : theme.tokens.fillTertiary },
-        '&:focus-visible': { outline: theme => `3px solid ${theme.tokens.focusRing}`, outlineOffset: -3 } }}>
-      <ChatAvatar others={members ? members.split(',') : []} group={group} me={me} size={40} faceOf={faceOf} />
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Stack direction="row" alignItems="center" gap={0.75}>
-          <Typography variant="body2" fontWeight={unread ? 700 : 600} noWrap sx={{ flex: 1 }}>{title}</Typography>
-          {muted && <NotificationsOffOutlineIcon titleAccess={t('msg_muted')} sx={{ fontSize: 14, color: 'text.secondary', flexShrink: 0 }} />}
-          <Typography className="chat-time" variant="caption" color="text.secondary" sx={{ flexShrink: 0, minWidth: 28, textAlign: 'end', transition: 'opacity 120ms', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>{time}</Typography>
-        </Stack>
-        <Stack direction="row" alignItems="center" gap={1}>
-          <Typography variant="caption" color={unread ? 'text.primary' : 'text.secondary'} noWrap sx={{ flex: 1, display: 'block' }}>{preview}</Typography>
-          {unread > 0 && <Box component="span" aria-label={t('msg_unread_count', { count: unread })} sx={{ minWidth: 20, height: 20, px: 0.75, borderRadius: 999, display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 700, bgcolor: muted ? 'action.disabled' : 'text.primary', color: 'background.default' }}>{unread}</Box>}
-        </Stack>
-      </Box>
-    </Box>
-    <Tooltip title={t('msg_more')}>
-      <IconButton className="chat-more" size="small" aria-label={t('msg_chat_actions', { name: title })} aria-haspopup="menu" aria-expanded={menuOpen || undefined} onClick={event => openMenu(id, event.currentTarget)}
-        sx={{ position: 'absolute', top: 9, insetInlineEnd: 10, width: 28, height: 28, opacity: 0, color: 'text.secondary', transition: 'opacity 120ms', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
-        <EllipsisHorizontalIcon sx={{ fontSize: 18 }} />
-      </IconButton>
-    </Tooltip>
-  </Box>
-})
-
-// ── History arriving ─────────────────────────────────────────────────────────
-
-function IncomingCard ({ incoming }: { incoming: { from: string; got: number; of: number } }) {
-  const { t } = useTranslation()
-  const text = incoming.from ? t('msg_incoming_from', { device: incoming.from }) : t('msg_incoming_other')
-  const value = incoming.of > 0 ? Math.min(100, Math.round((incoming.got / incoming.of) * 100)) : 0
-  return <Box sx={{ mb: 1.5, px: 1.5, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
-    <Stack direction="row" alignItems="center" gap={1}>
-      <Box sx={{ flexShrink: 0, ml: -0.5 }}><CopyArt mode="copying" scale={0.4} /></Box>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="body2" fontWeight={600} sx={{ textWrap: 'balance' }}>{text}</Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, textWrap: 'balance' }}>{t('msg_incoming_body')}</Typography>
-      </Box>
-    </Stack>
-    <LinearProgress variant="determinate" value={value} aria-label={text} sx={{ mt: 1, height: 4, borderRadius: 2 }} />
-  </Box>
+    <RowMenu menu={rowMenu} label={t('msg_chat_actions', { name: rowChat ? titleOf(rowChat) : '' })} items={rowItems} />
+    <ConfirmDialog open={!!leaving} onClose={() => setLeaving(null)} onConfirm={confirmLeave}
+      title={leaving?.kind === 'workspace' ? t('msg_ws_leave_title', { workspace: leaving.title }) : t('msg_leave_title', { name: leaving?.title ?? '' })}
+      body={leaving?.kind === 'workspace' ? t('msg_ws_leave_body') : leaving?.kind === 'channel' ? t('msg_ch_leave_body') : t('msg_leave_confirm')}
+      action={leaving?.kind === 'workspace' ? t('msg_ws_leave') : leaving?.kind === 'channel' ? t('msg_ch_leave') : t('msg_leave')} />
+    <ConfirmDialog open={!!archiving} onClose={() => setArchiving(null)} onConfirm={confirmArchive}
+      title={t('msg_ch_archive_title', { name: archiving?.name ?? '' })} body={t('msg_ch_archive_body')} action={t('msg_ch_archive')} />
+    {/* A link chosen in any message asks here first. */}
+    <LinkConfirmHost />
+  </Box></PersonCardProvider>
 }
 
 // ── New chat ─────────────────────────────────────────────────────────────────
@@ -297,7 +374,7 @@ function NewChatSheet ({ open, onClose, messenger, onStarted }: { open: boolean;
     const persons = [...new Set([...picked, ...(pasted && !picked.includes(pasted) ? [pasted] : [])])]
     if (!persons.length) return
     setBusy(true)
-    try { onStarted(await messenger.startChat(persons, persons.length > 1 ? groupName : undefined)) } catch (error) { toast.error((error as Error).message) } finally { setBusy(false) }
+    try { onStarted(await messenger.startChat(persons, persons.length > 1 ? groupName : undefined)) } catch (error) { toast.error(friendlyError(error)) } finally { setBusy(false) }
   }
   const count = picked.length + (pasted && !picked.includes(pasted) ? 1 : 0)
   return <BottomSheet open={open} onClose={onClose} busy={busy} title={t('msg_new_chat')} description={t('msg_new_chat_body')} width="xs"
@@ -311,7 +388,7 @@ function NewChatSheet ({ open, onClose, messenger, onStarted }: { open: boolean;
         <Stack direction="row" alignItems="center" gap={1.5} sx={{ px: 1, py: 0.75, borderRadius: 2 }}>
           <ContactAvatar contact={{ name: '', recipient: pastedRow, kind: 'identity' }} size={32} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="body2" fontWeight={600} noWrap>{nameOf(pastedRow)}</Typography>
+            <PersonLabel person={pastedRow} nameOf={nameOf} variant="body2" fontWeight={600} />
             <Typography variant="caption" color="text.secondary">{t('msg_new_chat_pasted_row')}</Typography>
           </Box>
           <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 24, color: 'text.primary', mr: 1 }} />
@@ -320,42 +397,51 @@ function NewChatSheet ({ open, onClose, messenger, onStarted }: { open: boolean;
       {shown.map(c => <Box component="li" key={c.recipient} sx={{ listStyle: 'none' }}>
         <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 1, py: 0.75, borderRadius: 2, cursor: 'pointer', '&:hover': { bgcolor: theme => theme.tokens.fillTertiary } }}>
           <ContactAvatar contact={c} size={32} />
-          <Typography variant="body2" fontWeight={600} noWrap sx={{ flex: 1 }}>{c.name || nameOf(c.recipient)}</Typography>
-          <Checkbox checked={picked.includes(c.recipient)} onChange={() => toggle(c.recipient)} inputProps={{ 'aria-label': c.name || shortKey(c.recipient) }} />
+          <PersonLabel person={c.recipient} nameOf={nameOf} variant="body2" fontWeight={600} sx={{ flex: 1 }} />
+          <Checkbox checked={picked.includes(c.recipient)} onChange={() => toggle(c.recipient)} inputProps={{ 'aria-label': nameOf(c.recipient) }} />
         </Box>
       </Box>)}
-      {!shown.length && !pasted && <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3, textWrap: 'balance' }}>{people.length ? t('msg_new_chat_no_match') : t('msg_new_chat_no_contacts')}</Typography>}
+      {!shown.length && !pasted && (people.length
+        ? <EmptyState compact art={<NoMatchArt scale={0.55} />} title={t('msg_new_chat_no_match')} />
+        : <EmptyState compact art={<ContactsArt scale={0.55} />} title={t('msg_new_chat_none_title')} body={t('msg_invite_none_body')} />)}
     </Box>
   </BottomSheet>
 }
 
 // ── Chat details ─────────────────────────────────────────────────────────────
 
-function ChatDetailsSheet ({ open, onClose, chat, messenger, nameOf, faceOf, focus, onLeft }: { open: boolean; onClose: () => void; chat: ChatSummary; messenger: Messenger; nameOf: (key: string) => string; faceOf: FaceOf; focus?: 'name' | 'add'; onLeft: () => void }) {
+function ChatDetailsSheet ({ open, onClose, chat, messenger, nameOf, faceOf, focus, onLeft, onConverted }: { open: boolean; onClose: () => void; chat: ChatSummary; messenger: Messenger; nameOf: NameOf; faceOf: FaceOf; focus?: 'name' | 'add'; onLeft: () => void; onConverted: (ws: string) => void }) {
   const { t } = useTranslation()
   const history = useHistory()
+  const card = usePersonCard()
   const { contacts } = useContacts()
-  const [name, setName] = useState(chat.name ?? '')
+  const name = useDraft(chat.name ?? '', [open, chat.id])
   const [adding, setAdding] = useState(false)
   const [confirmLeave, setConfirmLeave] = useState(false)
-  useEffect(() => { if (open) { setName(chat.name ?? ''); setAdding(focus === 'add'); setConfirmLeave(false) } }, [open, chat.id, focus]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setAdding(focus === 'add'); setConfirmLeave(false) } }, [open, chat.id, focus])
   const me = messenger.getSnapshot().me?.w ?? ''
   const group = chat.others.length > 1 || !!chat.name
   const devicesLabel = (person: string) => { const n = messenger.devicesOf(person).length; return n > 1 ? t('msg_devices_count', { count: n }) : '' }
   const candidates = contacts.filter(c => c.kind === 'identity' && !chat.persons.includes(c.recipient))
-  const saveName = () => { if (name.trim() !== (chat.name ?? '')) void messenger.rename(chat.id, name).catch(error => toast.error((error as Error).message)) }
+  // Only a name typed here is saved, so someone else's rename made meanwhile stays.
+  const saveName = () => {
+    const typed = name.edited() && name.text.trim() !== (chat.name ?? '')
+    name.saved()
+    if (typed) void messenger.rename(chat.id, name.text).catch(error => toast.error(friendlyError(error)))
+  }
   return <BottomSheet open={open} onClose={() => { saveName(); onClose() }} title={chatTitle(chat, nameOf, t('msg_just_you'))} icon={<ChatAvatar others={chat.others} group={group} me={me} size={32} faceOf={faceOf} />} width="xs">
-    {group && <TextField size="small" fullWidth label={t('msg_group_name')} value={name} onChange={event => setName(event.target.value)} onBlur={saveName} autoFocus={focus === 'name'} inputProps={{ maxLength: 80 }} sx={{ mb: 2 }} />}
+    {group && <TextField size="small" fullWidth label={t('msg_group_name')} value={name.text} onChange={event => name.change(event.target.value)} onBlur={saveName} autoFocus={focus === 'name'} inputProps={{ maxLength: 80 }} sx={{ mb: 2 }} />}
     <Typography variant="overline" color="text.secondary" component="h3">{t('msg_people_count', { count: chat.persons.length })}</Typography>
     <Box component="ul" sx={{ m: 0, p: 0, mb: 1 }}>
       {chat.persons.map(person => <Box component="li" key={person} sx={{ listStyle: 'none', display: 'flex', alignItems: 'center', gap: 1.5, py: 0.75 }}>
-        <PersonAvatar person={person} me={me} size={32} faceOf={faceOf} />
+        {person === me ? <PersonAvatar person={person} me={me} size={32} faceOf={faceOf} /> : <PersonTrigger person={person} nameOf={nameOf} focusable={false}><PersonAvatar person={person} me={me} size={32} faceOf={faceOf} /></PersonTrigger>}
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="body2" fontWeight={600} noWrap>{person === me ? t('msg_you') : nameOf(person)}</Typography>
+          <Box><PersonLabel person={person} self={person === me} nameOf={nameOf} interactive variant="body2" fontWeight={600} /></Box>
+          {person !== me && <ChosenNameHint person={person} />}
           {devicesLabel(person) && <Typography variant="caption" color="text.secondary">{devicesLabel(person)}</Typography>}
         </Box>
         {person !== me && !findContact(contacts, person) && <Tooltip title={t('msg_add_contact')}>
-          <IconButton size="small" aria-label={t('msg_add_contact_name', { name: nameOf(person) })} onClick={() => { onClose(); history.push(addContactPath(person, nameOf(person))) }} sx={{ color: 'text.secondary' }}><PersonAddOutlineIcon fontSize="small" /></IconButton>
+          <IconButton size="small" aria-label={t('msg_add_contact_name', { name: nameOf(person) })} onClick={() => card?.name(person)} sx={{ color: 'text.secondary' }}><PersonAddOutlineIcon fontSize="small" /></IconButton>
         </Tooltip>}
         {person !== me && <Button size="small" startIcon={<ArrowDownLeftIcon fontSize="small" />} onClick={() => { onClose(); history.push(`/dashboard/payments?tab=receive&from=${encodeURIComponent(person)}`) }} sx={{ borderRadius: 999, color: 'text.secondary' }}>{t('msg_request')}</Button>}
       </Box>)}
@@ -364,17 +450,18 @@ function ChatDetailsSheet ({ open, onClose, chat, messenger, nameOf, faceOf, foc
       ? <Box sx={{ mb: 2 }}>
           {candidates.length ? candidates.map(c => <Stack key={c.recipient} direction="row" alignItems="center" gap={1.5} sx={{ py: 0.5 }}>
             <ContactAvatar contact={c} size={28} />
-            <Typography variant="body2" noWrap sx={{ flex: 1 }}>{c.name || nameOf(c.recipient)}</Typography>
-            <Button size="small" onClick={() => { void messenger.addPeople(chat.id, [c.recipient]).then(() => toast.success(t('msg_added', { name: c.name || nameOf(c.recipient) }))) }}>{t('msg_add')}</Button>
-          </Stack>) : <Typography variant="body2" color="text.secondary">{t('msg_no_more_contacts')}</Typography>}
+            <PersonLabel person={c.recipient} nameOf={nameOf} variant="body2" sx={{ flex: 1 }} />
+            <Button size="small" onClick={() => { void messenger.addPeople(chat.id, [c.recipient]).then(() => toast.success(t('msg_added', { name: nameOf(c.recipient) })), error => toast.error(friendlyError(error))) }}>{t('msg_add')}</Button>
+          </Stack>) : <EmptyState compact art={<ContactsArt scale={0.5} />} title={t('msg_no_more_contacts')} />}
         </Box>
       : <Button startIcon={<AddIcon />} onClick={() => setAdding(true)} sx={{ mb: 2, borderRadius: 999 }}>{t('msg_add_people')}</Button>)}
+    {group && chat.state === 'active' && chat.createdBy === me && !chat.x && <ConvertToChannel chat={chat} messenger={messenger} onConverted={ws => { onClose(); onConverted(ws) }} />}
     <Stack direction="row" alignItems="center" sx={{ py: 1, borderTop: '1px solid', borderColor: theme => theme.tokens.separator }}>
       <Box sx={{ flex: 1 }}>
         <Typography variant="body2" fontWeight={600} id="msg-mute-title">{t('msg_mute')}</Typography>
         <Typography variant="caption" color="text.secondary" id="msg-mute-hint">{t('msg_mute_hint')}</Typography>
       </Box>
-      <Switch checked={!!chat.muted} onChange={event => void messenger.setMuted(chat.id, event.target.checked)} inputProps={{ 'aria-labelledby': 'msg-mute-title', 'aria-describedby': 'msg-mute-hint' }} />
+      <Switch checked={!!chat.muted} onChange={event => { void messenger.setMuted(chat.id, event.target.checked).catch(error => toast.error(friendlyError(error))) }} inputProps={{ 'aria-labelledby': 'msg-mute-title', 'aria-describedby': 'msg-mute-hint' }} />
     </Stack>
     <Box sx={{ pt: 2 }}>
       {confirmLeave
@@ -382,7 +469,7 @@ function ChatDetailsSheet ({ open, onClose, chat, messenger, nameOf, faceOf, foc
             <Typography variant="body2" color="text.secondary">{t('msg_leave_confirm')}</Typography>
             <Stack direction="row" gap={1}>
               <Button fullWidth onClick={() => setConfirmLeave(false)} sx={{ borderRadius: '14px', bgcolor: theme => theme.tokens.fillSecondary, color: 'text.primary' }}>{t('copy_cancel')}</Button>
-              <Button fullWidth color="error" variant="contained" onClick={() => { void messenger.leave(chat.id).then(onLeft) }} sx={{ borderRadius: '14px' }}>{t('msg_leave')}</Button>
+              <Button fullWidth color="error" variant="contained" onClick={() => { void messenger.leave(chat.id).then(onLeft, error => toast.error(friendlyError(error))) }} sx={{ borderRadius: '14px' }}>{t('msg_leave')}</Button>
             </Stack>
           </Stack>
         : <Button color="error" startIcon={<LogOutOutlineIcon />} onClick={() => setConfirmLeave(true)} sx={{ borderRadius: 999 }}>{t('msg_leave')}</Button>}
@@ -390,27 +477,45 @@ function ChatDetailsSheet ({ open, onClose, chat, messenger, nameOf, faceOf, foc
   </BottomSheet>
 }
 
-// ── Leaving ──────────────────────────────────────────────────────────────────
-
-/** Leaving ends the chat on every device of this profile, so every way to leave asks here first. */
-function LeaveDialog ({ chat, onClose, onConfirm }: { chat: { id: string; title: string } | null; onClose: () => void; onConfirm: () => Promise<void> }) {
+/**
+ * A group chat you started, turned into a private channel of one of your workspaces: everyone
+ * in it comes along, with its history.
+ */
+function ConvertToChannel ({ chat, messenger, onConverted }: { chat: ChatSummary; messenger: Messenger; onConverted: (ws: string) => void }) {
   const { t } = useTranslation()
+  const { snapshot } = useMessages()
+  const workspaces = snapshot.chats.filter(c => c.kind === 'workspace' && c.state === 'active')
+  const [open, setOpen] = useState(false)
+  const [ws, setWs] = useState('')
+  const [name, setName] = useState(channelName(chat.name ?? ''))
   const [busy, setBusy] = useState(false)
-  // Kept while the dialog fades out, so its words don't change as it goes.
-  const [shown, setShown] = useState(chat)
-  useEffect(() => { if (chat) setShown(chat) }, [chat])
-  const confirm = async () => {
+  useEffect(() => { setOpen(false); setName(channelName(chat.name ?? '')) }, [chat.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!workspaces.length) return null
+  const target = ws || workspaces[0].id
+  const clean = channelName(name)
+  const convert = async () => {
     setBusy(true)
-    try { await onConfirm() } catch (error) { toast.error((error as Error).message) } finally { setBusy(false) }
+    try {
+      await messenger.convertToChannel(chat.id, target, clean)
+      toast.success(t('msg_convert_done', { name: clean }))
+      onConverted(target)
+    } catch (error) { toast.error(friendlyError(error)) } finally { setBusy(false) }
   }
-  return <Dialog open={!!chat} onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth aria-labelledby="msg-leave-title" aria-describedby="msg-leave-body">
-    <DialogTitle id="msg-leave-title">{t('msg_leave_title', { name: shown?.title ?? '' })}</DialogTitle>
-    <DialogContent><DialogContentText id="msg-leave-body">{t('msg_leave_confirm')}</DialogContentText></DialogContent>
-    <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
-      <Button autoFocus disabled={busy} onClick={onClose} sx={{ borderRadius: '14px', minHeight: 40, bgcolor: theme => theme.tokens.fillSecondary, color: 'text.primary' }}>{t('copy_cancel')}</Button>
-      <Button color="error" variant="contained" disabled={busy} onClick={() => void confirm()} sx={{ borderRadius: '14px', minHeight: 40 }}>{t('msg_leave')}</Button>
-    </DialogActions>
-  </Dialog>
+  if (!open) return <Button startIcon={<HashIcon />} onClick={() => setOpen(true)} sx={{ mb: 2, ml: 1, borderRadius: 999 }}>{t('msg_convert')}</Button>
+  return <Box sx={{ mb: 2, p: 1.5, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+    <Typography variant="body2" fontWeight={600}>{t('msg_convert')}</Typography>
+    <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1.5 }}>{t('msg_convert_body')}</Typography>
+    <TextField select fullWidth size="small" label={t('msg_convert_ws')} value={target} onChange={event => setWs(event.target.value)} sx={{ mb: 1.5 }}>
+      {workspaces.map(w => <MenuItem key={w.id} value={w.id}>{w.x?.name ?? w.name}</MenuItem>)}
+    </TextField>
+    <TextField fullWidth size="small" label={t('msg_ch_name')} value={name} onChange={event => setName(event.target.value)} inputProps={{ maxLength: 80, spellCheck: false }}
+      InputProps={{ startAdornment: <InputAdornment position="start"><LockClosedOutlineIcon fontSize="small" /></InputAdornment> }}
+      helperText={<Box component="span" aria-live="polite">{clean ? `#${clean}` : ' '}</Box>} />
+    <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+      <Button fullWidth disabled={busy} onClick={() => setOpen(false)} sx={{ borderRadius: '14px', bgcolor: theme => theme.tokens.fillSecondary, color: 'text.primary' }}>{t('copy_cancel')}</Button>
+      <Button fullWidth variant="contained" disabled={busy || !clean} onClick={() => void convert()} sx={{ borderRadius: '14px' }}>{t('msg_convert_action')}</Button>
+    </Stack>
+  </Box>
 }
 
 // ── Your devices ─────────────────────────────────────────────────────────────
@@ -431,7 +536,7 @@ function KeepMessages ({ messenger, open, inSheet = false }: { messenger: Messen
   const keep = async (days: number | null) => {
     setShorter(undefined)
     setBusy(true)
-    try { await messenger.setRetention(days) } catch (error) { toast.error((error as Error).message) } finally { setBusy(false) }
+    try { await messenger.setRetention(days) } catch (error) { toast.error(friendlyError(error)) } finally { setBusy(false) }
   }
   const choose = (days: number | null) => {
     if (days === snapshot.retentionDays) { setShorter(undefined); return }
@@ -474,12 +579,21 @@ function DevicesSheet ({ open, onClose, messenger }: { open: boolean; onClose: (
   const history = useHistory()
   const { snapshot } = useMessages()
   const [busy, setBusy] = useState(false)
+  /** A device about to be unlinked, until the dialog is answered. */
+  const [unlinking, setUnlinking] = useState<{ d: string; label: string } | null>(null)
   const me = snapshot.me?.d
   const linkDevice = () => { onClose(); history.push('/dashboard/settings/devices') }
+  const confirmUnlink = async () => {
+    if (!unlinking) return
+    await messenger.removeDevice(unlinking.d)
+    toast.success(t('msg_unlinked', { name: unlinking.label }))
+    setUnlinking(null)
+  }
   const look = async () => {
     setBusy(true)
-    try { await messenger.linkDevices(); toast.success(t('msg_devices_checked')) } catch (error) { toast.error((error as Error).message) } finally { setBusy(false) }
+    try { await messenger.linkDevices(); toast.success(t('msg_devices_checked')) } catch (error) { toast.error(friendlyError(error)) } finally { setBusy(false) }
   }
+  const linkedFormat = useMemo(() => new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' }), [i18n.language])
   // This one first.
   const devices = [...snapshot.devices].sort((a, b) => Number(b.d === me) - Number(a.d === me))
   return <BottomSheet open={open} onClose={onClose} title={t('msg_your_devices')} description={t('msg_your_devices_body')} width="xs"
@@ -494,9 +608,9 @@ function DevicesSheet ({ open, onClose, messenger }: { open: boolean; onClose: (
             <Typography variant="body2" fontWeight={600}>{device.label}</Typography>
             {device.d === me && <Box component="span" sx={{ px: 0.875, py: 0.125, borderRadius: 999, fontSize: 11, fontWeight: 700, lineHeight: 1.5, bgcolor: theme => theme.tokens.fillSecondary }}>{t('msg_this_device')}</Box>}
           </Stack>
-          <Typography variant="caption" color="text.secondary">{t('msg_linked_on', { date: new Date(device.at).toLocaleDateString(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' }) })}</Typography>
+          <Typography variant="caption" color="text.secondary">{t('msg_linked_on', { date: formatWith(linkedFormat, new Date(device.at)) })}</Typography>
         </Box>
-        {device.d !== me && <Tooltip title={t('msg_unlink')}><IconButton aria-label={t('msg_unlink_device', { name: device.label })} onClick={() => { void messenger.removeDevice(device.d).then(() => toast.success(t('msg_unlinked', { name: device.label }))) }}><UnlinkOutlineIcon /></IconButton></Tooltip>}
+        {device.d !== me && <Tooltip title={t('msg_unlink')}><IconButton aria-label={t('msg_unlink_device', { name: device.label })} onClick={() => setUnlinking({ d: device.d, label: device.label })}><UnlinkOutlineIcon /></IconButton></Tooltip>}
       </Box>)}
     </Box>
     <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, textWrap: 'pretty' }}>{t('msg_devices_note')}</Typography>
@@ -513,5 +627,7 @@ function DevicesSheet ({ open, onClose, messenger }: { open: boolean; onClose: (
     <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid', borderColor: theme => theme.tokens.separator }}>
       <KeepMessages messenger={messenger} open={open} />
     </Box>
+    <ConfirmDialog open={!!unlinking} onClose={() => setUnlinking(null)} onConfirm={confirmUnlink}
+      title={t('msg_unlink_title', { name: unlinking?.label ?? '' })} body={t('msg_unlink_body')} action={t('msg_unlink')} />
   </BottomSheet>
 }

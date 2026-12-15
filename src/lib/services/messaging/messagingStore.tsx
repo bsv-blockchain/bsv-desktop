@@ -7,11 +7,13 @@
  * with payments'. Contacts' chat requests are accepted without asking. New messages notify the
  * system (when the window isn't in front, notifications are on and the chat isn't muted).
  *
- * Pay in a chat: the Pay screen opens filled in (`payInChat`); when that payment goes through,
- * a payment card appears in the chat (`payment-sent`, Payments/index.tsx).
+ * Pay in a chat: the Pay screen opens filled in (`payInChat`); the payment's row in the outbox
+ * keeps its chat, and once it's delivered (at once, or later from Saved payments) its card goes
+ * into the chat (chatPayments.ts). A card that can't go yet is said in a toast, with Try again,
+ * and is tried again each time Messages opens.
  */
 import { useContext, useEffect, useRef, useSyncExternalStore } from 'react'
-import { useHistory } from 'react-router-dom'
+import { useHistory, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { MessageBoxClient } from '@bsv/message-box-client'
 import type { WalletInterface } from '@bsv/sdk'
@@ -19,15 +21,22 @@ import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { useContacts } from '../../pages/Dashboard/Contacts/useContacts'
 import { findContact } from '../../pages/Dashboard/Contacts/contactsModel'
-import { identityName } from '../../utils/identityNames'
-import { senderLabel, shouldNotify, windowInFront } from '../../utils/osNotifications'
+import { personNameNow, personNameSoon } from '../../pages/Dashboard/Messages/names'
+import { shouldNotify, windowInFront } from '../../utils/osNotifications'
 import { notificationsMuted, readNotificationsEnabled } from '../../utils/notificationSettings'
 import { formatSatoshis } from '../../components/AmountDisplay/amountFormatHelpers'
 import { IdbKv } from './idbKv'
+import { mailbox } from './mailbox'
 import { Messenger, type MessengerSnapshot } from './messenger'
 import { deviceLabel } from './deviceLabel'
+import { walletReceived } from '../../utils/incomingPayment'
+import { toast } from '../../utils/toast'
+import { markOutboxCarded, outboxStorageKey, readOutbox } from '../../pages/Dashboard/Payments/outbox'
+import { abandonPayInChat, cardBody, payInChat, postChatCards, type PayCommand } from './chatPayments'
 
-const EMPTY: MessengerSnapshot = { rev: 0, retentionDays: null, status: 'starting', devices: [], chats: [], requests: [], unread: 0 }
+export { abandonPayInChat, payInChat, type PayCommand }
+
+const EMPTY: MessengerSnapshot = { rev: 0, retentionDays: null, status: 'starting', devices: [], chats: [], requests: [], threads: [], threadUnread: 0, unread: 0 }
 
 let current: Messenger | null = null
 let currentKey = ''
@@ -47,6 +56,10 @@ function setCurrent (messenger: Messenger | null) {
 }
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
+
+/** Chat payments whose card is being posted now, and those whose failure was already said. */
+const cardsPosting = new Set<string>()
+const cardsTold = new Set<string>()
 const getSnapshot = () => snapshot
 
 /** The open profile's Messages (null while starting or locked) and what it shows. */
@@ -72,10 +85,10 @@ export const setOpenChat = (chat: string) => { openChat = chat }
 
 // ── Pay in a chat ─────────────────────────────────────────────────────────────
 
-let payContext: { chat: string; recipient: string; until: number } | null = null
-/** Opens Pay for `recipient`; the payment, if made in the next half hour, gets a card in `chat`. */
-export function payInChat (chat: string, recipient: string) {
-  payContext = { chat, recipient, until: Date.now() + 30 * 60_000 }
+/** The Pay screen for a payment from a chat, filled in, with its context armed. Nothing is sent from here. */
+export function chatPayPath (chat: string, recipient: string, opts: { sats?: number; note?: string; command?: PayCommand } = {}): string {
+  const ctx = payInChat(chat, recipient, opts.command)
+  return `/dashboard/payments?tab=send&to=${encodeURIComponent(recipient)}${opts.sats ? `&amount=${opts.sats}` : ''}${opts.note ? `&note=${encodeURIComponent(opts.note)}` : ''}&ctx=${ctx}`
 }
 
 /**
@@ -88,11 +101,19 @@ export function MessagingHost () {
   const { onFocusRequested } = useContext(UserContext)
   const { contacts } = useContacts()
   const wallet = managers.permissionsManager as WalletInterface | undefined
-  const latest = useRef({ contacts, t, history, onFocusRequested, wallet, adminOriginator, currency: '' })
-  latest.current = { contacts, t, history, onFocusRequested, wallet, adminOriginator, currency: String(settings?.currency || '').toUpperCase() }
+  const storageManager = managers.storageManager
+  const latest = useRef({ contacts, t, history, onFocusRequested, wallet, adminOriginator, currency: '', storageManager })
+  latest.current = { contacts, t, history, onFocusRequested, wallet, adminOriginator, currency: String(settings?.currency || '').toUpperCase(), storageManager }
 
   const profileId = (activeProfile as any)?.id ? String((activeProfile as any).id) : 'default'
+  /** the open profile's outbox (its saved payments), where chat payments wait for their cards */
+  const outboxKey = useRef('')
   const host = useMessageBox === false ? '' : messageBoxUrl
+  // Checks every few seconds with Messages on screen in front; slower behind other windows or in the tray.
+  const onMessages = useLocation().pathname.startsWith('/dashboard/messages')
+  const onMessagesRef = useRef(onMessages)
+  onMessagesRef.current = onMessages
+  const activityNow = () => (windowInFront(document) && onMessagesRef.current ? 'open' : 'foreground')
 
   useEffect(() => {
     if (!wallet || !host) return
@@ -102,31 +123,48 @@ export function MessagingHost () {
       const { publicKey } = await wallet.getPublicKey({ identityKey: true }, adminOriginator)
       const key = `${publicKey}:${chain}:${host}`
       if (!alive) return
+      outboxKey.current = outboxStorageKey(publicKey, chain)
       if (current && currentKey === key) return
       if (current) { const old = current; setCurrent(null); await old.close() }
       currentKey = key
-      const messageBox = new MessageBoxClient({ walletClient: wallet as any, host, originator: adminOriginator, enableLogging: false } as any)
+      // No overlay lookup per call, and push over the server's WebSocket (mailbox.ts).
+      const messageBox = mailbox(new MessageBoxClient({ walletClient: wallet as any, host, originator: adminOriginator, enableLogging: false } as any) as any, host)
       try {
         opened = await Messenger.open({
           wallet: wallet as any,
           originator: adminOriginator,
-          messageBox: messageBox as any,
+          messageBox,
           kv: new IdbKv(`${publicKey}:${chain}/`),
           random: n => crypto.getRandomValues(new Uint8Array(n)),
           deviceLabel: deviceLabel(),
           isContact: person => !!findContact(latest.current.contacts, person),
+          // Mentions in plain text (previews, notifications, older apps) read as the names Messages shows
+          // (contact, certified, chosen, else the name made from their identifier). While this Messenger
+          // is still opening, chosen names are only its own to know: it falls back to them itself.
+          nameOf: person => {
+            const found = personNameNow(latest.current.contacts, person)
+            return getMessenger() || found.kind === 'contact' || found.kind === 'certified' ? found.name : undefined
+          },
           onNotify: note => { void notify(note) },
+          // A payment card from someone else is believed only when this wallet's own records show the payment arrived.
+          // The payer is checked too: the wallet keeps who sent each output it took in (findOutputs, scoped to this wallet's user).
+          verifyPayment: payment => walletReceived(latest.current.wallet, latest.current.adminOriginator, payment, {
+            records: latest.current.storageManager ? { outputsOf: txid => latest.current.storageManager!.findOutputs({ partial: { txid }, noScript: true }) as any } : undefined,
+          }),
           onError: error => console.warn('[Messages]', error.message),
         })
       } catch (error) {
         console.error('[Messages] could not start:', error)
+        void messageBox.close?.().catch(() => {})
         if (alive) snapshot = { ...EMPTY, status: 'error', error: (error as Error).message }
         listeners.forEach(l => l())
         return
       }
       if (!alive) { await opened.close(); return }
       setCurrent(opened)
-      opened.setActive(windowInFront(document))
+      opened.setActivity(activityNow())
+      // Chat payments delivered while Messages was closed, or whose card couldn't go before.
+      void postCards()
     })()
     return () => {
       alive = false
@@ -137,43 +175,76 @@ export function MessagingHost () {
     }
   }, [wallet, adminOriginator, chain, host, profileId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Quicker checks while the window is in front.
+  // Quicker checks with Messages in front, and again as the window or the page changes.
   useEffect(() => {
-    const update = () => current?.setActive(windowInFront(document))
+    const update = () => current?.setActivity(activityNow())
+    update()
     window.addEventListener('focus', update)
     window.addEventListener('blur', update)
     document.addEventListener('visibilitychange', update)
     return () => { window.removeEventListener('focus', update); window.removeEventListener('blur', update); document.removeEventListener('visibilitychange', update) }
+  }, [onMessages]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A payment arrived (or the wallet's balance changed): check again the cards that say someone paid us.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => { void current?.verifyPayments().catch(() => {}) }, 1500) }
+    const events = ['balance-changed', 'tx-status-changed', 'direct-payment-received', 'messagebox-payment-received']
+    events.forEach(e => window.addEventListener(e, soon))
+    return () => { clearTimeout(timer); events.forEach(e => window.removeEventListener(e, soon)) }
   }, [])
 
-  // A payment started from a chat: its card goes into that chat.
+  // A chat payment was delivered (Payments/index.tsx, on the first try or from Saved payments): its card goes into its chat.
   useEffect(() => {
-    const onSent = (event: Event) => {
-      const detail = (event as CustomEvent<{ recipient: string; amount: number; txid?: string }>).detail
-      const context = payContext
-      if (!detail || !context || context.until < Date.now() || context.recipient !== detail.recipient || !current) return
-      payContext = null
-      const amount = formatSatoshis(detail.amount, false, true, null, latest.current.currency)
-      void current.sendPayment(context.chat, { sats: detail.amount, txid: detail.txid, to: detail.recipient }, latest.current.t('msg_payment_body', { amount }))
-        .catch(error => console.warn('[Messages] payment card not sent:', error))
-    }
+    const onSent = () => { void postCards() }
     window.addEventListener('payment-sent', onSent)
     return () => window.removeEventListener('payment-sent', onSent)
   }, [])
 
-  async function notify (note: { chat: string; person: string; body: string; title?: string }) {
+  /** Posts the cards of delivered chat payments that aren't in their chats yet (from the outbox). */
+  async function postCards () {
+    const messenger = current
+    const key = outboxKey.current
+    if (!messenger || !key || messenger.getSnapshot().status !== 'ready') return
+    await postChatCards({
+      rows: readOutbox(key),
+      chatState: chat => messenger.chat(chat)?.state,
+      send: (chat, card, body) => messenger.sendPayment(chat, card, body),
+      bodyOf: row => cardBody(row, latest.current.t('msg_payment_body', { amount: formatSatoshis(row.amount, false, true, null, latest.current.currency) })),
+      markCarded: txid => { try { markOutboxCarded(key, txid) } catch (error) { console.warn('[Messages] payment card not marked:', error) } },
+      failed: (row, error) => {
+        console.warn('[Messages] payment card not sent:', error)
+        // Once per payment until it's tried again from here, not on every opening of Messages.
+        if (cardsTold.has(row.txid)) return
+        cardsTold.add(row.txid)
+        const { t: translate } = latest.current
+        toast.error(translate('msg_payment_card_failed'), { action: { label: translate('try_again'), onClick: () => { cardsTold.delete(row.txid); void postCards() } } })
+      },
+      posting: cardsPosting,
+    }).catch(error => console.warn('[Messages] payment cards not sent:', error))
+  }
+
+  async function notify (note: { chat: string; person: string; body: string; title?: string; thread?: string; mention?: boolean }) {
     const inFront = windowInFront(typeof document === 'undefined' ? undefined : document)
     if (inFront && openChat === note.chat) return
     if (!shouldNotify({ enabled: readNotificationsEnabled() && !notificationsMuted(), inFront, supported: typeof Notification === 'function' })) return
     const { t: translate, contacts: book, wallet: w, adminOriginator: origin } = latest.current
-    const contact = findContact(book, note.person)
-    const name = contact?.name?.trim() ? senderLabel(note.person, contact.name) : senderLabel(note.person, '', await identityName(w, origin, note.person, 1500))
+    // The name Messages shows for them (waiting a moment for a certified name), never the start of their identifier.
+    const name = (await personNameSoon(book, note.person, w, origin, 1500)).name
+    // Someone at one of this profile's invite links: the note is about the workspace, not a chat.
+    const knock = !note.body && current?.chat(note.chat)?.x?.kind === 'workspace'
+    const body = knock ? translate('msg_ws_knock_notify', { workspace: note.title ?? '' }) : note.body || translate('msg_notify_request')
+    const title = knock ? name : note.title ? `${name} · ${note.title}` : name
+    // A thread reply opens its thread beside the chat; a knock opens the workspace.
+    const path = knock ? `/dashboard/messages?ws=${note.chat}`
+      : note.thread ? `/dashboard/messages?chat=${note.chat}&thread=${encodeURIComponent(note.thread)}`
+      : `/dashboard/messages?chat=${note.chat}`
     try {
-      const n = new Notification(note.title ? `${name} · ${note.title}` : name, { body: note.body || translate('msg_notify_request'), tag: `msg-${note.chat}` })
+      const n = new Notification(title, { body, tag: note.thread ? `msg-${note.chat}-${note.thread}` : `msg-${note.chat}` })
       n.onclick = () => {
         n.close()
         void Promise.resolve(latest.current.onFocusRequested()).catch(() => {})
-        latest.current.history.push(`/dashboard/messages?chat=${note.chat}`)
+        latest.current.history.push(path)
       }
     } catch { /* notifications unavailable */ }
   }

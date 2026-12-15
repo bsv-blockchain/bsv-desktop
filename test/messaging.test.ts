@@ -50,6 +50,16 @@ async function device (server: FakeServer, root: PrivateKey, label: string, cont
   return { m, w, kv }
 }
 
+/** Polls until `check` holds (or gives up after about 20 s); returns whether it did. */
+async function until (check: () => boolean | Promise<boolean>, ms: Messenger[], rounds = 400) {
+  for (let i = 0; i < rounds; i++) {
+    if (await check()) return true
+    for (const m of ms) await m.refresh()
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return check()
+}
+
 /** Lets everyone poll until nothing changes (each refresh is one poll of inbox and lobby). */
 async function settle (...ms: Messenger[]) {
   for (let i = 0; i < 12; i++) {
@@ -125,16 +135,20 @@ describe('linked devices', () => {
 
     // Bob opens Messages on a second device (same wallet, e.g. after Copy to computer).
     const bob2 = await device(server, bobKey, 'Mac')
+    // Wait for what is expected (a fixed number of rounds is too few when the machine is busy).
+    expect(await until(() => bob2.m.chat(chat)?.state === 'active' && bob2.m.messagesOf(chat).some(x => x.body === 'before the Mac'), [alice.m, bob1.m, bob2.m])).toBe(true)
     await settle(alice.m, bob1.m, bob2.m)
     expect(bob2.m.chat(chat)?.state).toBe('active')
     expect(bob2.m.messagesOf(chat).map(x => x.body)).toContain('before the Mac')
 
     // New messages reach both of Bob's devices; what one sends, the other shows as his own.
     await alice.m.send(chat, 'after')
+    expect(await until(() => [bob1, bob2].every(d => d.m.messagesOf(chat).some(x => x.body === 'after')), [alice.m, bob1.m, bob2.m])).toBe(true)
     await settle(alice.m, bob1.m, bob2.m)
     expect(bob1.m.messagesOf(chat).map(x => x.body)).toContain('after')
     expect(bob2.m.messagesOf(chat).map(x => x.body)).toContain('after')
     await bob2.m.send(chat, 'from the Mac')
+    expect(await until(() => bob1.m.messagesOf(chat).some(x => x.body === 'from the Mac') && alice.m.messagesOf(chat).some(x => x.body === 'from the Mac'), [alice.m, bob1.m, bob2.m])).toBe(true)
     await settle(alice.m, bob1.m, bob2.m)
     expect(bob1.m.messagesOf(chat).find(x => x.body === 'from the Mac')?.own).toBe(true)
     expect(alice.m.messagesOf(chat).find(x => x.body === 'from the Mac')?.person).toBe(bob1.w)

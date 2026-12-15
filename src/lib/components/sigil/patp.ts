@@ -1,4 +1,4 @@
-// Ported from @bsv/expo-wallet-toolbox core/pay/patp.ts (Apache-2.0), unchanged.
+// Ported from @bsv/expo-wallet-toolbox core/pay/patp.ts (Apache-2.0), unchanged but for the syllable exports and `isPatpWord`.
 /**
  * Urbit `@p` names for 32-bit integers, e.g. 15663360 -> '~nidsut-tomdun'.
  *
@@ -54,6 +54,18 @@ const SUFFIX_TABLE =
 
 const PREFIXES = PREFIX_TABLE.match(/.{3}/g) as string[]
 const SUFFIXES = SUFFIX_TABLE.match(/.{3}/g) as string[]
+
+/** The 256 prefix and 256 suffix syllables, for telling whether a word is shaped like an @p name. Not in urbit-ob; added here. */
+export const PATP_PREFIXES: readonly string[] = PREFIXES
+export const PATP_SUFFIXES: readonly string[] = SUFFIXES
+
+const PREFIX_SET = new Set(PREFIXES)
+const SUFFIX_SET = new Set(SUFFIXES)
+
+/** Whether a word is one @p syllable pair (a prefix then a suffix, "haczod"), in lower case. */
+export function isPatpWord(word: string): boolean {
+  return word.length === 6 && PREFIX_SET.has(word.slice(0, 3)) && SUFFIX_SET.has(word.slice(3))
+}
 
 /** Per-round hash seeds ("raku") from ++ob in hoon.hoon. */
 const RAKU = [0xb76d5eed, 0xee281300, 0x85bcae01, 0x4b387af7]

@@ -45,6 +45,7 @@ import { INSUFFICIENT_FUNDS, sendErrorMessage } from './payFlow'
 import { identityName } from '../../../utils/identityNames'
 import { toast } from '../../../utils/toast'
 import { addToOutbox, markOutboxDelivered, outboxStorageKey, readOutbox, subscribeOutbox } from './outbox'
+import { takeChatPayment } from '../../../services/messaging/chatPayments'
 import { ArrowForwardIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, QrCodeOutlineIcon, RefreshIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
@@ -146,6 +147,8 @@ export default function Payments() {
   const [paid, setPaid] = useState<SentPayment | null>(null)
   /** The payer's own note (live payments carry it; see deliverDirect). */
   const [payNote, setPayNote] = useState('')
+  /** The chat that opened this Pay screen (its nonce), so its payment can be posted there. */
+  const chatContext = useRef('')
   const [noteOpen, setNoteOpen] = useState(false)
   /** Pay's Paste button: reading, and what it found when it wasn't payable. */
   const [pasting, setPasting] = useState(false)
@@ -238,7 +241,7 @@ export default function Payments() {
   /** What the key check found for the contact being paid (null while it looks, or for anyone else). */
   const [keyCheck, setKeyCheck] = useState<(KeyCheck & { recipient: string }) | null>(null)
   const [requestOpen, setRequestOpen] = useState(false)
-  // From Contacts or an Activity row: ?to=<key or address>[&amount=<sats>] fills in Pay, ?from=<key> fills in a payment request. Nothing is sent.
+  // From Contacts or an Activity row: ?to=<key or address>[&amount=<sats>][&note=<text>] fills in Pay, ?from=<key> fills in a payment request. Nothing is sent.
   // Each lands on its step: ?to= on How much, ?to=&amount= on the review, ?scan=1 on Who with the scanner.
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -250,6 +253,10 @@ export default function Payments() {
     let step: PayStep = 'who'
     if (landing.to) {
       identitySearch.handleInputChange(null, '', 'clear'); setReview(null); setPaid(null); setRecipient(landing.to); setRecipientLabel(''); setAmount(landing.amount ?? null); setError(''); setRememberedTab('send')
+      // A chat command's memo (?note=…) is the payer's note on the payment.
+      const note = cleanNote(params.get('note') ?? ''); setPayNote(note); setNoteOpen(!!note)
+      // Opened from a chat (?ctx=…): the payment-sent for this payment carries it back, so only this payment gets a card there.
+      chatContext.current = /^[0-9a-f]{8,64}$/.test(params.get('ctx') ?? '') ? params.get('ctx')! : ''
       // A link whose code carries its own amount goes to the review too.
       let carries = false
       try { carries = parsePaymentTarget(landing.to, chain).amount !== undefined } catch { /* the Who step says what is wrong */ }
@@ -277,7 +284,12 @@ export default function Payments() {
   /** Every outbox write is one of outbox.ts's, which start from the rows stored at that moment; the page then shows what was stored. */
   const writeOutbox = useCallback((write: (key: string) => OutgoingPayment[]) => { if (!outboxKey) throw new Error(t('payy_identity_loading')); setOutgoing(write(outboxKey)) }, [outboxKey, t])
   const addOutgoing = useCallback((row: OutgoingPayment) => writeOutbox(key => addToOutbox(key, row)), [writeOutbox])
-  const markOutgoingDelivered = useCallback((txid: string) => writeOutbox(key => markOutboxDelivered(key, txid)), [writeOutbox])
+  const markOutgoingDelivered = useCallback((txid: string) => {
+    writeOutbox(key => markOutboxDelivered(key, txid))
+    // Delivered, on the first try or from Saved payments: a payment made from a chat gets its card
+    // there now (services/messaging/chatPayments.ts reads the row).
+    window.dispatchEvent(new CustomEvent('payment-sent', { detail: { txid } }))
+  }, [writeOutbox])
   // "Pay again": people paid from this device (stored here only; no lookups are made for them).
   const recentKeys = useMemo(() => identity ? { recents: recentsStorageKey(identity, chain), forgotten: forgottenStorageKey(identity, chain) } : null, [identity, chain])
   const [storedRecents, setStoredRecents] = useState<RecentRecipient[]>([])
@@ -472,13 +484,13 @@ export default function Payments() {
           }
           // The saved row, not the returned one: deliver needs its `request` to answer the request.
           let payment: OutgoingPayment | undefined
-          await prepareMessageBoxPayment(wallet, target.recipient, review.amount, adminOriginator, target.host, original => { sentTxid = original.txid; payment = { ...original, via: 'messagebox' as const, ...(review.request ? { request: { requestId: review.request.requestId, messageId: review.request.messageId } } : {}) }; addOutgoing(payment); prepared = true })
+          await prepareMessageBoxPayment(wallet, target.recipient, review.amount, adminOriginator, target.host, original => { sentTxid = original.txid; const chat = takeChatPayment(chatContext.current, target.recipient); payment = { ...original, via: 'messagebox' as const, ...(review.request ? { request: { requestId: review.request.requestId, messageId: review.request.messageId } } : {}), ...(chat ? { chat } : {}) }; addOutgoing(payment); prepared = true })
           await deliver(payment!)
         } : undefined
         const direct = !viaMessageBox && !review.request && directSendable ? async () => {
           dialAbort.current = dial; setReaching(true)
           try {
-            const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, recipient: target.recipient, amount: review.amount, host: target.host, note: cleanNote(payNote) || undefined, persist: row => { addOutgoing(row); sentTxid = row.txid; prepared = true; dialAbort.current = null; setReaching(false) }, markDelivered: markOutgoingDelivered, signal: dial.signal })
+            const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, recipient: target.recipient, amount: review.amount, host: target.host, note: cleanNote(payNote) || undefined, persist: row => { const chat = takeChatPayment(chatContext.current, target.recipient); addOutgoing({ ...row, ...(chat ? { chat } : {}) }); sentTxid = row.txid; prepared = true; dialAbort.current = null; setReaching(false) }, markDelivered: markOutgoingDelivered, signal: dial.signal })
             return { ackStatus: ack.status }
           } finally { dialAbort.current = null; setReaching(false) }
         } : undefined
@@ -505,8 +517,8 @@ export default function Payments() {
       setPaid({ recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
       setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setMaxFound(null); setPayNote(''); setNoteOpen(false); setPayStep('sent'); setNotice(sent)
       setCelebrate(noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
-      // A payment started from a chat gets its card there (services/messaging/messagingStore.tsx).
-      window.dispatchEvent(new CustomEvent('payment-sent', { detail: { recipient: review.target.recipient, amount: review.amount, txid: sentTxid } }))
+      // A payment started from a chat got its card when it was marked delivered (markOutgoingDelivered).
+      chatContext.current = ''
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)

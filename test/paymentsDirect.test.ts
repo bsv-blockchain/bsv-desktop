@@ -87,7 +87,8 @@ describe('Payments page wiring', () => {
     expect(call).toMatch(/recipient: target\.recipient, amount: review\.amount, host: target\.host,/)
     // Both write from the rows stored at that moment (see directCodes.test.ts wiring).
     // Once the payment exists, Cancel no longer applies (desktop review minor 2).
-    expect(call).toMatch(/persist: row => \{ addOutgoing\(row\); sentTxid = row\.txid; prepared = true; dialAbort\.current = null; setReaching\(false\) \}/)
+    // A payment made from a chat keeps its chat on the row, so its card goes there once delivered (chatPayments.ts).
+    expect(call).toMatch(/persist: row => \{ const chat = takeChatPayment\(chatContext\.current, target\.recipient\); addOutgoing\(\{ \.\.\.row, \.\.\.\(chat \? \{ chat \} : \{\}\) \}\); sentTxid = row\.txid; prepared = true; dialAbort\.current = null; setReaching\(false\) \}/)
     expect(call).toMatch(/markDelivered: markOutgoingDelivered, signal: dial\.signal \}\)/)
     // Cancel while reaching aborts the dial and says nothing more.
     expect(page).toMatch(/if \(dial\.signal\.aborted && !prepared && outcome\.kind !== 'paid_live'\) \{ setReview\(null\); return \}/)

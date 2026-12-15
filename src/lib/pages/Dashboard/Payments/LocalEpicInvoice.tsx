@@ -1,4 +1,5 @@
 import { Alert, Box } from '@mui/material'
+import { useEventCallback } from '@mui/material/utils'
 import { useEffect, useRef, useState } from 'react'
 import { beginUserWalletOperation as beginOperation } from '../../../services/httpBridgeSession'
 import type { WalletInterface } from '@bsv/sdk'
@@ -19,6 +20,8 @@ export default function LocalEpicInvoice({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
+  // Opening the auth sheet re-renders Payments. Keep the review mounted while it is open.
+  const requestApproval = useEventCallback(confirmPayment)
   useEffect(() => {
     let active = true
     let dispose: (() => void) | undefined
@@ -36,7 +39,7 @@ export default function LocalEpicInvoice({
           expectedIdentity: identity,
           role,
           beginOperation,
-          confirmPayment,
+          confirmPayment: requestApproval,
           onBalanceChange: () => window.dispatchEvent(new CustomEvent('balance-changed')),
           isCurrent: () => active
         })
@@ -51,7 +54,7 @@ export default function LocalEpicInvoice({
       active = false
       dispose?.()
     }
-  }, [wallet, originator, identity, confirmPayment, role])
+  }, [wallet, originator, identity, requestApproval, role])
   return (
     <Box
       component="section"

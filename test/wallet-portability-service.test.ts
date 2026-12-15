@@ -7,11 +7,11 @@ import { WalletDataBindings, assertRecoveryBinding } from '../electron/wallet-po
 import { WalletStorageAccess } from '../electron/wallet-portability/access'
 import { WalletPortabilityService } from '../electron/wallet-portability/service'
 import { SQLiteDatabase } from '../electron/wallet-portability/sqlite'
-import { portabilityFixture } from './fixtures/wallet-portability'
+import { portabilityFixture, fixtureChainServices } from './fixtures/wallet-portability'
 
 const roots: string[] = [], services: WalletPortabilityService[] = []
 afterEach(async () => { for (const s of services.splice(0)) await s.close(); for (const root of roots.splice(0)) fs.rmSync(root, { force: true, recursive: true }) })
-const setup = async () => {
+const setup = async (options: { chain?: boolean } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-file-service-')); roots.push(root)
   const repo = new WalletArchiveRepository(root); await repo.ready()
   const bindings = new WalletDataBindings(root)
@@ -19,7 +19,8 @@ const setup = async () => {
   const service = new WalletPortabilityService(repo, { bindings,
     getOrCreateStorage: async () => { throw new Error('unexpected live storage access') },
     quiesce: async (_identity, _chain, operation) => await operation(),
-    closeForActivation: async (_identity, _chain, commit) => { closed++; await commit() }
+    closeForActivation: async (_identity, _chain, commit) => { closed++; await commit() },
+    chainServices: () => options.chain === false ? undefined : fixtureChainServices(),
   })
   services.push(service)
   const fixture = portabilityFixture(), original = path.join(root, 'fixture.brc38')
@@ -63,6 +64,13 @@ describe('wallet portability storage safety', () => {
     expect(fs.readFileSync(repo.originalPath(job.id))).toEqual(original)
     expect((await repo.get(job.id)).state).toBe('active')
   })
+  it('refuses a merge until the wallet has chain services to check its proofs', async () => {
+    const { repo, service, fixture, job } = await setup({ chain: false })
+    const restored = await repo.restore(job.id, () => {})
+    const before = await repo.snapshot(repo.databasePath(restored.recoveryId!), fixture.user.identityKey, () => {})
+    await expect(service.prepareMerge(job.id, fixture.user.identityKey, 'test', 'a'.repeat(64), before, () => {})).rejects.toThrow('chain services are not ready')
+  })
+
   it('reconciles an isolated merge, retains the before point, and detects modified resumable data', async () => {
     const { repo, service, fixture, job } = await setup()
     const restored = await repo.restore(job.id, () => {})

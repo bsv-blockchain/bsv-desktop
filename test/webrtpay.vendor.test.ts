@@ -94,7 +94,9 @@ describe('@bsv/webrtpay from npm', () => {
   it('resolves the package root entry', () => {
     // 0.2.0: knock/ring presence, per-dial AbortSignal, live MessageBox signaling.
     // 0.2.1 (npm): relay HTTP /ready and CORS only; the client is unchanged.
-    expect(VERSION).toBe('0.2.1')
+    // 0.2.4 (npm): an offer code's expiry timer is split past setTimeout's limit, and a channel
+    // that reports -1 or 65535 (React Native) for an unset retransmit limit counts as reliable.
+    expect(VERSION).toBe('0.2.4')
     expect(typeof DirectPayClient).toBe('function')
   })
 

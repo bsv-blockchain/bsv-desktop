@@ -45,7 +45,8 @@ import { INSUFFICIENT_FUNDS, sendErrorMessage } from './payFlow'
 import { identityName } from '../../../utils/identityNames'
 import { toast } from '../../../utils/toast'
 import { addToOutbox, markOutboxDelivered, outboxStorageKey, readOutbox, subscribeOutbox } from './outbox'
-import { ArrowForwardIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, QrCodeOutlineIcon, RefreshIcon } from '../../../components/icons'
+import { ArrowForwardIcon, CashOutlineIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, QrCodeOutlineIcon, RefreshIcon, SwapHorizontalOutlineIcon } from '../../../components/icons'
+import ViewHeader from '../../../components/ViewHeader'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { useSubmitShortcut } from '../../../components/shell/useSubmitShortcut'
@@ -744,7 +745,16 @@ export default function Payments() {
   if (!wallet) return <Alert severity="info">{t('payy_unlock')}</Alert>
   // The same page width as Wallet, Activity, Apps and Settings.
   return <Box sx={{ maxWidth: 880, pb: 5 }}>
-    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}><Box><Typography variant="h1">{t('a11y_page_payments')}</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>{t('payy_subtitle')}</Typography></Box>{/* Mainnet is the norm and the header says it; a test network is called out here too. The review always names the network. */}{chain !== 'main' && <Chip size="small" label={networkLabel(chain)} sx={theme => ({ ...tonal(theme), fontWeight: 600, color: 'warning.main', bgcolor: alpha(theme.palette.warning.main, 0.12) })} />}</Stack>
+    {/* Mainnet is the norm and the header says it; a test network is called out here too. The review always names the network. */}
+    <ViewHeader title={t('a11y_page_payments')} description={t('payy_subtitle')}
+      actions={chain !== 'main' ? <Chip size="small" label={networkLabel(chain)} sx={theme => ({ ...tonal(theme), fontWeight: 600, color: 'warning.main', bgcolor: alpha(theme.palette.warning.main, 0.12) })} /> : undefined}
+      menu={[
+        ...(receiveLink ? [{ id: 'copy-link', label: t('cmd_payments_copy_link'), icon: CopyOutlineIcon, onClick: () => void copyFromCommand(receiveLink, t) }] : []),
+        { id: 'scan', label: t('cmd_payments_scan'), icon: QrCodeOutlineIcon, disabled: switchingNetwork, onClick: () => { setTab('send'); setScan(true) } },
+        ...(messageBoxAvailable ? [{ id: 'check-requests', label: t('payments_v2_cmd_check_requests'), icon: RefreshIcon, disabled: refreshing || switchingNetwork, onClick: () => { setInboxTab('requests'); requestAnimationFrame(() => showCard(requestsCard.current)); void checkNow() } }] : []),
+        { id: 'fees', label: t('fees_title'), icon: CashOutlineIcon, dividerBefore: true, onClick: () => history.push('/dashboard/settings/advanced#fee-settings-heading') },
+        { id: 'direct', label: t('settings_v2_privacy_title'), icon: SwapHorizontalOutlineIcon, onClick: () => history.push('/dashboard/settings/advanced#direct-payments') },
+      ]} />
     {attention.length > 0
       ? <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mb: 3 }} aria-label={t('payments_v2_status_label')} component="nav">{attention.map(item => <Chip key={item.key} clickable onClick={item.show} label={item.label} icon={<Box component="span" aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: item.tone, ml: '10px !important' }} />} sx={{ bgcolor: 'background.paper', fontWeight: 500 }} />)}</Stack>
       : null}

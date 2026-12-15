@@ -198,7 +198,8 @@ export default function Dashboard() {
           </IconButton></ShortcutTooltip>
         </Stack>
       </Box>
-      <Box component="main" key={`${activeProfile?.identityKey || 'wallet'}-${chain}`} sx={{ maxWidth: 1320, mx: 'auto', px: { xs: 2.5, md: 5 }, pt: { xs: 3, md: 5 }, pb: 6 }}>
+      {/* A small gap under the app header: the views' titles are small (ViewHeader), so the content starts high. */}
+      <Box component="main" key={`${activeProfile?.identityKey || 'wallet'}-${chain}`} sx={{ maxWidth: 1320, mx: 'auto', px: { xs: 2.5, md: 5 }, pt: { xs: 2, md: 2.5 }, pb: 6 }}>
         <ErrorBoundary><Suspense fallback={<PageSkeleton label={t('a11y_loading')} />}><Switch>
           <Route exact path="/dashboard" component={WalletHome} />
           <Route path="/dashboard/payments" component={Payments} />

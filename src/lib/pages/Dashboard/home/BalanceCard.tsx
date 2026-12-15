@@ -184,7 +184,7 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
           {!showSpent && !hidden && balance !== null && (chain === 'main' || pendingIn > 0 || pendingOut > 0) && <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={1.5} rowGap={0.25} sx={{ typography: 'body2', color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
             {chain === 'main' && <Box component="span">≈ <AmountDisplay counterpart>{balance}</AmountDisplay></Box>}
             {(pendingIn > 0 || pendingOut > 0) && <Box component={RouterLink} to="/dashboard/activity?filter=pending"
-              sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: theme => theme.tokens.warning, textDecoration: 'none', borderRadius: 1, '&:hover': { textDecoration: 'underline' } }}>
+              sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: theme => theme.tokens.successAmount, textDecoration: 'none', borderRadius: 1, '&:hover': { textDecoration: 'underline' } }}>
               <SyncOutlineIcon aria-hidden="true" sx={{ fontSize: 14 }} />
               {pendingIn > 0 && <span>{/* Sign and amount read together left to right, in every language. */}<bdi dir="ltr">+<AmountDisplay>{pendingIn}</AmountDisplay></bdi> {t('home_pending_in_word')}</span>}
               {pendingIn > 0 && pendingOut > 0 && <span aria-hidden="true">·</span>}

@@ -59,6 +59,7 @@ import { ActivityFilterSheet, KIND_LABEL_KEYS, STATE_LABEL_KEYS, tagName, whenCh
 import { readActionTimes, useActionTimes } from './activity/useActionTimes'
 import { activityCsv, activityCsvFileName, type ActivityCsvRow } from './activity/activityCsv'
 import { useActionNotes } from './activity/useActionNotes'
+import { useActionCollectibles } from './activity/useActionCollectibles'
 
 /** The quick actions' icons (each button is named by its tooltip text). */
 const QUICK_ICONS: Record<QuickAction, JSX.Element> = {
@@ -120,6 +121,8 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
   const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
   const whoOf = useActionWho()
   const { noteOf } = useActionNotes()
+  // The collectible each row moved (one batch read for what isn't known yet): its picture is the row's face.
+  const collectibleOf = useActionCollectibles(actions)
   /** A saved contact names the row (what it was for goes underneath); otherwise what it was for does. */
   const title = (action: WalletAction) => { const who = whoOf(action); return who.contact ? whoName(who) : describe(action) }
   const KIND_KEYS = { address: 'activity_kind_address', identity: 'activity_kind_identity', funding: 'activity_kind_funding', app: 'activity_kind_app' } as const
@@ -204,6 +207,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
       const who = whoOf(action)
       const quick = quickActionsFor(action, who, explorer)
       const keys = rowShortcuts(quick)
+      const collectible = collectibleOf(action.txid)
       // The row is a grid: the button spans it all (face, words, amount), and the quick actions share
       // the amount's cell, over the button, so they are never inside it (no nested buttons). On hover
       // or focus the amount gives way to them, right-aligned like every row's. Touch keeps the amount.
@@ -213,17 +217,19 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
         ...(quick.length ? { '@media (hover: hover)': { '&:hover .row-quick, &:focus-within .row-quick': { opacity: 1, pointerEvents: 'auto' }, '&:hover .row-amount, &:focus-within .row-amount': { opacity: 0 } } } : {}) }}>
         <Box component="button" onClick={() => setSelected(action)} {...menu.rowProps(action)} {...roving.itemProps(index)} aria-keyshortcuts={keys || undefined}
           sx={{ gridColumn: '1 / -1', gridRow: 1, display: 'grid', gridTemplateColumns: 'subgrid', columnGap: 2, alignItems: 'center', position: 'relative', width: '100%', textAlign: 'left', px: 2, py: 1.75, border: 0, bgcolor: 'transparent', color: 'text.primary', font: 'inherit', cursor: 'pointer', '&:active': { bgcolor: theme => alpha(theme.palette.text.primary, 0.08) }, ...ROVING_ROW_SX, ...(divided ? ROW_DIVIDER_SX : {}) }}>
-          <TxFace action={action} who={who} />
+          <TxFace action={action} who={who} collectible={collectible} chain={chain} />
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="subtitle2" noWrap title={action.description || undefined}>{title(action)}</Typography>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
               {/* Confirmed is the norm: said only to screen readers, so the eye goes to what isn't (as Revolut). */}
-              <Box component="span" sx={state === 'confirmed' ? visuallyHidden : { color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.warning, fontWeight: 600, mr: 1 }}>{statusText(action.status)}</Box>
+              <Box component="span" sx={state === 'confirmed' ? visuallyHidden : { color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.successAmount, fontWeight: 600, mr: 1 }}>{statusText(action.status)}</Box>
               {/* The person's own note on it (kept on this computer), first on the line, then who or what it was. */}
               {noteOf(action.txid) && <><Box component="span" title={noteOf(action.txid)} sx={{ fontStyle: 'italic', color: 'text.primary' }}><Box component="span" sx={visuallyHidden}>{t('actcon_note_label')}: </Box>{noteOf(action.txid)}</Box><Box component="span" aria-hidden="true" sx={{ mx: 0.75 }}>·</Box></>}
               {/* Who or what it was, in words; the transaction ID is in the details (and ⌘C copies it). */}
               {context(action)}
             </Typography>
+            {/* The face's picture is decorative: the row says in words that it moved a collectible, and which. */}
+            {collectible && <Box component="span" sx={visuallyHidden}>{collectible.name ? t('activity_collectible_named', { name: collectible.name }) : t('activity_collectible')}</Box>}
           </Box>
           {/* The amount, with its money value under it (or satoshis, when amounts are shown in money).
               Only on mainnet: test coins have no price. Hidden with the amount. Nothing moved: no "0". */}

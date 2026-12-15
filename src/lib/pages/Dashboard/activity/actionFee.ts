@@ -10,7 +10,8 @@
  * listActions can't ask for one transaction by ID, but it can by time (BRC-114 "action time
  * from / to" labels): the details sheet asks for the moment the action was made, with its inputs
  * and outputs, and picks it out by txid. One call when the time is known; when it isn't, one
- * light call first (labels only, narrowed by the action's own labels) to learn it.
+ * light call first (labels only, narrowed by the action's own labels) to learn it. The same read,
+ * with locking scripts, tells the sheet which collectible the action moved (activityCollectibles.ts).
  */
 import type { WalletAction, WalletInterface } from '@bsv/sdk'
 
@@ -48,11 +49,12 @@ export function exactActionTime(action: Pick<WalletAction, 'labels'>): number | 
 const ownLabels = (action: Pick<WalletAction, 'labels'>) => (action.labels ?? []).map(label => label.trim()).filter(label => label && !TIME_LABEL.test(label) && !QUERY_TIME.test(label) && !label.startsWith('ts:'))
 
 /**
- * Reads one outgoing action's fee. `time`: when it was made (ms), if the screen knows. Null when
- * there is no fee to show (received, not funded here, or the wallet couldn't say).
+ * One action as the wallet records it, with its inputs and outputs (and, with `scripts`, their
+ * locking scripts: what the details sheet reads a collectible from), or null when it can't be
+ * found. `time`: when it was made (ms), if the screen knows.
  */
-export async function readActionFee(wallet: Pick<WalletInterface, 'listActions'>, originator: string, action: Pick<WalletAction, 'txid' | 'isOutgoing' | 'satoshis' | 'labels'>, time?: number): Promise<number | null> {
-  if (!action.txid || !action.isOutgoing || action.satoshis > 0) return null
+export async function readActionWithParts(wallet: Pick<WalletInterface, 'listActions'>, originator: string, action: Pick<WalletAction, 'txid' | 'labels'>, time?: number, scripts = false): Promise<WalletAction | null> {
+  if (!action.txid) return null
   let when = time ?? exactActionTime(action)
   if (when === undefined) {
     const labels = ownLabels(action)
@@ -64,7 +66,20 @@ export async function readActionFee(wallet: Pick<WalletInterface, 'listActions'>
   }
   // A second either side: the wallet may keep the time a little less exactly than it reports it.
   const from = Math.max(0, Math.floor(when) - 1000), to = Math.floor(when) + 1001
-  const result = await wallet.listActions({ labels: [`action time from ${from}`, `action time to ${to}`], includeInputs: true, includeOutputs: true, limit: 50 }, originator)
-  const row = result.actions.find(candidate => candidate.txid === action.txid)
+  const result = await wallet.listActions({
+    labels: [`action time from ${from}`, `action time to ${to}`], includeInputs: true, includeOutputs: true,
+    ...(scripts ? { includeInputSourceLockingScripts: true, includeOutputLockingScripts: true } : {}),
+    limit: 50,
+  }, originator)
+  return result.actions.find(candidate => candidate.txid === action.txid) ?? null
+}
+
+/**
+ * Reads one outgoing action's fee. `time`: when it was made (ms), if the screen knows. Null when
+ * there is no fee to show (received, not funded here, or the wallet couldn't say).
+ */
+export async function readActionFee(wallet: Pick<WalletInterface, 'listActions'>, originator: string, action: Pick<WalletAction, 'txid' | 'isOutgoing' | 'satoshis' | 'labels'>, time?: number): Promise<number | null> {
+  if (!action.txid || !action.isOutgoing || action.satoshis > 0) return null
+  const row = await readActionWithParts(wallet, originator, action, time)
   return row ? feeOf(row) : null
 }

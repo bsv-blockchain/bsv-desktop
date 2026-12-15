@@ -7,6 +7,9 @@
  * listActions call for this action, activity/actionFee.ts). Any transaction can carry a private
  * note, kept on this computer only (activity/actionNotes.ts); it shows on the row and search finds it.
  *
+ * A transaction that moved a collectible shows its picture at the top, with its name and collection,
+ * and, while it is still in this wallet, a way to open it in Collectibles (activity/activityCollectibles.ts).
+ *
  * A payment of this wallet's that hasn't gone through can be fixed from here: "Send again" posts
  * the same signed payment to the network once more, "Cancel payment" (after a confirmation) gives
  * up on one the network never got. Which payment gets which is activity/stuckPayment.ts.
@@ -16,7 +19,7 @@ import { visuallyHidden } from '@mui/utils'
 import type { WalletAction } from '@bsv/sdk'
 import { Box, Button, ButtonBase, Collapse, Stack, TextField, Typography } from '@mui/material'
 import { toast } from '../../../utils/toast'
-import { alpha } from '@mui/material/styles'
+import { alpha, type Theme } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import BottomSheet from '../../../components/BottomSheet'
 import { AlertCircleOutlineIcon, CheckmarkCircleOutlineIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, OpenOutlineIcon, RefreshIcon, SyncOutlineIcon, PersonAddOutlineIcon } from '../../../components/icons'
@@ -26,13 +29,16 @@ import { plainWalletError } from '../../../utils/walletErrors'
 import { cancelOutcome, resendOutcomeKey, stuckPaymentActions, type StuckPaymentActions } from './stuckPayment'
 import { WALLET_REFRESH_EVENT } from '../useWalletRefresh'
 import { wocExplorerBase, type Chain } from '../../../utils/woc'
-import { ActivityAmount, TxFace, canSaveContact, saveContactFrom, useActionWho, whoName } from './ActivityParts'
-import { useHistory } from 'react-router-dom'
+import { ActivityAmount, FaceBadge, TxFace, canSaveContact, faceBadgeSize, saveContactFrom, useActionWho, whoName } from './ActivityParts'
+import { Link as RouterLink, useHistory } from 'react-router-dom'
 import { activityApp, activityDirection, activityState, fallbackTitleKey, knownDescriptionKey, shortTxid, statusKeys } from './activityModel'
 import AmountDisplay from '../../../components/AmountDisplay'
 import AppTile from '../../../components/AppTile'
 import { WalletContext } from '../../../WalletContext'
-import { readActionFee } from './actionFee'
+import { feeOf, readActionWithParts } from './actionFee'
+import { actionCollectibles, collectibleOfAction, hasCollectibleLabel, type ActionCollectible } from './activityCollectibles'
+import { useCollectiblesScope, useStoredCollectible } from './useActionCollectibles'
+import CollectibleImage from '../Collectibles/CollectibleImage'
 import { cleanNote, NOTE_MAX } from './actionNotes'
 import { useActionNotes } from './useActionNotes'
 
@@ -55,7 +61,7 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   const appDomain = activityApp(action)
   const app = appDomain ? recentApps.find(entry => entry.domain.replace(/^https?:\/\//, '').replace(/\/+$/, '') === appDomain) : undefined
   const appName = app?.name || appDomain || ''
-  const fee = useActionFee(action, time)
+  const { fee, collectible } = useActionParts(action, time)
   const stuck = useStuckOffer(action, time)
   const [technical, setTechnical] = useState(false)
   const technicalId = useId()
@@ -71,6 +77,9 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   const nothingMoved = action.satoshis === 0 && direction === 'neutral'
   const subtitle = [nothingMoved || description.toLowerCase().includes(directionWord.toLowerCase()) ? '' : directionWord, whoName(who)].filter(Boolean).join(' · ')
   const StateIcon = state === 'confirmed' ? CheckmarkCircleOutlineIcon : state === 'failed' ? AlertCircleOutlineIcon : SyncOutlineIcon
+  // Waiting to confirm is green, as on the row and the face above: all is well. A payment that can be
+  // sent again or cancelled says so in words below (stuck_explain_*) and in the buttons, not by colour.
+  const stateTone = (theme: Theme) => state === 'failed' ? theme.tokens.error : theme.tokens.success
   const technicalRows: [string, string][] = [
     [t('activity_v2_tech_status'), action.status],
     [t('activity_v2_tech_version'), String(action.version)],
@@ -83,7 +92,7 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   return (
     <Stack gap={3} sx={{ pt: 1 }}>
       <Stack alignItems="center" gap={1.5} sx={{ textAlign: 'center' }}>
-        <TxFace action={action} who={who} size={56} />
+        {collectible ? <CollectibleHero action={action} collectible={collectible} chain={chain} onClose={onClose} /> : <TxFace action={action} who={who} size={56} />}
         <Box>
           {nothingMoved
             ? <Typography variant="h3" component="p" sx={{ maxWidth: '32ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>
@@ -96,9 +105,9 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
 
       <Stack direction="row" gap={1.5} alignItems="center" sx={{
         p: 2, borderRadius: 3,
-        bgcolor: theme => state === 'failed' ? alpha(theme.tokens.error, 0.08) : state === 'pending' ? alpha(theme.tokens.warning, 0.08) : theme.tokens.surfaceSunken,
+        bgcolor: theme => state === 'confirmed' ? theme.tokens.surfaceSunken : alpha(stateTone(theme), 0.08),
       }}>
-        {/* As tall as the title and its explanation together. */}<StateIcon aria-hidden="true" sx={{ fontSize: 40, flexShrink: 0, color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.warning : theme.tokens.success }} />
+        {/* As tall as the title and its explanation together. */}<StateIcon aria-hidden="true" sx={{ fontSize: 40, flexShrink: 0, color: stateTone }} />
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle2">{keys ? t(keys.label) : action.status}</Typography>
           {keys && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t(keys.explain)}</Typography>}
@@ -159,18 +168,62 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   )
 }
 
-/** The fee of a payment this wallet sent, read once when the sheet opens; null until known or when there is none. */
-function useActionFee(action: WalletAction, time?: number): number | null {
+/**
+ * What the sheet reads about this one transaction when it opens, in one listActions call: the fee
+ * of a payment this wallet sent (null until known, or when there is none), and the collectible it
+ * moved when the list doesn't know yet (one an app made or delivered carries none of the
+ * Collectibles page's labels). That call is made anyway for a payment sent; otherwise only where
+ * nothing moved (how a collectible usually arrives) or the action has a collectible label, never
+ * for an ordinary payment received. What it finds goes to the shared store, so the row shows it too.
+ */
+function useActionParts(action: WalletAction, time?: number): { fee: number | null; collectible: ActionCollectible | null | undefined } {
   const { managers, adminOriginator } = useContext(WalletContext)
   const wallet = managers.permissionsManager
+  const scope = useCollectiblesScope()
+  const collectible = useStoredCollectible(action.txid)
   const [fee, setFee] = useState<number | null>(null)
   useEffect(() => {
-    if (!wallet || !action.txid || !action.isOutgoing || activityDirection(action) === 'in') return
+    if (!wallet || !action.txid) return
+    const wantFee = action.isOutgoing && activityDirection(action) !== 'in'
+    const wantCollectible = actionCollectibles.get(scope, action.txid) === undefined && (wantFee || action.satoshis === 0 || hasCollectibleLabel(action))
+    if (!wantFee && !wantCollectible) return
     let alive = true
-    readActionFee(wallet, adminOriginator, action, time).then(value => { if (alive) setFee(value) }).catch(() => { /* no fee shown */ })
+    readActionWithParts(wallet, adminOriginator, action, time, wantCollectible).then(row => {
+      if (!row) return
+      if (wantCollectible) actionCollectibles.set(scope, action.txid, collectibleOfAction(row))
+      if (alive && wantFee) setFee(feeOf(row))
+    }).catch(() => { /* no fee or picture shown */ })
     return () => { alive = false }
-  }, [wallet, adminOriginator, action.txid]) // eslint-disable-line react-hooks/exhaustive-deps
-  return fee
+  }, [wallet, adminOriginator, action.txid, scope]) // eslint-disable-line react-hooks/exhaustive-deps
+  return { fee, collectible }
+}
+
+/**
+ * The collectible this action moved, larger: its picture as the Collectibles page shows it (a text
+ * inscription as its text, never as a page), with the action's corner badge, its name and
+ * collection under it and, while it is still in this wallet, a link that opens it in Collectibles.
+ * The picture needs no text of its own: the name is right under it.
+ */
+function CollectibleHero({ action, collectible, chain, onClose }: { action: WalletAction; collectible: ActionCollectible; chain: Chain; onClose: () => void }) {
+  const { t } = useTranslation()
+  const size = 120
+  const href = collectible.owned && collectible.collectionId ? `/dashboard/collectibles/${collectible.collectionId}?item=${encodeURIComponent(collectible.outpoint)}` : ''
+  return <Stack alignItems="center" gap={1}>
+    <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <CollectibleImage item={collectible} chain={chain} radius={Math.round(size * 0.14)} eager />
+      <FaceBadge action={action} size={faceBadgeSize(size)} />
+    </Box>
+    <Box sx={{ maxWidth: '32ch', mt: 0.5 }}>
+      <Typography variant="subtitle1" component="p" dir="auto" sx={{ fontWeight: 600, overflowWrap: 'anywhere', textWrap: 'balance' }}>{collectible.name || t('activity_collectible')}</Typography>
+      {collectible.collectionName && <Typography variant="body2" color="text.secondary" dir="auto" sx={{ overflowWrap: 'anywhere' }}>{collectible.collectionName}</Typography>}
+    </Box>
+    {href && <Button component={RouterLink} to={href} onClick={onClose} size="small" color="inherit"
+      endIcon={<ChevronForwardIcon aria-hidden="true" sx={{ '[dir="rtl"] &': { transform: 'scaleX(-1)' } }} />}
+      sx={{ borderRadius: 999, px: 1.5, color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary, color: 'text.primary' },
+        '&.Mui-focusVisible': { outline: '2px solid', outlineColor: theme => theme.tokens.focusRing, outlineOffset: 2 } }}>
+      {t('activity_collectible_view')}
+    </Button>}
+  </Stack>
 }
 
 /**

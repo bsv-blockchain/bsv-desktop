@@ -12,23 +12,27 @@ import type { Chain } from '../../../utils/woc'
 import { usePicture } from './collectiblesArt'
 import type { Collectible } from './collectiblesModel'
 
-/** True once the element has come within `margin` of the viewport (it stays true). */
-function useNearScreen<T extends Element>(margin = '300px'): [React.RefObject<T>, boolean] {
+/**
+ * True once the element has come within `margin` of the viewport (it stays true). Nothing is
+ * watched until `enabled` (an activity row only watches once it knows it has a picture to show).
+ */
+export function useNearScreen<T extends Element>(margin = '300px', enabled = true): [React.RefObject<T>, boolean] {
   const ref = useRef<T>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {
     const el = ref.current
-    if (!el || near) return
+    if (!enabled || !el || near) return
     if (typeof IntersectionObserver === 'undefined') { setNear(true); return }
     const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { setNear(true); observer.disconnect() } }, { rootMargin: margin })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [near, margin])
+  }, [near, margin, enabled])
   return [ref, near]
 }
 
 export default function CollectibleImage({ item, chain, radius = 12, eager = false, alt = '', sx }: {
-  item: Collectible | undefined
+  /** the item, or just where it is and its picture (an activity's collectible) */
+  item: Pick<Collectible, 'outpoint' | 'picture'> | undefined
   chain: Chain
   radius?: number
   /** load straight away (the detail sheet), not when it scrolls into view */

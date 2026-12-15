@@ -1,6 +1,7 @@
 /**
- * The pieces a row and the details sheet share: the direction badge (with a small mark while
- * an action is pending or after it failed) and the amount (masked under "Hide balance").
+ * The pieces a row and the details sheet share: the face (a collectible's picture when the action
+ * moved one) with its direction badge (with a small mark while an action is pending or after it
+ * failed) and the amount (masked under "Hide balance").
  * Colour is never the only signal: the status is always written beside it.
  */
 import { useContext, useEffect, useMemo, useState } from 'react'
@@ -15,9 +16,14 @@ import { useContacts } from '../Contacts/useContacts'
 import { contactLabel, findContact, sameRecipient, shortRecipient, type Contact } from '../Contacts/contactsModel'
 import { readRecents, recentsStorageKey, subscribeRecents, type RecentRecipient } from '../Payments/recentRecipients'
 import AmountDisplay from '../../../components/AmountDisplay'
+import { SkeletonBlock } from '../../../components/Skeleton'
 import { AlertCircleOutlineIcon, SwapHorizontalOutlineIcon, SyncOutlineIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
+import type { Chain } from '../../../utils/woc'
+import { useNearScreen } from '../Collectibles/CollectibleImage'
+import { usePicture } from '../Collectibles/collectiblesArt'
 import { activityDirection, activityState } from './activityModel'
+import { hasThumbnail, type ActionCollectible } from './activityCollectibles'
 
 export function ActivityAvatar({ action, size = 40 }: { action: Pick<WalletAction, 'satoshis' | 'status'>; size?: number }) {
   const direction = activityDirection(action)
@@ -116,43 +122,72 @@ export function useActionWho(): (action: Pick<WalletAction, 'labels' | 'txid'>) 
 }
 
 /**
+ * The direction circle on a face's corner (the row's old icon, now a badge): in, out or nothing
+ * moved. While pending or after failing, it says that instead; the amount still shows the
+ * direction. Decorative: the row and the sheet say all of this in words.
+ */
+export function FaceBadge({ action, size }: { action: Pick<WalletAction, 'satoshis' | 'status'>; size: number }) {
+  const state = activityState(action.status)
+  const direction = activityDirection(action)
+  return (
+    <Box aria-hidden="true" sx={{
+      position: 'absolute', right: -4, bottom: -4, width: size, height: size, borderRadius: '50%', display: 'grid', placeItems: 'center',
+      bgcolor: 'background.default', boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`,
+      color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.success : direction === 'in' ? theme.tokens.successAmount : theme.palette.text.secondary,
+    }}>
+      {state === 'failed' ? <AlertCircleOutlineIcon sx={{ fontSize: size - 4 }} />
+        : state === 'pending' ? <SyncOutlineIcon sx={{ fontSize: size - 6 }} />
+        : direction === 'neutral' ? <SwapHorizontalOutlineIcon sx={{ fontSize: size - 6 }} />
+        : direction === 'in' ? <ArrowDownLeftIcon sx={{ fontSize: size - 6 }} /> : <ArrowUpRightIcon sx={{ fontSize: size - 6 }} />}
+    </Box>
+  )
+}
+
+/** The corner badge's size for a face: about half of it, never smaller than 18 or larger than 32. */
+export const faceBadgeSize = (size: number) => Math.min(32, Math.max(18, Math.round(size * 0.48)))
+
+/**
  * A row's face (after BitcoinSV Wallet's Face): a saved contact's photo, else the counterparty's
  * generative sigil in a round tile; an app's icon; or, when only the transaction is known, its
  * own sigil in a square tile (square so it never passes for a person). The direction circle sits on
  * its corner (in, out, nothing moved), or the pending or failed mark. Decorative: the row says
  * all of this in words.
+ *
+ * A collectible's picture (`collectible`, when it has an image to show) takes the face's place as
+ * a rounded square, loaded as it nears the screen the way the Collectibles page loads it, a quiet
+ * placeholder until then. Without a picture to show (text, other kinds) or when it won't load,
+ * the usual face stays.
  */
-export function TxFace({ action, who, size = 40 }: { action: Pick<WalletAction, 'satoshis' | 'status'>; who: ActionWho; size?: number }) {
+export function TxFace({ action, who, size = 40, collectible, chain = 'main' }: { action: Pick<WalletAction, 'satoshis' | 'status'>; who: ActionWho; size?: number; collectible?: Pick<ActionCollectible, 'outpoint' | 'picture'> | null; chain?: Chain }) {
   const theme = useTheme()
-  const state = activityState(action.status)
-  const direction = activityDirection(action)
-  const badge = Math.max(18, Math.round(size * 0.48))
+  const badge = faceBadgeSize(size)
   const cp = who.counterparty
   const round = cp?.kind === 'identityKey' || cp?.kind === 'address'
   const palette = cp && cp.kind !== 'app' ? sigilPalette(counterpartyHue(cp), theme.palette.mode === 'dark') : null
   const ring = `0 0 0 1px ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'}`
+  const showable = hasThumbnail(collectible)
+  const [anchor, near] = useNearScreen<HTMLDivElement>('300px', showable)
+  const picture = usePicture(showable ? collectible : null, chain, near)
+  const [broken, setBroken] = useState(false)
+  useEffect(() => { setBroken(false) }, [picture.url])
+  const thumbnail = showable && !broken && picture.status !== 'error' && picture.status !== 'none'
+  const square = `${Math.round(size * 0.27)}px`
   let face
-  if (who.app) face = <AppTile name={who.app.name} icon={who.app.icon} domain={who.app.domain} size={size} />
+  if (thumbnail) face = <Box sx={{ width: size, height: size, borderRadius: square, overflow: 'hidden', bgcolor: theme.tokens.fillTertiary, boxShadow: ring }}>
+      {picture.status === 'ready'
+        ? <Box component="img" src={picture.url} alt="" draggable={false} onError={() => setBroken(true)} sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
+        : <SkeletonBlock width={size} height={size} radius={0} />}
+    </Box>
+  else if (who.app) face = <AppTile name={who.app.name} icon={who.app.icon} domain={who.app.domain} size={size} />
   else if (who.contact?.avatarURL) face = <Box component="img" src={who.contact.avatarURL} alt="" sx={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', boxShadow: ring }} />
-  else if (cp && palette) face = <Box sx={{ width: size, height: size, borderRadius: round ? '50%' : `${Math.round(size * 0.27)}px`, overflow: 'hidden', bgcolor: palette.background, boxShadow: ring }}>
+  else if (cp && palette) face = <Box sx={{ width: size, height: size, borderRadius: round ? '50%' : square, overflow: 'hidden', bgcolor: palette.background, boxShadow: ring }}>
       <Sigil point={sigilPointOf(cp)} size={size} foreground={palette.foreground} background={palette.background} />
     </Box>
-  else return <ActivityAvatar action={action} size={size} />
+  else face = null
   return (
-    <Box aria-hidden="true" sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      {face}
-      {/* The direction circle (the row's old icon, now a corner badge): in, out or nothing moved.
-          While pending or after failing, the badge says that instead; the amount still shows the direction. */}
-      <Box sx={{
-        position: 'absolute', right: -4, bottom: -4, width: badge, height: badge, borderRadius: '50%', display: 'grid', placeItems: 'center',
-        bgcolor: 'background.default', boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`,
-        color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.success : direction === 'in' ? theme.tokens.successAmount : theme.palette.text.secondary,
-      }}>
-        {state === 'failed' ? <AlertCircleOutlineIcon sx={{ fontSize: badge - 4 }} />
-          : state === 'pending' ? <SyncOutlineIcon sx={{ fontSize: badge - 6 }} />
-          : direction === 'neutral' ? <SwapHorizontalOutlineIcon sx={{ fontSize: badge - 6 }} />
-          : direction === 'in' ? <ArrowDownLeftIcon sx={{ fontSize: badge - 6 }} /> : <ArrowUpRightIcon sx={{ fontSize: badge - 6 }} />}
-      </Box>
+    <Box ref={anchor} aria-hidden="true" sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      {face ?? <ActivityAvatar action={action} size={size} />}
+      {face && <FaceBadge action={action} size={badge} />}
     </Box>
   )
 }

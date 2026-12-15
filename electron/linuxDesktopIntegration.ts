@@ -31,8 +31,8 @@ function buildDesktopEntry(appImagePath: string): string {
   return [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=BSV Desktop',
-    'Comment=BSV Desktop Wallet - Electron Edition',
+    'Name=BSV Browser',
+    'Comment=BSV Browser wallet',
     `Exec="${appImagePath}" --no-sandbox %U`,
     `Icon=${APP_ID}`,
     `StartupWMClass=${APP_ID}`,

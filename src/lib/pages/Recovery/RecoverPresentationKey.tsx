@@ -12,16 +12,13 @@ import {
   TextField,
   CircularProgress
 } from '@mui/material'
-import {
-  CheckCircle as CheckCircleIcon,
-  Lock as LockIcon,
-  VpnKey as KeyIcon
-} from '@mui/icons-material'
+
 import { makeStyles } from '@mui/styles'
-import { toast } from 'react-toastify'
+import { toast } from '../../utils/toast'
 import { WalletContext } from '../../WalletContext.js'
 import { Utils, LookupResolver, Hash, Transaction } from '@bsv/sdk'
 import { OverlayUMPTokenInteractor } from '@bsv/wallet-toolbox-client'
+import { CheckmarkCircleIcon, KeyOutlineIcon, LockClosedOutlineIcon } from '../../components/icons'
 
 const useStyles = makeStyles(style as any, { name: 'RecoverPresentationKey' })
 
@@ -76,7 +73,7 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
         toast.success(t('recover_key_toast_success'))
         history.push('/dashboard/apps')
       } else {
-        throw new Error('Authentication failed. Please check your password.')
+        throw new Error('Couldn\'t sign in. Check your password and try again.')
       }
     } catch (e) {
       console.error(e)
@@ -88,9 +85,9 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
 
   if (authenticated) {
     return (
-      <div className={classes.content_wrap}>
+      <main className={classes.content_wrap}>
         <div className={classes.panel_body}>
-          <Typography paragraph>
+          <Typography sx={{ mb: 1.5 }}>
             {t('recover_key_message_logged_in')}
           </Typography>
           <Button
@@ -110,33 +107,33 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
             {t('recovery_button_go_back')}
           </Button>
         </div>
-      </div>
+      </main>
     )
   }
 
   return (
-    <div className={classes.content_wrap}>
-      <Typography variant='h2' paragraph fontFamily='Helvetica' fontSize='2em'>
+    <main className={classes.content_wrap}>
+      <Typography variant='h1' sx={{ mb: 1 }}>
         {t('recover_key_page_title')}
       </Typography>
-      <Typography variant='body2' paragraph color='textSecondary'>
+      <Typography variant='body2' color='textSecondary' sx={{ mb: 3, maxWidth: '68ch' }}>
         {t('recover_key_page_description')}
       </Typography>
 
-      <Accordion
+      <Accordion slots={{ heading: 'h2' }}
         expanded={accordianView === 'recovery-key'}
       >
-        <AccordionSummary
+        <AccordionSummary tabIndex={-1} aria-disabled='true'
           className={classes.panel_header}
         >
-          <KeyIcon className={classes.expansion_icon} />
+          <KeyOutlineIcon className={classes.expansion_icon} />
           <Typography
-            className={classes.panel_heading}
+            variant='subtitle1'
           >
             {t('recover_key_accordion_recovery_key')}
           </Typography>
           {accordianView === 'password' && (
-            <CheckCircleIcon className={classes.complete_icon} />
+            <CheckmarkCircleIcon className={classes.complete_icon} titleAccess={t('a11y_step_complete')} />
           )}
         </AccordionSummary>
         <form onSubmit={handleSubmitRecoveryKey}>
@@ -147,11 +144,13 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
               onChange={e => setRecoveryKey(e.target.value)}
               label={t('recover_key_input_label_recovery_key')}
               fullWidth
+              autoComplete='off'
+              inputProps={{ spellCheck: false }}
             />
           </AccordionDetails>
           <AccordionActions>
             {loading
-              ? <CircularProgress />
+              ? <CircularProgress aria-label={t('a11y_working')} />
               : (
                 <Button
                   variant='contained'
@@ -165,15 +164,15 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
         </form>
       </Accordion>
 
-      <Accordion
+      <Accordion slots={{ heading: 'h2' }}
         expanded={accordianView === 'password'}
       >
-        <AccordionSummary
+        <AccordionSummary tabIndex={-1} aria-disabled='true'
           className={classes.panel_header}
         >
-          <LockIcon className={classes.expansion_icon} />
+          <LockClosedOutlineIcon className={classes.expansion_icon} />
           <Typography
-            className={classes.panel_heading}
+            variant='subtitle1'
           >
             {t('recover_key_accordion_password')}
           </Typography>
@@ -187,11 +186,12 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
               label={t('recover_key_input_label_password')}
               fullWidth
               type='password'
+              autoComplete='current-password'
             />
           </AccordionDetails>
           <AccordionActions>
             {loading
-              ? <CircularProgress />
+              ? <CircularProgress aria-label={t('a11y_working')} />
               : (
                 <Button
                   variant='contained'
@@ -211,7 +211,7 @@ const RecoverPresentationKey: React.FC<any> = ({ history }) => {
       >
         {t('recovery_button_go_back')}
       </Button>
-    </div>
+    </main>
   )
 }
 

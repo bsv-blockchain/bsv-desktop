@@ -27,7 +27,7 @@ let changeRequests = 0
 /** Why Lock, a switch or removal must wait while only background work holds the wallet. */
 export const BACKGROUND_RETRY_BUSY = 'Your wallet is retrying received direct payments in the background. That stops within 15 seconds; try again then.'
 /** The same, while only MessageBoxAutoReceiver holds the wallet (it pauses for 15 seconds once asked). */
-export const MESSAGEBOX_RECEIVE_BUSY = 'Your wallet is adding a payment from your message box in the background. That stops within a few seconds; try again then.'
+export const MESSAGEBOX_RECEIVE_BUSY = 'Your wallet is adding a payment you received in the background. That stops within a few seconds; try again then.'
 
 /** A network change cannot straddle an app request or a permission decision. */
 export function activeHttpBridgeRequests(): number { return sessions.size }

@@ -1,15 +1,13 @@
-import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Chip, Badge, Tooltip, Avatar, Stack, Typography } from '@mui/material'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
-import isImageUrl from '../../utils/isImageUrl'
 import { useTheme, styled } from '@mui/material/styles'
 import { Img } from '@bsv/uhrp-react'
-import Memory from '@mui/icons-material/Memory'
-import CloseIcon from '@mui/icons-material/Close'
-import { generateDefaultIcon } from '../../constants/popularApps'
+
+import { useAppIdentity } from './useAppIdentity'
 import PlaceholderAvatar from '../PlaceholderAvatar'
 import { Box } from '@mui/material'
+import { AppsOutlineIcon, CloseIcon } from '../icons'
 // Create styled components for elements that need specific styling
 const ChipContainer = styled('div')(() => ({
   position: 'relative',
@@ -28,9 +26,14 @@ const ExpiryText = styled('span')(({ theme }) => ({
   padding: '2px 6px',
   borderRadius: '4px',
   boxShadow: theme.shadows[1],
-  fontSize: '0.75rem',
-  [`${ChipContainer}:hover &`]: {
+  ...theme.typography.caption,
+  // Shown on hover and on keyboard focus (1.4.13, 2.1.1); the text is always in
+  // the DOM for screen readers.
+  [`${ChipContainer}:hover &, ${ChipContainer}:focus-within &`]: {
     opacity: 1
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    transition: 'none'
   }
 }))
 
@@ -61,85 +64,8 @@ const AppChip: React.FC<AppChipProps> = ({
   if (typeof label !== 'string') {
     throw new Error('Error in AppChip: label prop must be a string!')
   }
-  if (label.startsWith('babbage_app_')) {
-    label = label.substring(12)
-  }
-  if (label.startsWith('https://')) {
-    label = label.substring(8)
-  }
-  if (label.startsWith('http://')) {
-    label = label.substring(7)
-  }
-  const [parsedLabel, setParsedLabel] = useState(label)
-  const [appIconImageUrl, setAppIconImageUrl] = useState(generateDefaultIcon(label))
-  const [imageError, setImageError] = useState(false)
-
-  // Reset state values when label changes to prevent stale data
-  useEffect(() => {
-    // When label changes, reset to default state first to avoid showing stale data
-    setParsedLabel(label)
-    setAppIconImageUrl(generateDefaultIcon(label))
-    setImageError(false)
-  }, [label])
-
-  // Handle data fetching in a separate effect
-  useEffect(() => {
-    const fetchAndCacheData = async () => {
-      
-      // Generate unique keys for this label
-      const faviconKey = `favicon_label_${label}`
-      const manifestKey = `manifest_label_${label}`
-
-      // Try to load favicon from local storage
-      const cachedFavicon = window.localStorage.getItem(faviconKey)
-      if (cachedFavicon) {
-        setAppIconImageUrl(cachedFavicon)
-      }
-      
-      // Always try to fetch the latest favicon
-      const faviconUrl = `https://${label}/favicon.ico`
-      if (await isImageUrl(faviconUrl)) {
-        setAppIconImageUrl(faviconUrl)
-        window.localStorage.setItem(faviconKey, faviconUrl) 
-      }
-
-      // Try to load manifest from local storage
-      const cachedManifest = window.localStorage.getItem(manifestKey)
-      if (cachedManifest) {
-        try {
-          const manifest = JSON.parse(cachedManifest)
-          if (manifest && manifest.name) {
-            setParsedLabel(manifest.name)
-          }
-        } catch (e) {
-          console.error('Error parsing cached manifest:', e)
-          // If cache is corrupted, remove it
-          window.localStorage.removeItem(manifestKey)
-        }
-      }
-
-      try {
-        const protocol = label.startsWith('localhost:') ? 'http' : 'https';
-        const url = `${protocol}://${label}/manifest.json`;
-        const response = await fetch(url);
-
-        if (!response.ok) {
-          throw new Error(`Network response was not ok: ${response.status} ${response.statusText}`);
-        }
-
-        const manifestResponse = await response.json();
-
-        if (manifestResponse.name) {
-          setParsedLabel(manifestResponse.name);
-          window.localStorage.setItem(manifestKey, JSON.stringify(manifestResponse)); // Cache the manifest data
-        }
-      } catch (error) {
-        console.error('Fetch error:', error); // Handle fetch errors
-      }
-    }
-
-    fetchAndCacheData()
-  }, [label])
+  const { label: normalizedLabel, parsedLabel, appIconImageUrl, setImageError, imageError } = useAppIdentity(label)
+  label = normalizedLabel
 
   // Handle image loading events
   const handleImageLoad = () => {
@@ -164,14 +90,15 @@ const AppChip: React.FC<AppChipProps> = ({
     >
       <ChipContainer sx={{ width: '100%' }}>
         <Chip
-          style={theme.templates?.chip ? theme.templates.chip({ size, backgroundColor }) : {
-            height: '48px',
+          style={theme.templates?.chip ? { ...theme.templates.chip({ size, backgroundColor }), height: 'auto' } : {
+            height: 'auto',
             minHeight: '48px',
             width: '255px',
-            backgroundColor: backgroundColor || 'rgba(0, 0, 0, 0.04)',
+            maxWidth: '100%',
+            backgroundColor: backgroundColor || theme.tokens.fillTertiary,
             borderRadius: '12px',
             padding: '4px 12px',
-            border: '1px solid rgba(0, 0, 0, 0.12)',
+            border: 0,
             justifyContent: 'flex-start'
           }}
           label={
@@ -184,11 +111,8 @@ const AppChip: React.FC<AppChipProps> = ({
                   overflow: 'hidden'
                 }}>
                   <Typography
-                    variant="body2"
+                    variant="subtitle2"
                     sx={{
-                      fontSize: '0.875rem',
-                      fontWeight: 600,
-                      lineHeight: 1.2,
                       mb: 0.25,
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -201,9 +125,7 @@ const AppChip: React.FC<AppChipProps> = ({
                     <Typography
                       variant="caption"
                       sx={{
-                        fontSize: '0.75rem',
-                        opacity: 0.7,
-                        lineHeight: 1,
+                        color: 'text.secondary',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -217,10 +139,8 @@ const AppChip: React.FC<AppChipProps> = ({
                 </Box>
               : <Tooltip title={parsedLabel} arrow placement="bottom">
                   <Typography 
-                    variant="body2" 
-                    sx={{ 
-                      fontSize: '0.875rem',
-                      fontWeight: 500,
+                    variant="subtitle2"
+                    sx={{
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -254,6 +174,7 @@ const AppChip: React.FC<AppChipProps> = ({
                   }}
                 >
                   <Avatar
+                    aria-hidden
                     sx={{
                       backgroundColor: 'primary.main',
                       color: 'primary.contrastText',
@@ -265,10 +186,11 @@ const AppChip: React.FC<AppChipProps> = ({
                       alignItems: 'center',
                       marginRight: '0.2em',
                       marginBottom: '0.2em',
-                      border: '2px solid white'
+                      border: '2px solid',
+                      borderColor: 'background.paper'
                     }}
                   >
-                    <Memory sx={{ fontSize: 12 }} />
+                    <AppsOutlineIcon sx={{ fontSize: 11 }} />
                   </Avatar>
                 </Tooltip>
               }
@@ -309,18 +231,18 @@ const AppChip: React.FC<AppChipProps> = ({
               )}
             </Badge>
           )}
-          onClick={(e: any) => {
-            if (clickable) {
-              if (typeof onClick === 'function') {
-                onClick(e)
-              } else {
-                e.stopPropagation()
-                history.push(
-                  `/dashboard/app/${encodeURIComponent(label)}`
-                )
-              }
+          // Only clickable chips get a click handler, so MUI renders them as a
+          // focusable button and static chips stay plain text (2.1.1, 4.1.2).
+          onClick={clickable ? (e: any) => {
+            if (typeof onClick === 'function') {
+              onClick(e)
+            } else {
+              e.stopPropagation()
+              history.push(
+                `/dashboard/app/${encodeURIComponent(label)}`
+              )
             }
-          }}
+          } : undefined}
           sx={{
             '& .MuiChip-label': {
               flex: 1,

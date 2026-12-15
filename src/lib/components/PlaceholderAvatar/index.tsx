@@ -1,5 +1,5 @@
 import React from 'react';
-import { Avatar, SxProps } from '@mui/material';
+import { Avatar, SxProps, useTheme } from '@mui/material';
 
 interface PlaceholderAvatarProps {
   name: string;
@@ -63,8 +63,12 @@ const PlaceholderAvatar: React.FC<PlaceholderAvatarProps> = ({
   size = 40,
   sx = {}
 }) => {
+  const theme = useTheme();
   const bgColor = stringToColor(name);
   const initials = getInitials(name);
+  // The background is derived from the name, so pick whichever ink reads on it
+  // (the theme's contrast threshold is 4.5:1, WCAG 1.4.3).
+  const textColor = theme.palette.getContrastText(bgColor);
   
   return (
     <Avatar
@@ -73,6 +77,8 @@ const PlaceholderAvatar: React.FC<PlaceholderAvatarProps> = ({
         width: size,
         height: size,
         bgcolor: bgColor,
+        color: textColor,
+        // Initials scale with the avatar, which can be any size.
         fontSize: size * 0.4,
         ...sx
       }}

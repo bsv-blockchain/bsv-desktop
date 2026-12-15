@@ -21,10 +21,7 @@ export default (theme: any) => ({
   complete_icon: {
     position: 'absolute',
     right: '24px',
-    color: 'green',
+    color: theme.palette.success.main,
     transition: 'all 0.25s'
-  },
-  panel_heading: {
-    fontWeight: 'blod'
   }
 })

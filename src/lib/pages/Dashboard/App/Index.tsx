@@ -13,21 +13,26 @@ import React, {
 import {
   Grid,
   Typography,
-  IconButton,
 } from '@mui/material'
-import CheckIcon from '@mui/icons-material/Check'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+
 import { useLocation } from 'react-router-dom'
+import { appDomainFromPath } from '../Apps/appsModel'
+import { useTranslation } from 'react-i18next'
 import { History } from 'history'
 
 import { WalletContext } from '../../../WalletContext'
 import { WalletAction } from '@bsv/sdk'
 import { DEFAULT_APP_ICON } from '../../../constants/popularApps'
+import { Box } from '@mui/material'
 import PageHeader from '../../../components/PageHeader'
+import AppTile from '../../../components/AppTile'
 import RecentActions from '../../../components/RecentActions'
 import AccessAtAGlance from '../../../components/AccessAtAGlance'
 import fetchAndCacheAppData from '../../../utils/fetchAndCacheAppData'
+import { OpenOutlineIcon } from '../../../components/icons'
+import CopyButton from '../../../components/CopyButton'
+import { useBackCommand } from '../useBackCommand'
+import RecentRequests from '../../../components/permissions/RecentRequests'
 
 /* ------------------------------------------------------------------
  *  Constants & helpers
@@ -107,14 +112,21 @@ interface AppsProps {
  * ------------------------------------------------------------------ */
 const App: React.FC<AppsProps> = ({ history }) => {
   /* ---------- Router & persisted params -------------------------- */
-  const { state } = useLocation<LocationState>()
-  const initialDomain =
-    state?.domain || sessionStorage.getItem('lastAppDomain') || 'unknown.com'
+  const { t } = useTranslation()
+  useBackCommand(history)
+  const { state, pathname } = useLocation<LocationState>()
+  // The app is named in the address (/dashboard/app/<domain>); links that don't pass it in
+  // their state (Activity's details, app chips) rely on that.
+  const pathDomain = appDomainFromPath(pathname)
+  const lastDomain = sessionStorage.getItem('lastAppDomain')
+  const initialDomain = state?.domain || pathDomain || lastDomain || 'unknown.com'
+  // What was kept for the last app is only good for that same app.
+  const sameAsLast = initialDomain === lastDomain
   const initialName =
-    state?.appName || sessionStorage.getItem('lastAppName') || initialDomain
+    state?.appName || (sameAsLast && sessionStorage.getItem('lastAppName')) || initialDomain
   const initialIcon =
     state?.iconImageUrl ||
-    sessionStorage.getItem('lastAppIcon') ||
+    (sameAsLast && sessionStorage.getItem('lastAppIcon')) ||
     DEFAULT_APP_ICON
 
   /* ---------- Context ------------------------------------------- */
@@ -135,7 +147,6 @@ const App: React.FC<AppsProps> = ({ history }) => {
   const [page, setPage] = useState(0)
   const [isFetching, setIsFetching] = useState(false)
   const [allActionsShown, setAllActionsShown] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   /* ---------- Refs to avoid stale closures ---------------------- */
   const abortRef = useRef<AbortController | null>(null)
@@ -175,16 +186,6 @@ const App: React.FC<AppsProps> = ({ history }) => {
     sessionStorage.setItem('lastAppName', appName)
     sessionStorage.setItem('lastAppIcon', appIcon)
   }, [appDomain, appName, appIcon])
-
-  /* ---------- Clipboard helper ---------------------------------- */
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-    } finally {
-      setTimeout(() => setCopied(false), 2_000)
-    }
-  }
 
   /* ---------- Core: fetch a page of actions --------------------- */
   const fetchPage = useCallback(
@@ -283,15 +284,16 @@ const App: React.FC<AppsProps> = ({ history }) => {
 
   /* ---------- Handle domain change via router ------------------- */
   useEffect(() => {
-    if (state?.domain && state.domain !== appDomain) {
-      setAppDomain(state.domain)
-      setAppName(state.appName || state.domain)
-      setAppIcon(state.iconImageUrl || DEFAULT_APP_ICON)
+    const next = state?.domain || pathDomain
+    if (next && next !== appDomain) {
+      setAppDomain(next)
+      setAppName(state?.appName || next)
+      setAppIcon(state?.iconImageUrl || DEFAULT_APP_ICON)
       setPage(0)
       setAppActions([])
       setAllActionsShown(false)
     }
-  }, [state, appDomain])
+  }, [state, pathDomain, appDomain])
 
   /* ---------- Load lightweight app metadata --------------------- */
   useEffect(() => {
@@ -332,20 +334,16 @@ const App: React.FC<AppsProps> = ({ history }) => {
           history={history}
           title={appName}
           subheading={
-            <Typography variant="caption" color="textSecondary">
+            <Typography variant="caption" color="textSecondary" sx={{ wordBreak: 'break-all', fontFamily: theme => theme.fonts.mono }}>
               {url}
-              <IconButton size="small" onClick={handleCopy} disabled={copied}>
-                {copied ? (
-                  <CheckIcon fontSize="small" />
-                ) : (
-                  <ContentCopyIcon fontSize="small" />
-                )}
-              </IconButton>
+              <CopyButton value={url} label={t('a11y_access_copy_url')} />
             </Typography>
           }
           icon={appIcon}
-          buttonTitle="Launch"
-          buttonIcon={<OpenInNewIcon />}
+          // The app's own tile (its icon, else its site's favicon, else a lettered tile), as elsewhere.
+          iconNode={<Box aria-hidden="true"><AppTile name={appName} icon={appIcon && appIcon !== DEFAULT_APP_ICON ? appIcon : undefined} domain={appDomain} size={72} /></Box>}
+          buttonTitle={t('apps_menu_open')}
+          buttonIcon={<OpenOutlineIcon aria-hidden />}
           onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
         />
       </Grid>
@@ -366,6 +364,11 @@ const App: React.FC<AppsProps> = ({ history }) => {
               setRefresh={() => fetchPage(0)}
               history={history}
             />
+          </Grid>
+
+          {/* What this app asked for, and how each request was answered */}
+          <Grid item xs={12}>
+            <RecentRequests origin={appDomain} limit={5} nameOf={() => appName} headingComponent="h2" headingVariant="h4" />
           </Grid>
         </Grid>
       </Grid>

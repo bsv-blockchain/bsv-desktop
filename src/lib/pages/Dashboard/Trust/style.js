@@ -1,8 +1,7 @@
 export default theme => ({
+  // As wide and as placed as the other settings pages (Wallet settings: 880, from the page's edge).
   root: {
-    padding: theme.spacing(3),
-    maxWidth: '800px',
-    margin: '0 auto'
+    maxWidth: '880px'
   },
   section: {
     marginBottom: theme.spacing(4)
@@ -22,20 +21,17 @@ export default theme => ({
     margin: '0 auto',
     minWidth: '10em',
     padding: '0.8em',
-    border: `1px solid ${theme.palette.divider}`,
-    borderRadius: '8px',
+    // A filled tile, not an outlined one: the fill deepens on hover.
+    backgroundColor: theme.tokens.fillTertiary,
+    borderRadius: '12px',
     '&:hover': {
-      border: `1px solid ${theme.palette.primary.main}`,
-      background: theme.palette.action.hover
+      backgroundColor: theme.tokens.fillSecondary
     }
   },
   oracle_icon: {
     width: '2em',
     height: '2em',
     borderRadius: '6px'
-  },
-  oracle_title: {
-    fontSize: '0.7em'
   },
   oracle_button: {
     borderRadius: '10px'
@@ -81,6 +77,9 @@ export default theme => ({
     borderRadius: '6px',
     '&:hover': {
       boxShadow: theme.shadows[3]
+    },
+    '@media (prefers-reduced-motion: reduce)': {
+      transition: 'none'
     }
   },
   entity_icon: {
@@ -90,9 +89,8 @@ export default theme => ({
   },
   fields_display: {
     padding: theme.spacing(2),
-    backgroundColor: theme.palette.background.paper,
-    border: `1px solid ${theme.palette.divider}`,
-    borderRadius: theme.shape.borderRadius,
+    backgroundColor: theme.tokens.fillTertiary,
+    borderRadius: theme.shape.borderRadius * 3,
     marginTop: theme.spacing(2)
   },
   slider_label_grid: {

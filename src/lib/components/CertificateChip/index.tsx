@@ -11,15 +11,18 @@ import {
   Stack,
   Avatar,
   Divider,
-  Button
+  Button,
+  ButtonBase
 } from '@mui/material'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
-import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+
 import CounterpartyChip from '../CounterpartyChip'
-import { Base64String, RegistryClient, CertificateDefinitionData, CertificateFieldDescriptor } from '@bsv/sdk'
+import { Base64String, CertificateFieldDescriptor } from '@bsv/sdk'
+import { loadCertificateInfo } from '../../utils/registryInfo'
 import { WalletContext } from '../../WalletContext'
 import { deterministicImage } from '../../utils/deterministicImage'
 import AppLogo from '../AppLogo'
+import { OpenOutlineIcon } from '../icons'
 interface CertificateChipProps extends RouteComponentProps {
   certType: Base64String
   expiry?: number // epoch seconds
@@ -54,8 +57,8 @@ function iconSrcFrom(iconURL?: string): string | undefined {
 }
 
 /* ---------- styles ---------- */
-const ROW_SX = { height: '3em', width: '100%', alignItems: 'center', justifyContent: 'space-between' } as const
-const MONO_SX = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', wordBreak: 'break-all' } as const
+// minHeight + wrap so rows reflow at 200% zoom / 320px width (1.4.4, 1.4.10).
+const ROW_SX = { minHeight: '3em', width: '100%', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 0.5 } as const
 
 const CertificateChip: React.FC<CertificateChipProps> = ({
   certType,
@@ -89,49 +92,22 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
     ;(async () => {
       try {
         if (!managers?.walletManager) return
-        const registrant = new RegistryClient(managers.walletManager, undefined, adminOriginator)
-        const trusted = settings?.trustSettings?.trustedCertifiers || []    
-        const registryOperators: string[] = settings.trustSettings.trustedCertifiers.map(
-          (x: any) => x.identityKey
-        )
-        const cacheKey = `certData_${certType}_${registryOperators.join('_')}+${activeProfile.id}`
-        const cachedData = window.localStorage.getItem(cacheKey)
-        if(cachedData)
-        {
-          const cachedCert = JSON.parse(cachedData)
-          setCertName(cachedCert?.name || '')
-          setIconURL(cachedCert?.iconURL || '')
-          setResolvedCertType(cachedCert?.type || certType || '')
-          setDocumentationURL(cachedCert?.documentationURL || '')
-          setDescription(cachedCert?.description || '')
-          setFields((cachedCert?.fields as any) || {})
-          setIsLoading(false)
-          return 
-        }
-        const results = (await registrant.resolve('certificate', {
-          type: certType,
-          registryOperators
-        })) as CertificateDefinitionData[]
-        
+        // The cached definition if there is one, else the registry (the most trusted operator's answer).
+        const c = await loadCertificateInfo({
+          wallet: managers.walletManager,
+          adminOriginator,
+          trustedCertifiers: settings.trustSettings.trustedCertifiers,
+          certType,
+          profileId: activeProfile.id
+        })
 
-        if (Array.isArray(results) && results.length) {
-          // choose most trusted
-          let pick = 0
-          let best = -Infinity
-          for (let i = 0; i < results.length; i++) {
-            const op = (results[i] as any).registryOperator
-            const trust = trusted.find((t: any) => t.identityKey === op)?.trust ?? 0
-            if (trust > best) { best = trust; pick = i }
-          }
-          const c = results[pick]
-
+        if (c) {
           setCertName(c?.name || '')
           setIconURL(c?.iconURL || '')
           setResolvedCertType(c?.type || certType || '')
           setDocumentationURL(c?.documentationURL || '')
           setDescription(c?.description || '')
           setFields((c?.fields as any) || {})
-          window.localStorage.setItem(cacheKey, JSON.stringify(c))
         } else {
           setResolvedCertType(certType || '')
         }
@@ -163,10 +139,10 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
     history.push(`/dashboard/counterparty/${encodeURIComponent(certVerifier)}`)
   }, [history, certVerifier])
   /* ---------- click navigation ---------- */
-  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     if (!clickable) return
     if (typeof onClick === 'function') {
-      onClick(e)
+      onClick(e as React.MouseEvent<HTMLDivElement>)
       return
     }
     e.stopPropagation()
@@ -175,21 +151,20 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
   }
   if(isLoading)
   {
-    return <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={50} /></Box>
+    return <Box p={3} display="flex" justifyContent="center" alignItems="center" role="status" aria-label={t('counterparty_loading')}><AppLogo rotate size={50} /></Box>
   }
+  // The card stays mouse-clickable, but its keyboard/AT entry point is the
+  // title button below: a role="button" card can't hold the docs link, revoke
+  // and verifier controls inside it (2.1.1, 4.1.2).
   return (
     <Stack
       spacing={1}
-      onClick={handleClick}
-      role={clickable ? 'button' : undefined}
-      tabIndex={clickable ? 0 : undefined}
+      onClick={clickable ? handleClick : undefined}
       sx={(theme) => ({
         width: '100%',
         p: 1.5,
         borderRadius: 3,
-        border: '1px solid',
-        borderColor: 'divider',
-        bgcolor: backgroundColor !== 'transparent' ? backgroundColor : (theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)'),
+        bgcolor: backgroundColor !== 'transparent' ? backgroundColor : theme.tokens.surfaceSunken,
         cursor: clickable ? 'pointer' : 'default'
       })}
     >
@@ -198,9 +173,11 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
         <Stack direction="row" spacing={1} alignItems="center">
           <Avatar
             src={iconSrcFrom(iconURL)}
+            alt=''
+            aria-hidden
             sx={(theme) => ({
-              width: 36, height: 36, fontSize: 14,
-              bgcolor: iconURL ? 'transparent' : (theme.palette.mode === 'dark' ? 'grey.800' : 'grey.200'),
+              width: 36, height: 36, typography: 'subtitle2',
+              bgcolor: iconURL ? 'transparent' : theme.tokens.fill,
               color: iconURL ? undefined : theme.palette.text.primary,
               boxShadow: 1
             })}
@@ -208,9 +185,20 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
             {!iconURL && (certname?.[0]?.toUpperCase() || 'C')}
           </Avatar>
 
-          <Typography variant="h6" fontWeight="bold" sx={{ mr: 0.5 }}>
-            {certname || t('certificate_chip_certificate')}
-          </Typography>
+          {clickable ? (
+            <ButtonBase
+              onClick={(e) => handleClick(e)}
+              sx={{ borderRadius: 1, px: 0.5, minHeight: 24, textAlign: 'left', '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'info.main', outlineOffset: 2 } }}
+            >
+              <Typography component="span" variant="subtitle1" sx={{ mr: 0.5 }}>
+                {certname || t('certificate_chip_certificate')}
+              </Typography>
+            </ButtonBase>
+          ) : (
+            <Typography component="span" variant="subtitle1" sx={{ mr: 0.5 }}>
+              {certname || t('certificate_chip_certificate')}
+            </Typography>
+          )}
         </Stack>
 
         <Stack direction="row" spacing={1} alignItems="center">
@@ -225,7 +213,7 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
                 aria-label={t('certificate_chip_open_documentation')}
                 onClick={(e) => e.stopPropagation()} // prevent bubbling to card click
               >
-                <OpenInNewIcon fontSize="inherit" />
+                <OpenOutlineIcon fontSize="inherit" />
               </IconButton>
             </Tooltip>
           )}
@@ -233,11 +221,11 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
           {canRevoke && (
             <Button
               variant="text"
-              color="primary"
+              color="error"
               size="small"
               onClick={(e) => { e.stopPropagation(); onRevokeClick?.() }}
-              sx={{ textTransform: 'none', p: 0, minWidth: 0 }}
-              aria-label={t('certificate_chip_revoke')}
+              sx={{ textTransform: 'none', px: 0.75, py: 0, minWidth: 0, minHeight: 24 }}
+              aria-label={t('a11y_chip_revoke', { name: certname || t('certificate_chip_certificate') })}
             >
               {t('certificate_chip_revoke')}
             </Button>
@@ -247,7 +235,7 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
 
       {!!description && (
         <>
-          <Typography variant="body2" sx={{ opacity: 0.9 }}>{description}</Typography>
+          <Typography variant="body2" color="text.secondary">{description}</Typography>
           <Divider />
         </>
       )}
@@ -256,8 +244,8 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
       {expiry !== undefined && (
         <>
           <Stack direction="row" spacing={1} sx={ROW_SX}>
-            <Typography variant="body1" fontWeight="bold">{t('certificate_chip_expires')}</Typography>
-            <Box px={3}><Typography variant="body1" sx={{ fontSize: '1rem' }}>{rel} {abs ? `(${abs})` : ''}</Typography></Box>
+            <Typography variant="subtitle2">{t('certificate_chip_expires')}</Typography>
+            <Box px={3}><Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{rel} {abs ? `(${abs})` : ''}</Typography></Box>
           </Stack>
           <Divider />
         </>
@@ -267,7 +255,7 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
       {definitionFieldChips && (
         <>
           <Stack direction="row" spacing={1} sx={{ width: '100%', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-            <Typography variant="body1" fontWeight="bold" sx={{ lineHeight: '32px' }}>{t('certificate_chip_definition_fields')}</Typography>
+            <Typography variant="subtitle2" sx={{ py: 0.25 }}>{t('certificate_chip_definition_fields')}</Typography>
             <Box px={3} sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, maxWidth: '70%' }}>{definitionFieldChips}</Box>
           </Stack>
           <Divider />
@@ -278,7 +266,7 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
       {certFieldKeys.length > 0 && (
         <>
           <Stack direction="row" spacing={1} sx={{ width: '100%', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-            <Typography variant="body1" fontWeight="bold" sx={{ lineHeight: '32px' }}>{t('certificate_chip_fields')}</Typography>
+            <Typography variant="subtitle2" sx={{ py: 0.25 }}>{t('certificate_chip_fields')}</Typography>
             <Box px={3} sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, maxWidth: '70%' }}>
               {certFieldKeys.map((k) => (<Chip key={`field-${k}`} size="small" label={k} />))}
             </Box>
@@ -289,8 +277,8 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
 
       {/* certType */}
       <Stack direction="row" spacing={1} sx={ROW_SX}>
-        <Typography variant="body1" fontWeight="bold">{t('certificate_chip_cert_type')}</Typography>
-        <Box px={3}><Typography variant="body1" sx={{ ...MONO_SX, fontSize: '0.95rem' }}>{resolvedCertType}</Typography></Box>
+        <Typography variant="subtitle2">{t('certificate_chip_cert_type')}</Typography>
+        <Box px={3}><Typography variant="body2" sx={{ fontFamily: theme => theme.fonts.mono, wordBreak: 'break-all' }}>{resolvedCertType}</Typography></Box>
       </Stack>
 
       {/* Verifier derived from registrant */}
@@ -298,26 +286,19 @@ const CertificateChip: React.FC<CertificateChipProps> = ({
   <>
     <Divider />
     <Stack direction="row" spacing={1} sx={{ ...ROW_SX, height: 'auto' }}>
-      <Typography variant="body1" fontWeight="bold" sx={{ mt: 0.5 }}>
+      <Typography variant="subtitle2" sx={{ mt: 0.5 }}>
         {t('certificate_chip_verifier')}
       </Typography>
+      {/* The chip itself is the (single) button; no nested role="button" wrapper. */}
       <Box
         px={3}
-        role="button"
-        tabIndex={0}
-        onClick={onVerifierClick}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onVerifierClick()
-          }
-        }}
-        sx={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}
+        sx={{ display: 'inline-flex', alignItems: 'center' }}
       >
         <CounterpartyChip
           counterparty={certVerifier}
           label={t('certificate_chip_verifier')}
           clickable
+          onClick={onVerifierClick}
           size={0.85 * size}
         />
       </Box>

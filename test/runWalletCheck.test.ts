@@ -57,7 +57,7 @@ describe('runWalletCheck', () => {
 
   it('times out a step that never settles', async () => {
     const result = await runWalletCheck(ports({ network: () => new Promise(() => {}) }), {}, undefined, 20)
-    expect(result.steps.network).toEqual({ status: 'error', message: 'Took too long' })
+    expect(result.steps.network).toEqual({ status: 'error', message: 'Took too long. Run the check again.' })
     expect(result.steps.backup?.status).toBe('ok')
   })
 

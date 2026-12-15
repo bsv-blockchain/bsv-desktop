@@ -1,7 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { withTranslation, WithTranslation } from 'react-i18next';
 import { Box, Typography, Button, Paper } from '@mui/material';
-import { Warning as WarningIcon } from '@mui/icons-material';
+import { ErrorArt } from './art/ErrorArt'
 
 interface Props extends WithTranslation {
   children: ReactNode;
@@ -67,15 +67,21 @@ class ErrorBoundary extends Component<Props, State> {
               textAlign: 'center',
             }}
           >
-            <WarningIcon sx={{ fontSize: 64, color: 'error.main', mb: 2 }} />
-            <Typography variant="h4" gutterBottom>
-              {t('error_boundary_something_went_wrong')}
-            </Typography>
-            <Typography variant="body1" color="textSecondary" sx={{ mb: 2 }}>
-              {t('error_boundary_error_occurred')}
-            </Typography>
+            <Box sx={{ display: 'flex', justifyContent: 'center', mb: 2 }}><ErrorArt /></Box>
+            <Box role="alert">
+              <Typography variant="h3" component="h1" sx={{ mb: 1 }}>
+                {t('error_boundary_something_went_wrong')}
+              </Typography>
+              <Typography variant="body2" color="textSecondary">
+                {t('error_boundary_error_occurred')}
+              </Typography>
+            </Box>
             {this.state.error && (
               <Box
+                // Scrollable, so it must be reachable by keyboard (WCAG 2.1.1).
+                tabIndex={0}
+                role="region"
+                aria-label={t('a11y_error_details')}
                 sx={{
                   mt: 2,
                   p: 2,
@@ -86,13 +92,13 @@ class ErrorBoundary extends Component<Props, State> {
                   overflow: 'auto',
                 }}
               >
-                <Typography variant="body2" sx={{ fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
+                <Typography variant="body2" sx={{ fontFamily: theme => theme.fonts.mono, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                   {this.state.error.toString()}
                 </Typography>
                 {this.state.errorInfo && (
                   <Typography
                     variant="caption"
-                    sx={{ fontFamily: 'monospace', whiteSpace: 'pre-wrap', display: 'block', mt: 1 }}
+                    sx={{ fontFamily: theme => theme.fonts.mono, whiteSpace: 'pre-wrap', display: 'block', mt: 1 }}
                   >
                     {this.state.errorInfo.componentStack}
                   </Typography>

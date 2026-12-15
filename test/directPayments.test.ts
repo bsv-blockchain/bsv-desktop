@@ -204,7 +204,7 @@ describe('deliverDirect dial failures', () => {
     const payer = await makePayer(), payee = await makePayee()
     const cases: Array<[unknown, string, RegExp]> = [
       [new WebRTPayError('rejected', 'no', { reason: 'not_receiving' }), 'not_receiving', /not taking direct payments right now\. Nothing was spent/],
-      [new WebRTPayError('unavailable'), 'network', /^Couldn't reach the payment network — check your connection\. Nothing was spent\.$/],
+      [new WebRTPayError('unavailable'), 'network', /^Couldn't reach the payment network\. Check your connection\. Nothing was spent\.$/],
       [new WebRTPayError('timeout'), 'link_failed', /could not be reached directly\. Nothing was spent/]
     ]
     for (const [cause, failure, message] of cases) {
@@ -238,7 +238,7 @@ describe('deliverDirect', () => {
     const payer = await makePayer(), payee = await makePayee() // the payee's wallet is not running
     const box = outbox()
     await expect(deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 1500, persist: box.persist, markDelivered: box.markDelivered }))
-      .rejects.toThrow(/Nothing was spent.*message box/i)
+      .rejects.toThrow(/Nothing was spent.*send it for later/i)
     expect(payer.createAction).not.toHaveBeenCalled()
     expect(payer.signAction).not.toHaveBeenCalled()
     expect(box.persist).not.toHaveBeenCalled()
@@ -282,7 +282,7 @@ describe('deliverDirect', () => {
     payer.createAction.mockClear()
     const saved = await deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 2500, existing, persist: box.persist, markDelivered: box.markDelivered }).catch(e => e)
     expect(saved).toBeInstanceOf(NotSentError)
-    expect(saved.message).toBe("The recipient's wallet is on a different network. Your saved payment is unchanged; deliver it when you are both on the same network, or through the message box.")
+    expect(saved.message).toBe("The recipient's wallet is on a different network. Your saved payment is unchanged; deliver it when you are both on the same network, or send it for later.")
     expect(payer.createAction).not.toHaveBeenCalled() // not even broadcast
   })
 
@@ -294,7 +294,7 @@ describe('deliverDirect', () => {
     const box = outbox()
     const error = await deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 2500, existing, persist: box.persist, markDelivered: box.markDelivered }).catch(e => e)
     expect(error).toBeInstanceOf(NotSentError) // stopped before anything was broadcast
-    expect(error.message).toMatch(/saved payment is unchanged.*message box/)
+    expect(error.message).toMatch(/saved payment is unchanged.*send it for later/)
     expect(error.message).not.toMatch(/Nothing was spent/)
     expect(payer.createAction).not.toHaveBeenCalled()
   })
@@ -347,7 +347,7 @@ describe('deliverDirect', () => {
     payer.createAction.mockImplementation(async (args: any) => ({ sendWithResults: args.options.sendWith.map((txid: string) => ({ txid, status: 'failed' })) }))
     const box = outbox()
     const error = await deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 2500, existing, persist: box.persist, markDelivered: box.markDelivered }).catch(e => e)
-    expect(error.message).toBe('The payment could not be broadcast yet; retry when you are online. Retrying reuses the same transaction.')
+    expect(error.message).toBe('Couldn\'t broadcast the payment yet. Retry when you are online; retrying reuses the same transaction.')
     expect(error).not.toBeInstanceOf(NotSentError)
     expect(box.markDelivered).not.toHaveBeenCalled()
     expect(payee.internalizeAction).not.toHaveBeenCalled()
@@ -458,7 +458,7 @@ describe('deliverDirect', () => {
     const box = outbox()
     const error = await deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 2500, existing, persist: box.persist, markDelivered: box.markDelivered }).catch(e => e)
     expect(error).toBeInstanceOf(NotSentError)
-    expect(error.message).toBe(`This payment is too large to deliver directly: its transaction is ${(MAX_LIVE_TRANSACTION_BYTES + 1).toLocaleString()} bytes, and at most ${MAX_LIVE_TRANSACTION_BYTES.toLocaleString()} can be delivered. Your saved payment is unchanged; deliver it through the message box.`)
+    expect(error.message).toBe(`This payment is too large to deliver directly: its transaction is ${(MAX_LIVE_TRANSACTION_BYTES + 1).toLocaleString()} bytes, and at most ${MAX_LIVE_TRANSACTION_BYTES.toLocaleString()} can be delivered. Your saved payment is unchanged; send it for later.`)
     expect(payer.createAction).not.toHaveBeenCalled()
     expect(payee.internalizeAction).not.toHaveBeenCalled()
   })
@@ -475,7 +475,7 @@ describe('deliverDirect', () => {
     const box = outbox()
     const error = await deliverDirect({ client: payerClient, wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 2500, existing, peer, persist: box.persist, markDelivered: box.markDelivered }).catch(e => e)
     expect(error).toBeInstanceOf(NotSentError)
-    expect(error.message).toBe("The recipient's wallet closed the connection before the payment was sent. Your saved payment is unchanged; retry later or deliver it through the message box.")
+    expect(error.message).toBe("The recipient's wallet closed the connection before the payment was sent. Your saved payment is unchanged; try again later, or send it for later.")
     expect(payer.createAction).not.toHaveBeenCalled()
   })
 
@@ -538,7 +538,7 @@ describe('deliverDirect', () => {
     const box = outbox()
     const started = Date.now()
     await expect(deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey, amount: 800, persist: box.persist, markDelivered: box.markDelivered }))
-      .rejects.toThrow(/did not confirm the payment.*Retry delivery directly or through the message box/)
+      .rejects.toThrow(/did not confirm the payment.*Try again directly or send it for later/)
     expect(Date.now() - started).toBeLessThan(5000) // the close, not the 10 s ack timeout
     expect(box.rows).toHaveLength(1)
     expect(box.markDelivered).not.toHaveBeenCalled()

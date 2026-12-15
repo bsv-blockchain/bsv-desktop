@@ -7,7 +7,7 @@ vi.mock('../src/lib/services/createServices', async importOriginal => ({
 }))
 vi.mock('../src/lib/services/secrets', () => ({ getSnapshot: () => 'saved-wallet', getKeyHex: () => null, getMnemonic: () => null }))
 vi.mock('../src/onWalletReady', () => ({ clearWalletForHttpRoute: vi.fn() }))
-vi.mock('react-toastify', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }))
+vi.mock('../src/lib/utils/toast', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }))
 // Storage stand-ins for the one successful build below; the failure tests never reach them.
 vi.mock('../src/lib/StorageElectronIPC', () => ({
   StorageElectronIPC: vi.fn(function () {

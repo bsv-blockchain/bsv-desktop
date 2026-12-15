@@ -188,7 +188,7 @@ describe('MessageBoxAutoReceiver', () => {
     client.inbox = []
 
     await receiver.retry('m1')
-    expect(receiver.records()).toEqual([expect.objectContaining({ status: 'failed', error: 'This payment is no longer in your message box.' })])
+    expect(receiver.records()).toEqual([expect.objectContaining({ status: 'failed', error: 'This payment is no longer waiting for you.' })])
     await receiver.stop()
   })
 

@@ -5,9 +5,12 @@ interface AppLogoProps {
   size?: string | number;
   color?: string;
   rotate?: boolean;
+  /** Accessible name. Without one the logo is decorative and hidden from assistive tech. */
+  title?: string;
 }
 
-const AppLogo: React.FC<AppLogoProps> = ({ className, size, color = '#2196F3', rotate }) => {
+// Follows the surrounding text colour by default, so it works in light and dark mode.
+const AppLogo: React.FC<AppLogoProps> = ({ className, size, color = 'currentColor', rotate, title }) => {
   // Calculate positions for 8 vertices on a circle
   const centerX = 100;
   const centerY = 100;
@@ -42,7 +45,11 @@ const AppLogo: React.FC<AppLogoProps> = ({ className, size, color = '#2196F3', r
       width="200"
       height="200"
       viewBox="0 0 200 200"
-      className={className}
+      className={[className, rotate ? 'app-logo-rotating' : ''].filter(Boolean).join(' ') || undefined}
+      role={title ? 'img' : undefined}
+      aria-label={title}
+      aria-hidden={title ? undefined : true}
+      focusable="false"
       style={{
         width: size || '100%',
         height: size || '100%',
@@ -54,6 +61,10 @@ const AppLogo: React.FC<AppLogoProps> = ({ className, size, color = '#2196F3', r
           @keyframes app-logo-rotate {
             from { transform: rotate(0deg); }
             to { transform: rotate(360deg); }
+          }
+          /* No spinning for people who ask for less motion (WCAG 2.3.3). */
+          @media (prefers-reduced-motion: reduce) {
+            .app-logo-rotating { animation: none !important; }
           }
         `}
       </style>

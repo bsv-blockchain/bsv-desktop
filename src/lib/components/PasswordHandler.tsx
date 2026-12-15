@@ -1,11 +1,12 @@
 import { useState, useEffect, useContext, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogActions, DialogContent, Button, DialogContentText, TextField, InputAdornment, IconButton } from '@mui/material'
+import { Stack, Button, DialogContentText, TextField, InputAdornment, IconButton } from '@mui/material'
 import CustomDialog from './CustomDialog'
 import { UserContext, UserContextValue } from '../UserContext'
-import { Visibility, VisibilityOff } from '@mui/icons-material'
-import { toast } from 'react-toastify';
+
+import { toast } from '../utils/toast'
 import { WalletContext } from '../WalletContext'
+import { EyeOffOutlineIcon, EyeOutlineIcon } from './icons'
 
 const PasswordHandler: React.FC = () => {
   const { t } = useTranslation()
@@ -22,6 +23,8 @@ const PasswordHandler: React.FC = () => {
   const [reject, setReject] = useState<Function>(() => { })
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  // Inline error so the field itself reports the problem (WCAG 3.3.1, 4.1.3).
+  const [passwordError, setPasswordError] = useState(false)
   const { setPasswordRetriever } = useContext(WalletContext)
 
   const manageFocus = useCallback(() => {
@@ -43,6 +46,7 @@ const PasswordHandler: React.FC = () => {
           setTest(() => { return test })
           setResolve(() => { return resolve })
           setReject(() => { return reject })
+          setPasswordError(false)
           setOpen(true)
           manageFocus()
         })
@@ -63,9 +67,11 @@ const PasswordHandler: React.FC = () => {
           await onFocusRelinquished()
         }
       } else {
+        setPasswordError(true)
         toast.error(t('password_incorrect_error'))
       }
     } catch {
+      setPasswordError(true)
       toast.error(t('password_incorrect_error'))
     }
   }
@@ -86,49 +92,63 @@ const PasswordHandler: React.FC = () => {
         setOpen(false)
       }}
       title={t('password_dialog_title')}
+      sheet
+      actions={<>
+        <Button
+          color='inherit'
+          variant='outlined'
+          size='large'
+          sx={{ flex: 1 }}
+          onClick={handleAbort}
+        >
+          {t('password_cancel_button')}
+        </Button>
+        {/* In the sheet's footer, outside the form: form= keeps it the form's submit button. */}
+        <Button
+          color='primary'
+          variant='contained'
+          size='large'
+          sx={{ flex: 1 }}
+          type='submit'
+          form='password-handler-form'
+        >
+          {t('password_ok_button')}
+        </Button>
+      </>}
     >
-      <form onSubmit={handleSubmit}>
-        <DialogContent>
+      <form id='password-handler-form' onSubmit={handleSubmit}>
+        {/* A Stack spaces the text and field. */}
+        <Stack gap={2}>
           <DialogContentText>
             {reason}
           </DialogContentText>
-          <br />
           <TextField
+            id='password-handler-input'
             label={t('password_input_label')}
             autoFocus
             fullWidth
+            autoComplete='current-password'
             type={showPassword ? 'text' : 'password'}
-            onChange={e => setPassword(e.target.value)}
+            onChange={e => { setPassword(e.target.value); setPasswordError(false) }}
+            error={passwordError}
+            helperText={passwordError ? <span role='alert'>{t('password_incorrect_error')}</span> : undefined}
             InputProps={{
               endAdornment: (
                 <InputAdornment position='end'>
                   <IconButton
                     aria-label={t('password_toggle_aria_label')}
+                    aria-pressed={showPassword}
                     onClick={() => setShowPassword(!showPassword)}
                     edge='end'
                     style={{ color: 'inherit' }}
                   >
-                    {showPassword ? <Visibility /> : <VisibilityOff />}
+                    {showPassword ? <EyeOutlineIcon aria-hidden='true' /> : <EyeOffOutlineIcon aria-hidden='true' />}
                   </IconButton>
                 </InputAdornment>
               )
             }}
           />
-        </DialogContent>
-        <DialogActions>
-          <Button
-            color='primary'
-            onClick={handleAbort}
-          >
-            {t('password_cancel_button')}
-          </Button>
-          <Button
-            color='primary'
-            type='submit'
-          >
-            {t('password_ok_button')}
-          </Button>
-        </DialogActions>
+        </Stack>
       </form>
     </CustomDialog>
   )

@@ -8,11 +8,13 @@ export default function LocalEpicInvoice({
   wallet,
   originator,
   identity,
+  confirmPayment,
   role
 }: {
   wallet: WalletInterface
   originator: string
   identity: string
+  confirmPayment: (request: { satoshis: number }) => Promise<boolean>
   role: 'issuer' | 'payer'
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -27,12 +29,14 @@ export default function LocalEpicInvoice({
     void import(/* @vite-ignore */ panelUrl)
       .then(async (module) => {
         if (!active || !root) return
+        if (module.paymentAuthVersion !== 1) throw new Error('Relink the EPIC panel.')
         const stop = await module.mount(root, {
           wallet,
           originator,
           expectedIdentity: identity,
           role,
           beginOperation,
+          confirmPayment,
           onBalanceChange: () => window.dispatchEvent(new CustomEvent('balance-changed')),
           isCurrent: () => active
         })
@@ -47,7 +51,7 @@ export default function LocalEpicInvoice({
       active = false
       dispose?.()
     }
-  }, [wallet, originator, identity, role])
+  }, [wallet, originator, identity, confirmPayment, role])
   return (
     <Box
       component="section"

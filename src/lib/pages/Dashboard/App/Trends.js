@@ -1,5 +1,5 @@
 import React from 'react'
 
 export default () => (
-  <center>Spending & usage trends coming soon!</center>
+  <center>Spending and usage trends are coming soon.</center>
 )

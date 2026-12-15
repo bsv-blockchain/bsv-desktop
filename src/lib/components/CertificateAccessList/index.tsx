@@ -12,13 +12,14 @@ import {
   IconButton,
   Paper,
   ListSubheader,
-  CircularProgress
+  CircularProgress,
+  Box
 } from '@mui/material'
 import makeStyles from '@mui/styles/makeStyles'
 import style from './style'
 import { withRouter, RouteComponentProps } from 'react-router-dom'
 import { formatDistance } from 'date-fns'
-import CloseIcon from '@mui/icons-material/Close'
+
 import { WalletContext } from '../../WalletContext'
 import { useTranslation } from 'react-i18next'
 
@@ -27,8 +28,13 @@ const CERT_CACHE = new Map<string, GrantItem[]>();
 import CertificateChip from '../CertificateChip'
 import AppChip from '../AppChip'
 import sortPermissions from './sortPermissions'
-import { toast } from 'react-toastify'
+import { toast } from '../../utils/toast'
 import { PermissionToken } from '@bsv/wallet-toolbox-client'
+import { CloseIcon } from '../icons'
+import { useAccessListKeys } from '../../pages/Dashboard/useAccessListKeys'
+import { ROVING_LIST_SX } from '../../pages/Dashboard/useRovingList'
+import { EMPTY_ART_HEIGHT, EmptyState } from '../art/EmptyState'
+import { PermissionsArt } from '../art/PermissionsArt'
 
 interface AppGrant {
   originator: string
@@ -73,6 +79,8 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
   // Build stable query key
   const queryKey = useMemo(() => JSON.stringify({ app, itemsDisplayed, counterparty, type }), [app, itemsDisplayed, counterparty, type]);
   const [grants, setGrants] = useState<GrantItem[]>([])
+  /** the first look has answered (until then an empty list says nothing) */
+  const [loaded, setLoaded] = useState(false)
   const [dialogOpen, setDialogOpen] = useState<boolean>(false)
   const [currentAccessGrant, setCurrentAccessGrant] = useState<PermissionToken | null>(null)
   const [currentApp, setCurrentApp] = useState<AppGrant | null>(null)
@@ -90,6 +98,7 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
 
       if (!force && CERT_CACHE.has(queryKey)) {
         setGrants(CERT_CACHE.get(queryKey)!);
+        setLoaded(true);
         return;
       }
 
@@ -109,11 +118,13 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
         CERT_CACHE.set(queryKey, permissions)
       }
 
+      setLoaded(true)
       if (permissions.length === 0) {
         onEmptyList()
       }
     } catch (error) {
       console.error(error)
+      setLoaded(true)
     }
   }, [app, counterparty, type, limit, itemsDisplayed, onEmptyList, managers?.permissionsManager, queryKey])
 
@@ -154,7 +165,8 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
       setDialogOpen(false)
       setDialogLoading(false)
     } catch (e: any) {
-      toast.error(t('cert_access_list_revoke_error') + ': ' + e.message)
+      console.error('[CertificateAccessList] Revoke failed:', e)
+      toast.error(t('cert_access_list_revoke_error'))
       await refreshGrants(true) // still try to refresh
       setCurrentAccessGrant(null)
       setCurrentApp(null)
@@ -174,7 +186,6 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
     refreshGrants()
   }, [refreshGrants])
 
-
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<any>).detail || {}
@@ -186,16 +197,39 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
   return () => window.removeEventListener('cert-access-changed', handler as EventListener)
 }, [app, refreshGrants])
 
+  // One Tab stop for the list; Up and Down move between grants. The palette's Revoke only opens the dialog.
+  const isAppGrant = (grant: GrantItem): grant is AppGrant => itemsDisplayed === 'apps' && 'permissions' in grant
+  const roving = useAccessListKeys(grants, {
+    name: grant => (isAppGrant(grant) ? grant.originator : (grant as PermissionToken).certType) || '',
+    onRevoke: canRevoke ? grant => {
+      if (!isAppGrant(grant)) revokeAccess(grant as PermissionToken)
+      else if (grant.permissions.length > 0 && grant.originator) revokeAllAccess(grant)
+      else revokeAccess(grant.permissions[0])
+    } : undefined,
+  })
+
   if (grants.length === 0 && !showEmptyList) {
     return <></>
   }
 
+  // Asked to show the list even when empty: say it's empty, rather than a blank list and "0 grants".
+  if (grants.length === 0) {
+    if (!loaded) return <></>
+    // No list heading over nothing: the empty state's own title is the heading.
+    return <EmptyState compact art={<PermissionsArt scale={0.7} />} artHeight={EMPTY_ART_HEIGHT} headingComponent="h3" title={app ? t('trustx_cert_list_empty_app') : t('trustx_cert_list_empty')} />
+  }
+
   return (
     <>
-      <Dialog open={dialogOpen} onClose={handleDialogClose}>
-        <DialogTitle>{t('cert_access_list_revoke_dialog_title')}</DialogTitle>
+      <Dialog
+        open={dialogOpen}
+        onClose={handleDialogClose}
+        aria-labelledby='cert-access-revoke-title'
+        aria-describedby='cert-access-revoke-body'
+      >
+        <DialogTitle id='cert-access-revoke-title'>{t('cert_access_list_revoke_dialog_title')}</DialogTitle>
         <DialogContent>
-          <DialogContentText>
+          <DialogContentText id='cert-access-revoke-body'>
             {t('cert_access_list_revoke_dialog_body')}
           </DialogContentText>
         </DialogContent>
@@ -203,21 +237,24 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
           <Button color="primary" disabled={dialogLoading} onClick={handleDialogClose}>
             {t('cert_access_list_cancel')}
           </Button>
-          <Button color="primary" disabled={dialogLoading} onClick={handleConfirm} startIcon={dialogLoading ? <CircularProgress size={16} /> : null}>
+          <Button color="error" disabled={dialogLoading} onClick={handleConfirm} startIcon={dialogLoading ? <CircularProgress size={16} color="inherit" aria-label={t('spending_auth_list_revoking')} /> : null}>
             {t('cert_access_list_revoke')}
           </Button>
         </DialogActions>
       </Dialog>
 
-      <List>
+      <List {...roving.containerProps} sx={ROVING_LIST_SX}>
         {listHeaderTitle && <ListSubheader>{listHeaderTitle}</ListSubheader>}
         {grants.map((grant, i) => (
           <React.Fragment key={i}>
+            {/* Each grant is a real list item (1.3.1). */}
             {itemsDisplayed === 'apps' ? (
-              <div className={(classes as any).appList}>
+              <Box component="li" className={(classes as any).appList} {...roving.itemProps(i)} aria-label={(grant as AppGrant).originator}>
                 <div
                   style={{
                     display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.5em',
                     justifyContent: 'space-between',
                     paddingRight: '1em',
                     alignItems: 'center'
@@ -239,8 +276,9 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
                       {(grant as AppGrant).permissions.length > 0 && (grant as AppGrant).originator ? (
                         <Button
                           onClick={() => revokeAllAccess(grant as AppGrant)}
-                          color="secondary"
+                          color="error"
                           className={(classes as any).revokeButton}
+                          aria-label={t('a11y_access_revoke_all_for', { name: (grant as AppGrant).originator })}
                         >
                           {t('cert_access_list_revoke_all')}
                         </Button>
@@ -249,19 +287,21 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
                           edge="end"
                           onClick={() => revokeAccess((grant as AppGrant).permissions[0])}
                           size="large"
+                          aria-label={t('a11y_chip_revoke', { name: (grant as AppGrant).originator })}
                         >
-                          <CloseIcon />
+                          <CloseIcon aria-hidden />
                         </IconButton>
                       )}
                     </>
                   )}
                 </div>
                 <Paper elevation={4}>
-                  <ListItem>
+                  <ListItem component="div">
                     <div className={classes.counterpartyContainer}>
                       {(grant as AppGrant).permissions.map((permission, idx) => (
                         <div className={classes.gridItem} key={idx}>
-                          <h1>{permission.certType}</h1>
+                          {/* Was a stray <h1> per grant; the type is plain text, not a page heading (1.3.1, 2.4.6). */}
+                          <Typography variant="subtitle2" component="p" sx={{ overflowWrap: 'anywhere' }}>{permission.certType}</Typography>
                           <CertificateChip
                             certType={(permission as PermissionToken).certType}
                             expiry={(permission as PermissionToken).expiry}
@@ -276,10 +316,10 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
                     </div>
                   </ListItem>
                 </Paper>
-              </div>
+              </Box>
             ) : (
-              <Paper elevation={4}>
-                <ListItem className={(classes as any).action_card}>
+              <Paper elevation={4} component="li" {...roving.itemProps(i)} aria-label={(grant as PermissionToken).certType}>
+                <ListItem component="div" className={(classes as any).action_card}>
                   <CertificateChip
                     certType={(grant as PermissionToken).certType}
                     expiry={(grant as PermissionToken).expiry}
@@ -298,7 +338,7 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
 
       {displayCount && (
         <center>
-          <Typography color="textSecondary">
+          <Typography variant="caption" component="p" color="textSecondary" sx={{ mt: 1, fontVariantNumeric: 'tabular-nums' }}>
             <i>{t('cert_access_list_total_grants', { count: grants.length, limit })}</i>
           </Typography>
         </center>

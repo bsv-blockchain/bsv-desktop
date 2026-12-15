@@ -15,7 +15,7 @@ vi.mock('../src/lib/services/secrets', () => ({
 }))
 vi.mock('../src/lib/WalletContext', () => ({ DEFAULT_PERMISSIONS_CONFIG: {} }))
 vi.mock('../src/onWalletReady', () => ({ clearWalletForHttpRoute: vi.fn() }))
-vi.mock('react-toastify', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
+vi.mock('../src/lib/utils/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 
 import { WalletService } from '../src/lib/services/WalletService'
 import { defaultNetworkSettings } from '../src/lib/networkConfig'
@@ -220,7 +220,7 @@ describe('runtime network changes', () => {
     expect(targetManager.destroy).toHaveBeenCalledOnce()
     expect(targetSession.close).toHaveBeenCalledOnce()
     expect(clearWalletForHttpRoute).toHaveBeenCalledTimes(2)
-    expect(service.startupError).toContain('keys are preserved')
+    expect(service.startupError).toContain('keys are safe')
     expect(isHttpBridgePaused()).toBe(false)
   })
 

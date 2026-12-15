@@ -7,20 +7,25 @@ import {
   DialogContentText,
   DialogActions,
   Button,
-  ListSubheader,
   CircularProgress,
   Typography
 } from '@mui/material';
 import makeStyles from '@mui/styles/makeStyles';
 import style from './style';
-import { toast } from 'react-toastify';
+import { toast } from '../../utils/toast'
 import BasketChip from '../BasketChip';
 import { useHistory } from 'react-router-dom/cjs/react-router-dom.min';
 import AppChip from '../AppChip';
 import { formatDistance } from 'date-fns';
 import { WalletContext } from '../../WalletContext'
-import AppLogo from '../AppLogo';
+import { SkeletonList, SkeletonRegion } from '../Skeleton';
+import { EmptyState } from '../art/EmptyState';
+import { BasketsArt } from '../art/BasketsArt';
+import { EMPTY_ART_HEIGHT } from '../art/EmptyState';
+import { PermissionsArt } from '../art/PermissionsArt';
 import { useTranslation } from 'react-i18next';
+import { useAccessListKeys } from '../../pages/Dashboard/useAccessListKeys';
+import { ROVING_LIST_SX } from '../../pages/Dashboard/useRovingList';
 // Simple in-memory cache for basket permissions
 const BASKET_CACHE = new Map<string, PermissionToken[]>();
 import { PermissionToken } from '@bsv/wallet-toolbox-client';
@@ -116,7 +121,8 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
       }
     } catch (error) {
       console.error('Failed to refresh grants:', error);
-      toast.error(`${t('basket_access_list_load_error')}: ${(error as Error).message}`);
+      console.error('[BasketAccessList] Load failed:', error);
+      toast.error(t('basket_access_list_load_error'));
     } finally {
       setLoading(false);
     }
@@ -137,6 +143,8 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
       await fetchPermissions();
     } catch (error) {
       console.error('Failed to revoke access:', error);
+      // Announce the failure instead of failing silently (4.1.3).
+      toast.error(t('a11y_access_revoke_failed'));
     } finally {
       setDialogLoading(false);
       setDialogOpen(false);
@@ -162,14 +170,15 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
     fetchPermissions();
   }, [fetchPermissions]);
 
+  // One Tab stop for the list; Up and Down move between grants. The palette's Revoke only opens the dialog.
+  const roving = useAccessListKeys(loading ? [] : grants, {
+    name: grant => (itemsDisplayed === 'apps' ? grant.originator : grant.basketName) || '',
+    onRevoke: canRevoke ? openRevokeDialog : undefined,
+  });
+
   if (loading) {
     return (
-      <Box display="flex" justifyContent="center" alignItems="center" py={4}>
-            <Box p={3} display="flex" justifyContent="center" alignItems="center"><AppLogo rotate size={50} /></Box>
-            <Typography variant="body2" color="textSecondary" sx={{ ml: 2 }}>
-              {t('basket_access_list_loading')}
-            </Typography>
-          </Box>
+      <SkeletonRegion label={t('basket_access_list_loading')}><SkeletonList count={3} trailing={false} /></SkeletonRegion>
     );
   }
 
@@ -181,12 +190,15 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
     <>
       <Dialog
         open={dialogOpen}
+        onClose={dialogLoading ? undefined : handleDialogClose}
+        aria-labelledby='basket-access-revoke-title'
+        aria-describedby='basket-access-revoke-body'
       >
-        <DialogTitle color='textPrimary'>
+        <DialogTitle id='basket-access-revoke-title' color='textPrimary'>
           {t('basket_access_list_revoke_dialog_title')}
         </DialogTitle>
         <DialogContent>
-          <DialogContentText>
+          <DialogContentText id='basket-access-revoke-body'>
             {t('basket_access_list_revoke_dialog_body')}
           </DialogContentText>
         </DialogContent>
@@ -199,24 +211,27 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
             {t('basket_access_list_cancel')}
           </Button>
           <Button
-            color='primary'
+            color='error'
             disabled={dialogLoading}
             onClick={handleConfirm}
           >
-            {dialogLoading ? <CircularProgress size={24} color='inherit' /> : t('basket_access_list_revoke')}
+            {dialogLoading ? <CircularProgress size={24} color='inherit' aria-label={t('spending_auth_list_revoking')} /> : t('basket_access_list_revoke')}
           </Button>
         </DialogActions>
       </Dialog>
-      {listHeaderTitle && (
-        <ListSubheader>
-          {listHeaderTitle}
-        </ListSubheader>
+      {/* Nothing granted: the empty state, still announced as a status (4.1.3). */}
+      {grants.length === 0 && (
+        <Box role='status'>
+          <EmptyState compact art={<BasketsArt scale={0.8} />} artHeight={EMPTY_ART_HEIGHT} headingComponent='h3'
+            title={listHeaderTitle || (itemsDisplayed === 'apps' ? t('basket_empty_apps_title') : t('basket_empty_title'))}
+            body={itemsDisplayed === 'apps' ? t('basket_empty_apps_body') : t('basket_empty_body')} />
+        </Box>
       )}
-      <div className={classes.basketContainer}>
+      <Box className={classes.basketContainer} role='list' {...roving.containerProps} sx={ROVING_LIST_SX}>
         {grants.map((grant, i) => (
           <React.Fragment key={i}>
             {itemsDisplayed === 'apps' && (
-              <div className={classes.basketContainer}>
+              <div className={classes.basketContainer} role='listitem' {...roving.itemProps(i)} aria-label={grant.originator}>
                 <AppChip
                   label={grant.originator}
                   showDomain
@@ -237,7 +252,7 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
             )}
 
             {itemsDisplayed !== 'apps' && (
-              <div style={{ marginRight: '0.4em' }}>
+              <div style={{ marginRight: '0.4em' }} role='listitem' {...roving.itemProps(i)} aria-label={grant.basketName}>
                 <BasketChip
                   basketId={grant.basketName}
                   // lastAccessed={grant.tags?.lastAccessed} // How can we get this data?
@@ -251,7 +266,7 @@ const BasketAccessList: React.FC<BasketAccessListProps> = ({
             )}
           </React.Fragment>
         ))}
-      </div>
+      </Box>
     </>
   );
 };

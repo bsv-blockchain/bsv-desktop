@@ -1,10 +1,11 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
-import { BrowserWindow } from 'electron';
+import { app as electronApp, BrowserWindow } from 'electron';
 import { Server } from 'https';
 import https from 'https';
 import { generateSelfSignedCert, ensureCertTrusted, HTTPS_BRIDGE_PORT, HTTP_BRIDGE_PORT } from './sslCert.js';
 import { HTTP_JSON_BODY_LIMIT } from './httpLimits.js';
+import { BRIDGE_PAUSED_CODE, bridgePauseGuard, isBridgePaused, onBridgePausedChange, writePausedRefusal } from './bridgeControl.js';
 
 interface HttpRequestEvent {
   method: string;
@@ -38,6 +39,25 @@ function failAllPendingRequests(reason: string): void {
   pendingRequests.clear();
 }
 
+/**
+ * Pausing apps (bridgeControl.ts) also ends the requests already waiting on the page, such as a
+ * permission prompt: each gets the paused refusal, and the page drops its prompt.
+ */
+function cancelPendingForPause(mainWindow: BrowserWindow): void {
+  if (pendingRequests.size === 0) return;
+  const ids = [...pendingRequests.keys()];
+  failAllPendingRequests(`${BRIDGE_PAUSED_CODE}: apps were paused`);
+  try {
+    if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      for (const request_id of ids) {
+        mainWindow.webContents.send('http-request-cancelled', { request_id, reason: BRIDGE_PAUSED_CODE });
+      }
+    }
+  } catch (err) {
+    console.warn('[HTTP] failed to tell the page about paused requests:', err);
+  }
+}
+
 function setCorsHeaders(res: Response): void {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Headers', '*');
@@ -59,9 +79,9 @@ function canWriteResponse(res: Response): boolean {
 export class PortInUseError extends Error {
   constructor(public readonly port: number) {
     super(
-      `Port ${port} is already in use. BSV Desktop needs ports ${HTTPS_BRIDGE_PORT} and ${HTTP_BRIDGE_PORT} on `
-      + '127.0.0.1 for its local wallet bridge. This is usually another copy of '
-      + 'BSV Desktop already running, or other software holding the port.'
+      `Port ${port} is already in use. BSV Browser needs ports ${HTTPS_BRIDGE_PORT} and ${HTTP_BRIDGE_PORT} on `
+      + '127.0.0.1 to connect apps to your wallet. Another copy of BSV Browser '
+      + 'or other software is usually using the port. Close it, then restart BSV Browser.'
     );
     this.name = 'PortInUseError';
   }
@@ -86,6 +106,9 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
     preflightContinue: true
   }));
 
+  // Apps paused (bridgeControl.ts): refuse before reading the body; the ports stay open.
+  app.use(bridgePauseGuard());
+
   // Parse JSON bodies. Large AtomicBEEF (`tx`) bodies as JSON byte arrays fit.
   app.use(express.json({ limit: HTTP_JSON_BODY_LIMIT }));
   app.use(express.text({ type: '*/*', limit: HTTP_JSON_BODY_LIMIT }));
@@ -103,8 +126,8 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
   // Serve manifest.json
   app.get('/manifest.json', (_req: Request, res: Response) => {
     const manifest = {
-      "short_name": "BSV Desktop",
-      "name": "BSV Desktop",
+      "short_name": "BSV Browser",
+      "name": "BSV Browser",
       "icons": [
         {
           "src": "favicon.ico",
@@ -118,7 +141,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
       "background_color": "#ffffff",
       "babbage": {
         "trust": {
-          "name": "BSV Desktop",
+          "name": "BSV Browser",
           "note": "Allows basic payments between counterparties",
           "icon": "https://localhost:2121/favicon.ico",
           "publicKey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
@@ -165,6 +188,10 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
     onRendererUnavailable('window closed');
   });
 
+  const stopPauseListener = onBridgePausedChange((paused) => {
+    if (paused) cancelPendingForPause(mainWindow);
+  });
+
   // Handle all HTTP requests
   app.all('*', async (req: Request, res: Response) => {
     const request_id = requestIdCounter++;
@@ -197,12 +224,18 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
           res.status(503).send(JSON.stringify({
             status: 'error',
             code: 'WALLET_LOCKED',
-            description: 'Wallet vault is locked. Unlock BSV Desktop and try again.',
+            description: 'Wallet vault is locked. Unlock BSV Browser and try again.',
           }));
           return;
         }
       } catch (e) {
         console.warn('[HTTP] vault lock check failed:', e);
+      }
+
+      // Paused while the body was being read: still refuse.
+      if (isBridgePaused()) {
+        writePausedRefusal(res);
+        return;
       }
 
       if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
@@ -275,6 +308,10 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
         // have short-circuited, but keep this path defensive.
         return;
       }
+      if (message.includes(BRIDGE_PAUSED_CODE)) {
+        writePausedRefusal(res);
+        return;
+      }
       res.status(isBridgeUnavailable ? 503 : 500).send(JSON.stringify({
         status: 'error',
         code: isBridgeUnavailable ? 'WALLET_BRIDGE_UNAVAILABLE' : 'HTTP_BRIDGE_ERROR',
@@ -291,7 +328,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
     const srv = https.createServer({ cert, key }, app);
 
     // A port conflict used to call process.exit(1), killing the app instantly
-    // with nothing on screen — the user just saw BSV Desktop fail to open. That
+    // with nothing on screen — the user just saw BSV Browser fail to open. That
     // is a realistic scenario on managed machines, where security agents and
     // other software claim unusual ports, and 2121 is a common alternate FTP
     // port. Reject with something explanatory and let the caller decide.
@@ -328,12 +365,17 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
   // must not block on a dialog the user may leave sitting there. Trusting the
   // certificate affects whether clients accept the HTTPS endpoint, not whether
   // it comes up.
-  void ensureCertTrusted(certPath, mainWindow).catch((error) => {
+  // Dev and test runs with a throwaway home folder (no login keychain) skip it:
+  // BSV_DESKTOP_SKIP_CERT_TRUST=1, never read by an installed app.
+  if (!electronApp.isPackaged && process.env.BSV_DESKTOP_SKIP_CERT_TRUST === '1') {
+    console.log('Certificate trust skipped (BSV_DESKTOP_SKIP_CERT_TRUST)');
+  } else void ensureCertTrusted(certPath, mainWindow).catch((error) => {
     console.error('Certificate trust check failed:', error);
   });
 
   // Return cleanup function
   return async () => {
+    stopPauseListener();
     failAllPendingRequests('WALLET_BRIDGE_UNAVAILABLE: HTTP server shutting down');
     return new Promise<void>((resolve) => {
       server.close(() => {

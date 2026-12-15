@@ -83,7 +83,7 @@ export function biometricsAvailable(): boolean {
   return false
 }
 
-export async function promptBiometrics(reason = 'Unlock BSV Desktop wallet'): Promise<boolean> {
+export async function promptBiometrics(reason = 'unlock your wallet'): Promise<boolean> {
   if (process.platform === 'darwin') {
     try {
       if (!systemPreferences.canPromptTouchID()) return false

@@ -119,6 +119,14 @@ The React app uses two primary contexts:
 - Backward compatible with Version 1/2 snapshots
 - Saved on: authentication, password change, profile switch, logout
 
+### Contacts (address book)
+
+`/dashboard/contacts` (`src/lib/pages/Dashboard/Contacts/`). People (identity keys) are saved in the wallet's encrypted `contacts` basket through the SDK's contacts API (`IdentityClient.getContacts` / `saveContact` / `removeContact`; `ContactsManager` itself isn't exported), so they follow the wallet to other devices and other BRC-100 apps can show the names. Each save or removal is a small transaction (it shows in Activity as "Add Contact" / "Update Contact" / "Delete Contact"). BSV addresses can't go in that basket, so address contacts are kept in localStorage per identity and network (`contacts-addresses-v1:<identityKey>:<chain>`). Our fields (favourite, source, addedAt, certifiedName) ride in the SDK record's `metadata`. Before paying a saved person, `keyCheck.ts` looks up the identity overlay (3 s cap, never blocks); the review warns only when the saved key lost its certificate and exactly one other key now carries the certified name. Payments to an address are labelled `to-address:<hex of version byte + hash160>` (`toAddressLabel` in `components/sigil/sigilModel.ts`), because the wallet lower-cases labels and that spoils base58; older payments carry the lower-cased address. Pay and Request link to `/dashboard/payments?tab=send&to=…` / `?tab=receive&from=…`; `/dashboard/contacts?add=<recipient>&name=…` opens the add sheet filled in.
+
+### Collectibles (1Sat Ordinals)
+
+`/dashboard/collectibles` (`src/lib/pages/Dashboard/Collectibles/`, sidebar under Apps, ⌘6; Settings moved to ⌘7). Every basket the storage manager knows (`findOutputBaskets`; remote storage falls back to `KNOWN_BASKETS`; `p …` permission-module baskets are skipped) is listed with locking scripts, and spendable 1-sat outputs carrying an `ord` envelope become collectibles (`ordinals.ts` parses envelope, P2PKH and MAP; `collectiblesModel.ts` names, numbers and groups them: MAP `subTypeData.collectionId` / `collection`, then `app`, then basket). Names are on-chain only. Pictures: an `image/*` inscription directly, or a `b://<txid>` link whose B:// upload (output 0) is fetched once from WoC and kept in memory and IndexedDB (`collectiblesArt.ts`). `/dashboard/collectibles/<collectionId>?item=<txid.vout>` opens the detail sheet. Send and Burn (`collectiblesWallet.ts`) spend the card as a createAction input the page signs itself (`signOrdinalInput`, with the basket entry's customInstructions `{protocolID, keyID, counterparty}`; none → not movable); Send keeps the script and swaps the key hash (`relockOrdinal`): to a BSV address, or to an identifier via a key derived with `[2, '1sat ordinal transfer']` and a random keyID, delivered in the recipient's message box `collectibles_inbox` (undelivered ones wait in `collectibles-outbox-v1:<identity>:<chain>`); the page takes in deliveries to basket `collectibles`. Burn spends into `OP_FALSE OP_RETURN` (0 sats). Labels: `collectible send` / `collectible burn` / `collectible received`.
+
 ### Storage Architecture
 
 **Local Storage** (`useRemoteStorage: false`):
@@ -175,6 +183,14 @@ Remote Storage Server
 6. Main process returns HTTP response to external app
 
 **CORS**: Enabled for all origins
+
+### Tray (menu bar / notification area)
+
+`electron/tray.ts`: a native menu on the tray icon (macOS menu bar, Windows notification area, Linux tray). While the wallet is unlocked it shows the balance (as the app formats it; "Balance hidden" respects Hide balance), Pay (a submenu of favourites and recent people), Get paid, waiting payment requests and app approvals (the icon gets a badge), Open, Recent activity, Copy identifier and Lock; while locked, only Unlock. The page feeds it through `tray:update` from `components/shell/TraySync.tsx` (mounted in the dashboard, so unmounting = locked) and follows `tray:navigate` (only `/dashboard…` routes). Closing the window hides it to the tray (`keepRunningOnClose`) so the HTTP bridge keeps answering apps; a real quit (Quit, Cmd+Q, an update via `markQuitting()`) still quits. The app is single-instance (`second-instance` shows the window). Settings → This computer: "Start with your computer" (login item with `--hidden`; a `~/.config/autostart` entry on Linux) and, on macOS, "Keep in Dock when closed" (default off: the Dock icon hides with the window). Icons: `build/tray/` (macOS template images, Windows/Linux tiles, badge variants; regenerate with `python3 scripts/generate-tray-icons.py`; the macOS menu-item icons, drawn from the app's Ionicons, with `node scripts/generate-tray-menu-icons.mjs`), shipped via `extraResources`. If the desktop has no tray, closing quits as before. While the wallet works (opening: `WalletService` lifecycle `initializing`; reading balance and transactions: `useWalletOverview`) the icon turns, then shows a green check for 1.5 s; work joins through `trayWork()` / `withTrayWork()` in `src/lib/services/trayActivity.ts` (→ `tray:busy`). Work under 400 ms shows nothing; with reduced motion the mark holds still and only the check shows. The menu's words come from the page in the app's language (`components/shell/TrayLabels.tsx` → `tray:labels`, keys `tray_*`; English fallback in `tray.ts`). On macOS the waiting count shows beside the icon; Windows/Linux menus get black or white icons following the system theme.
+
+**Menu, in full** (unlocked): "Restart to update" when one has downloaded; a status line (network · up to date · checked N min ago / Offline / Can't reach the network); the balance; Pay, Pay again ▸, Get paid, Copy payment link; up to 5 waiting approvals and requests by name ("peck.shop wants to spend 500 sats") then "+N more"; Activity ▸ (last 5); Open an app ▸; Switch profile ▸; Copy identifier; Lock (with "Locks in N min"); Hide balance ☑; Mute notifications ▸ (1 hour / until tomorrow / off; `mutedUntil` in `utils/notificationSettings.ts`); Apps can reach your wallet ☑. Locked: Unlock with Touch ID (`electron/trayUnlock.ts`, the vault's own biometric unlock; the page finishes on `vault:unlocked-externally`), Unlock…, the apps switch. The tooltip repeats balance, waiting count and offline/paused. Icon precedence: working > locked (padlock) > offline or apps paused (dimmed) > badge > test-network dot. The page sends the extra state in `tray:update` (validated by `sanitizeState`); the menu acts on the page through `tray:action` (whitelist: `hide-balance`, `switch-profile`, `mute`). macOS Dock menu and Windows taskbar tasks (`--tray-action=pay|get-paid|lock`, handled in `second-instance`) offer the same quick actions.
+
+**Pause apps** (`electron/bridgeControl.ts`): while paused, every request on the HTTP bridge gets 503 `ERR_WALLET_PAUSED` (CORS preflight and `manifest.json` still answer; the ports stay held); waiting requests are cancelled. Not persisted: each launch starts resumed. Settings → Security switch; the dashboard shows "Apps are paused · Resume". **Global hotkey** (`electron/globalHotkey.ts`): off by default; opens the tray menu (`popUpTrayMenu`); macOS ⌃⌥B / ⌃⌥W / ⇧⌃⌘B, elsewhere Ctrl+Shift+Alt+B/W or Super+Shift+B; saved as `globalHotkey` in `tray-settings.json` (which `writeStored` merges, keeping unknown keys).
 
 ### Monitor Worker Process
 
@@ -339,6 +355,18 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
   -d '{"args": [{"basket": "default"}]}'
 ```
 
+### Try-out wallets
+
+"Try out BSV Browser first" opens a new wallet without the backup step and marks it (`services/walletCheck/tryOutMarker.ts`, per profile). Until it's backed up, the announcement bar says so and offers "Make this my wallet" (→ Settings → Backup); once it holds money that reminder goes to the top (`homeAttention({ tryOut, hasFunds })`).
+
+### App name
+
+People see **BSV Browser** (`build.productName`: the `.app`, Dock, Start menu, installers; release files are `BSV-Browser-…`). Internally `app.name` stays `bsv-desktop-electron` (package.json `name`, pinned by `electron/appIdentity.ts`): it decides the data folder and the `bsv-desktop-electron Safe Storage` keychain entry, so changing it would orphan existing wallets. Dev runs get the display name from `scripts/brand-dev-electron.mjs`. The rename ships as 4.0.0, and the Homebrew cask picks the new file names from that version.
+
+**Old copies (macOS)**: an auto-update keeps the installed `BSV-Desktop.app` where it is. A person who also installs the new disk image has two copies that open one wallet folder. Once the wallet has opened in the new copy, `electron/oldAppCopy.ts` offers one time to move an older `BSV-Desktop.app` (same bundle ID, lower version, in `/Applications` or `~/Applications`) to the Trash. It skips dev runs, Homebrew installs and a copy the person chose to keep (`old-app-copy.json` in userData).
+
+**Install screens**: the macOS disk image opens on a desk scene (`build/dmg-background.png` + `@2x`, 360×540 pt; `build.dmg` in package.json). Finder draws the app icon on the drawn sticker and the Applications folder on the badge, and writes their names on the grey tape and the white name field: a name's text sits 67 pt below its icon's centre, so moving an icon in `build.dmg.contents` means redrawing the background. Finder writes the names in black over this light picture, also in dark mode. Windows' installer shows the same badge on its finish and uninstall pages (`build/installerSidebar.bmp`, `uninstallerSidebar.bmp`, 164×314) and in its page header (`installerHeader.bmp`, 150×57). Linux packages have no install screen.
+
 ### Debugging
 
 - **Main process**: Logs in terminal where `npm run dev` runs
@@ -349,6 +377,7 @@ curl -X POST http://127.0.0.1:3321/listOutputs \
 
 - Per-identity files: `~/.bsv-desktop/wallet-<identityKeyHex>-main.db` (mainnet) or `…-test.db` (testnet). To find your active DB, grep the wallet log for `identityKey: …`, then match the hex prefix.
 - After a wallet data file is activated as the main device copy (Settings → Wallet data files), that identity/network opens `~/.bsv-desktop/wallet-portability-v1/<archiveId>.db` instead; the mapping is in `wallet-portability-v1/bindings.json` (see `docs/wallet-data-files.md`).
+- Settings and notes (address contacts, payment notes, pinned/blocked apps, approval choices, display settings) live in localStorage; `src/lib/services/localData/` lists what's portable. Settings → Backup saves them to a file encrypted with the wallet's own key (`[2,'bsv browser settings']`), and saving a wallet data file can write a matching `<name>.bsvsettings` beside it (`electron/wallet-portability/settingsSidecar.ts`). Import merges, never wipes.
 - WAL mode files: `<wallet-file>-wal`, `<wallet-file>-shm`
 - Arcade SSE resume cursors: `~/.bsv-desktop/arcade-sse/<identityKeyHex>-<chain>.json` (safe to delete; the monitor replays the stream)
 - Delete database: `rm -rf ~/.bsv-desktop/` (forces re-initialization)
@@ -376,7 +405,7 @@ ipcMain.once(`http-response-${id}`, (event, response) => { /* ... */ })
 
 ### Error Handling
 
-- Toast errors via `react-toastify`
+- Toast errors via `sonner` (`src/lib/utils/toast.tsx`)
 - Console errors for debugging
 - Try/catch in async wallet operations
 - Permission callbacks should not throw (breaks wallet flow)

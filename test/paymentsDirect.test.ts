@@ -20,7 +20,7 @@ describe('whether a wallet payment can be delivered', () => {
 
   it('needs a connected message box for message box delivery only', () => {
     expect(deliveryProblem('messagebox', { messageBoxAvailable: true, directPay: { client: null, via: null, error: '', notice: '' } })).toBe('')
-    expect(deliveryProblem('messagebox', { messageBoxAvailable: false, directPay: ready })).toMatch(/Connect your message box in Settings/)
+    expect(deliveryProblem('messagebox', { messageBoxAvailable: false, directPay: ready })).toMatch(/set it up in Wallet settings/)
     expect(deliveryProblem('direct', { messageBoxAvailable: false, directPay: ready })).toBe('')
   })
 
@@ -49,6 +49,9 @@ describe('whether a wallet payment can be delivered', () => {
 
 describe('Payments page wiring', () => {
   const page = fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments/index.tsx'), 'utf8')
+  // Pay's steps (step 1, Who, and step 3, the review) live beside the page.
+  const step = (name: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments/steps', name), 'utf8')
+  const reviewStep = step('PayReview.tsx')
 
   it('splits availability into the message box and live sending, which needs a signaler', () => {
     expect(page).toMatch(/const messageBoxAvailable = !!peerPayClient && useMessageBox && !!messageBoxUrl/)
@@ -66,14 +69,15 @@ describe('Payments page wiring', () => {
   })
 
   it('pays live first through payIdentity, and pays requests and the fallback through the message box only', () => {
-    expect(page).toMatch(/import \{ fallbackPrompt, payIdentity, type FallbackReason \} from '\.\/payFlow'/)
+    expect(page).toMatch(/import \{ payIdentity, type FallbackReason \} from '\.\/payFlow'/)
+    expect(reviewStep).toMatch(/import \{ fallbackPrompt, type FallbackReason \} from '\.\.\/payFlow'/)
     // Live payments are answered only while the Receive tab is showing.
     expect(page).toMatch(/useEffect\(\(\) => \(tab === 'receive' \? openLiveReceiving\(\) : undefined\), \[tab, openLiveReceiving\]\)/)
     expect(page).toMatch(/const direct = !viaMessageBox && !review\.request && directSendable \? async \(\) => \{/)
     expect(page).toMatch(/const messageBox = messageBoxAvailable \? async \(\) => \{/)
     expect(page).toMatch(/const outcome = await payIdentity\(\{ direct, messageBox, name: review\.name \}\)/)
     expect(page).toMatch(/if \(outcome\.kind === 'ask_fallback'\) \{ setFallback\(outcome\.reason\); return \}/)
-    expect(page).toMatch(/`Paid \$\{review\.name\} \$\{formatAmount\(review\.amount\)\} · live/)
+    expect(page).toMatch(/t\('payy_paid_live', \{ name: review\.name, amount: formatAmount\(review\.amount\) \}\)/)
   })
 
   it('sends a live payment with deliverDirect, saving the row before broadcast, marking it delivered, cancellable', () => {
@@ -83,7 +87,7 @@ describe('Payments page wiring', () => {
     expect(call).toMatch(/recipient: target\.recipient, amount: review\.amount, host: target\.host,/)
     // Both write from the rows stored at that moment (see directCodes.test.ts wiring).
     // Once the payment exists, Cancel no longer applies (desktop review minor 2).
-    expect(call).toMatch(/persist: row => \{ addOutgoing\(row\); prepared = true; dialAbort\.current = null; setReaching\(false\) \}/)
+    expect(call).toMatch(/persist: row => \{ addOutgoing\(row\); sentTxid = row\.txid; prepared = true; dialAbort\.current = null; setReaching\(false\) \}/)
     expect(call).toMatch(/markDelivered: markOutgoingDelivered, signal: dial\.signal \}\)/)
     // Cancel while reaching aborts the dial and says nothing more.
     expect(page).toMatch(/if \(dial\.signal\.aborted && !prepared && outcome\.kind !== 'paid_live'\) \{ setReview\(null\); return \}/)
@@ -99,25 +103,31 @@ describe('Payments page wiring', () => {
   })
 
   it('shows the fallback prompt inside the review, with Send to message box and Cancel, and Pay / Reaching otherwise', () => {
-    const dialog = page.slice(page.indexOf('<DialogTitle>Review your payment</DialogTitle>'))
+    const dialog = reviewStep
+    expect(page).toMatch(/<PayReview [^\n]*fallback=\{fallback\}[^\n]*send=\{send\} closeReview=\{closeReview\}[^\n]*cancelReaching=\{cancelReaching\}/)
     expect(dialog).toMatch(/\{fallback && review && <Alert severity="warning">\{fallbackPrompt\(fallback, review\.name\)\}<\/Alert>\}/)
-    expect(dialog).toMatch(/onClick=\{\(\) => setReview\(null\)\}>Cancel<\/Button><Button variant="contained" disabled=\{busy \|\| switchingNetwork\} onClick=\{\(\) => void send\(true\)\}>\{busy \? 'Sending…' : 'Send to message box'\}/)
-    expect(dialog).toMatch(/\{busy \? reaching \? `Reaching \$\{review\?\.name\}…` : 'Sending…' : 'Pay'\}/)
-    expect(dialog).toMatch(/if \(reaching\) cancelReaching\(\); else setReview\(null\)/)
+    expect(dialog).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button><Button size="large" sx=\{\{ flex: 1 \}\} variant="contained" disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(true\)\}>\{busy \? t\('payy_sending'\) : t\('payy_send_to_box'\)\}/)
+    // Pay names the amount ("Pay 1,500 sats"); while reaching them, Cancel stops the dial (Back is the step's own).
+    expect(dialog).toMatch(/\{busy \? reaching \? t\('payy_reaching', \{ name: review\?\.name \}\) : t\('payy_sending'\) : payLabel\}/)
+    expect(page).toMatch(/payLabel=\{t\('paystep_pay_amount', \{ amount: formatAmount\(review\.amount\) \}\)\}/)
+    expect(dialog).toMatch(/\{reaching && <Button[^\n]*onClick=\{cancelReaching\}>\{cancelling \? t\('payy_cancelling'\) : t\('msgbox_cancel'\)\}/)
   })
 
-  it('finds people by name, handle, email or a pasted identity key, with a scanner in the field and no nearby payments', () => {
-    expect(page).toMatch(/placeholder="Name, @handle, email, or identity key"/)
+  it('finds people by name, handle, email or a pasted identity key, with a scanner on step 1 and no nearby payments', () => {
+    expect(page).toMatch(/placeholder=\{t\('payy_recipient_placeholder'\)\}/)
     expect(page).toMatch(/options=\{recipientOptions\}/)
     expect(page).toMatch(/option\.badgeLabel/)
     expect(page).not.toMatch(/nearby|Nearby/)
-    expect(page).toMatch(/\{params\.InputProps\.endAdornment\}<IconButton aria-label="Scan a payment code"/)
+    // Step 1 offers Scan a code inside the empty field (the scanner reads through readCode).
+    expect(page).toMatch(/\{!recipient && <Button size="small" onClick=\{\(\) => setScan\(true\)\}/)
+    expect(page).toMatch(/<QrScanner open=\{scan\} onClose=\{closeScan\} onRead=\{readCode\} \/>/)
     // A scanned or pasted face-to-face code stays the recipient (for its amount); the field shows its payee.
     expect(page).toMatch(/if \(isFaceToFaceCode\(value\)\) \{ identitySearch\.handleInputChange\(null, '', 'clear'\); adoptCode\(value\); return \}/)
     expect(page).toMatch(/if \(isFaceToFaceCode\(value\)\) \{ setRecipientLabel\(short\(parsed\.recipient\)\); void identityName\(wallet, adminOriginator, parsed\.recipient\)/)
-    expect(page).toMatch(/helperText=\{recipientLabel && target \? short\(target\.recipient\) :/)
+    // Once someone is chosen the card below names them; the field's help line steps aside (no id shown twice).\n    expect(page).toMatch(/helperText=\{target \? undefined/)
     expect(page).toMatch(/disabled=\{!target \|\| ownIdentity \|\|/)
-    expect(page).toMatch(/aria-label="Payment options"><Tab label="Send" value="send"[^\n]*<Tab label="Receive" value="receive"[^\n]*\/><\/Tabs>/)
+    // The tabs are named as on the Wallet screen (Send, Get paid), each with its shortcut.
+    expect(page).toMatch(/aria-label=\{t\('payy_options'\)\}[\s\S]*?<Tab value="send"[\s\S]*?t\('home_pay'\)[\s\S]*?<Tab value="receive"[\s\S]*?t\('home_get_paid'\)[\s\S]*?<\/Tabs>/)
   })
 
   it('says why a wallet identity cannot be paid only when neither live nor the message box can', () => {
@@ -130,9 +140,9 @@ describe('Payments page wiring', () => {
   })
 
   it('shows how each saved payment was sent and retries it either way with the same transaction', () => {
-    expect(page).toMatch(/payment\.via === 'direct' \? 'sent directly' : 'sent via message box'/)
-    expect(page).toMatch(/>Retry via message box<\/Button>/)
-    expect(page).toMatch(/>Retry directly<\/Button>/)
+    expect(page).toMatch(/payment\.via === 'direct' \? 'payy_saved_to_direct' : 'payy_saved_to_box'/)
+    expect(page).toMatch(/>\{t\('payy_retry_box'\)\}<\/Button>/)
+    expect(page).toMatch(/>\{t\('payy_retry_direct'\)\}<\/Button>/)
     expect(page).toMatch(/existing: payment/)
   })
 
@@ -145,20 +155,25 @@ describe('Payments page wiring', () => {
     expect(toasts).toMatch(/window\.addEventListener\('messagebox-payment-received', onMessageBox\)/)
     expect(toasts).toMatch(/detail\.status !== 'accepted'\) \{ toast\.warning\(receivedNotice\(detail\)\.text\)/)
     const ui = fs.readFileSync(path.resolve(__dirname, '../src/lib/UserInterface.tsx'), 'utf8')
-    expect(ui).toMatch(/<ThemedToastContainer \/>\n\s*<PaymentToasts \/>/)
+    expect(ui).toMatch(/<Toasts \/>\n\s*<PaymentToasts \/>/)
   })
 
   it('shows the live payments card on the Receive tab, even without a message box, with Settings when off', () => {
     expect(page).toMatch(/const live = liveStatus\(directPay\)/)
     const receive = page.slice(page.indexOf("{tab === 'receive' &&"), page.indexOf('</Paper>', page.indexOf("{tab === 'receive' &&")))
     expect(receive).toMatch(/\{live\.title\}/)
-    expect(receive).toMatch(/\(live\.tone === 'off' \|\| live\.tone === 'error'\) && <Button size="small" onClick=\{\(\) => history\.push\('\/dashboard\/settings\/advanced'\)/)
+    expect(receive).toMatch(/\(live\.tone === 'off' \|\| live\.tone === 'error'\) && <Button size="small" onClick=\{\(\) => history\.push\('\/dashboard\/settings\/advanced#direct-payments'\)/)
     expect(receive.indexOf('{live.title}')).toBeLessThan(receive.indexOf('!messageBoxAvailable ?'))
   })
 
   it('lists message box payments received automatically, with Retry for failures, and no Add to wallet', () => {
-    expect(page).toMatch(/Arrived while you were away/)
-    expect(page).toMatch(/messageBoxReceived\.slice\(0, 20\)\.map\(record =>/)
+    expect(page).toMatch(/t\('payments_v2_tab_arrived'\)/)
+    // Message box payments that couldn't be added are listed with Retry; everything that did come in
+    // (address, direct and message box payments) is listed from the wallet itself, with its status.
+    expect(page).toMatch(/const failedRecords = messageBoxReceived\.filter\(record => record\.status === 'failed'\)\.slice\(0, 20\)/)
+    expect(page).toMatch(/\{failedRecords\.map\(record =>/)
+    expect(page).toMatch(/overview\.actions\.filter\(action => action\.satoshis > 0\)/)
+    expect(page).toMatch(/<ActivityList actions=\{incoming\}/)
     expect(page).toMatch(/onClick=\{\(\) => void retryReceived\(record\.messageId\)\}/)
     expect(page).not.toMatch(/Add to wallet|acceptPayment|listIncomingPayments\(/)
     // refresh() lists payment requests only.
@@ -170,16 +185,16 @@ describe('Payments page wiring', () => {
   // Final review M18: switching tabs clears `error`; this warning must stay while it is true.
   it('keeps warning that saved payments could not be read, across tab changes', () => {
     expect(page).toMatch(/const rows = readOutbox\(outboxKey\); setOutboxUnreadable\(!rows\); if \(rows\) setOutgoing\(rows\)/)
-    expect(page).toMatch(/\{outboxUnreadable && <Alert severity="warning" sx=\{\{ mb: 2 \}\}>Saved payments on this device could not be read\./)
+    expect(page).toMatch(/\{outboxUnreadable && <Alert severity="warning" sx=\{\{ mb: 2 \}\}>\{t\('payy_outbox_unreadable'\)\}/)
     expect(page).not.toMatch(/setError\('Saved payments could not be read/)
   })
 
   it('always shows the identity as a payment QR on Receive, with or without a message box', () => {
-    expect(page).toMatch(/peerPayLink\(identity, useMessageBox && messageBoxUrl \? messageBoxUrl : undefined, requestAmount \?\? undefined\)/)
+    expect(page).toMatch(/peerPayLink\(identity, useMessageBox && messageBoxUrl \? messageBoxUrl : undefined, requestAmount \?\? undefined, linkNote\)/)
     const receive = page.slice(page.indexOf("{tab === 'receive' &&"), page.indexOf('</Paper>', page.indexOf("{tab === 'receive' &&")))
     expect(receive.indexOf('<QRCodeSVG value={receiveLink}')).toBeGreaterThan(-1)
     expect(receive.indexOf('<QRCodeSVG value={receiveLink}')).toBeLessThan(receive.indexOf('!messageBoxAvailable ?'))
-    expect(receive).toMatch(/Enter a positive amount or leave it blank\./)
+    expect(receive).toMatch(/t\('payy_qr_invalid'\)/)
   })
 })
 
@@ -198,10 +213,11 @@ describe('network names on the Payments page', () => {
 
   it('uses those names in the chip and in every confirmation, never the raw chain id', () => {
     const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments', file), 'utf8')
-    const page = read('index.tsx'), protocol = read('paymentProtocol.ts')
-    expect(page).toMatch(/<Chip size="small" label=\{networkLabel\(chain\)\} variant="outlined" \/>/)
-    expect(page).toMatch(/Network: \{networkLabel\(chain\)\}\. Confirm the recipient and network before sending\./)
-    expect(protocol).toMatch(/This request is for \$\{networkLabel\(theirs\)\}, but your wallet is on \$\{networkLabel\(chain\)\}\./)
+    const page = read('index.tsx'), protocol = read('paymentProtocol.ts'), review = read('steps/PayReview.tsx')
+    expect(page).toMatch(/<Chip size="small" label=\{networkLabel\(chain\)\} sx=\{/)
+    expect(review).toMatch(/t\('pay_review_test_network', \{ network: networkLabel\(chain\) \}\)/)
+    expect(review).not.toMatch(/chain\.toUpperCase\(\)|chain === 'main' \?/)
+    expect(protocol).toMatch(/say\('payproto_wrong_network', 'This request is for \{\{theirs\}\}, but your wallet is on \{\{yours\}\}\.[^']*', \{ theirs: networkLabel\(theirs\), yours: networkLabel\(chain\) \}\)/)
     expect(page).not.toMatch(/chain\.toUpperCase\(\)/)
     expect(page).not.toMatch(/chain === 'main' \?/)
   })
@@ -210,26 +226,29 @@ describe('network names on the Payments page', () => {
 describe('a payment error is shown once', () => {
   const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Payments', file), 'utf8')
 
-  it('Send: in the review dialog while it is open, on the page otherwise', () => {
-    const page = read('index.tsx')
+  it('Send: in the review step while it is open, on the page otherwise', () => {
+    const page = read('index.tsx'), review = read('steps/PayReview.tsx')
     expect(page).toMatch(/\{error && !review && <Alert severity="error" onClose=\{\(\) => setError\(''\)\} sx=\{\{ mb: 2 \}\}>\{error\}<\/Alert>\}/)
-    const dialog = page.slice(page.indexOf('<DialogTitle>Review your payment</DialogTitle>'))
-    expect(dialog).toMatch(/^[^\n]*\{error && <Alert severity="error">\{error\}<\/Alert>\}[^\n]*<\/Dialog>/)
-    expect(page.match(/\{error && /g)).toHaveLength(2)
+    expect(page).toMatch(/\{step === 'review' && review && <PayReview [^\n]*error=\{error\}/)
+    expect(review).toMatch(/\{error && <Alert severity="error">\{error\}<\/Alert>\}/)
+    expect(page.match(/\{error && /g)).toHaveLength(1)
+    expect(review.match(/\{error && /g)).toHaveLength(1)
   })
 
   // Final review D7/M17: an earlier attempt's error ("Nothing was spent", "do not send a new
   // payment") must not appear inside a new review as if it were this payment's.
   it('Send: Review payment and Review & pay start without the last attempt\'s error', () => {
     const page = read('index.tsx')
-    expect(page).toMatch(/onClick=\{\(\) => \{ setNotice\(''\); setError\(''\); setReview\(\{ target, amount: sendAmount!, name: recipientLabel \|\| short\(target\.recipient\) \}\) \}\}>Review payment<\/Button>/)
-    expect(page).toMatch(/onClick=\{\(\) => \{ setError\(''\); setReview\(\{ target: \{ kind: 'identity', recipient: request\.sender \}, amount: request\.amount, request, name: short\(request\.sender\) \}\) \}\}>Review & pay<\/Button>/)
+    expect(page).toMatch(/onClick=\{openReview\}>\{t\('paystep_next'\)\}<\/Button>/)
+    expect(page).toMatch(/setNotice\(''\); setError\(''\); setReview\(\{ target, amount: sendAmount!, name: recipientLabel \|\| short\(target\.recipient\) \}\)/)
+    expect(page).toMatch(/onClick=\{\(\) => \{ setError\(''\); setReview\(\{ target: \{ kind: 'identity', recipient: request\.sender \}, amount: request\.amount, request, name: short\(request\.sender\) \}\) \}\}>\{t\('payy_review_pay'\)\}<\/Button>/)
   })
 
   // Clearing the error drops its "do not send a new payment"; the review says it itself instead.
   it('Send: the review warns of a saved payment to the same wallet that was never delivered', () => {
     const page = read('index.tsx')
     expect(page).toMatch(/const savedForReview = review\?\.target\.kind === 'identity' \? pending\.find\(row => row\.recipient === review\.target\.recipient\) : undefined/)
-    expect(page).toMatch(/\{savedForReview && <Alert severity="warning">A payment of \{savedForReview\.amount\.toLocaleString\(\)\} satoshis to this wallet is saved but was never delivered\. Retry it from Saved payments instead of sending a new one\.<\/Alert>\}/)
+    expect(page).toMatch(/savedSats=\{savedForReview \? savedForReview\.amount\.toLocaleString\(i18n\.language\) : undefined\}/)
+    expect(read('steps/PayReview.tsx')).toMatch(/\{savedSats && <Alert severity="warning">\{t\('payy_saved_exists', \{ sats: savedSats \}\)\}<\/Alert>\}/)
   })
 })

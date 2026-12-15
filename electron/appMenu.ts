@@ -25,42 +25,80 @@ function openNetworkSettings(getMainWindow: () => BrowserWindow | null): void {
 }
 
 /**
+ * A wallet command for the renderer (src/lib/components/shell/KeyboardShortcuts.tsx), which
+ * applies the same rules as the in-window shortcut: not while typing in a field (for a press of
+ * the accelerator) and never over an open sheet or dialog.
+ */
+function sendAppCommand(getMainWindow: () => BrowserWindow | null, command: string, event?: Electron.KeyboardEvent): void {
+  const win = focusMainWindow(getMainWindow);
+  win?.webContents.send('app-command', { command, viaAccelerator: !!event?.triggeredByAccelerator });
+}
+
+/**
  * Standard app menu with a discoverable Network Settings entry.
  * Keeps File/Edit/View/Window/Help (and Quit on all platforms) so this is not
  * a regression vs Electron's default menu for users who never open proxy settings.
  */
+/** The app's name as shown in menus and the About panel. */
+export const DISPLAY_NAME = 'BSV Browser';
+
 export function buildApplicationMenu({ getMainWindow }: ApplicationMenuOptions): void {
   const isMac = process.platform === 'darwin';
+  app.setAboutPanelOptions({ applicationName: DISPLAY_NAME });
 
+  const command = (label: string, name: string, accelerator?: string): Electron.MenuItemConstructorOptions => ({
+    label,
+    accelerator,
+    click: (_item, _window, event) => sendAppCommand(getMainWindow, name, event)
+  });
+
+  // Cmd/Ctrl+, is the platform's Settings shortcut; network settings keep it with Shift.
+  const settingsItem = command('Settings…', 'open-settings', 'CmdOrCtrl+,');
   const networkSettingsItem: Electron.MenuItemConstructorOptions = {
-    label: 'Network Settings…',
-    accelerator: 'CmdOrCtrl+,',
+    label: 'Network settings…',
+    accelerator: 'CmdOrCtrl+Shift+,',
     click: () => openNetworkSettings(getMainWindow)
   };
+
+  // Cmd/Ctrl+L locks the wallet, also from a text field, but never over an open sheet or dialog.
+  const lockItem = command('Lock wallet', 'lock', 'CmdOrCtrl+L');
+
+  // Open the Pay or Get paid form; nothing is sent without the review step.
+  const paymentItems: Electron.MenuItemConstructorOptions[] = [
+    command('New payment', 'new-payment', 'CmdOrCtrl+N'),
+    command('Request payment', 'request-payment', 'CmdOrCtrl+Shift+N'),
+    { type: 'separator' }
+  ];
 
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
       ? [{
-          label: app.name,
+          // The name people see. app.name stays the packaged name, which decides where the
+          // wallet's data and keychain entry live, so it must not change.
+          label: DISPLAY_NAME,
           submenu: [
-            { role: 'about' as const },
+            { role: 'about' as const, label: `About ${DISPLAY_NAME}` },
             { type: 'separator' as const },
+            settingsItem,
             networkSettingsItem,
+            { type: 'separator' as const },
+            lockItem,
             { type: 'separator' as const },
             { role: 'services' as const },
             { type: 'separator' as const },
-            { role: 'hide' as const },
+            { role: 'hide' as const, label: `Hide ${DISPLAY_NAME}` },
             { role: 'hideOthers' as const },
             { role: 'unhide' as const },
             { type: 'separator' as const },
-            { role: 'quit' as const }
+            { role: 'quit' as const, label: `Quit ${DISPLAY_NAME}` }
           ]
         }]
       : []),
     {
       label: 'File',
       submenu: [
-        ...(isMac ? [] : [networkSettingsItem, { type: 'separator' as const }]),
+        ...paymentItems,
+        ...(isMac ? [] : [settingsItem, networkSettingsItem, { type: 'separator' as const }, lockItem, { type: 'separator' as const }]),
         isMac ? { role: 'close' as const } : { role: 'quit' as const }
       ]
     },
@@ -97,7 +135,12 @@ export function buildApplicationMenu({ getMainWindow }: ApplicationMenuOptions):
     {
       label: 'View',
       submenu: [
-        { role: 'reload' },
+        // Cmd/Ctrl+K toggles the command palette; it opens even from a text field.
+        command('Command palette…', 'palette', 'CmdOrCtrl+K'),
+        { type: 'separator' },
+        // Cmd/Ctrl+R refreshes the page's wallet data; reloading the window stays on Shift.
+        command('Refresh', 'refresh', 'CmdOrCtrl+R'),
+        command('Toggle sidebar', 'toggle-sidebar', 'CmdOrCtrl+B'),
         { role: 'forceReload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
@@ -106,6 +149,18 @@ export function buildApplicationMenu({ getMainWindow }: ApplicationMenuOptions):
         { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: 'Go',
+      submenu: [
+        command('Wallet', 'go-wallet', 'CmdOrCtrl+1'),
+        command('Payments', 'go-payments', 'CmdOrCtrl+2'),
+        command('Contacts', 'go-contacts', 'CmdOrCtrl+3'),
+        command('Activity', 'go-activity', 'CmdOrCtrl+4'),
+        command('Apps', 'go-apps', 'CmdOrCtrl+5'),
+        command('Collectibles', 'go-collectibles', 'CmdOrCtrl+6'),
+        command('Settings', 'go-settings', 'CmdOrCtrl+7')
       ]
     },
     {
@@ -128,8 +183,10 @@ export function buildApplicationMenu({ getMainWindow }: ApplicationMenuOptions):
     {
       label: 'Help',
       submenu: [
+        command('Keyboard shortcuts', 'shortcuts', 'CmdOrCtrl+/'),
+        { type: 'separator' },
         {
-          label: 'BSV Desktop on GitHub',
+          label: 'BSV Browser on GitHub',
           click: async () => {
             await shell.openExternal('https://github.com/bsv-blockchain/bsv-desktop');
           }

@@ -34,34 +34,35 @@ const kept = (change: Partial<KeptDirectPaymentInfo> = {}): KeptDirectPaymentInf
 
 describe('the Payments page notice for a direct payment that arrived', () => {
   it('says it was added to the wallet only when the wallet took it', () => {
-    expect(receivedNotice({ amount: 1500, status: 'accepted' })).toEqual({ severity: 'success', text: 'Direct payment added to your wallet: 1,500 satoshis.' })
+    expect(receivedNotice({ amount: 1500, status: 'accepted' })).toEqual({ severity: 'success', text: 'Added 1,500 sats to your wallet' })
   })
 
   it('says a payment the wallet only kept was received, not added, and is not in the balance yet; never a plain success', () => {
     const notice = receivedNotice({ amount: 1500, status: 'received' })
-    expect(notice).toEqual({ severity: 'warning', text: 'Direct payment received, not yet added: 1,500 satoshis. It is not in your balance yet; it will be added when your wallet can verify it — retrying automatically.' })
+    expect(notice).toEqual({ severity: 'warning', text: 'Pending: 1,500 sats' })
     expect(notice.text).not.toMatch(/added to your wallet/)
     // An event that does not say the wallet took it is not announced as added either.
     expect(receivedNotice({ amount: 1500 }).severity).toBe('warning')
   })
 
   it('always gives the amount it has, and the requested amount when the payment differs from it (Ruling 29)', () => {
-    expect(receivedNotice({ amount: 500, requested: 1200, status: 'accepted' }).text).toBe('Direct payment added to your wallet: 500 satoshis. You requested 1,200 satoshis.')
-    expect(receivedNotice({ amount: 500, requested: 1200, status: 'received' }).text).toMatch(/^Direct payment received, not yet added: 500 satoshis\. You requested 1,200 satoshis\. It is not in your balance yet/)
-    expect(receivedNotice({ amount: 'x', status: 'accepted' }).text).toBe('Direct payment added to your wallet.')
+    expect(receivedNotice({ amount: 500, requested: 1200, status: 'accepted' }).text).toBe('Added 500 of 1,200 sats')
+    expect(receivedNotice({ amount: 500, requested: 1200, status: 'received' }).text).toBe('Pending: 500 of 1,200 sats')
+    expect(receivedNotice({ amount: 500, requested: 500, status: 'accepted' }).text).toBe('Added 500 sats to your wallet')
+    expect(receivedNotice({ amount: 'x', status: 'accepted' }).text).toBe('Payment added to your wallet')
   })
 })
 
 describe('the payer\'s side of a delivered direct payment', () => {
   it('says it is in their wallet only when their wallet took it', () => {
     expect(payerReceipt('accepted')).toBe('It is in their wallet.')
-    expect(payerReceipt('received')).toBe('Their wallet received it but has not added it yet; it will be added when their wallet can verify it, which it retries automatically.')
+    expect(payerReceipt('received')).toBe('Their wallet received it but has not added it yet. Their wallet is retrying automatically and adds it once it can verify it.')
   })
 })
 
 describe('a kept payment in the Payments page list', () => {
   it('says it was received but not added, and that the wallet keeps trying', () => {
-    expect(keptStatusText(kept())).toBe('Received, not yet added. It will be added when your wallet can verify it — retrying automatically.')
+    expect(keptStatusText(kept())).toBe('Received, not yet added. Your wallet is retrying automatically and adds it once it can verify it.')
   })
 
   it('says when it needs attention, that it stays on this device, and what the recovery details are for', () => {
@@ -108,7 +109,7 @@ describe('the Payments page list of kept payments, as first shown', () => {
   it('says when the kept list cannot be read, also with nothing else to show', () => {
     const html = render({ [listKey]: '{not json' })
     expect(html).toContain('Received, not yet in your wallet')
-    expect(html).toContain(KEPT_UNREADABLE)
+    expect(html).toContain(KEPT_UNREADABLE.replace(/'/g, '&#x27;')) // React escapes the apostrophe in HTML
   })
 
   it('says how many kept entries this version cannot read, beside the payments it can', () => {
@@ -124,10 +125,10 @@ describe('the Payments page list of kept payments, as first shown', () => {
   })
 
   it('words the unreadable states plainly', () => {
-    expect(KEPT_UNREADABLE).toMatch(/could not be read\. They are left as they are\./)
+    expect(KEPT_UNREADABLE).toMatch(/^Couldn't read the direct payments kept on this device for this wallet\. They have not been changed\./)
     expect(KEPT_UNREADABLE).toMatch(/refused, and its sender keeps it/)
-    expect(keptUnknownText(1)).toBe('One entry in the direct payments kept on this device could not be read by this version of BSV Desktop. It is left as it is.')
-    expect(keptUnknownText(3)).toBe('3 entries in the direct payments kept on this device could not be read by this version of BSV Desktop. They are left as they are.')
+    expect(keptUnknownText(1)).toBe('This version of BSV Browser could not read one entry in the direct payments kept on this device. It has not been changed.')
+    expect(keptUnknownText(3)).toBe('This version of BSV Browser could not read 3 entries in the direct payments kept on this device. They have not been changed.')
   })
 })
 
@@ -144,7 +145,7 @@ describe('dismissing a kept payment', () => {
   })
 
   it('asks first, naming the payment and that only the copied details can add it afterwards', () => {
-    expect(dismissConfirmText(flagged)).toBe(`Dismiss the payment of 1,500 satoshis from ${SENDER.slice(0, 12)}…? It is removed from this device and your wallet stops trying to add it. After this, only the recovery details you copied can add it to your wallet, so keep them somewhere safe.`)
+    expect(dismissConfirmText(flagged)).toBe(`Dismiss the payment of 1,500 sats from ${SENDER.slice(0, 12)}…? It is removed from this device and your wallet stops trying to add it. After this, only the recovery details you copied can add it to your wallet, so keep them somewhere safe.`)
   })
 
   it('is wired in the Payments page list behind the gate and a confirmation', () => {
@@ -186,20 +187,20 @@ describe('the remove-wallet dialog', () => {
   })
 
   it('names how many are waiting for this wallet and their total, and that they stay here for the same recovery phrase', () => {
-    expect(note({ count: 1, total: 700 })).toBe('A direct payment you received (700 satoshis) is not in your wallet yet. It stays on this device and is added when you open this wallet here again with the same recovery phrase.')
-    expect(note({ count: 3, total: 900 }, {}, false)).toBe('3 direct payments you received (900 satoshis in total) are not in your wallet yet. They stay on this device and are added when you open this wallet here again with the same recovery material.')
+    expect(note({ count: 1, total: 700 })).toBe('A direct payment you received (700 sats) is not in your wallet yet. It stays on this device and is added when you open this wallet here again with the same recovery phrase.')
+    expect(note({ count: 3, total: 900 }, {}, false)).toBe('3 direct payments you received (900 sats in total) are not in your wallet yet. They stay on this device and are added when you open this wallet here again with the same recovery material.')
   })
 
   // Final review follow-up (C12): other wallets' kept payments are not this wallet's to bring back.
   it('mentions other wallets\' kept payments apart, as kept for them', () => {
-    expect(note({ count: 1, total: 700 }, { count: 2, total: 50 })).toBe('A direct payment you received (700 satoshis) is not in your wallet yet. It stays on this device and is added when you open this wallet here again with the same recovery phrase. Removing this wallet does not touch the 2 direct payments kept for other wallets on this device (50 satoshis in total).')
-    expect(note({}, { count: 1, total: 30 })).toBe('Removing this wallet does not touch the direct payment kept for another wallet on this device (30 satoshis).')
+    expect(note({ count: 1, total: 700 }, { count: 2, total: 50 })).toBe('A direct payment you received (700 sats) is not in your wallet yet. It stays on this device and is added when you open this wallet here again with the same recovery phrase. Removing this wallet does not touch the 2 direct payments kept for other wallets on this device (50 sats in total).')
+    expect(note({}, { count: 1, total: 30 })).toBe('Removing this wallet does not touch the direct payment kept for another wallet on this device (30 sats).')
     expect(note({}, { unreadable: 1 })).toBe('Removing this wallet does not touch the direct payments kept for other wallets on this device.')
   })
 
   it('says when some of this wallet\'s kept payments could not be read, rather than counting them as none', () => {
-    expect(note({ unreadable: 1 })).toBe('Some direct payments kept on this device for this wallet could not be read. They stay on this device as they are.')
-    expect(note({ count: 1, total: 700, unreadable: 2 })).toMatch(/is added when you open this wallet here again with the same recovery phrase\. Some direct payments kept on this device for this wallet could not be read\. They stay on this device as they are\.$/)
+    expect(note({ unreadable: 1 })).toBe('Couldn\'t read some direct payments kept on this device for this wallet. They stay on this device unchanged.')
+    expect(note({ count: 1, total: 700, unreadable: 2 })).toMatch(/is added when you open this wallet here again with the same recovery phrase\. Couldn't read some direct payments kept on this device for this wallet\. They stay on this device unchanged\.$/)
   })
 })
 
@@ -208,10 +209,12 @@ describe('where kept payments are shown', () => {
   const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib', file), 'utf8')
 
   it('the Payments page lists the open wallet\'s kept payments, and the list follows every change', () => {
-    expect(read('pages/Dashboard/Payments/index.tsx')).toMatch(/\{identity && <KeptDirectPayments identity=\{identity\} chain=\{chain\} sx=\{card\} \/>\}/)
+    expect(read('pages/Dashboard/Payments/index.tsx')).toMatch(/\{identity && <KeptDirectPayments identity=\{identity\} chain=\{chain\} \/>\}/)
     const list = read('pages/Dashboard/Payments/KeptDirectPayments.tsx')
     expect(list).toMatch(/const read = \(\) => setKept\(listKeptDirectPayments\(identity, chain\)\)\s+read\(\)\s+return subscribeKeptDirectPayments\(read\)/)
-    expect(list).toMatch(/navigator\.clipboard\.writeText\(recoveryDetails\(p, \{ identity, chain \}\)\)/)
+    // Copied through CopyTextButton (quiet feedback), which writes the value to the clipboard.
+    expect(list).toMatch(/<CopyTextButton[^>]*value=\{\(\) => recoveryDetails\(p, \{ identity, chain \}\)\}[^>]*onCopied=\{\(\) => copied\(p\)\}/)
+    expect(read('pages/Dashboard/CopyTextButton.tsx')).toMatch(/await navigator\.clipboard\.writeText\(text\)/)
   })
 
   it('the remove-wallet dialog counts them on this device each time it opens', () => {

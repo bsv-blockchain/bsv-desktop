@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { WalletStorageAccess } from './access.js'
 import { createRequire } from 'node:module'
-import { StorageKnex, WalletStorageManager } from '@bsv/wallet-toolbox'
+import { StorageKnex, WalletStorageManager, sdk } from '@bsv/wallet-toolbox'
 import { SQLiteDatabase } from './sqlite.js'
 import { WalletArchiveRepository, archiveDigest, newArchiveId, type ArchiveJob, type Report } from './repository.js'
 import { WalletDataBindings, walletStorageKey } from './bindings.js'
@@ -15,6 +15,12 @@ interface StorageHost {
   getOrCreateStorage(identity: string, chain: ArchiveChain): Promise<StorageKnex>
   quiesce<T>(identity: string, chain: ArchiveChain, action: () => Promise<T>): Promise<T>
   closeForActivation(identity: string, chain: ArchiveChain, commit: () => Promise<void>): Promise<void>
+  /**
+   * The open wallet's chain services. Toolbox 2.16+ checks every proof a merge brings in against
+   * the active chain (validateSyncProof: ChainTracker root and block header), through the
+   * destination storage's services. Undefined when that wallet has none yet.
+   */
+  chainServices?(identity: string, chain: ArchiveChain): sdk.WalletServices | undefined
 }
 /** Opaque handles expose only bounded synchronization pages. No SQL, arbitrary
  * filename, private key or whole-wallet IPC payload is accepted from renderer. */
@@ -130,6 +136,10 @@ export class WalletPortabilityService {
             mergeId = await this.repository.materialize(stage, report, signal)
           } finally { await stage.closeAsync() }
           merged = await this.provider(mergeId, chain)
+          // The merge checks each incoming proof against the chain: it needs the wallet's services.
+          const services = this.host.chainServices?.(identity, chain)
+          if (!services) throw new PortabilityError('storage', 'chain services are not ready')
+          merged.setServices(services)
           const user = await merged.findUserByIdentityKey(identity)
           if (!user) throw new PortabilityError('identity')
           await merged.setActive({ identityKey: identity, userId: user.userId }, merged.getSettings().storageIdentityKey)

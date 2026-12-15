@@ -104,6 +104,19 @@ export function parseShare(raw: string): ParsedShare {
   return { raw: raw.trim(), x, y, threshold, integrity }
 }
 
+/**
+ * The backup share codes in a piece of text: a saved share file (any language, any wording around
+ * it), a pasted paragraph, or a bare code. Each is `<base58>.<base58>.<threshold>.<hex>` with long
+ * base58 parts (a share's are ~43 characters), which nothing else in those files looks like. In order, without duplicates.
+ */
+export function findSharesInText(text: string): string[] {
+  const found: string[] = []
+  for (const match of text.matchAll(/[1-9A-HJ-NP-Za-km-z]{20,}\.[1-9A-HJ-NP-Za-km-z]{20,}\.\d+\.[0-9a-fA-F]{4,}/g)) {
+    try { const share = parseShare(match[0]).raw; if (!found.includes(share)) found.push(share) } catch { /* not a share after all */ }
+  }
+  return found
+}
+
 export function recoverSecretFromShares(shareStrings: string[]): RecoveredSecret {
   const shares = shareStrings.filter(s => s.trim()).map(parseShare)
   if (!shares.length) throw new Error('Enter at least two backup shares.')

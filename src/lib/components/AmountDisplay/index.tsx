@@ -1,9 +1,8 @@
 /* eslint-disable react/prop-types */
 import { ReactNode, useState, useEffect, useContext } from 'react'
-import { Tooltip, Typography, Button } from '@mui/material'
-import { formatSatoshis, formatSatoshisAsFiat, satoshisOptions } from './amountFormatHelpers'
+import { Tooltip, Typography, useTheme } from '@mui/material'
+import { formatSatoshis, formatSatoshisAsFiat, lessThanCent, satoshisOptions, tinyFiat } from './amountFormatHelpers'
 import { ExchangeRateContext } from './ExchangeRateContextProvider'
-import { useTheme } from '@emotion/react'
 import { WalletContext } from '../../WalletContext'
 
 type Props = {
@@ -11,7 +10,12 @@ type Props = {
   showPlus?: boolean,
   description?: string,
   children: ReactNode,
-  showFiatAsInteger?: boolean
+  showFiatAsInteger?: boolean,
+  /**
+   * Only the other form of the amount, plain (no tooltip): the money value when amounts are shown
+   * in BSV or satoshis, the satoshis when they are shown in money. Nothing until a rate is known.
+   */
+  counterpart?: boolean
 }
 
 /**
@@ -27,12 +31,18 @@ type Props = {
  * Note: The component depends on the ExchangeRateContext for several pieces of data related to
  * currency preference, exchange rates, and formatting options.
  */
-const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, children, showFiatAsInteger }) => {
+/**
+ * Amounts read left to right in every language, isolated from the text around them, so the sign,
+ * number and unit stay together in that order ("-156 sats", not "sats 156-" in Arabic).
+ */
+const amountStyle = { fontVariantNumeric: 'tabular-nums', unicodeBidi: 'isolate' } as const
+
+const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, children, showFiatAsInteger, counterpart }) => {
   // State variables for the amount in satoshis and the corresponding formatted strings
   const [satoshis, setSatoshis] = useState(NaN)
   const [formattedSatoshis, setFormattedSatoshis] = useState('...')
   const [formattedFiatAmount, setFormattedFiatAmount] = useState('...')
-  const theme: any = useTheme()
+  const theme = useTheme()
 
   // Get current settings directly from context
   const { settings } = useContext(WalletContext)
@@ -53,7 +63,9 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
   const fiatFormat = opts.fiatFormats[fiatFormatIndex % opts.fiatFormats.length]
   const satsFormat = opts.satsFormats[satsFormatIndex % opts.satsFormats.length]
 
-  const [color, setColor] = useState('textPrimary')
+  // Incoming amounts use the success colour; everything else inherits the
+  // surrounding text colour. The +/- sign always carries the meaning (WCAG 1.4.1).
+  const [color, setColor] = useState('inherit')
 
   // --- helper: compute numeric fiat value for USD/EUR/GBP
   const computeFiatNumeric = (sats: number, code: 'USD' | 'EUR' | 'GBP'): number | null => {
@@ -89,16 +101,16 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
         setColor(theme.palette.success.main)
       } else if (description === 'Spend from your Metanet Balance') {
         setFormattedSatoshis(`-${satoshisToDisplay}`)
-        setColor(theme.palette.secondary.main)
+        setColor('inherit')
       } else if (satoshisToDisplay.startsWith('+')) { 
         setFormattedSatoshis(satoshisToDisplay)
         setColor(theme.palette.success.main)
       } else if (satoshisToDisplay.startsWith('-')) { 
         setFormattedSatoshis(satoshisToDisplay)
-        setColor(theme.palette.secondary.main)
+        setColor('inherit')
       } else {
         setFormattedSatoshis(satoshisToDisplay)
-        setColor('textPrimary')
+        setColor('inherit')
       }
     } else {
       setSatoshis(NaN)
@@ -122,8 +134,11 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
 
       const fiatNumeric = computeFiatNumeric(satoshis, code)
 
-      if (fiatNumeric !== null && Math.abs(fiatNumeric) > 0 && Math.abs(fiatNumeric) < 1) {
-        // For tiny values, show 3 significant digits after the leading zeros
+      if (fiatNumeric !== null && tinyFiat(fiatNumeric) && !showFiatAsInteger) {
+        // Under a cent: "< US$0.01", not a string of zeros (the exact sats are in the tooltip).
+        setFormattedFiatAmount(lessThanCent(fiatNumeric, undefined, code))
+      } else if (fiatNumeric !== null && Math.abs(fiatNumeric) > 0 && Math.abs(fiatNumeric) < 1) {
+        // Under a unit: at most 3 significant digits (US$0.0523)
         setFormattedFiatAmount(formatSmallFiat(fiatNumeric, code))
       } else {
         setFormattedFiatAmount(newFormattedFiat)
@@ -133,48 +148,40 @@ const AmountDisplay: React.FC<Props> = ({ abbreviate, showPlus, description, chi
     }
   }, [satoshis, satoshisPerUSD, fiatFormat, settingsCurrency, eurPerUSD, gbpPerUSD, showFiatAsInteger]) 
 
-  // Accessibility improvements - make interactive elements proper buttons with aria attributes
-  const renderAccessibleAmount = (content) => (
-    <Button 
-      variant="text" 
-      size="small"
-      sx={{ 
-        p: 0, 
-        minWidth: 'auto', 
-        color: 'inherit',
-        textTransform: 'none',
-        fontSize: 'inherit',
-        fontWeight: 'inherit',
-        lineHeight: 'inherit',
-        letterSpacing: 'inherit'
-      }}
-    >
-      {content}
-    </Button>
+  // Plain text: this used to be a button that did nothing, and it sat inside
+  // other buttons (accordion summaries), which assistive tech can't operate (WCAG 4.1.2).
+  const renderAccessibleAmount = (content: string) => (
+    <span dir="ltr" style={{ color, ...amountStyle }}>{content}</span>
   );
+
+  if (counterpart) {
+    const fiatShown = settingsCurrency ? ['USD', 'EUR', 'GBP'].includes(settingsCurrency) : isFiatPreferred
+    const other = fiatShown ? formattedSatoshis : formattedFiatAmount
+    return other && other !== '...' ? <span dir="ltr" style={amountStyle}>{other}</span> : null
+  }
 
   // Updated component return with direct event handling
   if (settingsCurrency) {
     return ['USD', 'EUR', 'GBP'].indexOf(settingsCurrency) > -1
       ? (
-        <Tooltip disableInteractive title={<Typography color='inherit'>{formattedSatoshis}</Typography>} arrow>
-          <span style={{ color }}>{formattedFiatAmount}</span>
+        <Tooltip disableInteractive title={<Typography variant='inherit' color='inherit' sx={{ fontVariantNumeric: 'tabular-nums' }}>{formattedSatoshis}</Typography>} arrow>
+          <span dir="ltr" style={{ color, ...amountStyle }}>{formattedFiatAmount}</span>
         </Tooltip>
       )
       : (
-        <Tooltip disableInteractive title={<Typography color='inherit'>{formattedFiatAmount}</Typography>} arrow>
-          <span style={{ color }}>{formattedSatoshis}</span>
+        <Tooltip disableInteractive title={<Typography variant='inherit' color='inherit' sx={{ fontVariantNumeric: 'tabular-nums' }}>{formattedFiatAmount}</Typography>} arrow>
+          <span dir="ltr" style={{ color, ...amountStyle }}>{formattedSatoshis}</span>
         </Tooltip>
       )
   } else {
     return isFiatPreferred
       ? (
-        <Tooltip title={<Typography color='inherit'>{formattedSatoshis}</Typography>} arrow>
+        <Tooltip title={<Typography variant='inherit' color='inherit' sx={{ fontVariantNumeric: 'tabular-nums' }}>{formattedSatoshis}</Typography>} arrow>
           {renderAccessibleAmount(formattedFiatAmount)}
         </Tooltip>
       )
       : (
-        <Tooltip title={<Typography color='inherit'>{formattedFiatAmount}</Typography>} arrow>
+        <Tooltip title={<Typography variant='inherit' color='inherit' sx={{ fontVariantNumeric: 'tabular-nums' }}>{formattedFiatAmount}</Typography>} arrow>
           {renderAccessibleAmount(formattedSatoshis)}
         </Tooltip>
       )

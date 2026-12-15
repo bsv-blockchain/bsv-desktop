@@ -6,13 +6,9 @@ import {
   Button,
   CircularProgress,
   Alert,
-  IconButton,
-  Tooltip,
   Paper
 } from '@mui/material'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import CheckIcon from '@mui/icons-material/Check'
-import RefreshIcon from '@mui/icons-material/Refresh'
+
 import { QRCodeSVG } from 'qrcode.react'
 import {
   PublicKey,
@@ -24,12 +20,15 @@ import {
   PrivateKey,
   Utils
 } from '@bsv/sdk'
-import { toast } from 'react-toastify'
+import { toast } from '../utils/toast'
 import AmountDisplay from './AmountDisplay'
 import { useAmountUnit } from './AmountInput'
 import getBeefForTxid from '../utils/getBeefForTxid'
 import { wocFetch } from '../utils/RateLimitedFetch'
 import { wocApiBase } from '../utils/woc'
+import { RefreshIcon } from './icons'
+import CopyButton from './CopyButton'
+import { SkeletonBlock, SkeletonRegion } from './Skeleton'
 
 const brc29ProtocolID: WalletProtocol = [2, '3241645161d8']
 
@@ -75,7 +74,6 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
   const [isGeneratingAddress, setIsGeneratingAddress] = useState(false)
   const [isCheckingPayment, setIsCheckingPayment] = useState(false)
   const [isProcessingPayment, setIsProcessingPayment] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [balance, setBalance] = useState<number>(0)
   const [pollingInterval, setPollingInterval] = useState<NodeJS.Timeout | null>(null)
 
@@ -101,7 +99,8 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
       toast.success(t('wallet_funding_address_generated'))
     } catch (error: any) {
       console.error('Error generating payment address:', error)
-      toast.error(`${t('wallet_funding_failed_to_generate_address')}: ${error.message || t('wallet_funding_unknown_error')}`)
+      console.error('[WalletFundingFlow] Address failed:', error)
+      toast.error(t('wallet_funding_failed_to_generate_address'))
     } finally {
       setIsGeneratingAddress(false)
     }
@@ -134,7 +133,8 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
       }
     } catch (error: any) {
       console.error('Error checking for payment:', error)
-      toast.error(`${t('wallet_funding_failed_to_check_payment')}: ${error.message || t('wallet_funding_unknown_error')}`)
+      console.error('[WalletFundingFlow] Payment check failed:', error)
+      toast.error(t('wallet_funding_failed_to_check_payment'))
     } finally {
       setIsCheckingPayment(false)
     }
@@ -251,7 +251,8 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
         } catch (error: any) {
           console.error('Internalize error:', error)
           console.error('Full error object:', JSON.stringify(error, Object.getOwnPropertyNames(error), 2))
-          toast.error(`${t('wallet_funding_payment_failed')}: ${error?.message || t('wallet_funding_unknown_error')}`)
+          console.error('[WalletFundingFlow] Payment failed:', error)
+          toast.error(t('wallet_funding_payment_failed'))
           throw error
         }
       }
@@ -260,7 +261,8 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
       onFundingComplete()
     } catch (e: any) {
       console.error(e)
-      toast.error(`${t('wallet_funding_failed_to_process_payment')}: ${e.message || t('wallet_funding_unknown_error')}`)
+      console.error('[WalletFundingFlow] Processing failed:', e)
+      toast.error(t('wallet_funding_failed_to_process_payment'))
     } finally {
       setIsProcessingPayment(false)
     }
@@ -301,17 +303,6 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
     }
   }, [pollingInterval])
 
-  const handleCopy = () => {
-    if (paymentAddress) {
-      navigator.clipboard.writeText(paymentAddress)
-      setCopied(true)
-      setTimeout(() => {
-        setCopied(false)
-      }, 2000)
-      toast.success(t('wallet_funding_address_copied'))
-    }
-  }
-
   return (
     <Box>
       <Alert severity="info" sx={{ mb: 3 }}>
@@ -319,19 +310,25 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
       </Alert>
 
       {isGeneratingAddress ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
-          <CircularProgress />
-        </Box>
+        <SkeletonRegion label={t('a11y_generating_payment_address')}>
+          <SkeletonBlock width="40%" height={12} sx={{ mb: 1 }} />
+          <SkeletonBlock height={36} sx={{ mb: 2 }} />
+          <Box sx={{ display: 'flex', justifyContent: 'center', mb: 3 }}>
+            <SkeletonBlock width={216} height={216} radius={8} />
+          </Box>
+        </SkeletonRegion>
       ) : paymentAddress ? (
         <>
-          <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
-            <strong>{t('wallet_funding_your_payment_address')}:</strong>
+          <Typography id="wallet-funding-address-label" variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            {t('wallet_funding_your_payment_address')}:
           </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
+          <Box role="group" aria-labelledby="wallet-funding-address-label" sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
             <Typography
               variant="body2"
+              // Truncated on one line, so the full address is in the title too.
+              title={paymentAddress}
               sx={{
-                fontFamily: 'monospace',
+                fontFamily: theme => theme.fonts.mono,
                 bgcolor: 'action.hover',
                 py: 1,
                 px: 2,
@@ -339,23 +336,18 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
                 flexGrow: 1,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
             >
               {paymentAddress}
             </Typography>
-            <IconButton
-              size="small"
-              onClick={handleCopy}
-              disabled={copied}
-              sx={{ ml: 1 }}
-            >
-              {copied ? <CheckIcon /> : <ContentCopyIcon fontSize="small" />}
-            </IconButton>
+            <CopyButton value={paymentAddress} label={t('funding_copy_address')} sx={{ ml: 1 }} />
           </Box>
 
           <Box sx={{ display: 'flex', justifyContent: 'center', mb: 3 }}>
+            {/* QR stays dark-on-white in both modes so it scans; the white tile is intentional. */}
             <Paper elevation={0} sx={{ p: 1, backgroundColor: '#ffffff', display: 'inline-block' }}>
-              <QRCodeSVG value={paymentAddress} size={200} bgColor="#ffffff" fgColor="#000000" />
+              <QRCodeSVG value={paymentAddress} size={200} bgColor="#ffffff" fgColor="#000000" title={t('a11y_payment_address_qr')} role="img" />
             </Paper>
           </Box>
 
@@ -364,7 +356,7 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
               variant="outlined"
               onClick={checkForPayment}
               disabled={isCheckingPayment}
-              startIcon={isCheckingPayment ? <CircularProgress size={20} /> : <RefreshIcon />}
+              startIcon={isCheckingPayment ? <CircularProgress size={20} aria-hidden="true" /> : <RefreshIcon aria-hidden="true" />}
               fullWidth
             >
               {t('wallet_funding_check_for_payment')}
@@ -373,13 +365,15 @@ const WalletFundingFlow: React.FC<WalletFundingFlowProps> = ({
               variant="contained"
               onClick={processPayment}
               disabled={isProcessingPayment || balance === 0}
+              aria-busy={isProcessingPayment}
               fullWidth
             >
-              {isProcessingPayment ? <CircularProgress size={24} /> : t('wallet_funding_complete_funding')}
+              {isProcessingPayment ? <CircularProgress size={24} aria-label={t('a11y_processing_payment')} /> : t('wallet_funding_complete_funding')}
             </Button>
           </Box>
 
-          <Typography variant="body1" color="textPrimary" sx={{ textAlign: 'center' }}>
+          {/* Polled balance updates are announced without moving focus (WCAG 4.1.3). */}
+          <Typography role="status" aria-live="polite" variant="body1" color="text.primary" sx={{ textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
             {t('wallet_funding_detected_balance')}: <strong>{balance === 0 ? t('wallet_funding_waiting_for_payment') : <AmountDisplay>{balance}</AmountDisplay>}</strong>
           </Typography>
 

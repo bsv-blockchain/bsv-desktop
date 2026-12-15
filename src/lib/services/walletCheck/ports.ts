@@ -30,6 +30,8 @@ export interface WalletCheckDeps {
   receiveWaiting?: () => Promise<{ count: number; sats: number; failed: number } | null>
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
 const NO_REMOTE: StepOutcome = { status: 'skipped', message: 'Not available with remote storage' }
 
 export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts {
@@ -66,8 +68,8 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
       let cert: { trusted: boolean | null; repaired: boolean }
       try { cert = await deps.repairCertTrust() } catch { cert = { trusted: null, repaired: false } }
       if (cert.repaired) fixed.push('Trusted the secure app connection')
-      if (!httpUp) return { status: 'error', message: 'Apps cannot reach your wallet. Restart BSV Desktop.', fixed }
-      if (cert.trusted === false) return { status: 'error', message: 'Secure app connections are not trusted. Restart BSV Desktop and choose Trust Certificate.', fixed }
+      if (!httpUp) return { status: 'error', message: "Apps can't reach your wallet. Restart BSV Browser.", fixed }
+      if (cert.trusted === false) return { status: 'error', message: "Your computer doesn't trust the secure app connection. Restart BSV Browser and choose Trust certificate.", fixed }
       return { status: 'ok', message: fixed.length ? 'Fixed app connections' : 'Apps can reach your wallet', fixed }
     },
 
@@ -76,14 +78,14 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
       if (!wc) return NO_REMOTE
       const fixed: string[] = []
       const failed = (await wc.listFailedActions({ labels: [], limit: 1000 }, true)).totalActions
-      if (failed > 0) fixed.push(`Retried ${failed} failed transaction(s)`)
+      if (failed > 0) fixed.push(`Retried ${plural(failed, 'failed transaction', 'failed transactions')}`)
       return { status: 'ok', message: fixed.length ? 'Fixed transactions' : 'Transactions are fine', fixed }
     },
 
     async coins() {
       if (!deps.walletClass) return NO_REMOTE
       const n = readCount((await deps.walletClass.reviewSpendableOutputs(true, true)).totalOutputs, 'Updated coins')
-      if (n > 0) return { status: 'ok', message: 'Updated coins', fixed: [`Updated ${n} coin(s) that were already spent`] }
+      if (n > 0) return { status: 'ok', message: 'Updated coins', fixed: [`Updated ${plural(n, 'coin that was', 'coins that were')} already spent`] }
       return { status: 'ok', message: 'Coins match the blockchain' }
     },
 
@@ -91,7 +93,7 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
       const fixed: string[] = []
       // Off means the user opted out (the default is on): never turn it back on.
       if (!deps.useMessageBox()) return { status: 'skipped', message: 'Message box is turned off in Settings' }
-      if (!deps.peerPay().client) return { status: 'error', message: 'Message box could not start. Run again in a moment.', fixed }
+      if (!deps.peerPay().client) return { status: 'error', message: "Message box couldn't start. Run the check again in a moment.", fixed }
       // queryAdvertisements swallows overlay errors, so an outage looks like "not anointed"; trust the local basket first
       if (!deps.peerPay().isHostAnointed && !(await deps.hasLocalAdvertisement())) {
         try {
@@ -99,7 +101,7 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e)
           if (/insufficient|not enough|funds/i.test(msg)) {
-            return { status: 'attention', message: 'Add a little BSV so others can find you, then run again.', fixed, action: { label: 'Get paid', to: '/dashboard/payments?tab=receive' } }
+            return { status: 'attention', message: 'Add a small amount of BSV so others can find you, then run the check again.', fixed, action: { label: 'Get paid', to: '/dashboard/payments?tab=receive' } }
           }
           throw e
         }
@@ -115,8 +117,8 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
       // once and recorded, toasted and deduplicated like any other (desktop review finding 4).
       const received = await deps.receiveWaiting?.()
       if (received) {
-        const fixed = received.count > 0 ? [`Received ${received.count} payment(s) (${received.sats} sats)`] : []
-        if (received.failed > 0) return { status: 'attention', message: `${received.failed} payment(s) could not be added to your wallet yet. Retry them under Arrived while you were away.`, fixed, action: { label: 'Open Payments', to: '/dashboard/payments?tab=receive' } }
+        const fixed = received.count > 0 ? [`Received ${plural(received.count, 'payment', 'payments')} (${received.sats} satoshis)`] : []
+        if (received.failed > 0) return { status: 'attention', message: `${plural(received.failed, "payment couldn't", "payments couldn't")} be added to your wallet yet. Retry under Arrived while you were away.`, fixed, action: { label: 'Open Payments', to: '/dashboard/payments?tab=receive' } }
         return received.count > 0 ? { status: 'ok', message: 'Received payments', fixed } : { status: 'ok', message: 'No payments waiting' }
       }
       const list = await client.listIncomingPayments()
@@ -125,7 +127,7 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
       for (const p of list) {
         try { await client.acceptPayment(p); n++; sats += p.token.amount } catch { /* ignore */ }
       }
-      if (n > 0) return { status: 'ok', message: 'Received payments', fixed: [`Received ${n} payment(s) (${sats} sats)`] }
+      if (n > 0) return { status: 'ok', message: 'Received payments', fixed: [`Received ${plural(n, 'payment', 'payments')} (${sats} satoshis)`] }
       return { status: 'ok', message: 'No payments waiting' }
     },
 

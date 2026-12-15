@@ -1,7 +1,7 @@
 /**
  * All / Received / Sent / Pending as pill tabs, the same pattern as Apps' Connected / Discover:
  * one view of the list at a time, each with how many loaded actions it shows. Something waiting
- * to confirm turns Pending's count into an orange badge. Arrow keys move between the tabs.
+ * to confirm turns Pending's count into a green badge. Arrow keys move between the tabs.
  */
 import { Box, Tab, Tabs } from '@mui/material'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +27,7 @@ export function ActivityFilters({ value, onChange, counts, showCounts }: { value
         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }}>
           {t(LABEL_KEYS[filter])}
           {showCounts && (filter === 'pending' && counts.pending > 0
-            ? <Box component="span" sx={{ ...tabCount, color: theme => theme.tokens.textOnAccent, bgcolor: theme => theme.tokens.warning }}>{counts.pending}</Box>
+            ? <Box component="span" sx={{ ...tabCount, color: theme => theme.tokens.textOnAccent, bgcolor: theme => theme.tokens.success }}>{counts.pending}</Box>
             : <Box component="span" sx={{ ...tabCount, bgcolor: 'transparent', color: 'text.secondary', fontWeight: 500, px: 0, ml: 0.75, minWidth: 0 }}>{counts[filter]}</Box>)}
         </Box>} />)}
     </Tabs>

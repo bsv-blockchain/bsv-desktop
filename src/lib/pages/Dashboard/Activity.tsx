@@ -218,7 +218,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
             <Typography variant="subtitle2" noWrap title={action.description || undefined}>{title(action)}</Typography>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
               {/* Confirmed is the norm: said only to screen readers, so the eye goes to what isn't (as Revolut). */}
-              <Box component="span" sx={state === 'confirmed' ? visuallyHidden : { color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.warning, fontWeight: 600, mr: 1 }}>{statusText(action.status)}</Box>
+              <Box component="span" sx={state === 'confirmed' ? visuallyHidden : { color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.successAmount, fontWeight: 600, mr: 1 }}>{statusText(action.status)}</Box>
               {/* The person's own note on it (kept on this computer), first on the line, then who or what it was. */}
               {noteOf(action.txid) && <><Box component="span" title={noteOf(action.txid)} sx={{ fontStyle: 'italic', color: 'text.primary' }}><Box component="span" sx={visuallyHidden}>{t('actcon_note_label')}: </Box>{noteOf(action.txid)}</Box><Box component="span" aria-hidden="true" sx={{ mx: 0.75 }}>·</Box></>}
               {/* Who or what it was, in words; the transaction ID is in the details (and ⌘C copies it). */}

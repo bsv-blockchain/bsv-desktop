@@ -16,7 +16,7 @@ import { visuallyHidden } from '@mui/utils'
 import type { WalletAction } from '@bsv/sdk'
 import { Box, Button, ButtonBase, Collapse, Stack, TextField, Typography } from '@mui/material'
 import { toast } from '../../../utils/toast'
-import { alpha } from '@mui/material/styles'
+import { alpha, type Theme } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import BottomSheet from '../../../components/BottomSheet'
 import { AlertCircleOutlineIcon, CheckmarkCircleOutlineIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, OpenOutlineIcon, RefreshIcon, SyncOutlineIcon, PersonAddOutlineIcon } from '../../../components/icons'
@@ -71,6 +71,9 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   const nothingMoved = action.satoshis === 0 && direction === 'neutral'
   const subtitle = [nothingMoved || description.toLowerCase().includes(directionWord.toLowerCase()) ? '' : directionWord, whoName(who)].filter(Boolean).join(' · ')
   const StateIcon = state === 'confirmed' ? CheckmarkCircleOutlineIcon : state === 'failed' ? AlertCircleOutlineIcon : SyncOutlineIcon
+  // Waiting to confirm is green, as on the row and the face above: all is well. A payment that can be
+  // sent again or cancelled says so in words below (stuck_explain_*) and in the buttons, not by colour.
+  const stateTone = (theme: Theme) => state === 'failed' ? theme.tokens.error : theme.tokens.success
   const technicalRows: [string, string][] = [
     [t('activity_v2_tech_status'), action.status],
     [t('activity_v2_tech_version'), String(action.version)],
@@ -96,9 +99,9 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
 
       <Stack direction="row" gap={1.5} alignItems="center" sx={{
         p: 2, borderRadius: 3,
-        bgcolor: theme => state === 'failed' ? alpha(theme.tokens.error, 0.08) : state === 'pending' ? alpha(theme.tokens.warning, 0.08) : theme.tokens.surfaceSunken,
+        bgcolor: theme => state === 'confirmed' ? theme.tokens.surfaceSunken : alpha(stateTone(theme), 0.08),
       }}>
-        {/* As tall as the title and its explanation together. */}<StateIcon aria-hidden="true" sx={{ fontSize: 40, flexShrink: 0, color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.warning : theme.tokens.success }} />
+        {/* As tall as the title and its explanation together. */}<StateIcon aria-hidden="true" sx={{ fontSize: 40, flexShrink: 0, color: stateTone }} />
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle2">{keys ? t(keys.label) : action.status}</Typography>
           {keys && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t(keys.explain)}</Typography>}

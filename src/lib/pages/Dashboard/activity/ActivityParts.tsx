@@ -37,7 +37,7 @@ export function ActivityAvatar({ action, size = 40 }: { action: Pick<WalletActio
         <Box sx={{
           position: 'absolute', right: -3, bottom: -3, width: badge, height: badge, borderRadius: '50%',
           display: 'grid', placeItems: 'center', bgcolor: 'background.paper',
-          color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.warning,
+          color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.success,
         }}>
           {state === 'failed' ? <AlertCircleOutlineIcon sx={{ fontSize: badge - 2 }} /> : <SyncOutlineIcon sx={{ fontSize: badge - 4 }} />}
         </Box>
@@ -146,7 +146,7 @@ export function TxFace({ action, who, size = 40 }: { action: Pick<WalletAction, 
       <Box sx={{
         position: 'absolute', right: -4, bottom: -4, width: badge, height: badge, borderRadius: '50%', display: 'grid', placeItems: 'center',
         bgcolor: 'background.default', boxShadow: theme => `0 0 0 2px ${theme.palette.background.paper}`,
-        color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.warning : direction === 'in' ? theme.tokens.successAmount : theme.palette.text.secondary,
+        color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.success : direction === 'in' ? theme.tokens.successAmount : theme.palette.text.secondary,
       }}>
         {state === 'failed' ? <AlertCircleOutlineIcon sx={{ fontSize: badge - 4 }} />
           : state === 'pending' ? <SyncOutlineIcon sx={{ fontSize: badge - 6 }} />

@@ -106,8 +106,10 @@ export default function AddContactSheet({ open, onClose, initial, onOpenContact 
     const contact: Contact = { kind: picked.kind, recipient: picked.recipient, name: cleanName(name), favourite: false, source, addedAt: Date.now(), ...(picked.certifiedName ? { certifiedName: picked.certifiedName } : {}), ...(picked.avatarURL ? { avatarURL: picked.avatarURL } : {}), ...(picked.badgeLabel ? { badgeLabel: picked.badgeLabel } : {}) }
     setSaving(true); setError('')
     try {
-      await save(contact)
-      toast.success(t('contacts_saved_toast', { name: contactLabel(contact) }))
+      const where = await save(contact)
+      // Not enough money for the save: kept on this device, and said so.
+      if (where === 'local') toast.info(t('contacts_saved_local_toast', { name: contactLabel(contact) }))
+      else toast.success(t('contacts_saved_toast', { name: contactLabel(contact) }))
       onClose()
     } catch (problem) {
       // Saving costs a tiny transaction: an empty wallet can't, and the wallet's own words for that are no help.
@@ -120,7 +122,7 @@ export default function AddContactSheet({ open, onClose, initial, onOpenContact 
       actions={<Button size="large" variant="contained" fullWidth disabled={!picked || !!existing || own || saving} onClick={() => void submit()}>{saving ? t('contacts_saving') : t('contacts_save')}</Button>}>
       <Box component="form" onSubmit={event => { event.preventDefault(); void submit() }}>
         <Stack spacing={2}>
-          <Autocomplete freeSolo options={options} loading={search.isLoading} inputValue={who} value={null} filterOptions={list => list}
+          <Autocomplete freeSolo sx={{ '& .MuiAutocomplete-clearIndicator': { visibility: 'visible' } }} /* clear stays visible while there's text, not only on hover */ options={options} loading={search.isLoading} inputValue={who} value={null} filterOptions={list => list}
             getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || shortRecipient(option.identityKey)}
             onInputChange={changeWho} onChange={(_, value) => { if (value && typeof value !== 'string') choose(value) }}
             noOptionsText={t('contacts_add_no_people')}

@@ -7,6 +7,7 @@
  * wallet data file), merges it without removing anything here, and can, if asked, use the file's
  * settings in place of this computer's.
  */
+import { bringMessages, withMessages } from '../../services/messaging/backup'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, Switch, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
@@ -16,7 +17,7 @@ import BottomSheet from '../BottomSheet'
 import { useExportDataToFile } from '../../utils/exportDataToFile'
 import { recentsStorageKey } from '../../pages/Dashboard/Payments/recentRecipients'
 import {
-  announceLocalDataChange, applyLocalData, collectLocalData, openSettingsFile, pickLocalData, sealLocalData, settingsFileName,
+  announceLocalDataChange, applyLocalData, collectLocalData, MESSAGES_ITEM, openSettingsFile, pickLocalData, sealLocalData, settingsFileName,
   SettingsFileError, SETTINGS_FILE_EXTENSION, summarizeLocalData, type LocalDataBundle, type LocalDataGroup, type LocalDataSummaryRow,
 } from '../../services/localData'
 import { useLocalDataWallet } from './useLocalDataWallet'
@@ -76,13 +77,18 @@ export default function LocalDataSheet ({ open, mode, onClose, fileText }: {
   useEffect(() => {
     if (!open) return
     setError(''); setDone(null); setReplace(false); setBusy(false)
-    if (mode === 'save') show(scope ? collectLocalData(scope.identityKey, scope.chain, { profileId: scope.profileId }) : null)
+    if (mode === 'save') {
+      const collected = scope ? collectLocalData(scope.identityKey, scope.chain, { profileId: scope.profileId }) : null
+      show(collected)
+      // Message history too, when Messages is open for this profile (read in the background).
+      if (collected) void withMessages(collected).then(full => { if (full !== collected) { setBundle(full); setTicked(prev => new Set([...prev, MESSAGES_ITEM])) } }).catch(() => undefined)
+    }
     else { show(null); if (fileText) void openText(fileText) }
   }, [open, mode, fileText, scope?.identityKey, scope?.chain, scope?.profileId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const readFile = async (file: File | undefined) => {
     if (!file) return
-    if (file.size > 16 * 1024 * 1024) { setError(t('localdata_error_not_settings')); return }
+    if (file.size > 80 * 1024 * 1024) { setError(t('localdata_error_not_settings')); return }
     try { await openText(await file.text()) } catch { setError(t('localdata_error_generic')) }
   }
 
@@ -105,6 +111,7 @@ export default function LocalDataSheet ({ open, mode, onClose, fileText }: {
     setError('')
     try {
       const result = applyLocalData(bundle, { scope, mode: replace ? 'replace' : 'merge', only: chosen })
+      if (chosen.includes(MESSAGES_ITEM)) void bringMessages(bundle).catch(() => undefined)
       announceLocalDataChange(['main', 'test', scope.chain].map(network => recentsStorageKey(scope.identityKey, network)))
       setDone({ restart: result.needsRestart })
     } catch { setError(t('localdata_error_generic')) }
@@ -173,6 +180,6 @@ export default function LocalDataSheet ({ open, mode, onClose, fileText }: {
         </>}
         {mode === 'save' && rows.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('localdata_save_lock_note')}</Typography>}
       </>}
-    {mode === 'bring' && !bundle && !done && !busy && ready && <Typography variant="body2" color="text.secondary">{t('localdata_bring_pick_hint')}</Typography>}
+    {mode === 'bring' && !bundle && !done && !busy && ready && <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', textWrap: 'balance' }}>{t('localdata_bring_pick_hint')}</Typography>}
   </BottomSheet>
 }

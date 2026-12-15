@@ -26,15 +26,20 @@ import { Box, ButtonBase, Dialog, InputBase, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import WalletCheckDialog from '../WalletCheckDialog'
 import AppTile from '../AppTile'
-import { ArrowForwardIcon, OpenOutlineIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
+import { ArrowForwardIcon, ChatbubbleOutlineIcon, LockClosedOutlineIcon, OpenOutlineIcon, PeopleOutlineIcon, PersonOutlineIcon, SearchIcon, SwapHorizontalOutlineIcon } from '../icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../icons/moneyArrows'
 import { toast } from '../../utils/toast'
 import { openUrl } from '../../utils/openUrl'
 import ContactAvatar from '../../pages/Dashboard/Contacts/ContactAvatar'
 import { OPEN_PALETTE_EVENT, getCommands, openCommandPalette, subscribeCommands, type Command } from './commands'
 import { dedupeCommands, groupCommands, loadRecent, rememberRecent, type GroupId } from './paletteSearch'
-import { groupContent, showAllPath, supersededCommandIds, type ContentAction, type ContentFace, type ContentItem, type ContentSection } from './paletteContent'
+import { excerptAround, groupContent, showAllPath, supersededCommandIds, type ContentAction, type ContentFace, type ContentItem, type ContentSection } from './paletteContent'
 import PaletteContentLoader from './PaletteContentLoader'
+import { WorkspaceBadge } from '../../pages/Dashboard/Messages/Rail'
+import { HashIcon } from '../../pages/Dashboard/Messages/messageIcons'
+import CollectibleImage from '../../pages/Dashboard/Collectibles/CollectibleImage'
+import type { Collectible } from '../../pages/Dashboard/Collectibles/collectiblesModel'
+import type { Chain } from '../../utils/woc'
 import { pageNameKey } from './routes'
 import { TOGGLE_PALETTE_EVENT, ariaKeyShortcuts, formatShortcut, hasOpenOverlay, isMacPlatform, isSubmitShortcut, matchShortcut } from './shortcuts'
 import { Kbd, ShortcutKeys } from './Kbd'
@@ -90,7 +95,10 @@ export default function CommandPalette() {
   const onContent = useCallback((items: ContentItem[], loading: boolean) => setContent({ items, loading }), [])
   const sectionName = useCallback((section: ContentSection) => ({
     contacts: t('contacts_title'),
+    chats: t('palx_section_chats'),
     appResults: t('a11y_page_apps'),
+    collectibles: t('collect_title'),
+    messageResults: t('msg_title'),
     activity: t('a11y_page_activity'),
   })[section], [t])
   const contentGroups = useMemo(() => (open ? groupContent(content.items, query, (section, text, total): ContentItem => ({
@@ -112,7 +120,8 @@ export default function CommandPalette() {
       key: command.id, title: command.title, subtitle: command.subtitle, icon: command.icon, app: command.app, shortcut: command.shortcut, run: () => run(command),
     })) })),
     ...contentGroups.map(group => ({ id: group.id, rows: group.items.map((item): Row => ({
-      key: item.id, title: item.title, subtitle: item.subtitle, face: item.face,
+      // A message shows the part that matched, not just its start.
+      key: item.id, title: item.section === 'messageResults' ? excerptAround(item.title, query, 90) : item.title, subtitle: item.subtitle, face: item.face,
       secondary: item.secondary ? { title: item.secondary.title, run: () => runContent(item.secondary!.action) } : undefined,
       run: () => runContent(item.action),
     })) })),
@@ -230,7 +239,10 @@ export default function CommandPalette() {
     apps: t('palette_group_apps'),
     help: t('palette_group_help'),
     contacts: sectionName('contacts'),
+    chats: sectionName('chats'),
     appResults: sectionName('appResults'),
+    collectibles: sectionName('collectibles'),
+    messageResults: sectionName('messageResults'),
     activity: sectionName('activity'),
   })[id]
 
@@ -317,6 +329,8 @@ export default function CommandPalette() {
                         {row.app ? <AppWithOpenBadge app={row.app} />
                           : row.face?.kind === 'contact' ? <ContactAvatar contact={{ recipient: row.face.recipient, kind: row.face.contactKind, name: row.face.name, avatarURL: row.face.avatarURL }} size={24} />
                           : row.face?.kind === 'app' ? <AppTile name={row.face.name} icon={row.face.icon} domain={row.face.domain} size={24} />
+                          : row.face?.kind === 'chat' && row.face.chatKind === 'workspace' ? <WorkspaceBadge id={row.face.id} name={row.face.name} icon={row.face.icon} size={24} />
+                          : row.face?.kind === 'collectible' ? <Box sx={{ position: 'relative', width: 24, height: 24, borderRadius: '6px', overflow: 'hidden' }}><CollectibleImage item={row.face.item as Collectible} chain={row.face.chain as Chain} radius={6} /></Box>
                           : Icon && <Icon sx={{ fontSize: 17 }} />}
                       </Box>
                       <Box sx={{ minWidth: 0, flex: 1, display: 'flex', alignItems: 'baseline', gap: 1 }}>
@@ -352,7 +366,7 @@ export default function CommandPalette() {
       </Box>
     </Dialog>
     {/* Contacts, apps and activity are read only while the palette is open. */}
-    {open && <PaletteContentLoader onChange={onContent} />}
+    {open && <PaletteContentLoader query={query} onChange={onContent} />}
     <WalletCheckDialog open={checkOpen} onClose={() => setCheckOpen(false)} />
   </>
 }
@@ -372,6 +386,8 @@ function AppWithOpenBadge ({ app }: { app: NonNullable<Command['app']> }) {
 function faceIcon(face: ContentFace): Command['icon'] | undefined {
   if (face.kind === 'more') return ArrowForwardIcon
   if (face.kind === 'activity') return face.direction === 'in' ? ArrowDownLeftIcon : face.direction === 'out' ? ArrowUpRightIcon : SwapHorizontalOutlineIcon
+  if (face.kind === 'message') return ChatbubbleOutlineIcon
+  if (face.kind === 'chat') return face.chatKind === 'channel' ? (face.private ? LockClosedOutlineIcon : HashIcon) : face.chatKind === 'group' ? PeopleOutlineIcon : PersonOutlineIcon
   return undefined
 }
 

@@ -12,6 +12,9 @@ import { toast } from '../../utils/toast'
 import { sessionGrants } from './sessionGrants'
 import { rememberOnDevice } from './deviceGrants'
 
+/** A lasting approval ("For 30 days", "Always") was saved with the wallet, so every device has it. */
+export const SAVED_EVERYWHERE_EVENT = 'permission-saved-everywhere'
+
 /**
  * `requestID`: a grant's request. A lasting choice ("For 30 days", "Always") whose token couldn't
  * be saved (most often: no money in the wallet for it) is remembered on this computer instead
@@ -19,7 +22,8 @@ import { rememberOnDevice } from './deviceGrants'
  */
 export function catchPermissionSave<T>(promise: Promise<T> | undefined | null, what: string, requestID?: string): Promise<T | undefined> | undefined {
   return promise?.then(value => {
-    sessionGrants.takeLasting(requestID) // saved with the wallet: nothing to keep here
+    // Saved with the wallet: nothing to keep here. A lasting choice says so (SavedEverywhereNotice).
+    if (sessionGrants.takeLasting(requestID) && typeof window !== 'undefined') window.dispatchEvent(new Event(SAVED_EVERYWHERE_EVENT))
     return value
   }, error => {
     console.error(`[permissions] ${what} could not be saved:`, error)

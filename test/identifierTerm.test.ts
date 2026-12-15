@@ -64,7 +64,7 @@ describe('identifier wording', () => {
   })
 
   test('the Pay recipient hint makes "identifier" clickable', () => {
-    expect(en.get('payy_recipient_help')).toBe('A name, <id>identifier</id>, payment link, or BSV address.')
+    expect(en.get('payy_recipient_help')).toBe('A name, @handle, email, <id>identifier</id>, payment link or BSV address.')
   })
 })
 

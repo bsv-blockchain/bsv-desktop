@@ -39,7 +39,7 @@ describe('universal payment inputs', () => {
       expect(() => parsePaymentTarget(address, chain)).toThrow('Switch networks')
     }
     expect(() => parsePaymentTarget(testAddress, 'main')).toThrow('Switch networks')
-    expect(() => parsePaymentTarget(address.slice(0, -1) + '2', 'main')).toThrow('valid wallet identifier')
+    expect(() => parsePaymentTarget(address.slice(0, -1) + '2', 'main')).toThrow('payment link or BSV address')
   })
   it('parses bitcoin amounts exactly without rounding fractional satoshis', () => {
     expect(parsePaymentTarget(`bitcoin:${address}?amount=0.00001234`, 'main')).toMatchObject({ amount: 1234 })

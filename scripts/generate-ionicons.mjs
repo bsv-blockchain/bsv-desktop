@@ -33,6 +33,7 @@ export const ICONS = [
   'open-outline', 'options-outline', 'paper-plane-outline', 'pencil-outline', 'people-outline', 'person', 'person-add-outline', 'medkit-outline', 'compass-outline', 'time-outline', 'clipboard-outline', 'star', 'star-outline', 'arrow-up-circle-outline', 'pin-outline', 'person-circle-outline', 'phone-portrait-outline', 'wifi-outline', 'cafe-outline', 'refresh-outline', 'cube-outline', 'lock-open-outline', 'list-outline', 'unlink-outline', 'power-outline', 'qr-code-outline', 'receipt-outline',
   'refresh', 'remove-circle-outline', 'ribbon-outline', 'scan-outline', 'search', 'settings-outline', 'shield-checkmark-outline',
   'speedometer-outline', 'sunny-outline', 'swap-horizontal-outline', 'sync-outline', 'trash-outline', 'wallet-outline', 'warning-outline',
+  'notifications-outline', 'notifications-off-outline', 'arrow-undo-outline', 'happy-outline', 'checkmark-done-outline', 'chatbubbles-outline', 'hourglass-outline', 'person-outline',
 ]
 
 const pascal = name => name.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join('')

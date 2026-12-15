@@ -40,6 +40,43 @@ const listeners = new Set<() => void>()
 const inFlight = new Map<string, Promise<void>>()
 const publish = (key: string, next: Snapshot) => { cache.set(key, next); for (const listener of listeners) listener() }
 
+/** Reads the wallet's collectibles into the cache under `key`; one read at a time per key. */
+function readInto(key: string, wallet: WalletInterface, adminOriginator: string, storage: BasketFinder): Promise<void> {
+  const running = inFlight.get(key)
+  if (running) return running
+  const run = (async () => {
+    publish(key, { ...(cache.get(key) ?? EMPTY), loading: true, error: '' })
+    try {
+      const { items, failed } = await loadCollectibles(wallet, adminOriginator, storage)
+      publish(key, { items, failed, loaded: true, loading: false, error: '', at: Date.now() })
+    } catch (error) {
+      publish(key, { ...(cache.get(key) ?? EMPTY), loading: false, error: (error as Error)?.message || 'error', at: Date.now() })
+    }
+  })().finally(() => inFlight.delete(key))
+  inFlight.set(key, run)
+  return run
+}
+
+/**
+ * Just the items, for search (the command palette): the page's cached list, read the same way when
+ * it's missing or stale. Nothing else: no taking in deliveries, no retrying sends.
+ */
+export function useCollectibleItems(): { items: Collectible[]; loading: boolean; chain: string } {
+  const { managers, adminOriginator, chain, activeProfile, switchingNetwork } = useContext(WalletContext)
+  const wallet = managers.permissionsManager as unknown as WalletInterface | undefined
+  const storage = managers.storageManager as unknown as BasketFinder
+  const key = `${activeProfile?.identityKey || ''}:${chain}`
+  const [, setTick] = useState(0)
+  useEffect(() => { const listener = () => setTick(n => n + 1); listeners.add(listener); return () => { listeners.delete(listener) } }, [])
+  useEffect(() => {
+    if (!wallet || switchingNetwork) return
+    const current = cache.get(key)
+    if (!current?.loaded || Date.now() - current.at > FRESH_MS) void readInto(key, wallet, adminOriginator, storage)
+  }, [key, wallet, switchingNetwork]) // eslint-disable-line react-hooks/exhaustive-deps
+  const snapshot = cache.get(key) ?? EMPTY
+  return { items: snapshot.items, loading: snapshot.loading, chain }
+}
+
 export function useCollectibles() {
   const { managers, adminOriginator, chain, activeProfile, peerPayClient, switchingNetwork } = useContext(WalletContext)
   const wallet = managers.permissionsManager as unknown as WalletInterface | undefined
@@ -56,19 +93,7 @@ export function useCollectibles() {
   const reload = useCallback(async () => {
     const { wallet, storage, adminOriginator, key } = live.current
     if (!wallet) return
-    const running = inFlight.get(key)
-    if (running) return running
-    const run = (async () => {
-      publish(key, { ...(cache.get(key) ?? EMPTY), loading: true, error: '' })
-      try {
-        const { items, failed } = await loadCollectibles(wallet, adminOriginator, storage)
-        publish(key, { items, failed, loaded: true, loading: false, error: '', at: Date.now() })
-      } catch (error) {
-        publish(key, { ...(cache.get(key) ?? EMPTY), loading: false, error: (error as Error)?.message || 'error', at: Date.now() })
-      }
-    })().finally(() => inFlight.delete(key))
-    inFlight.set(key, run)
-    return run
+    return readInto(key, wallet, adminOriginator, storage)
   }, [])
 
   useEffect(() => {

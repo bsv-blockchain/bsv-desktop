@@ -21,11 +21,13 @@ export interface EmptyStateAction {
 /** The picture height empty states share where they sit side by side (Manage access's tabs). */
 export const EMPTY_ART_HEIGHT = 160
 
-export function EmptyState({ art, title, body, action, compact = false, headingComponent = 'h3', artHeight }: {
+export function EmptyState({ art, title, body, action, extra, compact = false, headingComponent = 'h3', artHeight }: {
   art?: ReactNode
   title: string
   body?: ReactNode
   action?: EmptyStateAction
+  /** more under the action (a second choice, a quiet link): the caller's own controls */
+  extra?: ReactNode
   /** less vertical room, for an empty state inside a card section */
   compact?: boolean
   /** the heading level that fits where this sits in the page outline */
@@ -52,6 +54,7 @@ export function EmptyState({ art, title, body, action, compact = false, headingC
           {action.label}
         </Button>
       )}
+      {extra && <Box sx={{ mt: compact ? 2 : 2.5, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>{extra}</Box>}
     </Box>
   )
 }

@@ -31,6 +31,8 @@ export interface Contact {
   avatarURL?: string
   /** the certifier's label ("Phone", "Email"…), from the certificate */
   badgeLabel?: string
+  /** a person kept on this device only, because the wallet couldn't pay for the save; synced later */
+  localOnly?: boolean
 }
 
 export const IDENTITY_KEY = /^(02|03)[0-9a-f]{64}$/i
@@ -110,6 +112,35 @@ export function upsertContact(list: Contact[], contact: Contact): Contact[] {
 
 export const removeContact = (list: Contact[], recipient: string) => list.filter(row => !sameRecipient(row.recipient, recipient))
 
+/* ------------------------- people not yet synced (this device, for now) ------------------------ */
+
+/** People saved while the wallet had no money for the save: kept here until a save goes through. */
+export const localBookKey = (identity: string, chain: string) => `contacts-local-v1:${identity}:${chain}`
+
+export function parseLocalBook(raw: string | null): Contact[] {
+  if (!raw) return []
+  try {
+    const rows: unknown = JSON.parse(raw)
+    if (!Array.isArray(rows)) return []
+    const seen = new Set<string>()
+    return rows.flatMap(row => {
+      if (!row || typeof row !== 'object' || typeof row.recipient !== 'string' || !IDENTITY_KEY.test(row.recipient)) return []
+      const recipient = row.recipient.toLowerCase()
+      if (seen.has(recipient)) return []
+      seen.add(recipient)
+      return [{
+        kind: 'identity' as const, recipient, name: cleanName(typeof row.name === 'string' ? row.name : ''), favourite: row.favourite === true,
+        source: SOURCES.includes(row.source) ? row.source : 'manual', addedAt: Number.isFinite(row.addedAt) ? row.addedAt : 0, localOnly: true,
+        ...(typeof row.certifiedName === 'string' && row.certifiedName ? { certifiedName: row.certifiedName } : {}),
+        ...(typeof row.avatarURL === 'string' && row.avatarURL ? { avatarURL: row.avatarURL } : {}),
+        ...(typeof row.badgeLabel === 'string' && row.badgeLabel ? { badgeLabel: row.badgeLabel } : {}),
+      }]
+    })
+  } catch { return [] }
+}
+
+export const serializeLocalBook = (contacts: Contact[]) => JSON.stringify(contacts.filter(contact => contact.kind === 'identity').map(({ recipient, name, favourite, source, addedAt, certifiedName, avatarURL, badgeLabel }) => ({ recipient, name, favourite, source, addedAt, certifiedName, avatarURL, badgeLabel })))
+
 /* --------------------------------------- reading the list ------------------------------------- */
 
 /** Favourites first, then by name (people without one after, by when they were added). */
@@ -126,7 +157,25 @@ export function matchesContact(contact: Contact, query: string): boolean {
   return needle.split(/\s+/).every(word => haystack.includes(word)) || contact.recipient.toLowerCase().includes(needle)
 }
 
-export const findContact = (list: Contact[], recipient: string | undefined | null) => recipient ? list.find(row => sameRecipient(row.recipient, recipient)) : undefined
+/**
+ * Contacts by lower-cased recipient, built once per list and built again when the list's length
+ * changes (an import adds to its own list as it goes). Names and faces in Messages look people up
+ * hundreds of times a render (measured: 4.3 ms for 300 lookups in 500 contacts by search, 0.03 ms
+ * by index). A list whose rows are replaced in place, at the same length, needs a new array.
+ */
+const contactIndexes = new WeakMap<Contact[], { length: number; byKey: Map<string, Contact> }>()
+export const findContact = (list: Contact[], recipient: string | undefined | null): Contact | undefined => {
+  if (!recipient) return undefined
+  let index = contactIndexes.get(list)
+  if (!index || index.length !== list.length) {
+    const byKey = new Map<string, Contact>()
+    // The first row wins, as a search from the start would find it.
+    for (const row of list) { const key = row.recipient.toLowerCase(); if (!byKey.has(key)) byKey.set(key, row) }
+    index = { length: list.length, byKey }
+    contactIndexes.set(list, index)
+  }
+  return index.byKey.get(recipient.toLowerCase())
+}
 
 /** Two letters for an avatar: the name's initials, or the key's or address's first characters. */
 export function contactInitials(contact: Pick<Contact, 'name' | 'recipient' | 'kind'>): string {

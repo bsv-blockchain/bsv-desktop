@@ -156,11 +156,12 @@ export function buildApplicationMenu({ getMainWindow }: ApplicationMenuOptions):
       submenu: [
         command('Wallet', 'go-wallet', 'CmdOrCtrl+1'),
         command('Payments', 'go-payments', 'CmdOrCtrl+2'),
-        command('Contacts', 'go-contacts', 'CmdOrCtrl+3'),
-        command('Activity', 'go-activity', 'CmdOrCtrl+4'),
-        command('Apps', 'go-apps', 'CmdOrCtrl+5'),
-        command('Collectibles', 'go-collectibles', 'CmdOrCtrl+6'),
-        command('Settings', 'go-settings', 'CmdOrCtrl+7')
+        command('Messages', 'go-messages', 'CmdOrCtrl+3'),
+        command('Contacts', 'go-contacts', 'CmdOrCtrl+4'),
+        command('Activity', 'go-activity', 'CmdOrCtrl+5'),
+        command('Apps', 'go-apps', 'CmdOrCtrl+6'),
+        command('Collectibles', 'go-collectibles', 'CmdOrCtrl+7'),
+        command('Settings', 'go-settings', 'CmdOrCtrl+8')
       ]
     },
     {

@@ -7,7 +7,8 @@
  *   rarely       copy a key, see what was sent to them, remove
  *
  * People are saved in the wallet, addresses on this computer (contactsModel.ts). Pay, Request and
- * the row's Pay button only fill in the Payments form: every payment is still reviewed.
+ * the row's Pay button only fill in the Payments form: every payment is still reviewed. Message
+ * (people only) opens their chat in Messages, starting one if there isn't one yet.
  *
  * The header's ⋯ menu (and ⌘K) exports every contact to a CSV file through the Save dialog, and
  * imports one (contactsCsv.ts): a preview says what will be added and what it costs first.
@@ -26,7 +27,7 @@ import { EmptyState } from '../../../components/art/EmptyState'
 import { ContactsArt } from '../../../components/art/ContactsArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
-import { CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { toast } from '../../../utils/toast'
@@ -43,6 +44,7 @@ import { useContacts } from './useContacts'
 import ImportContactsSheet from './ImportContactsSheet'
 import { CONTACTS_CSV_MAX_BYTES, contactsCsv, contactsCsvFileName, planContactsImport, type ContactsCsvWords, type ImportPlan, type RecipientCheck } from './contactsCsv'
 import { parsePaymentTarget } from '../Payments/paymentProtocol'
+import { useMessagesReady, useMessageContact } from './useMessageContact'
 
 type ContactsTab = 'all' | 'favourites'
 const TAB_KEY = 'view.contacts.tab'
@@ -138,6 +140,8 @@ export default function Contacts() {
 
   const pay = (contact: Contact) => history.push(payPath(contact))
   const request = (contact: Contact) => history.push(requestPath(contact))
+  const messagesReady = useMessagesReady()
+  const message = useMessageContact()
   const star = (contact: Contact) => void save({ ...contact, favourite: !contact.favourite }).catch(problem => toast.error((problem as Error)?.message || t('contacts_save_failed')))
   const drop = (contact: Contact) => void remove(contact).then(() => toast.info(t('contacts_removed_toast', { name: contactLabel(contact) }), { action: { label: t('contacts_undo'), onClick: () => { void save(contact).catch(problem => toast.error((problem as Error)?.message || t('contacts_save_failed'))) } } })).catch(problem => toast.error((problem as Error)?.message || t('contacts_save_failed')))
 
@@ -207,7 +211,7 @@ export default function Contacts() {
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="subtitle2" noWrap>{label}</Typography>
                 <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
-                  {[contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
+                  {[contact.localOnly ? t('contacts_local_only') : '', contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
                 </Typography>
               </Box>
             </Box>
@@ -247,11 +251,12 @@ export default function Contacts() {
     </Box>}
 
     <AddContactSheet open={adding !== false} initial={adding || null} onClose={() => setAdding(false)} onOpenContact={setOpen} />
-    <ContactSheet contact={current} onClose={() => setOpen(null)} onPay={pay} onRequest={request} />
+    <ContactSheet contact={current} onClose={() => setOpen(null)} onPay={pay} onRequest={request} onMessage={contact => void message(contact)} messagesReady={messagesReady} />
     <ImportContactsSheet plan={importPlan} onClose={() => setImportPlan(null)} onChooseAnother={() => { setImportPlan(null); chooseFile() }} />
     <RowMenu menu={menu} label={menu.opened ? contactLabel(menu.opened.item) : ''} items={contact => [
       { label: t('contacts_pay'), icon: <ArrowUpRightIcon fontSize="small" />, onClick: () => pay(contact) },
       ...(contact.kind === 'identity' ? [{ label: t('contacts_request'), icon: <ArrowDownLeftIcon fontSize="small" />, onClick: () => request(contact) }] : []),
+      ...(contact.kind === 'identity' && messagesReady ? [{ label: t('contacts_message'), icon: <ChatbubbleOutlineIcon fontSize="small" />, onClick: () => void message(contact) }] : []),
       { label: contact.favourite ? t('contacts_unfavourite') : t('contacts_favourite'), icon: contact.favourite ? <StarIcon fontSize="small" /> : <StarOutlineIcon fontSize="small" />, onClick: () => star(contact) },
       { label: t(contact.kind === 'identity' ? 'contacts_copy_key' : 'contacts_copy_address'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => contact.recipient },
       { label: t('contacts_remove'), icon: <TrashOutlineIcon fontSize="small" />, onClick: () => drop(contact) },

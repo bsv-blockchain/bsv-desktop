@@ -110,6 +110,20 @@ export function counterpartyHue(cp: Counterparty): number {
 export const sigilPointOf = (cp: Counterparty) => patp(counterpartySeed(cp))
 
 /**
+ * A person's name when nobody has given them one: their sigil's @p name, from the same seed, as
+ * two capitalised words ("~haczod-sitlet" is "Haczod Sitlet"). The phone app makes the same name
+ * from the same identity key, so a person reads alike on both. About 4 billion names, so two
+ * people can share one; Messages adds the start of their identifiers when they do.
+ */
+export function generatedName(identityKey: string): string {
+  return sigilPointOf({ kind: 'identityKey', value: identityKey.toLowerCase() })
+    .replace(/^~/, '')
+    .split('-')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+/**
  * Symbol and tile colours for a hue. Saturation and lightness are fixed per theme so the tiles
  * read as one family; the values keep 4.5:1 between symbol and tile at every hue (tested).
  */

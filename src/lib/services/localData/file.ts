@@ -16,7 +16,7 @@ export const SETTINGS_FILE_VERSION = 1
 /** The file name's ending; electron/wallet-portability/settingsSidecar.ts uses the same one. */
 export const SETTINGS_FILE_EXTENSION = '.bsvsettings'
 /** Largest file read, in characters. */
-export const MAX_SETTINGS_FILE_CHARS = 16 * 1024 * 1024
+export const MAX_SETTINGS_FILE_CHARS = 80 * 1024 * 1024
 
 export const LOCAL_DATA_PROTOCOL: [2, string] = [2, 'bsv browser settings']
 export const LOCAL_DATA_KEY_ID = '1'

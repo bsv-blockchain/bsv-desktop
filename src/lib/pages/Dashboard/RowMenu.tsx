@@ -33,6 +33,9 @@ export interface RowMenuItem {
   href?: string
   /** destructive (Disconnect…): set apart by a divider, in the error colour, last in the menu */
   danger?: boolean
+  /** a divider under this item (between groups), when another item follows */
+  dividerAfter?: boolean
+  disabled?: boolean
 }
 
 type Opened<T> = { item: T; position?: { top: number; left: number }; anchorEl?: HTMLElement }
@@ -103,7 +106,8 @@ export function RowMenu<T>({ menu, label, items }: {
       {list.map((entry, index) => (
         <MenuItem
           key={entry.label}
-          divider={!!list[index + 1]?.danger && !entry.danger}
+          divider={!!list[index + 1] && ((!!list[index + 1].danger && !entry.danger) || !!entry.dividerAfter)}
+          disabled={entry.disabled}
           onClick={() => void choose(entry, index)}
           sx={entry.danger ? { color: 'error.main', '& .MuiListItemIcon-root': { color: 'error.main' } } : undefined}
           {...(entry.href ? { component: 'a', href: entry.href, target: '_blank', rel: 'noopener noreferrer' } : {})}

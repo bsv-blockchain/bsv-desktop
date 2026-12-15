@@ -440,3 +440,11 @@ describe('onWalletReady', () => {
     }
   })
 })
+
+describe('bridge: the wallet\'s own admin name', () => {
+  it('is refused in any spelling an app could send', async () => {
+    const { isAdminOrigin } = await import('../src/onWalletReady')
+    for (const origin of ['admin.com', 'ADMIN.com', 'admin.com:3321', 'admin.com.', 'admin.com:80']) expect(isAdminOrigin(origin)).toBe(true)
+    for (const origin of ['notadmin.com', 'admin.com.evil.net', 'peck.shop', 'localhost:8080']) expect(isAdminOrigin(origin)).toBe(false)
+  })
+})

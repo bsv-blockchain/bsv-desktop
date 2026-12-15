@@ -28,6 +28,8 @@ import { useAutoLock } from '../../components/shell/useAutoLock'
 import WalletHome from './WalletHome'
 import Activity from './Activity'
 import Contacts from './Contacts'
+import Messages from './Messages'
+import { MessagingHost } from '../../services/messaging/messagingStore'
 import { useTranslation } from 'react-i18next'
 import { RefreshIcon, SettingsOutlineIcon } from '../../components/icons'
 import NetworkIcon from '../../components/NetworkIcon'
@@ -134,7 +136,7 @@ export default function Dashboard() {
     : /^\/dashboard\/settings\/trust/.test(location.pathname) ? t('cmd_go_trust')
     : /^\/dashboard\/wallet-settings\/advanced/.test(location.pathname) ? t('wallet_settings_advanced_short') : ''
   const underWalletSettings = area === 'wallet-settings' || /^\/dashboard\/settings\/(backup|identity|trust)(\/|$)/.test(location.pathname)
-  const label = underWalletSettings ? t('wallet_settings_title') : t(({ payments: 'a11y_page_payments', contacts: 'contacts_title', activity: 'a11y_page_activity', apps: 'a11y_page_apps', 'app-catalog': 'a11y_page_apps', app: 'a11y_page_apps', 'manage-app': 'a11y_page_apps', permissions: 'a11y_page_apps', collectibles: 'collect_title', settings: 'a11y_page_settings', basket: 'a11y_page_settings', protocol: 'a11y_page_settings', counterparty: 'a11y_page_settings', certificate: 'a11y_page_settings' } as Record<string, string>)[area] || 'home_title')
+  const label = underWalletSettings ? t('wallet_settings_title') : t(({ payments: 'a11y_page_payments', messages: 'msg_title', contacts: 'contacts_title', activity: 'a11y_page_activity', apps: 'a11y_page_apps', 'app-catalog': 'a11y_page_apps', app: 'a11y_page_apps', 'manage-app': 'a11y_page_apps', permissions: 'a11y_page_apps', collectibles: 'collect_title', settings: 'a11y_page_settings', basket: 'a11y_page_settings', protocol: 'a11y_page_settings', counterparty: 'a11y_page_settings', certificate: 'a11y_page_settings' } as Record<string, string>)[area] || 'home_title')
   const sidebarOpen = layout === 'drawer' ? menuOpen : expanded
   const sidebarLabel = layout === 'drawer' ? (menuOpen ? t('sidebar_close') : t('sidebar_open')) : (expanded ? t('sidebar_collapse') : t('sidebar_expand'))
   useEffect(() => { preloadPages() }, [])
@@ -175,6 +177,8 @@ export default function Dashboard() {
     <FirstRunHost />
     <KeyboardShortcuts />
     <TraySync />
+    {/* Messages for the open profile, while the wallet is unlocked (services/messaging). */}
+    <MessagingHost />
     <CommandPalette />
     <WhatsNew />
     {/* The page moves with a docked sidebar, in step with it; a floating one goes over it. */}
@@ -202,6 +206,7 @@ export default function Dashboard() {
         <ErrorBoundary><Suspense fallback={<PageSkeleton label={t('a11y_loading')} />}><Switch>
           <Route exact path="/dashboard" component={WalletHome} />
           <Route path="/dashboard/payments" component={Payments} />
+          <Route path="/dashboard/messages" component={Messages} />
           <Route path="/dashboard/contacts" component={Contacts} />
           <Route path="/dashboard/activity" component={Activity} />
           <Route path="/dashboard/settings/backup" component={Security} />

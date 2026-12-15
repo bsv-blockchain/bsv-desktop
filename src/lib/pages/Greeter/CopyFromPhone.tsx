@@ -67,7 +67,7 @@ export default function CopyFromPhone ({ onReceived, expect, onClose, showIntro 
 
   const again = () => setRun(r => r + 1)
   const seconds = state?.phase === 'showing' ? Math.max(0, Math.round((state.expiresAt - now) / 1000)) : 0
-  const art: CopyArtMode = openError || state?.phase === 'error' ? 'offline' : opened ? 'done' : state?.phase === 'copying' || opening ? 'copying' : state?.phase === 'code' || state?.phase === 'confirm' ? 'intro' : 'searching'
+  const art: CopyArtMode = openError || state?.phase === 'error' ? 'offline' : opened ? 'done' : state?.phase === 'copying' || state?.phase === 'messages' || opening ? 'copying' : state?.phase === 'code' || state?.phase === 'confirm' ? 'intro' : 'searching'
 
   let body: React.ReactNode
   if (openError) {
@@ -146,6 +146,14 @@ export default function CopyFromPhone ({ onReceived, expect, onClose, showIntro 
       <Typography variant="h3" component="h2" aria-live="polite" sx={{ textWrap: 'balance' }}>{t('cfp_copying', { name: state.profile.name })}</Typography>
       {state.of > 1 && <Typography variant="body2" color="text.secondary">{t('cfp_copying_count', { at: state.at, of: state.of })}</Typography>}
       <CopyProgress key={state.profile.index} records={state.records} total={state.total} width={240} />
+      <Typography variant="body2" color="text.secondary">{t('cfp_keep_open')}</Typography>
+    </Stack>
+  } else if (state.phase === 'messages') {
+    const p = state.progress
+    body = <Stack alignItems="center" gap={1.25} sx={{ textAlign: 'center' }}>
+      <Typography variant="h3" component="h2" aria-live="polite" sx={{ textWrap: 'balance' }}>{t('copy_messages_title', { count: p.chats })}</Typography>
+      <Typography variant="body2" color="text.secondary" aria-live="polite">{p.stage === 'joining' ? t('copy_messages_joining', { joined: p.joined, chats: p.chats }) : t('copy_messages_history', { got: p.got, parts: p.parts })}</Typography>
+      <LinearProgress variant={p.stage === 'history' && p.parts ? 'determinate' : 'indeterminate'} value={p.parts ? Math.round(p.got / p.parts * 100) : undefined} sx={{ width: 240, borderRadius: 2 }} aria-label={t('copy_messages_title', { count: p.chats })} />
       <Typography variant="body2" color="text.secondary">{t('cfp_keep_open')}</Typography>
     </Stack>
   } else {

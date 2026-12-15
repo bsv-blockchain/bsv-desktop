@@ -1,6 +1,7 @@
 /**
- * Reads what the palette searches besides commands (paletteContent.ts): contacts, connected apps
- * and the app directory, recent activity. Mounted only while the palette is open, so a closed
+ * Reads what the palette searches besides commands (paletteContent.ts): contacts, workspaces,
+ * channels and chats, connected apps and the app directory, collectibles, messages stored on this
+ * device that contain what was typed, and recent activity. Mounted only while the palette is open, so a closed
  * palette costs nothing. The directory and activity are kept for a short while between opens
  * (activity until the wallet says something changed), so reopening is instant.
  */
@@ -17,7 +18,16 @@ import { catalogCards, type AppCard } from '../../pages/Dashboard/Apps/appsModel
 import { useActionWho, whoName } from '../../pages/Dashboard/activity/ActivityParts'
 import { fallbackTitleKey, knownDescriptionKey } from '../../pages/Dashboard/activity/activityModel'
 import { useHideBalance } from '../../pages/Dashboard/activity/useHideBalance'
-import { activityItems, appItems, contactItems, type ContentItem } from './paletteContent'
+import { activityItems, appItems, chatItems, collectibleItems, contactItems, messageItems, type ChatLike, type ContentItem } from './paletteContent'
+import { useMessages } from '../../services/messaging/messagingStore'
+import type { ChatMessage } from '../../services/messaging/messenger'
+import { chatTitle, usePersonNames } from '../../pages/Dashboard/Messages/names'
+import { useCollectibleItems } from '../../pages/Dashboard/Collectibles/useCollectibles'
+
+/** How long typing pauses before messages are searched. */
+const MESSAGE_DEBOUNCE_MS = 150
+/** How many messages a search returns. */
+const MESSAGE_LIMIT = 40
 
 /** How many recent actions are searched. */
 const ACTIVITY_LIMIT = 100
@@ -50,8 +60,24 @@ if (typeof window !== 'undefined') {
   window.addEventListener('tx-status-changed', forget)
 }
 
-export default function PaletteContentLoader({ onChange }: { onChange: (items: ContentItem[], loading: boolean) => void }) {
-  const { t } = useTranslation()
+export default function PaletteContentLoader({ query, onChange }: { query: string; onChange: (items: ContentItem[], loading: boolean) => void }) {
+  const { t, i18n } = useTranslation()
+  const { messenger, snapshot } = useMessages()
+  const nameOf = usePersonNames()
+  const collectibles = useCollectibleItems()
+
+  // Messages containing what was typed, once typing pauses. Kept with the query they're for, so a
+  // result for an earlier query is never shown under a newer one.
+  const [found, setFound] = useState<{ query: string; list: ChatMessage[] } | null>(null)
+  const typed = query.trim()
+  useEffect(() => {
+    if (!messenger || typed.length < 2) { setFound(null); return }
+    let alive = true
+    const timer = setTimeout(() => {
+      messenger.searchMessages(typed, MESSAGE_LIMIT).then(list => { if (alive) setFound({ query: typed, list }) }, () => { if (alive) setFound({ query: typed, list: [] }) })
+    }, MESSAGE_DEBOUNCE_MS)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [messenger, typed, snapshot.rev])
   const { managers, adminOriginator, chain, activeProfile, recentApps } = useContext(WalletContext)
   const wallet = managers?.permissionsManager as WalletInterface | undefined
   const { contacts, loaded: contactsLoaded } = useContacts()
@@ -102,10 +128,46 @@ export default function PaletteContentLoader({ onChange }: { onChange: (items: C
         amount: masked ? '' : formatSatoshis(action.satoshis, true, true),
       }
     }))
-    return [...people, ...apps, ...recent]
-  }, [contacts, recentApps, directory, actions, whoOf, masked, t])
+    // Workspaces, channels and chats you're in (not message requests), as Messages names them.
+    const chats = snapshot.chats.filter(chat => chat.state === 'active' || chat.state === 'waiting')
+    const wsName = new Map(chats.filter(chat => chat.kind === 'workspace').map(chat => [chat.id, chat.x?.name ?? chat.name ?? '']))
+    const titleOf = (id: string): string => {
+      const chat = snapshot.chats.find(c => c.id === id)
+      if (!chat) return ''
+      if (chat.kind === 'channel') return `#${chat.x?.name ?? chat.name ?? ''}`
+      if (chat.kind === 'workspace') return chat.x?.name ?? chat.name ?? ''
+      return chatTitle(chat, nameOf, t('msg_just_you'))
+    }
+    const rooms = chatItems(chats.filter(chat => !(chat.kind === 'channel' && chat.x?.archived)).map((chat): ChatLike => {
+      const group = chat.others.length > 1 || !!chat.name
+      const kind = chat.kind === 'workspace' || chat.kind === 'channel' ? chat.kind : group ? 'group' : 'dm'
+      return {
+        id: chat.id, kind, title: titleOf(chat.id),
+        subtitle: kind === 'channel' ? wsName.get(chat.x?.ws ?? chat.space?.ws ?? '') || undefined : kind === 'group' && chat.name ? chat.others.map(nameOf).slice(0, 3).join(', ') : undefined,
+        keywords: [...(kind === 'group' || kind === 'dm' ? chat.others.map(nameOf) : []), ...(chat.x?.topic ? [chat.x.topic] : [])],
+        icon: chat.x?.icon, private: !!chat.x?.private, lastAt: chat.lastAt,
+      }
+    }))
 
-  const loading = (!contactsLoaded && !!wallet) || directoryLoading || actionsLoading
+    const items = collectibleItems(collectibles.items, collectibles.chain)
+
+    const day = new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short' })
+    const time = new Intl.DateTimeFormat(i18n.language, { hour: 'numeric', minute: '2-digit' })
+    const today = new Date().toDateString()
+    const messages = found && found.query === typed ? messageItems(found.list.map(m => {
+      const at = new Date(m.at)
+      return {
+        chat: m.chat, id: m.id, thread: m.thread, alsoChat: m.alsoChat, text: m.body,
+        who: m.own ? t('msg_you') : nameOf(m.person), where: titleOf(m.chat),
+        when: Number.isNaN(at.getTime()) ? '' : at.toDateString() === today ? time.format(at) : day.format(at),
+      }
+    })) : []
+
+    return [...people, ...rooms, ...apps, ...items, ...messages, ...recent]
+  }, [contacts, recentApps, directory, actions, whoOf, masked, t, i18n.language, snapshot.chats, nameOf, collectibles.items, collectibles.chain, found, typed])
+
+  const searchingMessages = !!messenger && typed.length >= 2 && found?.query !== typed
+  const loading = (!contactsLoaded && !!wallet) || directoryLoading || actionsLoading || collectibles.loading || searchingMessages
   useEffect(() => { onChange(items, loading) }, [items, loading, onChange])
   return null
 }

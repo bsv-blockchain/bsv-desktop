@@ -3,7 +3,7 @@ import { dedupeCommands, fieldScore, groupCommands, loadRecent, pushRecent, reme
 import { pageNameKey, parentRoute } from '../src/lib/components/shell/routes'
 import { ariaKeyShortcuts, formatShortcut, isBackKey, isSubmitShortcut, matchShortcut, type KeyLike } from '../src/lib/components/shell/shortcuts'
 import type { Command } from '../src/lib/components/shell/commands'
-import { activityItems, activityPath, appItems, appLaunchUrl, contactItems, contactPath, groupContent, payPath, prefixScore, scoreContent, searchContent, showAllPath, supersededCommandIds, SECTION_LIMIT, type ContentItem, type ContentSection } from '../src/lib/components/shell/paletteContent'
+import { activityItems, activityPath, appItems, appLaunchUrl, chatItems, collectibleItems, contactItems, contactPath, excerptAround, groupContent, messageItems, payPath, prefixScore, scoreContent, searchContent, showAllPath, supersededCommandIds, SECTION_LIMIT, type ContentItem, type ContentSection } from '../src/lib/components/shell/paletteContent'
 
 const noop = () => {}
 const cmd = (id: string, title: string, extra: Partial<Command> = {}): Command => ({ id, title, section: 'navigate', perform: noop, ...extra })
@@ -330,5 +330,56 @@ describe('palette content (contacts, apps, activity)', () => {
     expect(prefixScore(['deadbeef'], 'dead')).toBeGreaterThan(0)
     expect(prefixScore(['deadbeef'], 'dea')).toBe(0)
     expect(scoreContent({ id: 'x', title: 'Payments' }, 'pay')).toBe(scoreCommand({ id: 'x', title: 'Payments' }, 'pay'))
+  })
+})
+
+describe('palette: chats, messages and collectibles', () => {
+  const chats = chatItems([
+    { id: 'w1', kind: 'workspace', title: 'Agent Lab' },
+    { id: 'c1', kind: 'channel', title: '#general', subtitle: 'Agent Lab', lastAt: '2026-12-15T10:00:00Z' },
+    { id: 'd1', kind: 'dm', title: 'Bitden Hocdex', keywords: ['Bitden Hocdex'], lastAt: '2026-12-14T10:00:00Z' },
+  ])
+
+  it('finds workspaces, channels (also by their workspace) and chats, and links to them in Messages', () => {
+    const [group] = groupContent(chats, 'agent')
+    expect(group.id).toBe('chats')
+    expect(group.items.map(i => i.title)).toEqual(['Agent Lab', '#general'])
+    expect(group.items[0].action).toEqual({ type: 'route', path: '/dashboard/messages?ws=w1' })
+    expect(group.items[1].action).toEqual({ type: 'route', path: '/dashboard/messages?chat=c1' })
+    expect(groupContent(chats, 'general')[0].items.map(i => i.id)).toEqual(['chat:c1'])
+    expect(groupContent(chats, 'bitden')[0].items.map(i => i.id)).toEqual(['chat:d1'])
+  })
+
+  it('keeps found messages as found, newest first, and links to the message or its thread', () => {
+    const found = messageItems([
+      { chat: 'c1', id: 'm2', text: 'the invoice is   ready', who: 'You', where: '#general', when: '9:56 AM' },
+      { chat: 'c1', id: 'm1', thread: 'p1', text: 'about that invoice', who: 'Bitden Hocdex', where: '#general', when: 'Dec 14' },
+    ])
+    expect(found[0]).toMatchObject({ title: 'the invoice is ready', subtitle: 'You · #general · 9:56 AM', action: { type: 'route', path: '/dashboard/messages?chat=c1&msg=m2' } })
+    expect(found[1].action).toEqual({ type: 'route', path: '/dashboard/messages?chat=c1&thread=p1' })
+    // Matched by their own search: shown whatever the palette's own scoring would say, in order, with no "Show all".
+    const many = messageItems(Array.from({ length: 12 }, (_, i) => ({ chat: 'c', id: `m${i}`, text: `x${i}`, who: '', where: '', when: '' })))
+    const [group] = groupContent(many, 'zzz', (section, q, total) => ({ id: `more:${section}`, section, title: 'more', more: true, action: { type: 'route', path: showAllPath(section, q) } }) as ContentItem)
+    expect(group.items.map(i => i.id)).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'].map(id => `message:c:${id}`))
+  })
+
+  it('finds collectibles by name, collection or txid, and opens the item in its collection', () => {
+    const items = collectibleItems([
+      { outpoint: 'ab12cd34ef.0', txid: 'ab12cd34ef', name: 'Rare Frog #7', collectionId: 'frogs-1x', collectionName: 'Frogs', tags: ['green'] },
+      { outpoint: 'ff00.1', txid: 'ff00', name: 'Moon', collectionId: 'sky-2', collectionName: 'Sky' },
+    ], 'main')
+    expect(groupContent(items, 'frogs')[0].items.map(i => i.title)).toEqual(['Rare Frog #7'])
+    expect(groupContent(items, 'green')[0].items.map(i => i.title)).toEqual(['Rare Frog #7'])
+    expect(groupContent(items, 'ab12')[0].items.map(i => i.title)).toEqual(['Rare Frog #7'])
+    expect(items[0].action).toEqual({ type: 'route', path: '/dashboard/collectibles/frogs-1x?item=ab12cd34ef.0' })
+    expect(items[1].subtitle).toBe('Sky')
+  })
+
+  it('shows the part of a long message that matched', () => {
+    const text = `${'a'.repeat(100)} the word needle sits here ${'b'.repeat(100)}`
+    const cut = excerptAround(text, 'NEEDLE', 40)
+    expect(cut.startsWith('…') && cut.endsWith('…')).toBe(true)
+    expect(cut).toContain('needle')
+    expect(excerptAround('short one', 'one')).toBe('short one')
   })
 })

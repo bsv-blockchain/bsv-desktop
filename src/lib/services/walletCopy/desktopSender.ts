@@ -10,6 +10,7 @@
 import { secp256k1Suite, webCryptoAead } from './suite'
 import { acceptAsResponder, encodeInvite, makeInvite, QR_LIFETIME_MS, type CopyInvite, type DeviceInfo, type FramePipe, type ProfileOffer } from './protocol'
 import { CopyError, runSender, type CopyErrorCode, type SenderResult } from './session'
+import { getMessenger } from '../messaging/messagingStore'
 import { COPY_PAGE_ITEMS } from './copyFile'
 import type { NoiseKeyPair } from './noise'
 import { copyScreenProtection } from '../../utils/contentProtection'
@@ -20,6 +21,8 @@ export type CopyToPhoneState =
   | { phase: 'approve', code: string, peer: DeviceInfo }
   | { phase: 'confirming', peer: DeviceInfo }
   | { phase: 'copying', peer: DeviceInfo, profile?: number, chunks: number, records: number, total?: number }
+  /** the other device is joining this profile's chats (Messages) */
+  | { phase: 'messages', peer: DeviceInfo, chats: number }
   | { phase: 'done', peer: DeviceInfo, result: SenderResult }
   | { phase: 'error', code: CopyErrorCode | 'no-network' | 'no-bridge' | 'window-closed' }
 
@@ -132,6 +135,7 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
     await api.accepted(conn)
     const peer = channel.peer
     const counted = new Set<number>()
+    let messagesChats = 0
     try {
       const result = await runSender(channel, {
         approve: async code => {
@@ -146,7 +150,12 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
             if (!made.success || !made.settings) throw new CopyError('storage', made.error)
             profiles.push({ ...p, settings: made.settings })
           }
-          return { identityKey: opts.identityKey, chain: opts.chain, profiles, includes: opts.includes }
+          // Messages open for one of these profiles: its chats can come along.
+          const messenger = getMessenger()
+          const me = messenger?.getSnapshot()
+          const messages = me?.status === 'ready' && me.me && profiles.some(p => p.identityKey === me.me!.w) ? { w: me.me.w, chats: me.chats.length } : undefined
+          messagesChats = messages?.chats ?? 0
+          return { identityKey: opts.identityKey, chain: opts.chain, profiles, includes: opts.includes, ...(messages ? { messages } : {}) }
         },
         mnemonic: async () => {
           const phrase = opts.getMnemonic()?.trim()
@@ -165,7 +174,11 @@ export async function startCopyToPhone (opts: CopyToPhoneOptions): Promise<CopyT
           return reply.result
         },
         localBundle: async () => opts.localBundle(),
-        onStage: (stage, detail) => { if (stage === 'sending') opts.onState({ phase: 'copying', peer, profile: detail?.profile, chunks: detail?.chunks ?? 0, records: detail?.records ?? 0, total: detail?.total }) },
+        linkMessages: w => getMessenger()?.linkHost(w) ?? null,
+        onStage: (stage, detail) => {
+          if (stage === 'messages') { opts.onState({ phase: 'messages', peer, chats: messagesChats }); return }
+          if (stage === 'sending') opts.onState({ phase: 'copying', peer, profile: detail?.profile, chunks: detail?.chunks ?? 0, records: detail?.records ?? 0, total: detail?.total })
+        },
       })
       channel.close()
       await finish({ phase: 'done', peer, result })

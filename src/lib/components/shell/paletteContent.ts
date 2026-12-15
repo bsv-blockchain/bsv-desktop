@@ -5,8 +5,13 @@
  *
  *   Contacts  by name, certified name or badge, and by the start of their key or address
  *             → the contact on Contacts; ⌘↵ (Ctrl+Enter) pays them (the Payments form, filled in)
- *   Apps      connected apps, then the directory, by name, domain or category
  *             → opens the app as Apps does; ⌘↵ Manage access (connected) or its listing (directory)
+ *   Chats     workspaces, channels and chats by name (a channel also by its workspace, a chat by who's in it)
+ *             → that workspace, channel or chat in Messages
+ *   Apps      connected apps, then the directory, by name, domain or category
+ *   Collectibles  by name, collection or tag, and by the start of the txid → the item's sheet
+ *   Messages  messages stored on this device containing what was typed (messenger.searchMessages):
+ *             already matched, so not scored again; newest first → the message in its chat or thread
  *   Activity  recent actions by who, description, amount in satoshis or the start of a txid
  *             → that transaction on Activity
  *
@@ -20,11 +25,15 @@
  */
 import { fieldScore, scoreCommand } from './paletteSearch'
 
-export type ContentSection = 'contacts' | 'appResults' | 'activity'
+export type ContentSection = 'contacts' | 'chats' | 'appResults' | 'collectibles' | 'messageResults' | 'activity'
 /** Display order, after the commands. */
-export const CONTENT_SECTIONS: readonly ContentSection[] = ['contacts', 'appResults', 'activity']
+export const CONTENT_SECTIONS: readonly ContentSection[] = ['contacts', 'chats', 'appResults', 'collectibles', 'messageResults', 'activity']
 /** Rows shown per section before "Show all in …". */
 export const SECTION_LIMIT = 5
+/** Sections that show more rows, having no page to show them all on. */
+const LIMITS: Partial<Record<ContentSection, number>> = { messageResults: 8, chats: 6 }
+/** Sections with no page that searches them, so no "Show all in …" row. */
+const NO_SHOW_ALL = new Set<ContentSection>(['chats', 'collectibles', 'messageResults'])
 /** Keys, addresses and txids match from this many characters (fewer would match most of them); amounts from two digits. */
 export const MIN_PREFIX = 4
 
@@ -35,6 +44,10 @@ export type ContentFace =
   | { kind: 'contact'; recipient: string; contactKind: 'identity' | 'address'; name: string; avatarURL?: string }
   | { kind: 'app'; name: string; icon?: string; domain: string }
   | { kind: 'activity'; direction: 'in' | 'out' | 'neutral' }
+  | { kind: 'chat'; chatKind: 'workspace' | 'channel' | 'dm' | 'group'; id: string; name: string; icon?: string; private?: boolean }
+  | { kind: 'message' }
+  /** the collectible itself (its picture is drawn from it) */
+  | { kind: 'collectible'; item: unknown; chain: string }
   | { kind: 'more'; section: ContentSection }
 
 export interface ContentItem {
@@ -55,6 +68,8 @@ export interface ContentItem {
   face?: ContentFace
   /** a "Show all in …" row */
   more?: boolean
+  /** found already by a search of its own (messages): kept as it is, not scored again */
+  matched?: boolean
 }
 
 export interface ContentGroup<T extends ContentItem = ContentItem> {
@@ -85,8 +100,9 @@ export function prefixScore(prefixes: string[] | undefined, query: string): numb
  * The item's score for a query, on the commands' scale (scoreCommand), 0 for no match. A match
  * that is only fuzzy counts on the title alone.
  */
-export function scoreContent(item: Pick<ContentItem, 'id' | 'title' | 'subtitle' | 'keywords' | 'prefixes'>, query: string): number {
+export function scoreContent(item: Pick<ContentItem, 'id' | 'title' | 'subtitle' | 'keywords' | 'prefixes' | 'matched'>, query: string): number {
   if (!normalise(query)) return 0
+  if (item.matched) return 30
   const prefix = prefixScore(item.prefixes, query)
   // The subtitle is only shown: what it says is in the keywords and prefixes, matched by their rules.
   const full = scoreCommand({ id: item.id, title: item.title, keywords: item.keywords }, query)
@@ -118,8 +134,9 @@ export function groupContent<T extends ContentItem>(items: T[], query: string, m
   const unique = items.filter(item => (seen.has(item.id) ? false : (seen.add(item.id), true)))
   return CONTENT_SECTIONS.map(id => {
     const matches = searchContent(unique.filter(item => item.section === id), query)
-    const rows = matches.slice(0, limit)
-    if (matches.length > limit && more) rows.push(more(id, query, matches.length))
+    const max = limit === SECTION_LIMIT ? LIMITS[id] ?? limit : limit
+    const rows = matches.slice(0, max)
+    if (matches.length > max && more && !NO_SHOW_ALL.has(id)) rows.push(more(id, query, matches.length))
     return { id, items: rows, total: matches.length }
   }).filter(group => group.total > 0)
 }
@@ -138,6 +155,14 @@ export const manageAppPath = (domain: string) => `/dashboard/manage-app/${q(doma
 export const appListingPath = (name: string) => `/dashboard/apps?search=${q(name)}`
 /** One transaction on Activity: searched by its txid, which finds only it; ?open asks for its details. */
 export const activityPath = (txid: string) => `/dashboard/activity?search=${q(txid)}&open=${q(txid)}`
+
+/** A workspace, or a channel or chat, in Messages. */
+export const chatPath = (id: string, workspace = false) => `/dashboard/messages?${workspace ? 'ws' : 'chat'}=${q(id)}`
+/** A message: in its thread when it's a reply kept there, else scrolled to in its chat (Messages reads ?msg=). */
+export const messagePath = (m: { chat: string; id: string; thread?: string; alsoChat?: boolean }) =>
+  m.thread && !m.alsoChat ? `/dashboard/messages?chat=${q(m.chat)}&thread=${q(m.thread)}` : `/dashboard/messages?chat=${q(m.chat)}&msg=${q(m.id)}`
+/** A collectible's sheet, in its collection. */
+export const collectiblePath = (item: { collectionId: string; outpoint: string }) => `/dashboard/collectibles/${q(item.collectionId)}?item=${q(item.outpoint)}`
 
 /** Where "Show all in …" goes: the section's page, searched for what was typed. */
 export function showAllPath(section: ContentSection, query: string): string {
@@ -276,4 +301,83 @@ export function supersededCommandIds(groups: ContentGroup[]): Set<string> {
     for (const item of group.items) if (item.face?.kind === 'app') ids.add(`apps.open.${item.face.domain}`)
   }
   return ids
+}
+
+export interface ChatLike {
+  id: string
+  kind: 'workspace' | 'channel' | 'dm' | 'group'
+  /** as Messages shows it: the workspace's name, #channel, the chat's name or who's in it */
+  title: string
+  /** where it is or who: the channel's workspace, a group's people */
+  subtitle?: string
+  /** more words it's found by (the names of the people in a chat, a channel's topic) */
+  keywords?: string[]
+  icon?: string
+  private?: boolean
+  /** newer first among equal matches */
+  lastAt?: string
+}
+
+/** Workspaces, channels and chats as rows. */
+export function chatItems(chats: ChatLike[]): ContentItem[] {
+  return chats.filter(chat => chat?.id && chat.title).map(chat => ({
+    id: `chat:${chat.id}`, section: 'chats',
+    title: chat.title,
+    subtitle: chat.subtitle,
+    keywords: [...(chat.subtitle ? [chat.subtitle] : []), ...(chat.keywords ?? []), ...(chat.kind === 'channel' ? [chat.title.replace(/^#/, '')] : [])].filter(Boolean),
+    rank: chat.kind === 'workspace' ? Number.MAX_SAFE_INTEGER : (Date.parse(chat.lastAt ?? '') || 0),
+    action: { type: 'route', path: chatPath(chat.id, chat.kind === 'workspace') },
+    face: { kind: 'chat', chatKind: chat.kind, id: chat.id, name: chat.title.replace(/^#/, ''), ...(chat.icon ? { icon: chat.icon } : {}), ...(chat.private ? { private: true } : {}) },
+  }))
+}
+
+export interface MessageLike {
+  chat: string
+  id: string
+  thread?: string
+  alsoChat?: boolean
+  /** its text, on one line */
+  text: string
+  /** who sent it, where (#channel, the chat) and when, as shown */
+  who: string
+  where: string
+  when: string
+}
+
+/** Messages a search found, in the order found (newest first). */
+export function messageItems(found: MessageLike[]): ContentItem[] {
+  return found.map((m, index) => ({
+    id: `message:${m.chat}:${m.id}`, section: 'messageResults',
+    title: m.text.replace(/\s+/g, ' ').trim(),
+    subtitle: [m.who, m.where, m.when].filter(Boolean).join(' · '),
+    matched: true,
+    rank: -index,
+    action: { type: 'route', path: messagePath(m) },
+    face: { kind: 'message' },
+  }))
+}
+
+export interface CollectibleLike { outpoint: string; txid: string; name: string; number?: number; collectionId: string; collectionName: string; tags?: string[] }
+
+/** Collectibles as rows: by name, collection or tag, and by the start of the txid. */
+export function collectibleItems(items: CollectibleLike[], chain: string): ContentItem[] {
+  return items.filter(item => item?.outpoint).map(item => ({
+    id: `collectible:${item.outpoint}`, section: 'collectibles',
+    title: item.name || item.collectionName || item.outpoint,
+    subtitle: item.collectionName && item.collectionName !== item.name ? item.collectionName : undefined,
+    keywords: [item.collectionName, ...(item.tags ?? [])].filter((word): word is string => !!word),
+    prefixes: [item.txid],
+    action: { type: 'route', path: collectiblePath(item) },
+    face: { kind: 'collectible', item, chain },
+  }))
+}
+
+/** A message's text cut to show the part that matched: up to `width` characters around the first match, with … where cut. */
+export function excerptAround(text: string, query: string, width = 80): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length <= width) return flat
+  const at = normalise(flat).indexOf(normalise(query))
+  if (at < 0) return `${flat.slice(0, width - 1)}…`
+  const start = Math.max(0, Math.min(at - Math.floor(width / 3), flat.length - width))
+  return `${start > 0 ? '…' : ''}${flat.slice(start, start + width).trim()}${start + width < flat.length ? '…' : ''}`
 }

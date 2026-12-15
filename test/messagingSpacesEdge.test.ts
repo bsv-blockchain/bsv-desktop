@@ -152,15 +152,16 @@ describe('default channels', () => {
     expect(carol.m.chat(random2)).toBeUndefined()
     expect(carol.m.chat(secret)).toBeUndefined()
 
-    // No defaults at all: the next arrival joins nothing.
+    // No defaults named: the next arrival starts in #general, as every workspace begins with it (as in Slack).
     await alice.m.updateSpace(ws, { defaults: [] })
     expect(alice.m.chat(ws)!.x!.defaults).toEqual([])
     const dave = await device(server, PrivateKey.fromRandom(), 'Mac', [aliceKey.toPublicKey().toString()])
     await alice.m.addPeople(ws, [dave.w])
     expect(await until(() => dave.m.chat(ws)?.state === 'active', [alice.m, bob.m, carol.m, dave.m])).toBe(true)
+    expect(await until(() => dave.m.chat(general)?.state === 'active', [alice.m, dave.m])).toBe(true)
     await sleep(2500)
     await settle(alice.m, dave.m)
-    expect(dave.m.getSnapshot().chats.filter(c => c.x?.kind === 'channel')).toEqual([])
+    expect(dave.m.getSnapshot().chats.filter(c => c.x?.kind === 'channel').map(c => c.id)).toEqual([general])
     expect(errors).toEqual([])
   }, 400_000)
 
@@ -362,4 +363,111 @@ describe('a second device of the same profile', () => {
     await settle(alice.m, bob.m, carol.m)
     expect(bob.m.chat(general)?.state).toBe('left')
   }, 400_000)
+})
+
+// ── Joining by link, and the channels a newcomer starts in ──────────────────────
+
+describe('joining a workspace by link', () => {
+  test('a workspace that names no default channels starts newcomers in #general', async () => {
+    const { alice, ws, general, server } = await workspaceWithTwo()
+    await alice.m.updateSpace(ws, { defaults: [] })
+    expect(alice.m.chat(ws)!.x!.defaults).toEqual([])
+    const carol = await device(server, PrivateKey.fromRandom(), 'Laptop', [alice.w])
+    await alice.m.addPeople(ws, [carol.w])
+    expect(await until(() => carol.m.chat(ws)?.state === 'active' && carol.m.chat(general)?.state === 'active', [alice.m, carol.m])).toBe(true)
+  }, 120_000)
+
+  test('leaving a workspace and coming back through a link that needs approval, minutes later, works (and #general with it)', async () => {
+    const { alice, bob, ws, general } = await workspaceWithTwo()
+    await bob.m.leave(ws)
+    expect(await until(() => !alice.m.chat(ws)!.persons.includes(bob.w) && bob.m.chat(ws)?.state === 'left', [alice.m, bob.m])).toBe(true)
+    const link = await alice.m.createInviteLink(ws, { approve: true })
+    await bob.m.joinWithLink(link)
+    expect(await until(() => (alice.m.chat(ws)!.knocks ?? []).some(k => k.person === bob.w), [alice.m, bob.m])).toBe(true)
+    await alice.m.answerKnock(ws, bob.w, true)
+    // Before: Bob's device still remembered answering an invitation into this workspace when he first
+    // joined, and turned Alice's new one down for 10 minutes, so he waited with no way through.
+    expect(await until(() => bob.m.chat(ws)?.state === 'active', [alice.m, bob.m], 200)).toBe(true)
+    expect(await until(() => bob.m.chat(general)?.state === 'active', [alice.m, bob.m], 200)).toBe(true)
+  }, 180_000)
+
+  test('a knock that went missing is sent again later, and the newcomer gets in', async () => {
+    const { alice, bob, ws, general, server } = await workspaceWithTwo()
+    const link = await alice.m.createInviteLink(ws)
+    await settle(alice.m, bob.m)
+    const carol = await device(server, PrivateKey.fromRandom(), 'Laptop')
+    await carol.m.joinWithLink(link)
+    // The knock never reaches Alice (lost on the way).
+    for (const key of [...server.boxes.keys()]) if (key.startsWith(`${alice.w}|`)) server.boxes.set(key, [])
+    await settle(alice.m, bob.m, carol.m)
+    expect(carol.m.chat(ws)?.state).toBe('joining')
+    expect(carol.m.chat(ws)?.knock).toBe(link.token)
+    // Ten minutes on (as far as Carol's retry is concerned): she knocks again.
+    ;(carol.m as any).askedAgainAt.set(ws, Date.now() - 11 * 60_000)
+    expect(await until(() => carol.m.chat(ws)?.state === 'active', [alice.m, bob.m, carol.m], 200)).toBe(true)
+    expect(await until(() => carol.m.chat(general)?.state === 'active', [alice.m, bob.m, carol.m], 200)).toBe(true)
+    // In now: the link's secret isn't kept.
+    ;(carol.m as any).askedAgainAt.set(ws, Date.now() - 11 * 60_000)
+    expect(await until(() => carol.m.chat(ws)?.knock === undefined, [carol.m])).toBe(true)
+  }, 180_000)
+
+  test('the only admin is asked to hand over before leaving; once someone else is an admin, they can go', async () => {
+    const { alice, bob, ws } = await workspaceWithTwo()
+    expect(alice.m.soleAdmin(ws)).toBe(true)
+    expect(bob.m.soleAdmin(ws)).toBe(false)
+    await alice.m.updateSpace(ws, { admins: [alice.w, bob.w] })
+    expect(await until(() => bob.m.chat(ws)!.x!.admins.includes(bob.w), [alice.m, bob.m])).toBe(true)
+    expect(alice.m.soleAdmin(ws)).toBe(false)
+  }, 120_000)
+
+  test("a workspace nobody else is in can be deleted: it and its messages go from all this profile's devices", async () => {
+    const server = new FakeServer()
+    const aliceKey = PrivateKey.fromRandom()
+    const alice = await device(server, aliceKey, 'Mac')
+    const ws = await alice.m.createWorkspace('Solo')
+    const general = alice.m.chat(ws)!.x!.defaults![0]
+    await alice.m.send(general, 'note to self')
+    const laptop = await device(server, aliceKey, 'Laptop')
+    expect(await until(() => laptop.m.chat(ws)?.state === 'active' && laptop.m.messagesOf(general).some(m => m.body === 'note to self'), [alice.m, laptop.m], 200)).toBe(true)
+    expect(alice.m.canDeleteWorkspace(ws)).toBe(true)
+    await alice.m.deleteWorkspace(ws)
+    expect(alice.m.messagesOf(general)).toEqual([])
+    const gone = (m: Messenger) => !m.getSnapshot().chats.some(c => c.id === ws || c.id === general)
+    expect(await until(() => gone(alice.m), [alice.m])).toBe(true)
+    expect(await until(() => laptop.m.chat(ws)?.state === 'left' && laptop.m.messagesOf(general).length === 0 && gone(laptop.m), [alice.m, laptop.m])).toBe(true)
+  }, 180_000)
+
+  test('a workspace with someone else in it can only be left, not deleted', async () => {
+    const { alice, bob, ws } = await workspaceWithTwo()
+    expect(alice.m.canDeleteWorkspace(ws)).toBe(false)
+    expect(bob.m.canDeleteWorkspace(ws)).toBe(false)
+    await expect(alice.m.deleteWorkspace(ws)).rejects.toThrow()
+    expect(alice.m.chat(ws)!.state).toBe('active')
+  }, 120_000)
+
+  test('leaving a channel and joining it again straight away works', async () => {
+    const { alice, bob, ws, general } = await workspaceWithTwo()
+    await bob.m.leave(general)
+    expect(await until(() => !alice.m.chat(general)!.persons.includes(bob.w), [alice.m, bob.m])).toBe(true)
+    await bob.m.joinChannel(general)
+    expect(await until(() => bob.m.chat(general)?.state === 'active', [alice.m, bob.m], 200)).toBe(true)
+    await bob.m.send(general, 'back again')
+    expect(await until(() => alice.m.messagesOf(general).some(m => m.body === 'back again'), [alice.m, bob.m])).toBe(true)
+    expect(ws).toBeTruthy()
+  }, 180_000)
+
+  test('with its creator and only admin offline, the member whose link it was adds the newcomer to #general', async () => {
+    const { alice, bob, ws, general, server } = await workspaceWithTwo()
+    // Bob (a member, not an admin) makes a link that lets people straight in, then Alice goes offline.
+    const link = await bob.m.createInviteLink(ws)
+    await settle(alice.m, bob.m)
+    await alice.m.close()
+    const carol = await device(server, PrivateKey.fromRandom(), 'Laptop')
+    await carol.m.joinWithLink(link)
+    expect(await until(() => carol.m.chat(ws)?.state === 'active', [bob.m, carol.m], 200)).toBe(true)
+    // Before: only the channel's creator, its lister or an admin could add her, so she waited for Alice.
+    expect(await until(() => carol.m.chat(general)?.state === 'active', [bob.m, carol.m], 200)).toBe(true)
+    await carol.m.send(general, 'hello from the link')
+    expect(await until(() => bob.m.messagesOf(general).some(m => m.body === 'hello from the link'), [bob.m, carol.m])).toBe(true)
+  }, 180_000)
 })

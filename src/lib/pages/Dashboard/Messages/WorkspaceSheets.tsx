@@ -24,7 +24,7 @@ import BottomSheet from '../../../components/BottomSheet'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { HandshakeArt } from '../../../components/art/HandshakeArt'
 import { HelloArt } from '../../../components/art/HelloArt'
-import { AddIcon, CheckmarkCircleIcon, CheckmarkIcon, CopyOutlineIcon, EllipsisHorizontalIcon, ImageOutlineIcon, LinkOutlineIcon, LogOutOutlineIcon, PencilOutlineIcon, PersonAddOutlineIcon, RemoveCircleOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
+import { AddIcon, CheckmarkCircleIcon, CheckmarkIcon, CopyOutlineIcon, EllipsisHorizontalIcon, ImageOutlineIcon, LinkOutlineIcon, LogOutOutlineIcon, PencilOutlineIcon, PersonAddOutlineIcon, RemoveCircleOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon, TrashOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
 import { ContactsArt } from '../../../components/art/ContactsArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { ArrowDownLeftIcon, ArrowUpRightIcon } from '../../../components/icons/moneyArrows'
@@ -670,7 +670,9 @@ export function WorkspaceSettingsSheet ({ open, onClose, messenger, ws, me, name
     <Tooltip title={t('msg_ws_invite_link')}><IconButton size="small" aria-label={t('msg_ws_invite_link')} onClick={onInviteLink}><LinkOutlineIcon fontSize="small" /></IconButton></Tooltip>
   </>
   const members = <MembersList chat={ws} messenger={messenger} me={me} nameOf={nameOf} faceOf={faceOf} removeLabel={t('msg_ws_remove_person')} onNavigate={onClose} actions={inviteButtons} />
-  const leave = <Button color="error" startIcon={<LogOutOutlineIcon />} onClick={onLeave} sx={{ borderRadius: 999, mr: 'auto' }}>{t('msg_ws_leave')}</Button>
+  // Nobody else in it: it can be deleted rather than left
+  const deletable = messenger.canDeleteWorkspace(ws.id)
+  const leave = <Button color="error" startIcon={deletable ? <TrashOutlineIcon /> : <LogOutOutlineIcon />} onClick={onLeave} sx={{ borderRadius: 999, mr: 'auto' }}>{t(deletable ? 'msg_ws_delete' : 'msg_ws_leave')}</Button>
 
   return <BottomSheet open={open} onClose={close} title={t('msg_ws_settings')} width={wide ? 'lg' : 'xs'} actions={leave}>
     {wide

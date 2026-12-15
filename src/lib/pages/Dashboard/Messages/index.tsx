@@ -66,7 +66,7 @@ import { LinkConfirmHost } from './RichText'
 const IDENTITY_KEY = /^0[23][0-9a-f]{64}$/i
 
 /** What leaving asks about: a DM or group chat, a channel or a workspace. */
-interface Leaving { id: string; title: string; kind: 'dm' | 'channel' | 'workspace' }
+interface Leaving { id: string; title: string; kind: 'dm' | 'channel' | 'workspace'; /** its only admin, with others in it: asked to hand over first */ soleAdmin?: boolean; /** nobody else in it: deleted, not left */ deleting?: boolean }
 
 /** Channels left from this window (so a channel that ends while open, and wasn't left here, reads as "removed"). */
 const leftHere = new Set<string>()
@@ -202,7 +202,7 @@ export default function Messages () {
   }
   const rowChat = all.find(c => c.id === rowMenu.opened?.item)
   const titleOf = (c: ChatSummary) => (c.kind === 'channel' ? `#${c.x?.name ?? c.name ?? ''}` : c.kind === 'workspace' ? (c.x?.name ?? c.name ?? '') : chatTitle(c, nameOf, t('msg_just_you')))
-  const askLeave = (c: ChatSummary) => setLeaving({ id: c.id, title: titleOf(c), kind: c.kind })
+  const askLeave = (c: ChatSummary) => setLeaving({ id: c.id, title: titleOf(c), kind: c.kind, soleAdmin: c.kind === 'workspace' && !!messenger?.soleAdmin(c.id), deleting: c.kind === 'workspace' && !!messenger?.canDeleteWorkspace(c.id) })
   const markAllRead = () => {
     if (!messenger) return
     void Promise.all(unreadChats.map(c => messenger.markRead(c.id))).then(() => toast.success(t('msg_all_read')), fail)
@@ -210,9 +210,14 @@ export default function Messages () {
   const check = () => { void messenger?.refresh().then(() => toast.success(t('msg_check_done')), fail) }
   const confirmLeave = async () => {
     if (!leaving || !messenger) return
+    // The only admin: to the workspace's settings, where its members can be made admins.
+    if (leaving.soleAdmin) { setLeaving(null); setSheet('ws-settings'); return }
     const { id, kind } = leaving
     leftHere.add(id)
-    await messenger.leave(id)
+    if (leaving.deleting) {
+      await messenger.deleteWorkspace(id)
+      toast.success(t('msg_ws_deleted', { workspace: leaving.title }))
+    } else await messenger.leave(id)
     setLeaving(null)
     setChannelDetails(null)
     setSheet('')
@@ -342,9 +347,9 @@ export default function Messages () {
 
     <RowMenu menu={rowMenu} label={t('msg_chat_actions', { name: rowChat ? titleOf(rowChat) : '' })} items={rowItems} />
     <ConfirmDialog open={!!leaving} onClose={() => setLeaving(null)} onConfirm={confirmLeave}
-      title={leaving?.kind === 'workspace' ? t('msg_ws_leave_title', { workspace: leaving.title }) : t('msg_leave_title', { name: leaving?.title ?? '' })}
-      body={leaving?.kind === 'workspace' ? t('msg_ws_leave_body') : leaving?.kind === 'channel' ? t('msg_ch_leave_body') : t('msg_leave_confirm')}
-      action={leaving?.kind === 'workspace' ? t('msg_ws_leave') : leaving?.kind === 'channel' ? t('msg_ch_leave') : t('msg_leave')} />
+      title={leaving?.soleAdmin ? t('msg_ws_sole_admin_title') : leaving?.deleting ? t('msg_ws_delete_title', { workspace: leaving.title }) : leaving?.kind === 'workspace' ? t('msg_ws_leave_title', { workspace: leaving.title }) : t('msg_leave_title', { name: leaving?.title ?? '' })}
+      body={leaving?.soleAdmin ? t('msg_ws_sole_admin_body', { workspace: leaving.title }) : leaving?.deleting ? t('msg_ws_delete_body') : leaving?.kind === 'workspace' ? t('msg_ws_leave_body') : leaving?.kind === 'channel' ? t('msg_ch_leave_body') : t('msg_leave_confirm')}
+      action={leaving?.soleAdmin ? t('msg_ws_sole_admin_action') : leaving?.deleting ? t('msg_ws_delete') : leaving?.kind === 'workspace' ? t('msg_ws_leave') : leaving?.kind === 'channel' ? t('msg_ch_leave') : t('msg_leave')} safe={!!leaving?.soleAdmin} />
     <ConfirmDialog open={!!archiving} onClose={() => setArchiving(null)} onConfirm={confirmArchive}
       title={t('msg_ch_archive_title', { name: archiving?.name ?? '' })} body={t('msg_ch_archive_body')} action={t('msg_ch_archive')} />
     {/* A link chosen in any message asks here first. */}

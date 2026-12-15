@@ -17,7 +17,7 @@ import { EmptyState } from '../../../components/art/EmptyState'
 import { CopyArt } from '../../../components/art/CopyArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
-import { AddIcon, ArchiveOutlineIcon, ChevronDownIcon, ChevronForwardIcon, EllipsisHorizontalIcon, LinkOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, NotificationsOffOutlineIcon, PersonAddOutlineIcon, SearchIcon, SettingsOutlineIcon, TimeOutlineIcon } from '../../../components/icons'
+import { AddIcon, ArchiveOutlineIcon, ChevronDownIcon, ChevronForwardIcon, EllipsisHorizontalIcon, LinkOutlineIcon, LockClosedOutlineIcon, LogOutOutlineIcon, NotificationsOffOutlineIcon, PersonAddOutlineIcon, SearchIcon, SettingsOutlineIcon, TimeOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
 import type { ChatSummary, Messenger, MessengerSnapshot } from '../../../services/messaging/messenger'
 import { useRowMenu } from '../RowMenu'
 import { HashIcon } from './messageIcons'
@@ -104,7 +104,7 @@ export default function Sidebar (p: SidebarProps) {
     const channels = active ? sorted.channels.get(ws.id) ?? [] : []
     const knocks = (ws.knocks ?? []).map(k => ({ ...k, workspace: wsName(ws) }))
     return <Box role="tabpanel" id={RAIL_PANEL_ID} aria-labelledby={`msg-rail-${ws.id}`} sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>
-      <WorkspaceHeader id={ws.id} name={wsName(ws)} icon={ws.x?.icon} waiting={!active} disabled={!messenger} onInvite={p.onInviteWorkspace} onInviteLink={p.onInviteLink} onSettings={p.onWorkspaceSettings} onLeave={p.onLeaveWorkspace} />
+      <WorkspaceHeader id={ws.id} name={wsName(ws)} icon={ws.x?.icon} waiting={!active} disabled={!messenger} onInvite={p.onInviteWorkspace} onInviteLink={p.onInviteLink} onSettings={p.onWorkspaceSettings} onLeave={p.onLeaveWorkspace} deletable={active && !!messenger?.canDeleteWorkspace(ws.id)} />
       {incoming}
       <Box component="nav" aria-label={wsName(ws)} sx={{ flex: 1, overflowY: 'auto', px: 1, pb: 1.5 }}>
         {messenger && knocks.length > 0 && <Box aria-live="polite" sx={{ px: 0.5, pt: 0.5 }}>
@@ -186,7 +186,7 @@ function ListHeader ({ title, action }: { title: string; action?: { label: strin
 }
 
 /** A workspace's name, which opens its menu: Invite people, Invite link, Workspace settings, Leave workspace. */
-function WorkspaceHeader ({ id, name, icon, waiting, disabled, onInvite, onInviteLink, onSettings, onLeave }: { id: string; name: string; icon?: string; waiting: boolean; disabled: boolean; onInvite: () => void; onInviteLink: () => void; onSettings: () => void; onLeave: () => void }) {
+function WorkspaceHeader ({ id, name, icon, waiting, disabled, onInvite, onInviteLink, onSettings, onLeave, deletable }: { id: string; name: string; icon?: string; waiting: boolean; disabled: boolean; onInvite: () => void; onInviteLink: () => void; onSettings: () => void; onLeave: () => void; /** nobody else is in it: Delete instead of Leave */ deletable: boolean }) {
   const { t } = useTranslation()
   const [menu, setMenu] = useState<HTMLElement | null>(null)
   const run = (action: () => void) => () => { setMenu(null); action() }
@@ -207,7 +207,7 @@ function WorkspaceHeader ({ id, name, icon, waiting, disabled, onInvite, onInvit
         <MenuItem key="settings" onClick={run(onSettings)}><ListItemIcon><SettingsOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_ws_settings')}</ListItemText></MenuItem>,
         <Divider key="d" component="li" role="separator" />,
       ]}
-      <MenuItem onClick={run(onLeave)} sx={{ color: 'error.main' }}><ListItemIcon sx={{ color: 'inherit' }}><LogOutOutlineIcon fontSize="small" /></ListItemIcon><ListItemText>{t('msg_ws_leave')}</ListItemText></MenuItem>
+      <MenuItem onClick={run(onLeave)} sx={{ color: 'error.main' }}><ListItemIcon sx={{ color: 'inherit' }}>{deletable ? <TrashOutlineIcon fontSize="small" /> : <LogOutOutlineIcon fontSize="small" />}</ListItemIcon><ListItemText>{t(deletable ? 'msg_ws_delete' : 'msg_ws_leave')}</ListItemText></MenuItem>
     </Menu>
   </Box>
 }

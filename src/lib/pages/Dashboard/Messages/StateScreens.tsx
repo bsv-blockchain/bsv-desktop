@@ -96,10 +96,10 @@ export function RemovedState ({ name, onBrowse }: { name: string; onBrowse?: () 
     action={onBrowse ? { label: t('msg_ch_browse'), onClick: onBrowse } : undefined} />
 }
 
-/** A channel with nothing in it yet: its topic, and Invite people. */
+/** A channel with nothing in it yet: its topic, and Invite people. Someone who joined later isn't told it's the start: it may not be. */
 export function ChannelStartState ({ name, topic, compact, onInvite, joinedLate }: { name: string; topic?: string; compact?: boolean; onInvite?: () => void; joinedLate?: boolean }) {
   const { t } = useTranslation()
-  return <EmptyState compact={compact} art={<HelloArt scale={compact ? 0.7 : 1} />} title={t('msg_ch_start_title', { name })} body={topic ? <bdi>{topic}</bdi> : t('msg_ch_start_body')}
+  return <EmptyState compact={compact} art={<HelloArt scale={compact ? 0.7 : 1} />} title={t(joinedLate ? 'msg_ch_joined_title' : 'msg_ch_start_title', { name })} body={topic ? <bdi>{topic}</bdi> : t('msg_ch_start_body')}
     action={onInvite ? { label: t('msg_invite_people'), onClick: onInvite } : undefined}
     extra={joinedLate ? <LateJoinNote /> : undefined} />
 }

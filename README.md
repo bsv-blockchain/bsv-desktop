@@ -73,6 +73,24 @@ cd bsv-desktop
 npm install
 ```
 
+### Local EPIC development
+
+The optional fixed-key invoice panel uses the current wallet on **Payments → Receive** and **Payments → Send**. Only enable it with a trusted development panel and a separate test profile. Mainnet approvals spend real funds.
+
+With the matching desktop integration checkout in `METANET` and the built [TS Stack EPIC candidate](https://github.com/bsv-blockchain/ts-stack/pull/1840) in `TS_STACK`, run the following from this checkout. Start the companion loopback service in a separate terminal.
+
+```sh
+export TS_STACK
+node "$METANET/integrations/epic-fixed-invoice/link.mjs" "$PWD"
+node "$METANET/integrations/epic-fixed-invoice/overlay.mjs"
+```
+
+```sh
+VITE_EPIC_LOCAL=1 BSV_DESKTOP_USER_DATA="$HOME/Library/Application Support/BSV Desktop EPIC Local" npm run dev
+```
+
+This mode uses the internal wallet and leaves the external HTTP bridge to the installed wallet. Normal development and packaged builds require neither the panel nor the service. Follow the companion checkout’s `integrations/epic-fixed-invoice/README.md` for the isolated two-wallet regtest.
+
 ### Development Mode
 
 Run the app in development mode with hot reload:

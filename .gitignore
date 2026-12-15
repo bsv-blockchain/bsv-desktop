@@ -40,4 +40,4 @@ openspec/
 /.env
 
 # Local EPIC development bundle
-/public/epic-local/
+/epic-local/

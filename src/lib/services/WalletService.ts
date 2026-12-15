@@ -77,7 +77,7 @@ import { clearWalletForHttpRoute } from '../../onWalletReady'
 // the direct-pay settings plus its retry and idempotency lists, and the record of message
 // box payments received automatically. Removing the wallet
 // from the device wipes them with everything else, except the keys below.
-const PAYMENT_STATE_KEY_PREFIXES = ['peerpay-outbox-v1:', 'nearby-payment-v1:', 'direct-pay-', RECEIVED_RECORDS_PREFIX]
+const PAYMENT_STATE_KEY_PREFIXES = ['epic-unsafe/', 'peerpay-outbox-v1:', 'nearby-payment-v1:', 'direct-pay-', RECEIVED_RECORDS_PREFIX]
 
 function isPaymentStateKey(key: string): boolean {
   return (ALL_DIRECT_PAY_SETTINGS_KEYS as readonly string[]).includes(key) || PAYMENT_STATE_KEY_PREFIXES.some(prefix => key.startsWith(prefix))

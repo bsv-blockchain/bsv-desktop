@@ -33,6 +33,8 @@ const keptPayments: Record<string, string> = {
 // What a signed-in device holds: payment state that must outlive a logout,
 // and wallet state that must not.
 const paymentState: Record<string, string> = {
+  [`epic-unsafe/${'ab'.repeat(32)}/issuer/${identity}`]: '{"marker":"invoice"}',
+  [`epic-unsafe/${'ab'.repeat(32)}/payer/${identity}`]: '{"attempt":"retry"}',
   [`peerpay-outbox-v1:${identity}:main`]: '[{"id":"out-1"}]',
   [`nearby-payment-v1:${identity}:main`]: '{"id":"near-1"}',
   'direct-pay-seen-v1:abc': '["k1"]',
@@ -48,6 +50,7 @@ const walletState: Record<string, string> = {
   permissionsConfig: '{}',
   [`brc100_recent_apps_${identity}`]: '[]',
   // Near misses of the preserved prefixes and key.
+  'epic-unsafe-cache': '{}',
   'peerpay-outbox-v2:x': '[]',
   'nearby-payment-v2:x': '{}',
   'direct-payments-cache': '{}',

@@ -3,18 +3,16 @@ import { useEffect, useRef, useState } from 'react'
 import { beginUserWalletOperation as beginOperation } from '../../../services/httpBridgeSession'
 import type { WalletInterface } from '@bsv/sdk'
 
-// Load the current linked build once per development page, including after hot reload.
-// An absolute URL keeps Vite from treating this generated public asset as source.
-const panelUrl = new URL('/epic-local/panel.js?v=' + Date.now(), window.location.origin).href
-
 /** The opt-in development bundle uses this account's existing signer and storage. */
 export default function LocalEpicInvoice({
   wallet,
   originator,
+  identity,
   role
 }: {
   wallet: WalletInterface
   originator: string
+  identity: string
   role: 'issuer' | 'payer'
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -24,14 +22,18 @@ export default function LocalEpicInvoice({
     let dispose: (() => void) | undefined
     const root = ref.current
     setError('')
+    // Resolve only on the opted-in dev server. Packaged Electron runs on file://.
+    const panelUrl = new URL('/epic-local/panel.js', window.location.href).href
     void import(/* @vite-ignore */ panelUrl)
       .then(async (module) => {
         if (!active || !root) return
         const stop = await module.mount(root, {
           wallet,
           originator,
+          expectedIdentity: identity,
           role,
           beginOperation,
+          onBalanceChange: () => window.dispatchEvent(new CustomEvent('balance-changed')),
           isCurrent: () => active
         })
         if (!active) stop()
@@ -45,7 +47,7 @@ export default function LocalEpicInvoice({
       active = false
       dispose?.()
     }
-  }, [wallet, originator, role])
+  }, [wallet, originator, identity, role])
   return (
     <Box
       component="section"

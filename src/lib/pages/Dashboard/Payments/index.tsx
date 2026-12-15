@@ -264,9 +264,10 @@ export default function Payments() {
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.3fr) minmax(0, .9fr)' }, gap: 3, alignItems: 'start' }}>
       <Paper elevation={0} sx={card}>
         <Tabs value={tab} onChange={(_, value) => { setTab(value); setError('') }} variant="fullWidth" sx={{ mb: 3, borderBottom: '1px solid', borderColor: 'divider' }} aria-label="Payment options"><Tab label="Send" value="send" icon={<ArrowOutwardOutlined sx={{ fontSize: 19 }} />} iconPosition="start" /><Tab label="Receive" value="receive" icon={<ArrowDownwardOutlined sx={{ fontSize: 19 }} />} iconPosition="start" /></Tabs>
-        {import.meta.env.DEV && import.meta.env.VITE_EPIC_LOCAL === '1' && chain === 'main' && !switchingNetwork && context.wallet && (
+        {import.meta.env.DEV && import.meta.env.VITE_EPIC_LOCAL === '1' && chain === 'main' && !switchingNetwork && identity && context.wallet && (
           <LocalEpicInvoice
             key={tab + identity}
+            identity={identity}
             role={tab === 'send' ? 'payer' : 'issuer'}
             wallet={context.wallet}
             originator={adminOriginator}

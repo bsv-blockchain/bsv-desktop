@@ -345,7 +345,8 @@ describe('payment requests, cards and cancels from the wrong person', () => {
     await quiet()
     expect(aliceSees()).toBeUndefined()
     expect(requestOf(bob, general, id)?.paid).toBeUndefined()
-    const bogus = alice.m.messagesOf(general).filter(m => /^Paid, /.test(m.body))
+    // Found by what they are: someone else's card shows as what it is, never its sender's text.
+    const bogus = alice.m.messagesOf(general).filter(m => m.person === carol.w && m.payment?.to === alice.w && m.payment.sats === 1000)
     expect(bogus.length).toBe(4)
     expect(bogus.every(m => m.kind === 'payment' && !m.payment!.verified)).toBe(true)
 
@@ -710,14 +711,14 @@ describe('a channel in someone else\'s workspace, a reused payment, junk in repl
     await carol.m.sendPayment(general, { sats: 1000, to: alice.w, for: id, txid: old }, 'Paid with an old payment')
     await flush(general, carol, alice)
     expect(message(alice, general, id)?.request?.paid).toBeUndefined()
-    expect(alice.m.messagesOf(general).find(m => m.body === 'Paid with an old payment')?.payment?.verified).toBeFalsy()
+    expect(alice.m.messagesOf(general).find(m => m.payment?.txid === old && m.payment.for === id)?.payment?.verified).toBeFalsy()
     // Control: a payment after the request settles it.
     const fresh = pay(alice.w, 1000)
     await carol.m.sendPayment(general, { sats: 1000, to: alice.w, for: id, txid: fresh }, 'Paid')
     expect(await until(() => !!message(alice, general, id)?.request?.paid, [alice.m, carol.m])).toBe(true)
     // A card that pays no request can still be checked against the older payment (it's a plain "paid you").
     await carol.m.sendPayment(general, { sats: 5000, to: alice.w, txid: old }, 'Paid earlier')
-    expect(await until(() => !!alice.m.messagesOf(general).find(m => m.body === 'Paid earlier')?.payment?.verified, [alice.m, carol.m])).toBe(true)
+    expect(await until(() => !!alice.m.messagesOf(general).find(m => m.payment?.txid === old && !m.payment.for)?.payment?.verified, [alice.m, carol.m])).toBe(true)
   }, 240_000)
 
   // Was: one member's edits of messages that never come filled the waiting list (200, each up to
@@ -791,7 +792,7 @@ describe('request amounts, figures in a currency, and identifiers in capitals', 
     const mine = await alice.m.sendRequest(general, { sats: 4000, to: carol.w, fiat: { currency: 'USD', value: 2 } }, '/request @Carol $2')
     const odd = await alice.m.sendRequest(general, { sats: 4000, to: carol.w, fiat: { currency: 'USD', value: -2 } }, '/request odd')
     await flush(general, bob, alice, carol)
-    const forged = carol.m.messagesOf(general).find(m => m.body === 'cheap, honest')!
+    const forged = carol.m.messagesOf(general).find(m => m.request?.sats === 5_000_000)!
     expect(forged.request).toEqual({ sats: 5_000_000, to: carol.w })
     // Alice's own: kept on her side; on Carol's, only the satoshis.
     expect(message(alice, general, mine)!.request!.fiat).toEqual({ currency: 'USD', value: 2 })
@@ -858,4 +859,70 @@ describe('known gaps', () => {
     }
     expect(applyLink(links, { h: sha256Hex('alice'), by: alice }, alice, [alice])).toBeDefined()
   })
+})
+
+// ── Found in the channels review (PR #175), fixed in the shared core ─────────────────────────────
+
+describe('gaps found in the channels review', () => {
+  // deleteWorkspace only looked at the workspace's own member list. A channel of it can have
+  // people who aren't in the workspace (invited to the channel directly, or a group DM turned into
+  // one of its channels), so "Nobody else is in it" was untrue: deleting left that channel and wiped
+  // its messages on all this profile's devices.
+  test('a workspace whose channel has someone else in it can\'t be deleted', async () => {
+    const server = new FakeServer()
+    const aliceKey = PrivateKey.fromRandom()
+    const alice = await device(server, aliceKey, 'Mac')
+    const bob = await device(server, PrivateKey.fromRandom(), 'Pixel', [alice.w])
+    const ws = await alice.m.createWorkspace('Solo')
+    const plans = await alice.m.createChannel(ws, 'plans', { private: true })
+    await alice.m.addPeople(plans, [bob.w])
+    expect(await until(() => bob.m.chat(plans)?.state === 'active' && alice.m.chat(plans)!.persons.includes(bob.w), [alice.m, bob.m], 200)).toBe(true)
+    // Bob is in #plans, not in the workspace.
+    expect(alice.m.chat(ws)!.persons).toEqual([alice.w])
+    expect(alice.m.canDeleteWorkspace(ws)).toBe(false)
+    await expect(alice.m.deleteWorkspace(ws)).rejects.toThrow()
+    expect(alice.m.chat(plans)!.state).toBe('active')
+  }, 180_000)
+
+  // join() kept the chat's old meta for a chat left or declined before, inviter included. Asked back
+  // in by someone else, this device sent "join me" to the new person but then only took an
+  // invitation from the old inviter's device, so it turned the new person's invitation down and
+  // stayed "joining" for good (the old inviter no longer lists it, so asking them again fails too).
+  test('someone who left a group DM can be added back by another person in it', async () => {
+    const server = new FakeServer()
+    const aliceKey = PrivateKey.fromRandom()
+    const bobKey = PrivateKey.fromRandom()
+    const carolKey = PrivateKey.fromRandom()
+    const [A, B, C] = [aliceKey, bobKey, carolKey].map(k => k.toPublicKey().toString())
+    const alice = await device(server, aliceKey, 'Mac', [B, C])
+    const bob = await device(server, bobKey, 'Pixel', [A, C])
+    const carol = await device(server, carolKey, 'iPhone', [A, B])
+    const all = [alice.m, bob.m, carol.m]
+    const dm = await alice.m.startChat([bob.w, carol.w], 'Trip')
+    expect(await until(() => [bob, carol].every(d => d.m.chat(dm)?.state === 'active') && [alice, bob].every(d => d.m.chat(dm)!.persons.length === 3), all, 200)).toBe(true)
+    await settle(...all)
+    await carol.m.leave(dm)
+    expect(await until(() => [alice, bob].every(d => !d.m.chat(dm)!.persons.includes(carol.w)), all, 200)).toBe(true)
+    await settle(...all)
+    await bob.m.addPeople(dm, [carol.w])
+    expect(await until(() => carol.m.chat(dm)?.state === 'active', all, 200)).toBe(true)
+    const id = await bob.m.send(dm, 'welcome back')
+    expect(await until(() => carol.m.messagesOf(dm).some(m => m.id === id), all, 200)).toBe(true)
+  }, 300_000)
+
+  // The member whose link it was may add a newcomer to the workspace's open channels (so joining
+  // doesn't wait for an offline creator), but only the channel's creator or a workspace admin could
+  // give its state. With them offline, the newcomer was in #general with no state: no topic, no
+  // admins, no archived flag, until the creator next opened Messages.
+  test('a newcomer added to #general by the member whose link it was gets the channel\'s state', async () => {
+    const { server, alice, bob, carol, ws, general } = await team()
+    const link = await bob.m.createInviteLink(ws)
+    await settle(alice.m, bob.m, carol.m)
+    await alice.m.close()
+    const dave = await device(server, PrivateKey.fromRandom(), 'Laptop')
+    await dave.m.joinWithLink(link)
+    expect(await until(() => dave.m.chat(general)?.state === 'active', [bob.m, carol.m, dave.m], 200)).toBe(true)
+    expect(await until(() => dave.m.chat(general)?.x?.kind === 'channel', [bob.m, carol.m, dave.m])).toBe(true)
+    expect(dave.m.chat(general)!.x!.admins).toEqual([alice.w])
+  }, 300_000)
 })

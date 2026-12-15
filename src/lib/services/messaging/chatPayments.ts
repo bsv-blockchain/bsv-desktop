@@ -57,6 +57,12 @@ export function takeChatPayment (ctx: string, recipient: string, now = Date.now(
   return { chat: a.chat, ctx, ...(c ? { verb: c.verb, label: c.label, ...(c.bound ? { bound: c.bound } : {}), ...(c.for ? { for: c.for } : {}), ...(c.memo ? { memo: c.memo } : {}) } : {}) }
 }
 
+/** The request an armed Pay screen would pay (its chat and message), checked again just before paying. */
+export function armedRequest (ctx: string, now = Date.now()): { chat: string; for: string } | undefined {
+  const a = armed
+  return a && ctx && a.ctx === ctx && a.until >= now && a.command?.for ? { chat: a.chat, for: a.command.for } : undefined
+}
+
 const REF = /^[0-9A-Za-z_-]{1,200}$/
 
 /** A row's chat, as kept: a chat id, a known verb, ids that are ids. Anything else isn't a chat payment. */

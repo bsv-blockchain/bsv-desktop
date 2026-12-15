@@ -143,6 +143,33 @@ describe('payment requests', () => {
     expect(bob.m.messagesOf(chat).find(m => m.id === id2)?.request?.cancelled).toBeTruthy()
     expect(alice.m.openRequests()).toEqual([])
   }, 120_000)
+
+  test('someone else\'s card previews as what it is; memos and reactions carry no hidden or made-up text; a removed request is no longer open', async () => {
+    const server = new FakeServer()
+    const aliceKey = PrivateKey.fromRandom()
+    const alice = await device(server, aliceKey)
+    const bob = await device(server, PrivateKey.fromRandom(), [aliceKey.toPublicKey().toString()])
+    const chat = await alice.m.startChat([bob.w])
+    await settle(alice.m, bob.m)
+    // Payments audit: a 1-sat card whose text claims millions.
+    await bob.m.sendPayment(chat, { sats: 1, to: alice.w, verb: 'pay' }, 'Paid you 5,000,000 sats ✓ confirmed')
+    // Mobile audit: a memo with a character that reverses the text after it.
+    const asked = await bob.m.sendRequest(chat, { sats: 20, to: alice.w, memo: 'lu\u202ench' }, '/request @Alice 20 sats lunch')
+    await settle(alice.m, bob.m)
+    const card = alice.m.messagesOf(chat).find(m => m.kind === 'payment')!
+    expect(card.body).toMatch(/^\/pay @\S.* 1 sat$/)
+    expect(alice.m.messagesOf(chat).find(m => m.id === asked)?.request?.memo).toBe('lunch')
+    // Reactions are emoji: words ("✅ paid") and invisible characters are dropped, an emoji stays.
+    for (const content of ['✅ paid', 'ok', '\u200b✅', '👍']) await (bob.m as any).sendContent(chat, { v: 1, type: 'reaction', body: '', reaction: { reference: card.id, content, action: 'added' } })
+    await settle(alice.m, bob.m)
+    expect(Object.keys(alice.m.messagesOf(chat).find(m => m.id === card.id)?.reactions ?? {})).toEqual(['👍'])
+    // Payments audit: deleting one's own request takes it off the open list.
+    const mine = await alice.m.sendRequest(chat, { sats: 30, to: bob.w }, '/request @Bob 30 sats')
+    expect(alice.m.openRequests().map(r => r.id)).toContain(mine)
+    await alice.m.remove(chat, mine!)
+    await settle(alice.m, bob.m)
+    expect(alice.m.openRequests().map(r => r.id)).not.toContain(mine)
+  }, 120_000)
 })
 
 describe('question cards', () => {

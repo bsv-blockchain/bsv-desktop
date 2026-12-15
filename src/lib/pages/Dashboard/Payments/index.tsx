@@ -45,7 +45,8 @@ import { INSUFFICIENT_FUNDS, sendErrorMessage } from './payFlow'
 import { identityName } from '../../../utils/identityNames'
 import { toast } from '../../../utils/toast'
 import { addToOutbox, markOutboxDelivered, outboxStorageKey, readOutbox, subscribeOutbox } from './outbox'
-import { takeChatPayment } from '../../../services/messaging/chatPayments'
+import { armedRequest, takeChatPayment } from '../../../services/messaging/chatPayments'
+import { getMessenger } from '../../../services/messaging/messagingStore'
 import { ArrowForwardIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, QrCodeOutlineIcon, RefreshIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
@@ -474,6 +475,14 @@ export default function Payments() {
       release = beginUserWalletOperation()
       const verifiedTarget = parsePaymentTarget(review.target.recipient, chain)
       if (verifiedTarget.kind !== review.target.kind || !validAmount(review.amount)) throw new Error(t('payy_check_again'))
+      // Paying a chat's request: still open (not cancelled, removed or paid meanwhile, perhaps on
+      // another device), and not already paid from here.
+      const asked = armedRequest(chatContext.current)
+      if (asked) {
+        const m = getMessenger()?.messagesOf(asked.chat).find(x => x.id === asked.for)
+        if (!m?.request || m.deleted || m.request.paid || m.request.cancelled) throw new Error(t('payy_request_changed'))
+        if ((outboxKey ? readOutbox(outboxKey) ?? [] : []).some(row => row.chat?.chat === asked.chat && row.chat.for === asked.for)) throw new Error(t('payy_already_prepared'))
+      }
       if (review.target.kind === 'identity') {
         const target = review.target
         const messageBox = messageBoxAvailable ? async () => {

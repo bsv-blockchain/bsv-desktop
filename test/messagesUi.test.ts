@@ -5,6 +5,8 @@
  * the link dialog's address.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   agoParts, channelLinkUrl, excerpt, gridMove, groupThreads, mentionCandidates, parseChannelLink, pickRail, railCounts, railOf, reactionPills, reactorNames,
   requestKind, shortcutAction, sortChats, storageFrequentStore, withScheme, workspaceOf, DMS, LINK_DAYS, type ChatLike,
@@ -806,5 +808,20 @@ describe('confirming a /request typed in a currency', () => {
     expect(recheckRequest(4000, 4000)).toEqual({ kind: 'send' })
     expect(recheckRequest(4000, 4100)).toEqual({ kind: 'changed', sats: 4100 })
     expect(recheckRequest(4000, { error: 'rate', currency: 'AUD' })).toEqual({ kind: 'refuse', error: { error: 'rate', currency: 'AUD' } })
+  })
+})
+
+// No DOM test environment here: a structural check of the hook (ChatCommands.tsx).
+describe('a /request stays in the chat it was typed in', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/lib/pages/Dashboard/Messages/ChatCommands.tsx'), 'utf8')
+  test('another chat opened during the rate lookup gets no sheet', () => {
+    // The check sits after the rate lookup and before the sheet is shown.
+    expect(source).toMatch(/const sats = await toSats\(cmd\.amount\)\s+(?:\/\/[^\n]*\n\s+)*if \(openChat\.current !== chat\.id\) return false/)
+    expect(source).toMatch(/setAsking\(\{ chat: chat\.id, to, sats/)
+  })
+  test('confirming posts to the chat it was typed in, and only while it is open', () => {
+    expect(source).toMatch(/if \(!send \|\| !a \|\| a\.chat !== chat\.id\) \{ done\?\.\(false\); return \}/)
+    expect(source).toMatch(/messenger\.sendRequest\(a\.chat, /)
+    expect(source).not.toMatch(/messenger\.sendRequest\(chat\.id, /)
   })
 })

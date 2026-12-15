@@ -61,8 +61,12 @@ export function useChatCommands ({ chat, messenger, me, nameOf, bound }: { chat:
   const { contacts } = useContacts()
   const rates = useContext(ExchangeRateContext) as { satoshisPerUSD?: number; whenUpdated?: unknown }
   const [responses, setResponses] = useState<LocalResponse[]>([])
-  const [asking, setAsking] = useState<{ to: string; sats: number; memo?: string; fiat?: { currency: string; value: number } } | null>(null)
+  /** a /request waiting on its sheet, with the chat it was typed in (where it goes, and only there) */
+  const [asking, setAsking] = useState<{ chat: string; to: string; sats: number; memo?: string; fiat?: { currency: string; value: number } } | null>(null)
   const answer = useRef<((done: boolean) => void) | null>(null)
+  /** the chat on screen now: a command that waited (a rate lookup) checks it's still the one it was typed in */
+  const openChat = useRef(chat.id)
+  openChat.current = chat.id
   // Local responses belong to this chat view only. A /request still waiting to be confirmed is
   // answered no when the chat changes or the view goes, so the composer never waits forever.
   const settle = () => { const done = answer.current; answer.current = null; done?.(false) }
@@ -137,13 +141,16 @@ export function useChatCommands ({ chat, messenger, me, nameOf, bound }: { chat:
         if (to === me) return refuse({ error: 'self' })
         if (!chat.persons.includes(to)) return refuse({ error: 'notHere', name: nameOf(to) })
         const sats = await toSats(cmd.amount)
+        // Another chat was opened while the rate was read (up to 5 s): the sheet would come up
+        // there and post this chat's request to its people. Nothing is asked; the draft stays.
+        if (openChat.current !== chat.id) return false
         if (typeof sats !== 'number') return refuse(sats)
         // It moves nothing, but it asks someone for money: one look first. A /request still waiting
         // on its sheet is answered "not sent" first, so its composer isn't left waiting for good.
         settle()
         return await new Promise<boolean>(resolve => {
           answer.current = resolve
-          setAsking({ to, sats, memo: cmd.memo, ...('fiat' in cmd.amount ? { fiat: cmd.amount.fiat } : {}) })
+          setAsking({ chat: chat.id, to, sats, memo: cmd.memo, ...('fiat' in cmd.amount ? { fiat: cmd.amount.fiat } : {}) })
         })
       }
       case 'cancel': {
@@ -173,9 +180,10 @@ export function useChatCommands ({ chat, messenger, me, nameOf, bound }: { chat:
     const done = answer.current
     answer.current = null
     setAsking(null)
-    if (!send || !a) { done?.(false); return }
+    // Only into the chat it was typed in, and only while that chat is the one on screen.
+    if (!send || !a || a.chat !== chat.id) { done?.(false); return }
     try {
-      await messenger.sendRequest(chat.id, a, commandLine('request', [`@${nameOf(a.to)}`, satsLabel(a.sats), a.memo]))
+      await messenger.sendRequest(a.chat, { to: a.to, sats: a.sats, ...(a.memo ? { memo: a.memo } : {}), ...(a.fiat ? { fiat: a.fiat } : {}) }, commandLine('request', [`@${nameOf(a.to)}`, satsLabel(a.sats), a.memo]))
       done?.(true)
     } catch (error) { toast.error(friendlyError(error)); done?.(false) }
   }
@@ -183,9 +191,11 @@ export function useChatCommands ({ chat, messenger, me, nameOf, bound }: { chat:
   /** Pays a request asked of you: the Pay screen, filled in, then a card that settles it. */
   const payRequest = useCallback((m: ChatMessage) => {
     if (!m.request) return
-    // A payment to them for at least this much is saved and not delivered yet (its card comes once
-    // it is): paying again from here would pay twice. Its delivery is retried from Saved payments.
-    if (me && undeliveredTo(readOutbox(outboxStorageKey(me, chain)), m.person, m.request.sats)) {
+    // Not paid again from here when: a payment to them for at least this much isn't delivered yet (its
+    // delivery is retried from Saved payments), this request was paid from here and its card isn't in
+    // the chat yet, or the saved payments can't be read.
+    const rows = me ? readOutbox(outboxStorageKey(me, chain)) : []
+    if (rows === null || (me && undeliveredTo(rows, m.person, m.request.sats)) || rows.some(row => row.chat?.chat === chat.id && row.chat.for === m.id)) {
       toast.info(t('payy_already_prepared'), { action: { label: t('payy_saved_title'), onClick: () => history.push('/dashboard/payments?tab=send') } })
       return
     }

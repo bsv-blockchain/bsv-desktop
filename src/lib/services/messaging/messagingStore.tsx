@@ -201,6 +201,11 @@ export function MessagingHost () {
     return () => window.removeEventListener('payment-sent', onSent)
   }, [])
 
+  // Messages can be open but not ready when a payment is delivered (postCards then does nothing):
+  // due cards go as soon as it's ready, not only the next time it opens.
+  const ready = useMessagesSelector(s => s.status === 'ready')
+  useEffect(() => { if (ready) void postCards() }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Posts the cards of delivered chat payments that aren't in their chats yet (from the outbox). */
   async function postCards () {
     const messenger = current

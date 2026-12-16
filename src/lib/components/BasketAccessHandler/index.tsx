@@ -22,7 +22,7 @@ const BasketAccessHandler = () => {
     const moreCount = useMoreRequestCount()
     const blockApp = useBlockApp()
     const lookalikeOf = useSiteLookalike(basketAccessModalOpen ? basketRequests[0]?.originator : undefined)
-    const duration = usePromptDuration('basket', basketRequests[0]?.requestID, !!basketRequests[0])
+    const duration = usePromptDuration('basket', basketRequests[0]?.requestID, !!basketRequests[0], false, basketRequests[0]?.originator)
 
     // "Allow all": the same site's other basket requests, each granted as Allow grants one.
     const { targets, skipping, markGranted, unmark } = useAllowAll(

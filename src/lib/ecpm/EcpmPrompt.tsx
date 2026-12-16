@@ -52,6 +52,7 @@ export function EcpmPrompt ({ session, onFocusRequested }: { session: EcpmSessio
           denyLabel={t('dont_allow')}
           onDeny={() => pending.answer(false)}
           primaryLabel={once ? t('ecpm_allow_once') : t('ecpm_allow_5_min')}
+          compactPrimaryLabel={once ? t('ecpm_allow_once') : t('ecpm_allow_5_min_short')}
           onPrimary={() => pending.answer(true)}
           requestKey={`${request.originator}|${request.logicalProtocolID}|${request.point}`}
           denyAutoFocus={!!request.privileged}

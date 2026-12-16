@@ -47,6 +47,8 @@ import PrivacyPolicy from './pages/Policies/privacy'
 import UsagePolicy from './pages/Policies/usage'
 import NetworkSettingsDialog from './components/NetworkSettingsDialog'
 import CertTrustSheet from './components/CertTrustSheet'
+import ApprovalPanelHost from './components/permissions/ApprovalPanel'
+import SavedEverywhereNotice from './components/permissions/SavedEverywhereNotice'
 
 interface UserInterfaceProps {
   onWalletReady: (wallet: WalletInterface) => Promise<(() => void) | undefined>;
@@ -90,6 +92,8 @@ const UserInterface: React.FC<UserInterfaceProps> = ({ onWalletReady, nativeHand
                 <SystemNotifications />
                 <GroupPermissionHandler />
                 <CounterpartyPermissionHandler />
+                <ApprovalPanelHost />
+                <SavedEverywhereNotice />
                 <UpdateNotificationWrapper />
                 <NetworkSettingsDialog />
                 <CertTrustSheet />

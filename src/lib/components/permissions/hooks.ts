@@ -16,7 +16,9 @@ import { scopeFor } from './queueChoice'
 import { blockAppNow, currentBlockScope, unblockAppNow } from './blockedApps'
 import { DURATION_LABEL_KEYS, durationsFor, grantArgs, isEphemeral, readDuration, writeDuration, type Duration, type PromptKind } from './promptDuration'
 import { sessionGrants } from './sessionGrants'
-import { siteLabel } from './site'
+import { isInsecureOrigin, siteLabel } from './site'
+import { siteTrust } from './siteTrust'
+import { useSiteLookalike } from './LookalikeSiteWarning'
 
 const FIAT = ['USD', 'EUR', 'GBP']
 
@@ -190,15 +192,20 @@ const localStore = () => { try { return typeof localStorage === 'undefined' ? nu
  * `argsFor(requestID)` gives the grant arguments for a request and, when it is granted, remembers
  * the choice (and an "Until I lock" approval); call it once per request actually granted.
  */
-export function usePromptDuration (kind: PromptKind, requestID: string | undefined, enabled = true, withSpending = false) {
+export function usePromptDuration (kind: PromptKind, requestID: string | undefined, enabled = true, withSpending = false, originator?: string) {
   const { t } = useTranslation()
+  // "All from this site" (siteTrust.ts): per request, off until ticked. Not for "Once", nor for a
+  // site that isn't secure or imitates another one.
+  const [trustPick, setTrustPick] = useState<{ requestID?: string; on: boolean }>({ on: false })
+  const lookalike = useSiteLookalike(enabled ? originator : undefined)
+  const trustable = !!originator && !isInsecureOrigin(originator) && !lookalike
   const [last, setLast] = useState<Duration>(() => readDuration(localStore(), kind))
   const [chosen, setChosen] = useState<{ requestID?: string; scope: Duration }>({ scope: last })
   const offered = durationsFor(kind, withSpending)
   const picked = scopeFor(chosen, requestID, last)
   // A choice the prompt no longer offers (a group's spending limit ticked) falls back to "Always".
   const duration: Duration = offered.includes(picked) ? picked : offered[offered.length - 1]
-  const options = offered.map(key => ({ key, label: t(DURATION_LABEL_KEYS[key]) }))
+  const options = offered.map(key => ({ key, label: t(DURATION_LABEL_KEYS[key]), phrase: t(`prompts_duration_phrase_${key}`) }))
 
   const argsFor = useCallback((id: string) => {
     const args = grantArgs(duration)
@@ -209,11 +216,18 @@ export function usePromptDuration (kind: PromptKind, requestID: string | undefin
     return args
   }, [duration])
 
-  /** After the answer: remember the choice for the next prompt of this kind. */
+  const trustOffered = trustable && duration !== 'once'
+  const trustOn = trustOffered && trustPick.requestID === requestID && trustPick.on
+
+  /** After the answer: remember the choice for the next prompt of this kind (and the site's trust, if ticked). */
   const commit = useCallback(() => {
     writeDuration(localStore(), kind, duration)
     setLast(duration)
-  }, [kind, duration])
+    if (trustOn && originator) {
+      siteTrust.set(currentBlockScope(), originator, duration)
+      try { getWalletService().permissionQueue.grantTrustedWaiting(originator, requestID) } catch (error) { console.warn('[prompts] trusted waiting grants failed:', error) }
+    }
+  }, [kind, duration, trustOn, originator, requestID])
 
   return {
     duration,
@@ -226,8 +240,8 @@ export function usePromptDuration (kind: PromptKind, requestID: string | undefin
           onChange: (next: Duration) => setChosen({ requestID, scope: next }),
           variant: 'pills' as const,
           label: t('prompts_duration_label'),
-          // A stored approval is a permission token: a small transaction, which may cost a fee.
-          hint: isEphemeral(duration) ? undefined : t('perm_fee_note'),
+          // Where a lasting approval is kept shows once it's saved (SavedEverywhereNotice), not before.
+          trust: trustOffered ? { checked: trustOn, onChange: (on: boolean) => setTrustPick({ requestID, on }) } : null,
         }
       : null,
   }

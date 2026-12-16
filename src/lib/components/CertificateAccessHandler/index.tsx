@@ -35,7 +35,7 @@ const CertificateAccessHandler = () => {
   const moreCount = useMoreRequestCount()
   const blockApp = useBlockApp()
   const lookalikeOf = useSiteLookalike(certificateAccessModalOpen ? certificateRequests[0]?.originator : undefined)
-  const duration = usePromptDuration('certificate', certificateRequests[0]?.requestID, !!certificateRequests[0])
+  const duration = usePromptDuration('certificate', certificateRequests[0]?.requestID, !!certificateRequests[0], false, certificateRequests[0]?.originator)
 
   const [granting, setGranting] = useState(false)
   const [denying, setDenying] = useState(false)

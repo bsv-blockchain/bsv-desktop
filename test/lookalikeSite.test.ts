@@ -120,7 +120,7 @@ describe('prompt wiring', () => {
   it('asks for a deliberate answer: "… anyway", no ⌘↵, focus on Don\'t allow', () => {
     expect(sheet).toMatch(/const canApprove = !disabled && !blockedReason && !deliberate/)
     expect(sheet).toMatch(/const denyAutoFocus = denyFocus \|\| deliberate/)
-    expect(sheet).toMatch(/\{!deliberate && <KeyCap>/)
+    expect(sheet).toMatch(/\{!deliberate && !compact && <KeyCap>/)
     const handlers: Array<[string, RegExp]> = [
       ['components/SpendingAuthorizationHandler/index.tsx', /insecure \|\| lookalikeOf \? t\('perm_pay_anyway'/],
       ['components/BasketAccessHandler/index.tsx', /insecure \|\| lookalikeOf \? t\('perm_allow_anyway'\)/],

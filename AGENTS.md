@@ -107,11 +107,18 @@ The React app uses two primary contexts:
 [wallet snapshot bytes from WalletManager]
 ```
 
-**Config includes**: `wabUrl`, `network`, `storageUrl`, `messageBoxUrl`, `authMethod`, `useWab`, `useRemoteStorage`, `useMessageBox`, and for recovery-phrase wallets `mnemonicProfiles` (`{ active, profiles: [{ index, name, identityKey }] }`)
+**Config includes**: `wabUrl`, `network`, `storageUrl`, `messageBoxUrl`, `authMethod`, `useWab`, `useRemoteStorage`, `useMessageBox`, and for recovery-phrase wallets `mnemonicProfiles` (`{ active, profiles: [{ index, name?, identityKey?, network, restorePending?, deleted? }], order?, hidden? }`; `network` is the open profile's)
 
 ### Wallet Profiles (recovery-phrase wallets)
 
 `loginType: 'mnemonic'` wallets use `MnemonicProfileWalletManager` (`src/lib/services/`), which gives the existing profile dialog in `Menu.tsx` its `listProfiles` / `addProfile` / `switchProfile`. Profile n derives primary `m/0'/n'` and privileged `m/1'/n'`, the same scheme as BSV Wallet; profile 0 is the original wallet. The saved `primaryKeyHex` secret is always profile 0 (it anchors the phrase); the wallet snapshot holds the key of the profile that was open. Indices are append-only, so adding profiles in the same order on a new device restores the same identities. WAB and `mnemonic-advanced` wallets keep `CWIStyleWalletManager`'s own profiles.
+
+The records follow the phone apps' profile store (`@bsv/expo-wallet-toolbox` `core/profiles/profileStore.ts`, used by BSV Wallet and the BSV Wallet app), so a phrase means the same profiles everywhere:
+- **Names** are optional and private, at most 24 characters (counted by character) for a new or renamed profile; older saved names stay. An unnamed profile shows `profile_label` ("Profile n+1", `services/profileLabel.ts`); the label is never saved or sent. The names older versions saved for unnamed profiles ("Default", "Profile n+1") read back as unnamed. Two live profiles never show the same text.
+- **Network per profile**: each record has `network`. A new profile starts on the wallet's network; a network change in Settings moves only the open profile. `WalletService.switchMnemonicProfile` opens a profile on another network by reopening the wallet there (the same close, reopen and rollback as `applyNetworkSettings`, in `_reopenOnNetwork`); `config.network` always equals the open profile's network (a profile is stamped with the network it opens on). After such a switch the snapshot can hold another profile's key of the same phrase; start-up accepts it (`profileIndexOfKey`), still only for keys this phrase derives. Copy to phone offers only the profiles on the wallet's network now.
+- **Removed** (`deleted: true`, never profile 0): a marker that keeps the index, left out of every list, the layout and switching. Desktop does not remove profiles itself (it hides them); markers come from a copy, whose offer carries the sender's `removed` indices (an optional field, `walletCopy/protocol.ts`). A gap in a copy that is not marked removed is an unnamed live profile.
+- **Discovery** (`services/profileDiscovery.ts`): after a phrase import, probe profiles 1, 2, … for a remote backup (the phone's backup cache) and register each found one with `restorePending` networks; a removed profile is passed over. The probe is passed in; the backup client and the restore that clears `restorePending` belong to the backup cache work.
+- **Desktop only**: `order` and `hidden` (display, `services/profileOrder.ts`). Network names differ from the phone's: desktop `ttn` is the phone's `teratest`; map it at every boundary that crosses to a phone. Desktop `tstn` (the toolbox's `tstn`, real proof of work) has no phone counterpart: the phone's `scaletest` is the toolbox's `regtest`.
 
 **Critical Implementation**:
 - Config restoration happens in **early useEffect** (before wallet manager creation)

@@ -58,7 +58,9 @@ export default function YourDevices () {
   const history = useHistory()
   const { loginType, activeProfile, managers, chain, saveEnhancedSnapshot } = useContext(WalletContext)
   const identityKey = activeProfile?.identityKey || ''
-  const profiles = profilesOf(managers.walletManager, activeProfile?.name || '', identityKey)
+  const profiles = profilesOf(managers.walletManager, activeProfile?.name || '', identityKey, chain)
+  // Profiles removed on this wallet: a copy keeps them removed on the other device.
+  const removed: number[] = (managers.walletManager as any)?.removedIndices?.() ?? []
   /** the wallet's own identity (profile 0): the device list and Copy from phone are per wallet */
   const walletKey = profiles.find(p => p.index === 0)?.identityKey || identityKey
   const [devices, setDevices] = useState<CopiedDevice[]>(() => readDevices(walletKey))
@@ -71,7 +73,7 @@ export default function YourDevices () {
     const manager: any = managers.walletManager
     if (manager instanceof MnemonicProfileWalletManager) {
       const before = manager.profileRecords().length
-      manager.adoptProfiles(copied.offer.profiles.map(p => ({ index: p.index, name: p.name })), { keepNames: true, keepActive: true })
+      manager.adoptProfiles(copied.offer.profiles.map(p => ({ index: p.index, name: p.name })), { keepNames: true, keepActive: true, removed: copied.offer.removed ?? [], network: copied.chain })
       if (manager.profileRecords().length !== before) {
         await secrets.persistSnapshot(saveEnhancedSnapshot())
         window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
@@ -131,7 +133,7 @@ export default function YourDevices () {
       </>}
       <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'balance', maxWidth: '64ch', mt: 2 }}>{t('copy_list_hint')}</Typography>
 
-      <CopyToPhoneSheet open={open === 'to'} onClose={() => setOpen(null)} identityKey={walletKey} chain={chain as any}
+      <CopyToPhoneSheet open={open === 'to'} onClose={() => setOpen(null)} identityKey={walletKey} chain={chain as any} removed={removed}
         profiles={profiles}
         onCopied={device => { rememberDevice(walletKey, { ...device, direction: 'to' }); setDevices(readDevices(walletKey)) }}
         onOpenBackup={() => history.push('/dashboard/settings/backup')} />
@@ -142,14 +144,19 @@ export default function YourDevices () {
   )
 }
 
-interface ProfileChoice { index: number, name: string, identityKey: string, active: boolean }
+/** `name` is the saved name ('' for the default label) and is what a copy sends; `label` is what the screen shows. */
+interface ProfileChoice { index: number, name: string, label: string, identityKey: string, active: boolean }
 
-function profilesOf (manager: any, openName: string, openKey: string): ProfileChoice[] {
+/**
+ * The profiles a copy can offer: those on the wallet's network now. A profile on another network
+ * keeps its records under that network, so it is copied while the wallet is on that network.
+ */
+function profilesOf (manager: any, openName: string, openKey: string, chain: string): ProfileChoice[] {
   try {
-    const records = manager?.profileRecords?.() as ProfileChoice[] | undefined
-    if (records?.length) return [...records].sort((a, b) => Number(b.active) - Number(a.active))
+    const records = manager?.profileRecords?.() as Array<ProfileChoice & { network?: string }> | undefined
+    if (records?.length) return records.filter(r => !r.network || r.network === chain).sort((a, b) => Number(b.active) - Number(a.active))
   } catch { /* fall back to the open profile */ }
-  return openKey ? [{ index: 0, name: openName, identityKey: openKey, active: true }] : []
+  return openKey ? [{ index: 0, name: openName, label: openName, identityKey: openKey, active: true }] : []
 }
 
 function artFor (state: CopyToPhoneState | null): CopyArtMode {
@@ -162,9 +169,9 @@ function artFor (state: CopyToPhoneState | null): CopyArtMode {
   }
 }
 
-function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopied }: {
+function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, removed, onCopied }: {
   open: boolean, onClose: () => void, identityKey: string, chain: 'main' | 'test' | 'ttn' | 'tstn'
-  profiles: ProfileChoice[], onCopied: (device: CopiedDevice) => void, onOpenBackup: () => void
+  profiles: ProfileChoice[], removed: number[], onCopied: (device: CopiedDevice) => void, onOpenBackup: () => void
 }) {
   const { t } = useTranslation()
   const reauth = useReauth()
@@ -214,6 +221,7 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
         profiles: picked.map(p => ({ index: p.index, name: p.name, identityKey: p.identityKey, color: readProfileColor(p.identityKey) })),
         includes: ['records', 'settings', 'notes', 'contacts', 'apps'],
         getMnemonic: () => secrets.getMnemonic(),
+        removed,
         localBundle: () => bundleFor(picked),
         onState: setState,
       })
@@ -277,7 +285,7 @@ function CopyToPhoneSheet ({ open, onClose, identityKey, chain, profiles, onCopi
       {profiles.map(p => (
         <FormControlLabel key={p.index} sx={{ m: 0, px: 1.5, py: 1, borderRadius: 2.5, bgcolor: theme => theme.tokens.fillTertiary, gap: 1 }}
           control={<Checkbox checked={chosen.includes(p.index)} onChange={(_, on) => setChosen(c => on ? [...c, p.index] : c.filter(i => i !== p.index))} />}
-          label={<Stack direction="row" alignItems="center" gap={1.25}><WalletAvatar name={p.name} identityKey={p.identityKey} size={28} /><Box><Typography variant="subtitle2">{p.name}</Typography><Typography variant="caption" color="text.secondary" sx={{ fontFamily: theme => theme.fonts.mono }}>{short(p.identityKey)}</Typography></Box></Stack>} />
+          label={<Stack direction="row" alignItems="center" gap={1.25}><WalletAvatar name={p.label} identityKey={p.identityKey} size={28} /><Box><Typography variant="subtitle2">{p.label}</Typography><Typography variant="caption" color="text.secondary" sx={{ fontFamily: theme => theme.fonts.mono }}>{short(p.identityKey)}</Typography></Box></Stack>} />
       ))}
     </Stack>
     actions = <Button variant="contained" fullWidth size="large" disabled={!selectedProfiles.length} onClick={() => void begin(chosen)}>{t('copy_continue')}</Button>

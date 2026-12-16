@@ -23,6 +23,7 @@
 
 import { sdk } from '@bsv/wallet-toolbox-client';
 import type { NetworkSettings } from './networkConfig';
+import { isMutatingStorageMethod, noteWalletChanged } from './services/backupCache/changeSignal';
 
 type WalletStorageProvider = sdk.WalletStorageProvider;
 type WalletServices = sdk.WalletServices;
@@ -163,6 +164,9 @@ export class StorageElectronIPC implements WalletStorageProvider {
       error.message = message;
       throw error;
     }
+
+    // A successful write cues the debounced backup push (services/backupCache/changeSignal.ts).
+    if (isMutatingStorageMethod(method)) noteWalletChanged(this.identityKey, this.chain);
 
     return result.result as T;
   }

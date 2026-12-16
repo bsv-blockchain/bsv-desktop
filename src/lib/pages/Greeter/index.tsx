@@ -21,6 +21,7 @@ import RecoveryPhrase from '../../components/RecoveryPhrase'
 import { dragRegion } from '../../components/shell/windowChrome'
 import AppLogo from '../../components/AppLogo'
 import { getWalletService } from '../../hooks/useWalletService'
+import { markRestoreChecked } from '../../services/backupCache/firstOpen'
 import QrScanner from '../Dashboard/Payments/QrScanner'
 import { recoveryOptionsFor } from '../Recovery/recoveryOptions'
 import { derivePresentationKeyFromMnemonic } from '../../utils/keyMaterial'
@@ -289,6 +290,8 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       }
       secrets.setKeyHex(material.keyHex)
       secrets.setMnemonic(material.mnemonic)
+      // A phrase made here has no backup to look for: no request to the backup service on first open.
+      if (mode === 'create') { try { markRestoreChecked(material.identityKey, getWalletService().selectedNetwork) } catch { /* the first open looks once, which is harmless */ } }
       if (!manager.authenticated || !manager.underlying) {
         // A failed service build can leave SimpleWalletManager authenticated with
         // no underlying wallet. Reset only that in-memory manager for a retry.

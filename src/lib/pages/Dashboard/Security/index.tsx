@@ -20,6 +20,7 @@ import { useEmergencyKit, type KitRequest } from '../../../components/EmergencyK
 import { useReauth } from '../../../components/ReauthSheet'
 import { parseBackupTime } from '../Settings/settingsHub'
 import BackupCheck from './BackupCheck'
+import HistoryBackup from './HistoryBackup'
 import { requestedCheck } from './backupCheckModel'
 import { useFocusTarget } from '../Settings/useFocusTarget'
 import LocalDataBackupCard from '../../../components/localData/LocalDataBackupCard'
@@ -167,6 +168,8 @@ export default function Security() {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch', textWrap: 'balance' }}>{t('sec2_data_body')}</Typography>
       <Button component={RouterLink} to="/recovery/wallet-data" variant="outlined">{t('sec2_data_export')}</Button>
     </Paper>
+    {/* The encrypted history backup of the open profile (shows only where one runs). */}
+    <HistoryBackup />
     {/* What the phrase doesn't bring back: address contacts, notes, apps and preferences on this computer. */}
     <Box sx={{ mt: 3 }}><LocalDataBackupCard /></Box>
     {reauth.sheet}

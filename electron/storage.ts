@@ -65,6 +65,8 @@ const ALLOWED_STORAGE_METHODS: ReadonlySet<string> = new Set([
   // Proven transactions
   'insertProvenTx', 'updateProvenTx', 'findProvenTxs', 'deleteProvenTx',
   'insertProvenTxReq', 'updateProvenTxReq', 'findProvenTxReqs', 'deleteProvenTxReq',
+  // Backup restore (services/backupCache/restore.ts): complete a replayed request from the proof it already has
+  'updateProvenTxReqWithNewProvenTx',
   // Labels & tags
   'insertTxLabel', 'findTxLabels', 'deleteTxLabel',
   'insertOutputTag', 'findOutputTags', 'deleteOutputTag',

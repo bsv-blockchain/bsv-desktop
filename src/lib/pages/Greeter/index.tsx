@@ -337,7 +337,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
       check(svc.getSnapshot())
     })
     if (!(manager instanceof MnemonicProfileWalletManager)) throw new Error(t('greeter_error_still_getting_ready'))
-    manager.adoptProfiles(copied.offer.profiles.map(p => ({ index: p.index, name: p.name })))
+    manager.adoptProfiles(copied.offer.profiles.map(p => ({ index: p.index, name: p.name })), { removed: copied.offer.removed ?? [], network })
     const material = deriveMnemonicWallet(copied.mnemonic)
     secrets.setKeyHex(material.keyHex)
     secrets.setMnemonic(material.mnemonic)

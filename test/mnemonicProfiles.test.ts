@@ -42,8 +42,8 @@ describe('profile derivation', () => {
 
 describe('parseMnemonicProfiles', () => {
   test('missing or corrupt state is profile 0 alone', () => {
-    expect(parseMnemonicProfiles(undefined)).toEqual({ active: 0, profiles: [{ index: 0, name: 'Default' }] })
-    expect(parseMnemonicProfiles({ active: 3, profiles: 'nope' })).toEqual({ active: 0, profiles: [{ index: 0, name: 'Default' }] })
+    expect(parseMnemonicProfiles(undefined)).toEqual({ active: 0, profiles: [{ index: 0, network: 'main' }] })
+    expect(parseMnemonicProfiles({ active: 3, profiles: 'nope' }, 'test')).toEqual({ active: 0, profiles: [{ index: 0, network: 'test' }] })
   })
 
   test('keeps a dense list and clamps the active index', () => {
@@ -51,7 +51,8 @@ describe('parseMnemonicProfiles', () => {
       active: 9,
       profiles: [{ index: 1, name: 'Work' }, { index: 0, name: 'Default' }, { index: 3, name: 'Gap' }, { index: 1, name: 'Dup' }],
     })
-    expect(parsed).toEqual({ active: 0, profiles: [{ index: 0, name: 'Default' }, { index: 1, name: 'Work' }] })
+    // "Default" was the name older versions saved for profile 0: it is the default label now.
+    expect(parsed).toEqual({ active: 0, profiles: [{ index: 0, network: 'main' }, { index: 1, name: 'Work', network: 'main' }] })
   })
 })
 
@@ -79,7 +80,7 @@ describe('MnemonicProfileWalletManager', () => {
     await manager.unlockActiveProfile()
     await manager.addProfile('Work')
     const profiles = manager.listProfiles()
-    expect(profiles.map(p => p.name)).toEqual(['Default', 'Work'])
+    expect(profiles.map(p => p.name)).toEqual(['Profile 1', 'Work'])
     expect(profiles.map(p => p.identityKey)).toEqual([BSV_WALLET_VECTORS[0].identityKey, BSV_WALLET_VECTORS[1].identityKey])
     expect(profiles[0].id).toEqual(Utils.toArray(BSV_WALLET_VECTORS[0].identityKey, 'hex'))
     expect(profiles.map(p => p.active)).toEqual([true, false])
@@ -95,11 +96,14 @@ describe('MnemonicProfileWalletManager', () => {
     expect(builder).toHaveBeenCalledTimes(1)
   })
 
-  test('addProfile rejects duplicate or empty names', async () => {
+  test('addProfile rejects a name another profile shows; an empty name is the default label', async () => {
     const { manager } = makeManager()
     await manager.unlockActiveProfile()
-    await expect(manager.addProfile('  ')).rejects.toThrow()
-    await expect(manager.addProfile('default')).rejects.toThrow()
+    // Profile 0 is unnamed, so it shows "Profile 1".
+    await expect(manager.addProfile('profile 1')).rejects.toThrow('already in use')
+    await manager.addProfile('  ')
+    expect(manager.listProfiles().map(p => p.name)).toEqual(['Profile 1', 'Profile 2'])
+    expect(manager.profileState.profiles[1].name).toBeUndefined()
   })
 
   test('renameProfile renames any profile, Default included, without rebuilding', async () => {
@@ -116,17 +120,20 @@ describe('MnemonicProfileWalletManager', () => {
     expect(parseMnemonicProfiles(JSON.parse(JSON.stringify(manager.profileState))).profiles.map(p => p.name)).toEqual(['Personal', 'Business', 'Default'])
   })
 
-  test('renameProfile rejects empty, duplicate or unknown targets', async () => {
+  test('renameProfile rejects duplicate or unknown targets; an empty name clears it', async () => {
     const { manager } = makeManager()
     await manager.unlockActiveProfile()
     await manager.addProfile('Work')
     const defaultId = Utils.toArray(BSV_WALLET_VECTORS[0].identityKey, 'hex')
-    await expect(manager.renameProfile(defaultId, ' ')).rejects.toThrow()
     await expect(manager.renameProfile(defaultId, 'work')).rejects.toThrow('already in use')
     await expect(manager.renameProfile([1, 2, 3], 'Other')).rejects.toThrow('Profile not found')
     // Changing only the case of its own name is fine.
-    await manager.renameProfile(defaultId, 'DEFAULT')
-    expect(manager.listProfiles()[0].name).toBe('DEFAULT')
+    await manager.renameProfile(defaultId, 'Main')
+    await manager.renameProfile(defaultId, 'MAIN')
+    expect(manager.listProfiles()[0].name).toBe('MAIN')
+    await manager.renameProfile(defaultId, ' ')
+    expect(manager.listProfiles()[0].name).toBe('Profile 1')
+    expect(manager.profileState.profiles[0].name).toBeUndefined()
   })
 
   test('switchProfile rebuilds the wallet with that profile\'s keys', async () => {

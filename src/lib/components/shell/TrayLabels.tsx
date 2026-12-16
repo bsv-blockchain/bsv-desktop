@@ -22,7 +22,7 @@ const KEYS = [
   'tray_status_checking', 'tray_status_offline', 'tray_status_unreachable', 'tray_status_up_to_date',
   'tray_switch_profile', 'tray_tip_locked', 'tray_tip_paused', 'tray_tip_waiting', 'tray_unlock_hello',
   'tray_unlock_touch_id', 'tray_wait_access', 'tray_wait_request', 'tray_wait_request_hidden', 'tray_wait_spend',
-  'tray_wait_spend_hidden',
+  'tray_wait_spend_hidden', 'tray_review_request', 'tray_review_requests',
 ] as const
 
 export default function TrayLabels() {

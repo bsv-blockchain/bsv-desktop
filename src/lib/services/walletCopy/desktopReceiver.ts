@@ -19,7 +19,8 @@ import { StorageElectronIPC } from '../../StorageElectronIPC'
 import type { NoiseKeyPair } from './noise'
 import { copyScreenProtection } from '../../utils/contentProtection'
 
-export type CopyOffer = Extract<CopyMessage, { t: 'offer' }>
+/** `removed`: indices the sender removed. Optional, outside the shared protocol file; older senders leave it out. */
+export type CopyOffer = Extract<CopyMessage, { t: 'offer' }> & { removed?: number[] }
 export type DesktopChain = 'main' | 'test' | 'ttn'
 
 export interface ReceivedWallet {

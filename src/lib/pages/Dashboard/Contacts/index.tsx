@@ -14,7 +14,7 @@
  */
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useHistory, useLocation } from 'react-router-dom'
-import { Alert, Box, Button, IconButton, InputAdornment, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, IconButton, InputAdornment, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -26,7 +26,7 @@ import { EmptyState } from '../../../components/art/EmptyState'
 import { ContactsArt } from '../../../components/art/ContactsArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonList, SkeletonRegion } from '../../../components/Skeleton'
-import { CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, EllipsisHorizontalIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
+import { CloudUploadOutlineIcon, CopyOutlineIcon, DownloadOutlineIcon, PersonAddOutlineIcon, SearchIcon, StarIcon, StarOutlineIcon, TrashOutlineIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { toast } from '../../../utils/toast'
@@ -37,6 +37,7 @@ import { readChoice, writeChoice } from '../viewState'
 import { readRecents, recentsStorageKey, subscribeRecents, type RecentRecipient } from '../Payments/recentRecipients'
 import AddContactSheet, { type AddContactInitial } from './AddContactSheet'
 import ContactAvatar from './ContactAvatar'
+import ViewHeader from '../../../components/ViewHeader'
 import ContactSheet from './ContactSheet'
 import { contactLabel, matchesContact, shortRecipient, sortContacts, suggestedPeople, type Contact } from './contactsModel'
 import { useContacts } from './useContacts'
@@ -64,7 +65,6 @@ export default function Contacts() {
   const [open, setOpen] = useState<Contact | null>(null)
   const menu = useRowMenu<Contact>()
   const { onDownloadFile } = useContext(UserContext)
-  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -153,32 +153,12 @@ export default function Contacts() {
   const announcement = search.trim() && loaded ? t('contacts_results', { count: shown.length }) : ''
 
   return <Box sx={{ maxWidth: 880 }}>
-    <Stack direction="row" alignItems="flex-start" gap={2} sx={{ mb: 3 }}>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="h1">{t('contacts_title')}</Typography>
-        <Typography color="text.secondary" sx={{ mt: 1 }}>{t('contacts_subtitle')}</Typography>
-      </Box>
-      {/* Add, then the ellipsis menu, the same height side by side. */}
-      <Stack direction="row" alignItems="stretch" gap={1} sx={{ flexShrink: 0, mt: 1 }}>
-        <Button variant="contained" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)}>{t('contacts_add')}</Button>
-        <Tooltip title={t('actcon_more_actions')}>
-          <IconButton aria-label={t('actcon_more_actions')} aria-haspopup="menu" aria-expanded={moreAnchor ? true : undefined} aria-controls={moreAnchor ? 'contacts-more-menu' : undefined} onClick={event => setMoreAnchor(event.currentTarget)}
-            sx={{ height: 'auto', aspectRatio: '1', color: 'text.secondary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>
-            <EllipsisHorizontalIcon />
-          </IconButton>
-        </Tooltip>
-      </Stack>
-    </Stack>
-    <Menu id="contacts-more-menu" anchorEl={moreAnchor} open={!!moreAnchor} onClose={() => setMoreAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-      <MenuItem disabled={!contacts.length || exporting} onClick={() => { setMoreAnchor(null); void exportCsv() }}>
-        <ListItemIcon><DownloadOutlineIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary={t('actcon_export')} secondary={t('actcon_export_hint')} />
-      </MenuItem>
-      <MenuItem disabled={!loaded} onClick={() => { setMoreAnchor(null); chooseFile() }}>
-        <ListItemIcon><CloudUploadOutlineIcon fontSize="small" /></ListItemIcon>
-        <ListItemText primary={t('actcon_import')} secondary={t('actcon_import_hint')} />
-      </MenuItem>
-    </Menu>
+    <ViewHeader title={t('contacts_title')} description={t('contacts_subtitle')}
+      actions={<Button variant="contained" size="small" startIcon={<PersonAddOutlineIcon />} onClick={() => setAdding(null)} sx={{ borderRadius: 999, px: 1.75 }}>{t('contacts_add')}</Button>}
+      menu={[
+        { id: 'import', label: t('actcon_import'), hint: t('actcon_import_hint'), icon: CloudUploadOutlineIcon, disabled: !loaded, onClick: chooseFile },
+        { id: 'export', label: t('actcon_export'), hint: t('actcon_export_hint'), icon: DownloadOutlineIcon, disabled: !contacts.length || exporting, onClick: () => void exportCsv() },
+      ]} />
     {/* The file picker Import opens: CSV only, read on this computer. */}
     <input ref={fileInput} type="file" accept=".csv,text/csv,text/plain" hidden aria-hidden="true" tabIndex={-1} onChange={event => void readFile(event.target.files?.[0])} />
 

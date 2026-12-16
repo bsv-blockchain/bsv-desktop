@@ -22,6 +22,7 @@ import { CollectiblesArt } from '../../../components/art/CollectiblesArt'
 import { NoMatchArt } from '../../../components/art/NoMatchArt'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
 import { ArrowBackIcon, ChevronDownIcon, EllipsisHorizontalIcon, GridOutlineIcon, ImageOutlineIcon, ListOutlineIcon, RefreshIcon, SearchIcon } from '../../../components/icons'
+import ViewHeader from '../../../components/ViewHeader'
 import type { Chain } from '../../../utils/woc'
 import LoadFailed from '../LoadFailed'
 import { useRovingList, ROVING_ATTR } from '../useRovingList'
@@ -319,8 +320,7 @@ export default function Collectibles() {
           <Typography color="text.secondary" sx={{ mt: 1, mb: 4, fontVariantNumeric: 'tabular-nums' }}>{collection ? t('collect_items_count', { count: collection.items.length, n: numbers.format(collection.items.length) }) : ' '}</Typography>
         </>
       : <>
-          <Typography variant="h1">{t('collect_title')}</Typography>
-          <Typography color="text.secondary" sx={{ mt: 1, mb: 4, maxWidth: '60ch' }}>{t('collect_subtitle')}</Typography>
+          <ViewHeader title={t('collect_title')} description={t('collect_subtitle')} />
         </>}
     {notices}
     {(data.items.length > 0 && (!collectionId || collection)) && toolbar}

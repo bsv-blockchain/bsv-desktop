@@ -25,8 +25,9 @@ import { NoMatchArt } from '../../components/art/NoMatchArt'
 import { openUrl } from '../../utils/openUrl'
 import { toast } from '../../utils/toast'
 import { SkeletonBlock, SkeletonRegion } from '../../components/Skeleton'
-import { AppsOutlineIcon, ChevronDownIcon, CopyOutlineIcon, EllipsisHorizontalIcon, GridOutlineIcon, OpenOutlineIcon, PinOutlineIcon, SearchIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, UnlinkOutlineIcon } from '../../components/icons'
+import { AppsOutlineIcon, ChevronDownIcon, CopyOutlineIcon, EllipsisHorizontalIcon, GridOutlineIcon, OpenOutlineIcon, PinOutlineIcon, SearchIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon, RemoveCircleOutlineIcon, UnlinkOutlineIcon } from '../../components/icons'
 import { usePageCommands, type Command } from '../../components/shell/commands'
+import ViewHeader from '../../components/ViewHeader'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
 import { ROVING_ATTR, ROVING_LIST_SX, useRovingList } from './useRovingList'
 import { expandingSearchSx, useSearchField } from './useSearchField'
@@ -209,6 +210,8 @@ export default function AppsHub() {
   /** one app's Disconnect…, from its ⋯ menu */
   const [disconnectOne, setDisconnectOne] = useState<{ domain: string, name: string } | null>(null)
   const disconnectButton = useRef<HTMLButtonElement>(null)
+  /** Opened from the title's menu: the sheet hands focus back to the title, so it stays there. */
+  const disconnectFromMenu = useRef(false)
   const runDisconnect = async (domains: string[], onProgress: (finished: number, total: number) => void) => {
     const revoker = managers.permissionsManager as unknown as PermissionsRevoker | undefined
     if (!revoker) { toast.error(t('appsx_disconnect_failed', { count: domains.length })); return }
@@ -231,7 +234,8 @@ export default function AppsHub() {
   }
   /** after the sheet: back to the button, or to the list if the button has gone */
   const afterDisconnectSheet = () => {
-    const button = disconnectButton.current
+    const button = disconnectFromMenu.current ? null : disconnectButton.current
+    disconnectFromMenu.current = false
     if (button?.isConnected) button.focus()
     else if (!document.activeElement || document.activeElement === document.body) panel.current?.focus()
   }
@@ -413,8 +417,10 @@ export default function AppsHub() {
 
   // The same page width as Activity and Settings: rows and cards stay easy to scan.
   return <Box sx={{ maxWidth: 880 }}>
-    <Typography variant="h1">{t('apps_v2_title')}</Typography>
-    <Typography color="text.secondary" sx={{ mt: 1, mb: 4, maxWidth: '60ch' }}>{t('apps_v2_subtitle')}</Typography>
+    <ViewHeader title={t('apps_v2_title')} description={t('apps_v2_subtitle')} sx={{ mb: 3 }} menu={[
+      { id: 'permissions', label: t('perms_cmd_go'), icon: ShieldCheckmarkOutlineIcon, onClick: () => history.push('/dashboard/permissions') },
+      ...(unused.apps.length ? [{ id: 'disconnect', label: t('appsx_disconnect_unused'), icon: RemoveCircleOutlineIcon, onClick: () => { disconnectFromMenu.current = true; setDisconnecting(true) } }] : []),
+    ]} />
     <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={{ xs: 2, sm: 1 }} sx={{ mb: 3 }}>
       <Tabs value={tab} onChange={(_, next: AppsTab) => setTab(next)} aria-label={t('apps_v2_title')} sx={theme => ({ ...pillTabs(theme), alignSelf: { xs: 'flex-start', sm: 'center' } })}>
         <Tab value="connected" id="apps-tab-connected" aria-controls="apps-tabpanel" label={<Stack component="span" direction="row" alignItems="center" gap={0.75}>

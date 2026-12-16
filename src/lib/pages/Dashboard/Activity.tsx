@@ -41,6 +41,7 @@ import { wocExplorerBase } from '../../utils/woc'
 import { AppsOutlineIcon, ArrowDownIcon, CopyOutlineIcon, DownloadOutlineIcon, PersonAddOutlineIcon, SettingsOutlineIcon, EllipsisHorizontalIcon, EyeOffOutlineIcon, EyeOutlineIcon, FileTrayOutlineIcon, OpenOutlineIcon, OptionsOutlineIcon, CloseIcon, ReceiptOutlineIcon, RefreshIcon, SearchIcon, SyncOutlineIcon } from '../../components/icons'
 import { ArrowUpRightIcon } from '../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../components/shell/commands'
+import ViewHeader from '../../components/ViewHeader'
 import { Kbd, ShortcutKeys } from '../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
 import LoadFailed from './LoadFailed'
@@ -427,20 +428,13 @@ export default function Activity() {
 
   // A list reads best when amounts sit near their titles: the page stops at 880px, as Settings does.
   return <Box sx={{ maxWidth: 880 }}>
-    {/* Refresh is the header's (⌘R), which reaches this page through useWalletRefresh. */}
-    <Stack direction="row" alignItems="flex-start" gap={2} sx={{ mb: 3 }}>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="h1">{t('a11y_page_activity')}</Typography>
-        <Typography color="text.secondary" sx={{ mt: 1 }}>{t('activity_v2_subtitle')}</Typography>
-      </Box>
-      {/* Hide amounts lives in the app header, for every page; ⌘K still has it here too. */}
-      {actions.length > 0 && <Tooltip title={t('actx_export_hint')} describeChild>
-        <Button onClick={() => void exportCsv()} aria-disabled={exporting || undefined} startIcon={<DownloadOutlineIcon />}
-          sx={{ flexShrink: 0, mt: 0.5, color: 'text.secondary', fontWeight: 500, borderRadius: 999, px: 1.75, '&:hover': { bgcolor: theme => theme.tokens.fillTertiary } }}>
-          {exporting ? t('actx_exporting') : t('actx_export')}
-        </Button>
-      </Tooltip>}
-    </Stack>
+    {/* Refresh is the header's (⌘R), which reaches this page through useWalletRefresh. The view's own actions are under its title. */}
+    <ViewHeader title={t('a11y_page_activity')} description={t('activity_v2_subtitle')} menu={[
+      ...(actions.length ? [{ id: 'export', label: exporting ? t('actx_exporting') : t('actx_export'), hint: t('actx_export_hint'), icon: DownloadOutlineIcon, disabled: exporting, onClick: () => void exportCsv() }] : []),
+      { id: 'amounts', label: masked ? t('activity_v2_cmd_show_amounts') : t('activity_v2_cmd_hide_amounts'), icon: masked ? EyeOutlineIcon : EyeOffOutlineIcon, onClick: () => setMasked(!masked) },
+      ...(latestTxid ? [{ id: 'copy-txid', label: t('cmd_activity_copy_latest_txid'), icon: CopyOutlineIcon, onClick: () => void copyFromCommand(latestTxid, t) }] : []),
+      ...(canLoadMore ? [{ id: 'load-more', label: t('activity_v2_load_more'), icon: ArrowDownIcon, disabled: loading, onClick: loadMore }] : []),
+    ]} />
     {/* A refresh that fails over activity already shown keeps it, with the error above. */}
     {error && !failed && <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{error}</Alert>}
     <Stack direction="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={1.5} sx={{ mb: 2 }}>

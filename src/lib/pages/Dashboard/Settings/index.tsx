@@ -26,6 +26,7 @@ import { useNotificationsEnabled } from '../../../components/shell/Notifications
 import { usePaymentSoundsEnabled } from '../../../components/shell/PaymentSoundsSwitch'
 import { AUTO_LOCK_CHANGED_EVENT, AUTO_LOCK_LABEL_KEYS, AUTO_LOCK_OPTIONS, LOCK_WALLET_EVENT, readAutoLockMinutes, writeAutoLockMinutes } from '../../../components/shell/autoLock'
 import { CashOutlineIcon, ChevronForwardIcon, DesktopOutlineIcon, GlobeOutlineIcon, LockClosedOutlineIcon, MoonOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon, SunnyOutlineIcon, SwapHorizontalOutlineIcon, WalletOutlineIcon, WarningOutlineIcon } from '../../../components/icons'
+import ViewHeader from '../../../components/ViewHeader'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
 import { ShortcutTooltip } from '../../../components/shell/Kbd'
 import { expandingSearchSx, useSearchField } from '../useSearchField'
@@ -323,15 +324,12 @@ export default function Settings() {
   const matchCount = shown.reduce((count, section) => count + section.rows.length, 0) + deep.length
 
   return <Box sx={{ maxWidth: 880 }}>
-    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} gap={2} sx={{ mb: 3 }}>
-      <Typography variant="h1">{t('a11y_page_settings')}</Typography>
-      <TextField
+    <ViewHeader title={t('a11y_page_settings')} sx={{ mb: 3 }} actions={<TextField
         size="small" type="search" placeholder={t('settings_v2_search_placeholder')} value={query} onChange={event => setQuery(event.target.value)}
         inputRef={searchField.inputRef} inputProps={{ ...searchField.inputProps, 'aria-label': t('settings_v2_search_label'), 'aria-controls': 'settings-results' }}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" aria-hidden="true" /></InputAdornment>, endAdornment: searchField.endAdornment }}
-        sx={{ ...expandingSearchSx(300), alignSelf: { xs: 'flex-end', sm: 'center' } }}
-      />
-    </Stack>
+        sx={expandingSearchSx(300)}
+      />} />
     <Box role="status" sx={visuallyHidden}>{filtering ? t('settings_v2_results', { count: matchCount }) : ''}</Box>
 
     {/* How safe the wallet is: only while something is left to do, and hidden while filtering so results come first. */}

@@ -956,8 +956,8 @@ app.whenReady().then(async () => {
   });
   powerMonitor.on('resume', requestArcadeEvents);
   powerMonitor.on('unlock-screen', requestArcadeEvents);
-  // "Lock when the computer sleeps or locks": the renderer decides (the setting lives there) and
-  // locks the wallet the way the Lock command does. Waking or unlocking the screen tells the lock
+  // The wallet locks when the computer locks its screen or sleeps (shell/useSystemLock.ts), the way
+  // the Lock command does. It has no lock timer or lock setting of its own. Waking or unlocking the screen tells the lock
   // screen the person is back, so it can open Touch ID / Windows Hello by itself.
   const sendPowerEvent = (channel: 'system-lock' | 'system-resume') => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel);

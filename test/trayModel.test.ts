@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { appUrl, errorKindOf, parseTrayAction, recentItems, requesterName, trayProfileId, waitingItems } from '../src/lib/components/shell/trayModel'
 import { muteDeadline, notificationsMuted, readMutedUntil, writeMutedUntil, MUTE_UNTIL_HOUR } from '../src/lib/utils/notificationSettings'
-import { createIdleLock } from '../src/lib/components/shell/autoLock'
 import { profileCommandId } from '../src/lib/components/shell/profileCommands'
 
 const KEY = '02' + 'ab'.repeat(32)
@@ -101,18 +100,5 @@ describe('notification mute', () => {
     const { readFileSync } = await import('fs')
     const source = readFileSync('src/lib/components/shell/SystemNotifications.tsx', 'utf8')
     expect(source).toMatch(/readNotificationsEnabled\(\) && !notificationsMuted\(\)/)
-  })
-})
-
-describe('auto-lock deadline', () => {
-  it('reports when the idle timer will lock, and nothing once stopped', () => {
-    let time = 1_000_000
-    const idle = createIdleLock({ limitMs: 60_000, isBlocked: () => false, lock: () => {}, now: () => time, setTimer: () => 1, clearTimer: () => {} })
-    expect(idle.lockAt()).toBe(1_060_000)
-    time += 10_000
-    idle.activity()
-    expect(idle.lockAt()).toBe(1_070_000)
-    idle.stop()
-    expect(idle.lockAt()).toBeNull()
   })
 })

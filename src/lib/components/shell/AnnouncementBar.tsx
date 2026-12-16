@@ -1,7 +1,7 @@
 /**
  * The announcement bar: a full-width, full-contrast strip along the bottom of the window (white in
  * dark mode, black in light) for the few things that need doing: payments waiting, backing up,
- * turning on auto-lock. One at a time, centred, with its one action; "1 of 3 ‹ ›" to browse and
+ * wallet discovery. One at a time, centred, with its one action; "1 of 3 ‹ ›" to browse and
  * × to hide one. The page and the sidebar end above it, and toasts sit above it.
  *
  * The bar's height is published as the CSS variable --announcement-height: the sidebar, the page's
@@ -15,22 +15,19 @@ import { useTranslation } from 'react-i18next'
 import { WalletContext } from '../../WalletContext'
 import { usePaymentsWaiting } from './usePaymentsWaiting'
 import { useBridgePaused } from './useBridgePaused'
-import { AUTO_LOCK_CHANGED_EVENT, readAutoLockMinutes, writeAutoLockMinutes } from './autoLock'
 import { getWalletBackupTime } from '../../services/walletCheck/backupMarker'
 import { isTryOutWallet } from '../../services/walletCheck/tryOutMarker'
 import { loadAccountBalance } from '../../utils/loadAccountBalance'
-import { AUTO_LOCK_DISMISSED_KEY, DISCOVERY_DISMISSED_KEY, homeAttention, readFlag, writeFlag, type AttentionId, type AttentionItem } from '../../pages/Dashboard/home/homeState'
+import { DISCOVERY_DISMISSED_KEY, homeAttention, readFlag, writeFlag, type AttentionId, type AttentionItem } from '../../pages/Dashboard/home/homeState'
 import { toast } from '../../utils/toast'
-import { CashOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, LockClosedOutlineIcon, PowerOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon } from '../icons'
+import { CashOutlineIcon, ChevronBackIcon, ChevronForwardIcon, CloseIcon, PowerOutlineIcon, SearchIcon, ShieldCheckmarkOutlineIcon } from '../icons'
 import { beginUserWalletOperation } from '../../services/httpBridgeSession'
 import IdentifierSheet from '../identifier/IdentifierSheet'
 import LeaveTryOutDialog from '../LeaveTryOutDialog'
 import TryOutBackupSheet from '../tryout/TryOutBackupSheet'
 import OfflineBanner from './OfflineBanner'
 
-const ICONS: Record<AttentionId, typeof CashOutlineIcon> = { 'apps-paused': PowerOutlineIcon, payments: CashOutlineIcon, backup: ShieldCheckmarkOutlineIcon, discovery: SearchIcon, 'auto-lock': LockClosedOutlineIcon }
-/** The auto-lock the bar turns on in one click, as Settings recommends. */
-const RECOMMENDED_MINUTES = 15
+const ICONS: Record<AttentionId, typeof CashOutlineIcon> = { 'apps-paused': PowerOutlineIcon, payments: CashOutlineIcon, backup: ShieldCheckmarkOutlineIcon, discovery: SearchIcon }
 const SNOOZE_KEY = 'announcementSnoozed'
 export const ANNOUNCEMENT_HEIGHT_VAR = '--announcement-height'
 
@@ -57,19 +54,11 @@ export default function AnnouncementBar() {
   const [keepOpen, setKeepOpen] = useState(false)
   const { pathname } = useLocation()
   const paymentsWaiting = usePaymentsWaiting()
-  const [autoLockMinutes, setAutoLockMinutes] = useState(() => readAutoLockMinutes())
-  const [autoLockDismissed, setAutoLockDismissed] = useState(() => readFlag(AUTO_LOCK_DISMISSED_KEY))
   const [snoozed, setSnoozed] = useState<AttentionId[]>(readSnoozed)
   const [index, setIndex] = useState(0)
   const bridge = useBridgePaused()
   const appsPaused = bridge.paused === true
   const resumeApps = () => { void bridge.setPaused(false).then(() => toast.success(t('bridgehot_resumed_toast'))).catch(() => toast.error(t('bridgehot_change_failed'))) }
-
-  useEffect(() => {
-    const changed = () => setAutoLockMinutes(readAutoLockMinutes())
-    window.addEventListener(AUTO_LOCK_CHANGED_EVENT, changed)
-    return () => window.removeEventListener(AUTO_LOCK_CHANGED_EVENT, changed)
-  }, [])
 
   // A try-out wallet not yet backed up: does it hold money? (Then the reminder turns urgent.)
   const backedUpAt = activeProfile?.id ? getWalletBackupTime(activeProfile.id) : null
@@ -90,15 +79,13 @@ export default function AnnouncementBar() {
     // On Payments, its own status line already shows what's waiting.
     paymentsWaiting: pathname.startsWith('/dashboard/payments') ? 0 : paymentsWaiting,
     backedUpAt: activeProfile?.id ? getWalletBackupTime(activeProfile.id) : null,
-    autoLockMinutes,
-    autoLockDismissed,
     // Opt-in only: it publishes a public record and costs a network fee, so it is suggested, never done for you.
     discoveryOff: !!useMessageBox && !!messageBoxUrl && !isHostAnointed && !anointmentLoading,
     discoveryDismissed,
     tryOut,
     hasFunds,
     appsPaused,
-  }).filter(item => !snoozed.includes(item.id)), [appsPaused, pathname, paymentsWaiting, activeProfile?.id, autoLockMinutes, autoLockDismissed, snoozed, useMessageBox, messageBoxUrl, isHostAnointed, anointmentLoading, discoveryDismissed, tryOut, hasFunds])
+  }).filter(item => !snoozed.includes(item.id)), [appsPaused, pathname, paymentsWaiting, activeProfile?.id, snoozed, useMessageBox, messageBoxUrl, isHostAnointed, anointmentLoading, discoveryDismissed, tryOut, hasFunds])
 
   const current: AttentionItem | undefined = items[Math.min(index, items.length - 1)]
   useEffect(() => { if (index > items.length - 1) setIndex(Math.max(0, items.length - 1)) }, [items.length, index])
@@ -117,13 +104,8 @@ export default function AnnouncementBar() {
   }, [])
 
   const hide = (id: AttentionId) => {
-    if (id === 'auto-lock') { writeFlag(AUTO_LOCK_DISMISSED_KEY, true); setAutoLockDismissed(true); return }
     if (id === 'discovery') { writeFlag(DISCOVERY_DISMISSED_KEY, true); setDiscoveryDismissed(true); return }
     const next = [...snoozed, id]; writeSnoozed(next); setSnoozed(next)
-  }
-  const turnOnAutoLock = () => {
-    writeAutoLockMinutes(RECOMMENDED_MINUTES)
-    toast.success(t('settings_v2_auto_lock_on_toast'))
   }
 
   const turnOnDiscovery = async () => {
@@ -148,8 +130,6 @@ export default function AnnouncementBar() {
           <Typography variant="body2" sx={{ fontWeight: 500, color: 'inherit' }}>{t(current.labelKey, current.values)}</Typography>
           {current.id === 'apps-paused'
             ? <Button size="small" onClick={resumeApps} sx={announcementAction}>{t(current.actionKey)}</Button>
-            : current.id === 'auto-lock'
-            ? <Button size="small" onClick={turnOnAutoLock} sx={announcementAction}>{t(current.actionKey)}</Button>
             : current.id === 'discovery'
             ? <>
               <Button size="small" onClick={() => void turnOnDiscovery()} disabled={busy || switchingNetwork} sx={announcementAction}>{busy ? t('home_attention_discovery_busy') : t(current.actionKey)}</Button>

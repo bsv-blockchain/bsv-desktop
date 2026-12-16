@@ -1,7 +1,7 @@
 /**
- * Touch ID on open (shell/biometricAutoPrompt.ts, VaultGate.tsx) and "Lock when the computer
- * sleeps or locks" (createSystemLock and the preference in shell/autoLock.ts, the powerMonitor
- * wiring in electron/main.ts and preload.ts). No DOM, so the rules are tested as functions and
+ * Touch ID on open (shell/biometricAutoPrompt.ts, VaultGate.tsx) and the lock when the computer
+ * sleeps or locks its screen (createSystemLock in shell/autoLock.ts, the powerMonitor wiring in
+ * electron/main.ts and preload.ts). It is always on: the wallet has no setting for it. No DOM, so the rules are tested as functions and
  * the wiring in source.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +11,7 @@ import {
   LOCK_REASON_KEY, LOCK_REQUEST_WINDOW_MS, lockReasonFor, rememberLockReason, shouldAutoPromptBiometrics, takeLockReason, type AutoPromptState,
 } from '../src/lib/components/shell/biometricAutoPrompt'
 import {
-  LOCK_ON_SLEEP_CHANGED_EVENT, LOCK_ON_SLEEP_KEY, SYSTEM_LOCK_MAX_ATTEMPTS, SYSTEM_LOCK_RETRY_MS, createSystemLock, readLockOnSleep, writeLockOnSleep,
+  SYSTEM_LOCK_MAX_ATTEMPTS, SYSTEM_LOCK_RETRY_MS, createSystemLock,
 } from '../src/lib/components/shell/autoLock'
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8')
@@ -50,23 +50,23 @@ describe('opening Touch ID by itself', () => {
     expect(shouldAutoPromptBiometrics({ ...base, reason: 'user', returned: true })).toBe(false)
   })
 
-  it('after the idle timer or sleep: when the person comes back, in front', () => {
-    for (const reason of ['idle', 'system'] as const) {
+  it('after sleep or a screen lock: when the person comes back, in front', () => {
+    for (const reason of ['system'] as const) {
       expect(shouldAutoPromptBiometrics({ ...base, reason })).toBe(false)
       expect(shouldAutoPromptBiometrics({ ...base, reason, returned: true })).toBe(true)
       expect(shouldAutoPromptBiometrics({ ...base, reason, returned: true, windowActive: false })).toBe(false)
     }
   })
 
-  it('tells a lock the timer or the computer asked for from one the person asked for', () => {
+  it('tells a lock the computer asked for from one the person asked for', () => {
     const now = 1_000_000
     expect(lockReasonFor(null, now)).toBe('user')
     expect(lockReasonFor({ reason: 'user', at: now }, now)).toBe('user')
-    expect(lockReasonFor({ reason: 'idle', at: now - 1000 }, now)).toBe('idle')
+    expect(lockReasonFor({ reason: 'system', at: now - 1000 }, now)).toBe('system')
     expect(lockReasonFor({ reason: 'system', at: now - LOCK_REQUEST_WINDOW_MS }, now)).toBe('system')
     // A request that didn't land long ago (the wallet was busy) doesn't stand for a later lock.
-    expect(lockReasonFor({ reason: 'idle', at: now - LOCK_REQUEST_WINDOW_MS - 1 }, now)).toBe('user')
-    expect(lockReasonFor({ reason: 'idle', at: now + 10 }, now)).toBe('user')
+    expect(lockReasonFor({ reason: 'system', at: now - LOCK_REQUEST_WINDOW_MS - 1 }, now)).toBe('user')
+    expect(lockReasonFor({ reason: 'system', at: now + 10 }, now)).toBe('user')
   })
 
   it('hands the reason to the reloaded page once', () => {
@@ -76,28 +76,17 @@ describe('opening Touch ID by itself', () => {
     expect(takeLockReason(storage)).toBe('system')
     expect(takeLockReason(storage)).toBeNull()
     expect(takeLockReason(memory({ [LOCK_REASON_KEY]: 'nonsense' }))).toBeNull()
+    // The idle timer is gone: an old reason from it is not one any more.
+    expect(takeLockReason(memory({ [LOCK_REASON_KEY]: 'idle' }))).toBeNull()
     expect(takeLockReason({ getItem: () => { throw new Error('x') }, removeItem: () => {} })).toBeNull()
   })
 })
 
-describe('lock when the computer sleeps or locks: the preference', () => {
-  it('is on by default and saves only "off"', () => {
-    const storage = memory()
-    const target = { dispatchEvent: vi.fn(() => true) }
-    expect(readLockOnSleep(storage)).toBe(true)
-    writeLockOnSleep(false, storage, target)
-    expect(storage.getItem(LOCK_ON_SLEEP_KEY)).toBe('0')
-    expect(readLockOnSleep(storage)).toBe(false)
-    writeLockOnSleep(true, storage, target)
-    expect(storage.map.has(LOCK_ON_SLEEP_KEY)).toBe(false)
-    expect(target.dispatchEvent).toHaveBeenCalledTimes(2)
-    expect((target.dispatchEvent.mock.calls[0] as unknown as [Event])[0].type).toBe(LOCK_ON_SLEEP_CHANGED_EVENT)
-    expect(readLockOnSleep({ getItem: () => { throw new Error('x') } })).toBe(true)
-  })
-
-  it('is kept when the wallet is removed, like the auto-lock minutes', () => {
-    expect(read('src/lib/services/WalletService.ts')).toMatch(/ALWAYS_KEPT_KEY_PREFIXES = \[[^\]]*'autoLockMinutes', 'lockOnSystemSleep'/)
-    expect(LOCK_ON_SLEEP_KEY).toBe('lockOnSystemSleep')
+describe('lock when the computer sleeps or locks: no setting', () => {
+  it('has no switch, and the old preference is not kept or brought over', () => {
+    expect(read('src/lib/services/WalletService.ts')).not.toContain('lockOnSystemSleep')
+    expect(read('src/lib/services/localData/registry.ts')).not.toContain('LOCK_ON_SLEEP_KEY')
+    expect(read('src/lib/pages/Dashboard/Settings/index.tsx')).not.toContain('LockOnSleep')
   })
 })
 
@@ -107,7 +96,7 @@ describe('lock when the computer sleeps or locks: the lock', () => {
 
   it('locks at once and asks again while the window is still here (the wallet was busy)', () => {
     const lock = vi.fn()
-    const system = createSystemLock({ enabled: () => true, lock })
+    const system = createSystemLock({ lock })
     system.locked()
     expect(lock).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS)
@@ -122,7 +111,7 @@ describe('lock when the computer sleeps or locks: the lock', () => {
 
   it('stops asking once the computer wakes or its screen is unlocked; the next sleep starts again', () => {
     const lock = vi.fn()
-    const system = createSystemLock({ enabled: () => true, lock })
+    const system = createSystemLock({ lock })
     system.locked()
     vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 3)
     expect(lock).toHaveBeenCalledTimes(4)
@@ -138,30 +127,16 @@ describe('lock when the computer sleeps or locks: the lock', () => {
 
   it('still honours an explicit attempt cap', () => {
     const lock = vi.fn()
-    const system = createSystemLock({ enabled: () => true, lock, maxAttempts: 3 })
+    const system = createSystemLock({ lock, maxAttempts: 3 })
     system.locked()
     vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 10)
     expect(lock).toHaveBeenCalledTimes(3)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('does nothing when the preference is off, and stops when it is turned off', () => {
-    let on = false
-    const lock = vi.fn()
-    const system = createSystemLock({ enabled: () => on, lock })
-    system.locked()
-    expect(lock).not.toHaveBeenCalled()
-    on = true
-    system.locked()
-    expect(lock).toHaveBeenCalledTimes(1)
-    on = false
-    vi.advanceTimersByTime(SYSTEM_LOCK_RETRY_MS * 5)
-    expect(lock).toHaveBeenCalledTimes(1)
-  })
-
   it('a second sleep restarts the attempts with one timer; stop clears it', () => {
     const lock = vi.fn()
-    const system = createSystemLock({ enabled: () => true, lock })
+    const system = createSystemLock({ lock })
     system.locked()
     system.locked()
     expect(lock).toHaveBeenCalledTimes(2)
@@ -188,9 +163,9 @@ describe('wiring', () => {
   })
 
   it('the dashboard locks through the menu, with the system reason, and cleans up', () => {
-    const hook = read('src/lib/components/shell/useAutoLock.ts')
+    const hook = read('src/lib/components/shell/useSystemLock.ts')
     expect(hook).toContain("detail: { auto: true, reason: 'system' }")
-    expect(hook).toContain('enabled: () => readLockOnSleep()')
+    expect(hook).not.toContain('enabled:')
     expect(hook).toMatch(/system\.stop\(\); unsubscribe\?\.\(\)/)
   })
 
@@ -198,7 +173,7 @@ describe('wiring', () => {
     const gate = read('src/lib/components/VaultGate.tsx')
     expect(gate).toContain('takeLockReason()')
     expect(gate).toContain('rememberLockReason(reason)')
-    expect(gate).toContain("detail?.reason || (detail?.auto ? 'idle' : 'user')")
+    expect(gate).toContain("detail?.reason || 'user'")
     expect(gate).toMatch(/if \(!shouldAutoPromptBiometrics\(\{/)
     expect(gate).toContain("locked: isUnlock && !!status?.hasVault && !!status?.locked")
     expect(gate).toContain('onSystemResume')

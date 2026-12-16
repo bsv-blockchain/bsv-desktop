@@ -3,14 +3,14 @@
  *
  *   every visit   the balance, Pay / Get paid / Copy payment link, recent activity, recent apps
  *   when it comes payments waiting on this wallet
- *   once          backing up, turning on auto-lock (shown only until done, or "Not now")
+ *   once          backing up, wallet discovery (shown only until done, or "Not now")
  *   rarely        troubleshooting and the tour (a quiet line at the foot)
  *
  * So "Needs attention" lists only what is still open, and is not drawn at all when nothing is.
  * Pure apart from the storage defaults, so it is tested with an in-memory storage.
  */
 
-export type AttentionId = 'apps-paused' | 'payments' | 'backup' | 'discovery' | 'auto-lock'
+export type AttentionId = 'apps-paused' | 'payments' | 'backup' | 'discovery'
 
 export interface AttentionItem {
   id: AttentionId
@@ -29,10 +29,6 @@ export interface AttentionInput {
   paymentsWaiting: number
   /** When the recovery phrase was last saved, copied or split (backupMarker.ts), or null. */
   backedUpAt: string | null
-  /** Settings → Lock automatically, in minutes; 0 = never. */
-  autoLockMinutes: number
-  /** "Not now" was chosen for auto-lock on this computer. */
-  autoLockDismissed: boolean
   /** A message box is in use but people can't find this wallet by its identity key yet (opt-in: it costs a fee and is public). */
   discoveryOff?: boolean
   /** "Not now" was chosen for discovery on this computer. */
@@ -46,7 +42,7 @@ export interface AttentionInput {
 }
 
 /** What needs doing, most pressing first: money waiting, then safety. Empty when nothing does. */
-export function homeAttention({ paymentsWaiting, backedUpAt, autoLockMinutes, autoLockDismissed, discoveryOff = false, discoveryDismissed = false, tryOut = false, hasFunds = false, appsPaused = false }: AttentionInput): AttentionItem[] {
+export function homeAttention({ paymentsWaiting, backedUpAt, discoveryOff = false, discoveryDismissed = false, tryOut = false, hasFunds = false, appsPaused = false }: AttentionInput): AttentionItem[] {
   const items: AttentionItem[] = []
   // Paused on purpose, but every app fails until it's undone: first, so it's never forgotten.
   if (appsPaused) items.push({ id: 'apps-paused', labelKey: 'bridgehot_paused_bar', actionKey: 'bridgehot_resume', to: '/dashboard/settings', dismissible: false })
@@ -57,15 +53,11 @@ export function homeAttention({ paymentsWaiting, backedUpAt, autoLockMinutes, au
   if (!backedUp && tryOut && !hasFunds) items.push({ id: 'backup', labelKey: 'home_attention_tryout', actionKey: 'home_attention_tryout_action', to: '/dashboard/settings/backup', dismissible: false })
   else if (!backedUp && !tryOut) items.push({ id: 'backup', labelKey: 'home_attention_backup', actionKey: 'home_attention_backup_action', to: '/dashboard/settings/backup', dismissible: false })
   if (discoveryOff && !discoveryDismissed) items.push({ id: 'discovery', labelKey: 'home_attention_discovery', actionKey: 'home_attention_discovery_action', to: '/dashboard/payments?tab=receive', dismissible: true })
-  if (autoLockMinutes <= 0 && !autoLockDismissed) items.push({ id: 'auto-lock', labelKey: 'home_attention_auto_lock', actionKey: 'home_attention_auto_lock_action', to: '/dashboard/settings', dismissible: true })
   return items
 }
 
 /** localStorage: "Not now" for the wallet discovery suggestion. */
 export const DISCOVERY_DISMISSED_KEY = 'discoveryDismissed'
-
-/** localStorage: "Not now" for the auto-lock suggestion (a preference of this computer). */
-export const AUTO_LOCK_DISMISSED_KEY = 'homeAutoLockDismissed'
 
 /** localStorage: hide the balance on the home screen (a preference of this computer). */
 export const HIDE_BALANCE_KEY = 'hideBalance'

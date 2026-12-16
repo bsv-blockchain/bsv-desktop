@@ -15,7 +15,7 @@ const KEYS = [
   'tray_up_to_date_body', 'tray_update_failed_title', 'tray_update_failed_body',
   // Status line, waiting items, recent activity, switches, mute, update, Dock and taskbar.
   'tray_age_day', 'tray_age_hour', 'tray_age_min', 'tray_age_now', 'tray_all_activity', 'tray_an_app',
-  'tray_apps_can_reach', 'tray_copy_payment_link', 'tray_hide_balance', 'tray_locks_in', 'tray_locks_soon',
+  'tray_apps_can_reach', 'tray_copy_payment_link', 'tray_hide_balance',
   'tray_more', 'tray_mute', 'tray_mute_hour', 'tray_mute_off', 'tray_mute_tomorrow', 'tray_muted_until',
   'tray_net_main', 'tray_net_test', 'tray_recent_apps', 'tray_recent_payment', 'tray_recent_pending',
   'tray_restart_update', 'tray_restart_update_plain', 'tray_someone', 'tray_status_checked', 'tray_status_checked_now',

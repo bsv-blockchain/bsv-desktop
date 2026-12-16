@@ -2,10 +2,9 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  activeSettingsProfile, effectiveAutoLockMinutes, effectiveNotifications, forgetProfileOverrides, parseProfileSettings, readProfileOverrides,
+  activeSettingsProfile, effectiveNotifications, forgetProfileOverrides, parseProfileSettings, readProfileOverrides,
   setActiveSettingsProfile, writeProfileOverrides, PROFILE_SETTINGS_CHANGED_EVENT, PROFILE_SETTINGS_KEY,
 } from '../src/lib/utils/profileSettings'
-import { AUTO_LOCK_KEY, readAutoLockMinutes, readEffectiveAutoLockMinutes } from '../src/lib/components/shell/autoLock'
 import { NOTIFICATIONS_KEY, readAppNotificationsEnabled, readNotificationsEnabled } from '../src/lib/utils/notificationSettings'
 
 const A = '02' + 'ab'.repeat(32)
@@ -17,7 +16,6 @@ describe('per-profile overrides', () => {
   it('follow the app by default (nothing stored)', () => {
     const store = memory()
     expect(readProfileOverrides(A, store)).toEqual({})
-    expect(effectiveAutoLockMinutes(15, {})).toBe(15)
     expect(effectiveNotifications(false, {})).toBe(false)
   })
 
@@ -26,59 +24,34 @@ describe('per-profile overrides', () => {
     const target = new EventTarget()
     const heard = vi.fn()
     target.addEventListener(PROFILE_SETTINGS_CHANGED_EVENT, heard)
-    writeProfileOverrides(A, { autoLockMinutes: 5 }, store, target)
     writeProfileOverrides(A, { notifications: false }, store, target)
-    expect(readProfileOverrides(A, store)).toEqual({ autoLockMinutes: 5, notifications: false })
-    expect(readProfileOverrides(B, store)).toEqual({})
-    writeProfileOverrides(A, { autoLockMinutes: null }, store, target)
     expect(readProfileOverrides(A, store)).toEqual({ notifications: false })
-    expect(heard).toHaveBeenCalledTimes(3)
+    expect(readProfileOverrides(B, store)).toEqual({})
+    writeProfileOverrides(A, { notifications: true }, store, target)
+    expect(readProfileOverrides(A, store)).toEqual({ notifications: true })
+    expect(heard).toHaveBeenCalledTimes(2)
     // Clearing the last field leaves no entry behind.
     forgetProfileOverrides(A, store, target)
     expect(store.map.has(PROFILE_SETTINGS_KEY)).toBe(false)
   })
 
-  it('0 minutes ("never") is a choice of its own, not "follow the app"', () => {
-    expect(effectiveAutoLockMinutes(15, { autoLockMinutes: 0 })).toBe(0)
+  it('"off" is a choice of its own, not "follow the app"', () => {
     expect(effectiveNotifications(true, { notifications: false })).toBe(false)
   })
 
   it('ignore bad keys and values, and unreadable storage', () => {
     const store = memory()
-    writeProfileOverrides('not-a-key', { autoLockMinutes: 5 }, store)
-    writeProfileOverrides(A, { autoLockMinutes: -3, notifications: 'yes' as any }, store)
+    writeProfileOverrides('not-a-key', { notifications: false }, store)
+    writeProfileOverrides(A, { notifications: 'yes' as any }, store)
     expect(store.map.size).toBe(0)
-    expect(parseProfileSettings({ [A]: { autoLockMinutes: 30, notifications: 1 }, junk: { autoLockMinutes: 5 }, [B]: {} })).toEqual({ [A]: { autoLockMinutes: 30 } })
+    expect(parseProfileSettings({ [A]: { notifications: false }, junk: { notifications: true }, [B]: {} })).toEqual({ [A]: { notifications: false } })
+    // An idle lock time saved by an older version is dropped: the wallet has no lock timer now.
+    expect(parseProfileSettings({ [A]: { autoLockMinutes: 30 }, [B]: { autoLockMinutes: 5, notifications: true } })).toEqual({ [B]: { notifications: true } })
     expect(parseProfileSettings([1, 2])).toEqual({})
     store.setItem(PROFILE_SETTINGS_KEY, '{broken')
     expect(readProfileOverrides(A, store)).toEqual({})
     expect(readProfileOverrides(A, { getItem: () => { throw new Error('blocked') } })).toEqual({})
     expect(readProfileOverrides(A, null)).toEqual({})
-  })
-})
-
-describe('auto-lock reads the open profile\'s choice', () => {
-  it('uses the profile\'s minutes when they are one of the offered choices, else the app\'s', () => {
-    const store = memory()
-    store.setItem(AUTO_LOCK_KEY, '15')
-    expect(readEffectiveAutoLockMinutes(A, store)).toBe(15)
-    expect(readEffectiveAutoLockMinutes(null, store)).toBe(15)
-    writeProfileOverrides(A, { autoLockMinutes: 5 }, store)
-    expect(readEffectiveAutoLockMinutes(A, store)).toBe(5)
-    expect(readEffectiveAutoLockMinutes(B, store)).toBe(15)
-    writeProfileOverrides(A, { autoLockMinutes: 0 }, store)
-    expect(readEffectiveAutoLockMinutes(A, store)).toBe(0)
-    // Not an offered choice: back to the app's.
-    writeProfileOverrides(A, { autoLockMinutes: 7 }, store)
-    expect(readEffectiveAutoLockMinutes(A, store)).toBe(15)
-    // The app-wide reader (Settings) is unchanged by any profile.
-    expect(readAutoLockMinutes(store)).toBe(15)
-  })
-
-  it('the idle timer follows the open profile and its changes', () => {
-    const hook = read('components/shell/useAutoLock.ts')
-    expect(hook).toContain('readEffectiveAutoLockMinutes(profileKey)')
-    expect(hook).toContain('PROFILE_SETTINGS_CHANGED_EVENT')
   })
 })
 
@@ -117,7 +90,7 @@ describe('notifications read the open profile\'s choice', () => {
     expect(read('components/shell/NotificationsSwitch.tsx')).toContain('readAppNotificationsEnabled()')
     expect(read('navigation/Menu.tsx')).toContain('setActiveSettingsProfile(activeKey)')
     const page = read('pages/Dashboard/WalletSettings/index.tsx')
-    expect(page).toContain('<ProfileAutoLockControl identityKey={identityKey}')
+    expect(page).not.toContain('ProfileAutoLockControl')
     expect(page).toContain('<ProfileNotificationsControl identityKey={identityKey}')
   })
 })

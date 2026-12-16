@@ -198,7 +198,6 @@ describe('tray menu', () => {
     paymentLink: `peerpay:${KEY}?url=https%3A%2F%2Fmessagebox.babbage.systems`,
     profiles: [{ id: '0', name: 'Default', active: true }, { id: '1', name: 'Work', active: false }],
     apps: [{ name: 'Peck', url: 'https://peck.shop/' }, { name: 'Evil', url: 'javascript:alert(1)' }, { name: 'File', url: 'file:///etc/passwd' }],
-    autoLockAt: NOW + 12 * 60_000,
     ...extra,
   })
 
@@ -211,9 +210,9 @@ describe('tray menu', () => {
     expect(all[0]).toBe('Mainnet · Up to date · checked 2 min ago')
     expect((h.tray.menu as any[])[0].enabled).toBe(false)
     expect(all).toEqual(expect.arrayContaining(['Pay…', 'Get paid…', 'Copy payment link', 'peck.shop wants to spend 500 sats', 'Alice asks for 2,000 sats',
-      'Activity', 'Open an app', 'Switch profile', 'Lock wallet', 'Locks in 12 min', 'Hide balance', 'Mute notifications', 'Apps can reach your wallet']))
-    // The lock timer sits right under Lock.
-    expect(all[all.indexOf('Lock wallet') + 1]).toBe('Locks in 12 min')
+      'Activity', 'Open an app', 'Switch profile', 'Lock wallet', 'Hide balance', 'Mute notifications', 'Apps can reach your wallet']))
+    // No lock timer: the wallet locks with the computer, not on a countdown.
+    expect(all.some(label => /^Locks in/.test(label))).toBe(false)
     const activity = item('Activity').submenu.map((entry: any) => entry.label).filter(Boolean)
     expect(activity).toEqual(['+1,200 sats · Alice · 2 h', '−50 sats · peck.shop (pending)', 'Show all activity'])
     // Only http(s) apps make it into the menu.

@@ -1,11 +1,11 @@
 /**
- * Per-profile settings: a profile can lock after a different idle time, or have notifications on
- * or off, than the rest of the app ("Use for this profile only" in Wallet settings). Nothing set
- * means the profile follows the app-wide choice, which is the default.
+ * Per-profile settings: a profile can have notifications on or off, apart from the rest of the
+ * app ("Use for this profile only" in Wallet settings). Nothing set means the profile follows the
+ * app-wide choice, which is the default.
  *
  * Kept on this computer in localStorage, keyed by the profile's identity key (public, like the
- * profile colours). Readers: readEffectiveAutoLockMinutes (shell/autoLock.ts, used by the idle
- * timer) and readNotificationsEnabled (utils/notificationSettings.ts, used by system notifications).
+ * profile colours). Reader: readNotificationsEnabled (utils/notificationSettings.ts, used by system
+ * notifications). Older versions also kept an idle lock time here; it is ignored and dropped.
  * The open profile is registered with setActiveSettingsProfile by the wallet menu, so readers that
  * don't know the profile (notifications) still pick its override.
  */
@@ -15,15 +15,12 @@ export const PROFILE_SETTINGS_KEY = 'bsv-desktop-profile-settings-v1'
 export const PROFILE_SETTINGS_CHANGED_EVENT = 'profile-settings-changed'
 
 export interface ProfileOverrides {
-  /** Minutes without activity before this profile locks; 0 = never. Missing: the app-wide choice. */
-  autoLockMinutes?: number
   /** Notifications on or off for this profile. Missing: the app-wide choice. */
   notifications?: boolean
 }
 
 /** A change: a value sets the override, null removes it (back to the app-wide choice). */
 export interface ProfileOverridesPatch {
-  autoLockMinutes?: number | null
   notifications?: boolean | null
 }
 
@@ -31,8 +28,6 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 
 type Target = Pick<EventTarget, 'dispatchEvent'>
 
 const IDENTITY_KEY = /^0[23][0-9a-f]{64}$/
-/** A day: longer than any choice offered, a bound against nonsense. */
-const MAX_MINUTES = 24 * 60
 const MAX_PROFILES = 200
 
 const browserStorage = (): StorageLike | null => {
@@ -41,13 +36,10 @@ const browserStorage = (): StorageLike | null => {
 const browserWindow = (): Target | undefined =>
   typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' ? window : undefined
 
-const validMinutes = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_MINUTES
-
 function cleanOverrides(raw: unknown): ProfileOverrides {
   const r = raw as Partial<ProfileOverrides> | null | undefined
   if (!r || typeof r !== 'object') return {}
   return {
-    ...(validMinutes(r.autoLockMinutes) ? { autoLockMinutes: r.autoLockMinutes } : {}),
     ...(typeof r.notifications === 'boolean' ? { notifications: r.notifications } : {}),
   }
 }
@@ -92,8 +84,6 @@ export function writeProfileOverrides(identityKey: string, patch: ProfileOverrid
   if (!IDENTITY_KEY.test(identityKey)) return {}
   const all = readAll(store)
   const next: ProfileOverrides = { ...all[identityKey] }
-  if (patch.autoLockMinutes === null) delete next.autoLockMinutes
-  else if (patch.autoLockMinutes !== undefined && validMinutes(patch.autoLockMinutes)) next.autoLockMinutes = patch.autoLockMinutes
   if (patch.notifications === null) delete next.notifications
   else if (typeof patch.notifications === 'boolean') next.notifications = patch.notifications
   if (Object.keys(next).length > 0) all[identityKey] = next
@@ -105,12 +95,7 @@ export function writeProfileOverrides(identityKey: string, patch: ProfileOverrid
 
 /** Forgets a profile's own settings (the profile was deleted). */
 export function forgetProfileOverrides(identityKey: string, store: StorageLike | null = browserStorage(), target: Target | undefined = browserWindow()): void {
-  writeProfileOverrides(identityKey, { autoLockMinutes: null, notifications: null }, store, target)
-}
-
-/** The profile's own idle time when it has one, else the app-wide one. */
-export function effectiveAutoLockMinutes(appWide: number, overrides: ProfileOverrides): number {
-  return validMinutes(overrides.autoLockMinutes) ? overrides.autoLockMinutes : appWide
+  writeProfileOverrides(identityKey, { notifications: null }, store, target)
 }
 
 /** The profile's own notification choice when it has one, else the app-wide one. */

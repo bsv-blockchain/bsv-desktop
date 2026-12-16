@@ -1,34 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { AUTO_LOCK_DISMISSED_KEY, HIDE_BALANCE_CHANGED_EVENT, homeAttention, readFlag, readHideBalance, writeFlag, writeHideBalance } from '../src/lib/pages/Dashboard/home/homeState'
+import { DISCOVERY_DISMISSED_KEY, HIDE_BALANCE_CHANGED_EVENT, homeAttention, readFlag, readHideBalance, writeFlag, writeHideBalance } from '../src/lib/pages/Dashboard/home/homeState'
 import { SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, contentOffset, readSidebarCollapsed, sidebarLayout, writeSidebarCollapsed } from '../src/lib/navigation/sidebarState'
 import { homeApps } from '../src/lib/pages/Dashboard/home/RecentAppsCard'
 
 const memory = () => { const map = new Map<string, string>(); return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v) }, removeItem: (k: string) => { map.delete(k) } } }
 
 describe('home: needs attention', () => {
-  const base = { paymentsWaiting: 0, backedUpAt: '2026-12-01T10:00:00.000Z', autoLockMinutes: 15, autoLockDismissed: false }
+  const base = { paymentsWaiting: 0, backedUpAt: '2026-12-01T10:00:00.000Z' }
   it('is empty for a set-up wallet with nothing waiting, so the card is not drawn', () => {
     expect(homeAttention(base)).toEqual([])
   })
-  it('puts waiting payments first, then backing up, then auto-lock', () => {
-    const items = homeAttention({ paymentsWaiting: 2, backedUpAt: null, autoLockMinutes: 0, autoLockDismissed: false })
-    expect(items.map(i => i.id)).toEqual(['payments', 'backup', 'auto-lock'])
+  it('puts waiting payments first, then backing up, and never suggests a lock timer', () => {
+    const items = homeAttention({ paymentsWaiting: 2, backedUpAt: null })
+    expect(items.map(i => i.id)).toEqual(['payments', 'backup'])
     expect(items[0]).toMatchObject({ labelKey: 'home_attention_payments_many', values: { count: 2 }, to: '/dashboard/payments', dismissible: false })
     expect(items[1].dismissible).toBe(false)
-    expect(items[2].dismissible).toBe(true)
   })
   it('uses the singular for one payment and treats a corrupt backup marker as not backed up', () => {
     const items = homeAttention({ ...base, paymentsWaiting: 1, backedUpAt: 'not a date' })
     expect(items.map(i => i.labelKey)).toEqual(['home_attention_payments_one', 'home_attention_backup'])
   })
-  it('drops auto-lock after "Not now", but never the backup', () => {
-    expect(homeAttention({ ...base, backedUpAt: null, autoLockMinutes: 0, autoLockDismissed: true }).map(i => i.id)).toEqual(['backup'])
+  it('drops discovery after "Not now", but never the backup', () => {
+    expect(homeAttention({ ...base, backedUpAt: null, discoveryOff: true, discoveryDismissed: true }).map(i => i.id)).toEqual(['backup'])
   })
   it('remembers flags such as "Not now"', () => {
     const storage = memory()
-    expect(readFlag(AUTO_LOCK_DISMISSED_KEY, storage)).toBe(false)
-    writeFlag(AUTO_LOCK_DISMISSED_KEY, true, storage)
-    expect(readFlag(AUTO_LOCK_DISMISSED_KEY, storage)).toBe(true)
+    expect(readFlag(DISCOVERY_DISMISSED_KEY, storage)).toBe(false)
+    writeFlag(DISCOVERY_DISMISSED_KEY, true, storage)
+    expect(readFlag(DISCOVERY_DISMISSED_KEY, storage)).toBe(true)
   })
 })
 
@@ -94,20 +93,20 @@ describe('pinning a saved app', () => {
 })
 
 describe('wallet discovery suggestion', () => {
-  const base = { paymentsWaiting: 0, backedUpAt: '2026-12-01T10:00:00.000Z', autoLockMinutes: 15, autoLockDismissed: false }
+  const base = { paymentsWaiting: 0, backedUpAt: '2026-12-01T10:00:00.000Z' }
   it('is suggested (never automatic) while a message box is used without discovery, and can be put off', () => {
     expect(homeAttention({ ...base, discoveryOff: true }).map(i => i.id)).toEqual(['discovery'])
     expect(homeAttention({ ...base, discoveryOff: true })[0].dismissible).toBe(true)
     expect(homeAttention({ ...base, discoveryOff: true, discoveryDismissed: true })).toEqual([])
     expect(homeAttention({ ...base, discoveryOff: false })).toEqual([])
   })
-  it('comes after backing up and before auto-lock', () => {
-    expect(homeAttention({ ...base, backedUpAt: null, autoLockMinutes: 0, discoveryOff: true }).map(i => i.id)).toEqual(['backup', 'discovery', 'auto-lock'])
+  it('comes after backing up', () => {
+    expect(homeAttention({ ...base, backedUpAt: null, discoveryOff: true }).map(i => i.id)).toEqual(['backup', 'discovery'])
   })
 })
 
 describe('try-out wallets', () => {
-  const base = { paymentsWaiting: 0, backedUpAt: null, autoLockMinutes: 5, autoLockDismissed: false }
+  const base = { paymentsWaiting: 0, backedUpAt: null }
   it('names a try-out wallet and offers to make it yours', () => {
     const [first] = homeAttention({ ...base, tryOut: true })
     expect(first).toMatchObject({ id: 'backup', labelKey: 'home_attention_tryout', actionKey: 'home_attention_tryout_action', dismissible: false })

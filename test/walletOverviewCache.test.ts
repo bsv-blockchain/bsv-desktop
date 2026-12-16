@@ -122,10 +122,10 @@ describe('wallet overview cache', () => {
     for (const preservePayments of [true, false]) {
       const storage = memory()
       writeOverviewCache(identity, 'main', { balance: 9, actions: [action(1)], totalActions: 1 }, storage)
-      storage.setItem('autoLockMinutes', '15')
+      storage.setItem('payReq_kept', '1')
       clearLocalWalletStorage({ preservePayments }, storage as unknown as Storage)
       expect(readOverviewCache(identity, 'main', storage)).toBeNull()
-      expect(storage.getItem('autoLockMinutes')).toBe('15')
+      expect(storage.getItem('payReq_kept')).toBe('1')
     }
   })
 })

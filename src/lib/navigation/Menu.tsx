@@ -118,7 +118,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   // index is their derivation path), only the open one (so its balance can be read), never the default.
   const canDeleteProfiles = supportsProfiles && !phraseProfiles && typeof managers.walletManager?.deleteProfile === 'function'
   const isDefaultProfile = (profile?: { id?: number[] }) => !!profile?.id?.length && profile.id.every(x => x === 0)
-  // The open profile's own settings (auto-lock, notifications) apply while it is open (utils/profileSettings.ts).
+  // The open profile's own settings (notifications) apply while it is open (utils/profileSettings.ts).
   useEffect(() => { setActiveSettingsProfile(activeKey) }, [activeKey])
 
   /**
@@ -295,8 +295,8 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   }
 
   /**
-   * `auto` from the idle timer (shell/useAutoLock.ts): if the wallet is busy it stays open without
-   * an error toast, and the timer asks again later. A lock that started and then failed still says so.
+   * `auto` from the computer's screen lock (shell/useSystemLock.ts): if the wallet is busy it stays
+   * open without an error toast, and the lock is asked for again later. A lock that started and then failed still says so.
    */
   const lockWallet = async ({ auto = false }: LockWalletDetail = {}) => {
     setBusy(true)
@@ -317,7 +317,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
 
   // "Lock wallet" and "Wallet profiles" in the command palette run the same code as this menu,
   // and, like its Lock button, not while a profile switch or lock is already under way. So do
-  // Cmd/Ctrl+L, File → Lock wallet and the idle timer, through LOCK_WALLET_EVENT.
+  // Cmd/Ctrl+L, File → Lock wallet and the computer's screen lock, through LOCK_WALLET_EVENT.
   const palette = {
     lockWallet: (detail?: LockWalletDetail) => { if (!busy) void lockWallet(detail) },
     openProfiles: () => setProfileOpen(true),

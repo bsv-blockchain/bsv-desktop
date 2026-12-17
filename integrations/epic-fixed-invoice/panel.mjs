@@ -1,7 +1,33 @@
+import { decodeCode } from '@bsv/epic/core'
 import { connect } from './wallet.mjs'
 import styles from './panel.css?inline'
 
 const sats = (value) => value.toLocaleString() + (value === 1 ? ' sat' : ' sats')
+function validCode(text) {
+  try {
+    return decodeCode(text).scheme === 'epic-unsafe'
+  } catch {
+    return false
+  }
+}
+
+function explainFailure(error, issuer) {
+  const message = typeof error?.message === 'string' ? error.message : ''
+  if (error?.code === 'WERR_INSUFFICIENT_FUNDS' || /insufficient funds/i.test(message))
+    return issuer
+      ? 'Add a little BSV to this profile for the invoice marker and fees, then resume the invoice.'
+      : 'This profile needs more BSV to cover the payment and fees.'
+  if (message === 'Expected one active fixed-key invoice.')
+    return 'Couldn’t verify a unique invoice. Check the code with the issuer before paying.'
+  if (message === 'This private overlay has no evidence for that code.')
+    return 'Invoice not found on this local service. Check the code and try again shortly.'
+  if (message === 'Invoice marker is no longer listed as spendable.')
+    return 'This invoice may already be paid. Check Activity before trying again.'
+  if (message === 'Unexpected additional output.')
+    return 'This payment includes an unverified output. Review the wallet activity before trying again.'
+  return message || 'The wallet could not complete this request.'
+}
+
 function node(parent, tag, text, className) {
   const el = document.createElement(tag)
   if (text) el.textContent = text
@@ -248,8 +274,7 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
       if (current()) say(message)
     } catch (e) {
       if (current()) {
-        const message =
-          e instanceof Error ? e.message : 'The wallet could not complete this request.'
+        const message = explainFailure(e, issuer)
         if (message === 'No payment detected yet.') {
           say('No payment detected yet. This screen will keep checking.')
         } else if (message === 'Waiting for verified confirmation.') {
@@ -336,7 +361,7 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
     if (
       issuer
         ? !/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(amount) || amount > 2100000000000000
-        : !/^epic-unsafe:[1-9A-HJ-NP-Za-km-z]+$/i.test(text)
+        : !validCode(text)
     ) {
       say(
         issuer
@@ -371,7 +396,8 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
           say('Issuing invoice…')
           await api.issue(amount)
         } else {
-          await api.pay(text, async (terms) => {
+          const lastPayment = api.read()?.paid
+          const payment = await api.pay(text, async (terms) => {
             const approved = await review(
               host,
               signal,
@@ -395,6 +421,10 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
             say('Submitting payment…')
             return true
           })
+          if (lastPayment && lastPayment === payment?.paid) {
+            fresh = false
+            return 'Already submitted. This is your original receipt.'
+          }
         }
         fresh = false
         return ''

@@ -24,7 +24,7 @@ export async function confirmed(services, id, tracker) {
   const { merklePath } = await services.getMerklePath(id)
   if (tx.id('hex') !== id || !merklePath || !(await merklePath.verify(id, tracker)))
     throw Error('Waiting for verified confirmation.')
-  // Toolbox can use a different SDK instance than the locally linked EPIC library.
+  // Toolbox can use a different SDK instance than the installed EPIC package.
   tx.merklePath = MerklePath.fromBinary(merklePath.toBinary())
   return tx
 }

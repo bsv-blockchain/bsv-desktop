@@ -73,6 +73,7 @@ const HANDOFF_NOTE = "Your wallet signs the transaction and hands it to the reci
 const boxSx = { p: 2, bgcolor: 'action.hover', borderRadius: 3 } as const
 // fontMono directly (not theme.fonts): ColorConsentDetails also renders outside the app theme.
 const monoSx = { fontFamily: fontMono, overflowWrap: 'anywhere' } as const
+const sats = (value: number) => `${value} ${value === 1 ? 'sat' : 'sats'}`
 
 const Row: React.FC<{ label: string; value: React.ReactNode; mono?: boolean; strong?: boolean }> = ({ label, value, mono, strong }) => (
   <Stack direction="row" justifyContent="space-between" spacing={2}>
@@ -85,7 +86,7 @@ const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title
   <Box sx={boxSx}>
     <Stack spacing={1}>
       {/* Section titles are headings under the dialog title (WCAG 1.3.1, 2.4.6). */}
-      <Typography component="h3" variant="h5">{title}</Typography>
+      <Typography component="h3" variant="h5" sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>
       {children}
     </Stack>
   </Box>
@@ -128,7 +129,7 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
         <Section title="Outputs">
           {view.destinations.map((destination, i) => (
             <Stack key={`${destination.outputIndex}-${i}`} spacing={0.5}>
-              <Row label={`Output ${destination.outputIndex}`} value={`${destination.satoshis} sats`} />
+              <Row label={`Output ${destination.outputIndex}`} value={sats(destination.satoshis)} />
               {destination.token && (
                 <>
                   <Row label={destination.token.role === 'authority' ? 'Authority' : 'Tokens'} value={destination.token.amount} />
@@ -142,9 +143,9 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
 
       {satoshis && (
         <Section title="Satoshis">
-          <Row label="Inputs" value={`${satoshis.inputs} sats`} />
-          <Row label="Outputs" value={`${satoshis.outputs} sats`} />
-          <Row label="Network fee" value={`${satoshis.fee} sats`} strong />
+          <Row label="Inputs" value={sats(satoshis.inputs)} />
+          <Row label="Outputs" value={sats(satoshis.outputs)} />
+          <Row label="Network fee" value={sats(satoshis.fee)} strong />
         </Section>
       )}
 

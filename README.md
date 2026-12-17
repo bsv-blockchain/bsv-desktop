@@ -194,6 +194,19 @@ VITE_EPIC_LOCAL=1 BSV_DESKTOP_USER_DATA="$HOME/Library/Application Support/BSV D
 
 This development mode reserves localhost port 5173 for the renderer and proxies the service on 127.0.0.1 port 17466. It uses the internal wallet and leaves the external HTTP bridge to the installed wallet. The user data override separates the vault and browser state. Wallet databases remain keyed by identity under `~/.bsv-desktop`, so never open one profile in both copies. Packaged builds leave the panel and proxy disabled. See the companion checkout’s `integrations/epic-fixed-invoice/README.md` for the isolated two-wallet regtest.
 
+#### Funded regtest on two desktops
+
+For a test payment from Metanet Client to BSV Desktop, start the companion checkout's **two-desktop** regtest server first. Set its `BSV_DESKTOP_CHECKOUT` to this checkout so it bundles this wallet's signer and invoice panel. Use a private disposable workspace (`WALLET_WORK`, mode 0700) containing the server's `EPIC_REGTEST_DIR`. Keep the issuer pairing file private (mode 0600). From this source checkout, with `BSV_DESKTOP_LOAD_DIST` unset, run the following in that workspace environment.
+
+```sh
+npm run build:electron
+EPIC_ISSUER_PAIR_FILE="$EPIC_REGTEST_DIR/Issuer.url" ./node_modules/.bin/electron .
+```
+
+Check for **Local regtest · Test funds only**. Issue an invoice, copy its code to the paired Metanet test window and review the payment there. After credit, compare the transaction ID and balance in the issuer, then restart it with the same workspace and verify the output appears once.
+
+This source-only window uses the normal invoice review and a disposable IndexedDB wallet without a vault. It only connects to the paired regtest service on 127.0.0.1 port 17465. It skips the regular wallet startup, preload, bridge and tray. Keep the directory local and discard the disposable wallet with the test environment.
+
 <br/>
 
 ## ⚡ Quick Start

@@ -30,8 +30,21 @@ import { applyUserDataOverride } from './userDataOverride.js';
 import { hideLocalAddressesFromWebRtc, limitMediaToCamera, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
 import { registerSystemSettingsIpc } from './systemSettings.js';
 import { isDevMode } from './rendererSource.js';
+import { startRegtestIssuer } from './regtestIssuer.js';
 import { validateManifestUrl } from './manifestSecurity.js';
 import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
+
+const isPackaged = app.isPackaged;
+const isDev = isDevMode(isPackaged);
+
+// A paired source run uses a separate sandbox before any wallet, tray, bridge or IPC setup.
+// Invalid pairing must never fall back to opening a real wallet.
+if (!isPackaged && process.env.EPIC_ISSUER_PAIR_FILE !== undefined) {
+  startRegtestIssuer(isDev).catch(() => {
+    console.error('Unable to open the isolated EPIC regtest issuer. Check the private pairing file and local server.');
+    app.exit(1);
+  });
+} else {
 
 // BSV_DESKTOP_USER_DATA moves userData so a second copy of the app (a second
 // test wallet) can run on one machine. This has to stay ahead of everything
@@ -177,10 +190,6 @@ async function cleanupBeforeExit(): Promise<void> {
 
 // Store previous focused app on macOS
 let prevBundleId: string | null = null;
-
-// Development mode loads the Vite dev server; BSV_DESKTOP_LOAD_DIST=1 loads the build instead.
-const isPackaged = app.isPackaged;
-const isDev = isDevMode(isPackaged);
 
 // Linux display server configuration
 // Add command-line switches for better Wayland/X11 compatibility
@@ -1064,3 +1073,5 @@ app.on('before-quit', async (event) => {
     app.exit(0);
   }
 });
+
+} // Normal wallet startup.

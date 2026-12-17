@@ -139,7 +139,7 @@ it yourself, clone the repository and install dependencies.
 
 ### Prerequisites
 
-- Node.js 18+ and npm. GitHub Actions installs Node.js `22.23.4` and `24.22.1`
+- Node.js 22+ and npm. GitHub Actions installs Node.js `22.23.4` and `24.22.1`
   (`.github/workflows/push.yaml`); the release workflow installs `22.23.4`.
 - Git
 
@@ -172,12 +172,14 @@ npm install
 
 ### Local EPIC development
 
-The opt-in fixed-key invoice panel appears under **Payments → Get paid** and **Payments → Pay** for BSV mainnet accounts. Vite loads the checked-in panel from `integrations/epic-fixed-invoice` using the published `@bsv/epic` package. No local package links are needed. **Issuing and paying spend real funds.** Use separate test profiles with small balances.
+The opt-in fixed-key invoice panel appears under **Payments → Get paid** and **Payments → Pay** for BSV mainnet accounts. This development flow accepts only `epic-unsafe:` codes. **Issuing and paying spend real funds.** Use separate test profiles with small balances. Review the amount and recipient before paying. Issuance requires the device's wallet password or biometrics when a vault exists.
 
-Use the matching Metanet Client Desktop integration checkout for the loopback invoice service. Install each checkout's locked dependencies before starting the service in a separate terminal.
+Vite loads the checked-in panel from `integrations/epic-fixed-invoice` using the published `@bsv/epic` package. No local package links are needed. The lockfile keeps Mandala on its compatible 1Color module (0.2.2) and EPIC on its separate dependency (0.3.0).
+
+Use Node 24 and set `METANET` to the matching Metanet Client Desktop integration checkout. Install each checkout's locked dependencies before starting the loopback invoice service in a separate terminal.
 
 ```sh
-node "$METANET/integrations/epic-fixed-invoice/overlay.mjs"
+npm --prefix "$METANET" run epic:overlay
 ```
 
 ```sh

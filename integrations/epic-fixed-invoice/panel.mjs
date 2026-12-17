@@ -96,7 +96,8 @@ function review(host, signal, title, rows, note, action) {
 export const paymentAuthVersion = 2
 
 export function mount(root, options) {
-  return mountInvoicePanel(root, options, connect)
+  const ttn = import.meta.env?.DEV && import.meta.env.VITE_EPIC_TTN === '1'
+  return mountInvoicePanel(root, options, connect, ttn ? 'TTN · Test sats' : 'BSV mainnet')
 }
 
 // The view uses the same account interface in both native hosts and the funded UI test.

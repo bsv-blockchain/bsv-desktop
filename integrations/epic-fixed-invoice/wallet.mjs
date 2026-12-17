@@ -17,7 +17,10 @@ import {
   signChainPayment,
   publishChainPayment
 } from '@bsv/epic/wallet'
-import { assertMainWallet, fixed, mainnet, requireLive, verifyAncestry } from './chain.mjs'
+import {
+  assertMainWallet, assertTtnWallet, fixed, mainnet, requireLive,
+  ttn, ttnCheckpoint, ttnScope, verifyAncestry
+} from './chain.mjs'
 
 const sender = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 const protocolID = [2, '3241645161d8']
@@ -44,17 +47,26 @@ async function request(path, options = {}) {
   return { result, response }
 }
 export async function connect(options) {
-  await assertMainWallet(options.wallet, options.originator)
-  const { result: network } = await request('/network')
+  const testing = import.meta.env?.DEV && import.meta.env.VITE_EPIC_TTN === '1'
+  const assertNetwork = testing ? assertTtnWallet : assertMainWallet
+  await assertNetwork(options.wallet, options.originator)
+  const transport = testing
+    ? (path, init = {}) => request(path, {
+        ...init, headers: { ...init.headers, 'X-Epic-Wallet': 'private-ttn' }
+      })
+    : request
+  const { result: network } = await transport('/network')
   if (
-    network.genesis !== mainnet ||
+    network.genesis !== (testing ? ttn : mainnet) ||
+    (testing && (network.chain !== 'ttn' || network.checkpoint !== ttnCheckpoint ||
+      network.scope !== ttnScope || network.lookup !== 'ls_epic')) ||
     network.scheme !== 'epic-unsafe' ||
     network.topic !== 'tm_epic'
   )
     throw Error('Wrong local overlay network or scheme.')
   return openAccount(options, {
-    request,
-    chain: { genesis: mainnet, branch: 'bsv-mainnet' },
+    request: transport,
+    chain: testing ? { genesis: ttn, branch: 'ttn' } : { genesis: mainnet, branch: 'bsv-mainnet' },
     withAccountLock: (key, operation) => navigator.locks.request(key, operation)
   })
 }
@@ -68,7 +80,9 @@ export async function openAccount(
   const identity = (await wallet.getPublicKey({ identityKey: true }, originator)).publicKey
   if (!isCurrent() || !expectedIdentity || identity !== expectedIdentity)
     throw Error('The selected wallet changed. Reopen the payment screen.')
+  const testing = chain.genesis === ttn && chain.branch === 'ttn'
   const active = async () => {
+    if (testing) await assertTtnWallet(wallet, originator)
     if (
       !isCurrent() ||
       (await wallet.getPublicKey({ identityKey: true }, originator)).publicKey !== identity
@@ -80,9 +94,20 @@ export async function openAccount(
   const tracker = await services.getChainTracker()
   const read = () => JSON.parse(store.getItem(ns) || 'null')
   const save = (value) => store.setItem(ns, JSON.stringify(value))
-  async function checkLive(tx, vout, label = 'Invoice marker') {
+  async function checkLive(tx, vout, kind = 'marker') {
+    const funding = kind === 'funding'
+    const label = funding ? 'Wallet funding input' : kind === 'payment' ? 'Invoice payment' : 'Invoice marker'
+    // A session observation cannot certify spendability. Keep the independent check.
     await requireLive(services, tx, vout, label)
+    if (testing && funding) return
     const id = tx.id('hex')
+    if (testing) {
+      const { result } = await request('/observed/' + id)
+      if (result.scope !== ttnScope || result.txid !== id ||
+          (kind === 'marker' && !result.activeInvoice))
+        throw Error('This TTN invoice is unavailable or already used.')
+      return
+    }
     const { result } = await request('/live/' + id + '/' + vout)
     if (result.outpoint !== id + '.' + vout || result.satoshis !== tx.outputs[vout].satoshis)
       throw Error('Current outpoint evidence does not match the wallet.')
@@ -118,6 +143,10 @@ export async function openAccount(
       throw Error('Missing exact topic acknowledgment.')
   }
   const published = async (tx) => {
+    if (testing) {
+      const { result } = await request('/observed/' + tx.id('hex'))
+      return result.scope === ttnScope && result.txid === tx.id('hex')
+    }
     // Topic admission alone says nothing about mainnet processing.
     const seen = await services.getRawTx(tx.id('hex'))
     if (!seen.rawTx || Transaction.fromBinary(seen.rawTx).toHex() !== tx.toHex()) return false
@@ -282,7 +311,7 @@ export async function openAccount(
         throw Error('Pending transaction evidence does not match the submitted payment.')
       await verifyAncestry(tx, tracker)
       // A valid BEEF alone does not establish that the network currently accepts this spend.
-      await checkLive(tx, 0, 'Invoice payment')
+      await checkLive(tx, 0, 'payment')
     } else if (!tx.merklePath || !(await tx.merklePath.verify(tx.id('hex'), tracker))) {
       throw Error('Waiting for verified confirmation.')
     }
@@ -360,7 +389,7 @@ export async function openAccount(
               const { dcr } = drafts[0]
               for (const [vin, i] of tx.inputs.entries()) {
                 if (!vin) continue // The marker is checked during resolution and again after review.
-                await checkLive(i.sourceTransaction, i.sourceOutputIndex, 'Wallet funding input')
+                await checkLive(i.sourceTransaction, i.sourceOutputIndex, 'funding')
                 const owned = dcr.inputs.find((row) => row.vin === vin)
                 if (
                   owned?.providedBy !== 'storage' ||

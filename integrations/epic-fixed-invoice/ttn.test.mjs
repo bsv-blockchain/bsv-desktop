@@ -1,0 +1,40 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { assertTtnWallet, requireLive } from './chain.mjs'
+
+// TTN block 44000, fetched independently of the overlay.
+function le(value) {
+  const b = Buffer.alloc(4)
+  b.writeUInt32LE(value)
+  return b
+}
+const header = Buffer.concat([
+  le(536870912),
+  Buffer.from('00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722', 'hex').reverse(),
+  Buffer.from('37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010', 'hex').reverse(),
+  le(1796494210), le(486604799), le(84727686)
+]).toString('hex')
+const wallet = {
+  getNetwork: async () => ({ network: 'testnet' }),
+  getHeaderForHeight: async ({ height }) => {
+    assert.equal(height, 44000)
+    return { header }
+  }
+}
+
+test('TTN requires the exact checkpoint as well as the wallet network', async () => {
+  await assertTtnWallet(wallet)
+  await assert.rejects(assertTtnWallet({
+    ...wallet, getNetwork: async () => ({ network: 'mainnet' })
+  }), /TTN test account/)
+  await assert.rejects(assertTtnWallet({
+    ...wallet, getHeaderForHeight: async () => ({ header: '00'.repeat(80) })
+  }), /TTN branch/)
+})
+
+test('a missing spend verdict must never authorize a payment', async () => {
+  const tx = { id: () => '00'.repeat(32), outputs: [{ satoshis: 1, lockingScript: { toHex: () => '51' } }] }
+  await assert.rejects(requireLive({
+    getUtxoStatus: async () => ({ status: 'error' })
+  }, tx, 0), /unavailable/)
+})

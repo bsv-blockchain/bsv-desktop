@@ -1,5 +1,21 @@
 import { Hash, MerklePath, Transaction, Utils } from '@bsv/sdk'
 
+export const ttn = '000000000499eabba0a88f5b3747231c74b9191c1a4a04b2c2ea817976b7776d'
+export const ttnCheckpoint = '0000000091e740059e6b2fa8f44fb2f1c71a05ab16e54ed5d65a139c98c8ec45'
+export const ttnScope = 'private-fixed-invoice-session-v1'
+
+export async function assertTtnWallet(wallet, originator) {
+  // BRC-100 maps several test chains to testnet. Bind the exact branch too.
+  if ((await wallet.getNetwork({}, originator)).network !== 'testnet')
+    throw Error('Select a TTN test account.')
+  const { header } = await wallet.getHeaderForHeight({ height: 44000 }, originator)
+  if (
+    !/^[0-9a-f]{160}$/i.test(header) ||
+    Utils.toHex(Hash.hash256(Utils.toArray(header, 'hex')).reverse()) !== ttnCheckpoint
+  )
+    throw Error('The wallet could not verify the TTN branch.')
+}
+
 export const mainnet = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'
 const bsvCheckpoint = '000000000000000001d956714215d96ffc00e0afda4cd0a96c96f8d802b1662b'
 export const fixed = 'https://brc.dev/epic/v1/fixed-key-invoice'

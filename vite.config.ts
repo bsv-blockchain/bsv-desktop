@@ -3,6 +3,11 @@ import react from '@vitejs/plugin-react';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import path from 'path';
 
+// The test bridge is loopback-only. Its credential stays outside Vite and the renderer.
+const epicTtn = process.env.VITE_EPIC_TTN === '1'
+const epicEnabled = epicTtn || process.env.VITE_EPIC_LOCAL === '1'
+if (epicTtn && process.env.VITE_EPIC_LOCAL === '1') throw Error('Select one EPIC network.')
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
@@ -30,10 +35,11 @@ export default defineConfig({
     },
   },
   server: {
-    strictPort: process.env.VITE_EPIC_LOCAL === '1',
-    proxy: process.env.VITE_EPIC_LOCAL === '1' ? {
+    strictPort: epicEnabled,
+    proxy: epicEnabled ? {
       '/epic-overlay/': {
-        target: 'http://127.0.0.1:17466', changeOrigin: true,
+        target: epicTtn ? 'http://127.0.0.1:17467' : 'http://127.0.0.1:17466',
+        changeOrigin: true,
         rewrite: (path: string) => path.replace(/^\/epic-overlay/, '')
       }
     } : undefined,

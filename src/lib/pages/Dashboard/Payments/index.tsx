@@ -768,8 +768,10 @@ export default function Payments() {
           <Tab value="receive" id="payments-tab-receive" aria-controls="payments-panel-receive" aria-keyshortcuts={ariaKeyShortcuts('mod+shift+N', mac)}
             label={<Stack alignItems="center" gap={0.25} component="span"><Box className="tab-art" component="span" sx={{ display: 'block', maxWidth: '100%', overflow: 'hidden' }}><GetPaidTabArt active={tab === 'receive'} /></Box>{t('home_get_paid')}</Stack>} />
         </Tabs>
-        {import.meta.env.DEV && import.meta.env.VITE_EPIC_LOCAL === '1' &&
-          chain === 'main' && !switchingNetwork && identity && context.wallet &&
+        {import.meta.env.DEV &&
+          (import.meta.env.VITE_EPIC_TTN === '1'
+            ? chain === 'ttn'
+            : import.meta.env.VITE_EPIC_LOCAL === '1' && chain === 'main') && !switchingNetwork && identity && context.wallet &&
           (tab === 'receive' || step === 'who') && (
             <LocalEpicInvoice
               key={tab + identity}

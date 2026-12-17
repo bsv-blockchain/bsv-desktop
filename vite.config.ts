@@ -30,6 +30,7 @@ export default defineConfig({
     },
   },
   server: {
+    strictPort: process.env.VITE_EPIC_LOCAL === '1',
     proxy: process.env.VITE_EPIC_LOCAL === '1' ? {
       '/epic-overlay/': {
         target: 'http://127.0.0.1:17466', changeOrigin: true,

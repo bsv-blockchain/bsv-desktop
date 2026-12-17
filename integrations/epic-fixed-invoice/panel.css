@@ -1,0 +1,264 @@
+.epic-invoice {
+  color: var(--epic-text);
+  background: var(--epic-paper);
+  border: 1px solid var(--epic-divider);
+  border-radius: 16px;
+  padding: clamp(18px, 3vw, 28px);
+  margin-bottom: 20px;
+  font: inherit;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.epic-invoice * {
+  box-sizing: border-box;
+}
+.epic-invoice [hidden] {
+  display: none !important;
+}
+.epic-invoice header,
+.epic-invoice .epic-actions,
+.epic-invoice .epic-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.epic-invoice header {
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+}
+.epic-invoice header h3 {
+  flex: 1 1 auto;
+  letter-spacing: -0.02em;
+  font-size: 1.22rem;
+}
+.epic-invoice header::before {
+  content: '↗';
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--epic-accent) 14%, transparent);
+  color: var(--epic-accent);
+  font-size: 1rem;
+}
+.epic-invoice[data-role='issuer'] header::before {
+  content: '↙';
+}
+.epic-invoice[data-phase='pending'] header::before {
+  content: '◷';
+}
+.epic-invoice[data-phase='complete'] header::before {
+  content: '✓';
+}
+.epic-invoice h3,
+.epic-invoice h2 {
+  font: inherit;
+  font-size: 1.16rem;
+  line-height: 1.35;
+  font-weight: 650;
+  margin: 0;
+}
+.epic-invoice .epic-network {
+  white-space: nowrap;
+  color: var(--epic-muted);
+  font-size: 0.8rem;
+  line-height: 1.8;
+}
+.epic-invoice p {
+  color: var(--epic-muted);
+  margin: 6px 0 18px;
+  font-size: 0.93rem;
+  line-height: 1.5;
+}
+.epic-invoice .epic-form {
+  align-items: flex-end;
+}
+.epic-invoice label {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.epic-invoice .epic-input {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--epic-divider);
+}
+.epic-invoice .epic-input:focus-within {
+  outline: 2px solid var(--epic-accent);
+  outline-offset: 1px;
+}
+.epic-invoice input {
+  background: transparent;
+  border: 0;
+  outline: 0;
+  padding: 11px 14px;
+  min-width: 0;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  font-size: 0.98rem;
+}
+.epic-invoice .epic-unit {
+  flex: none;
+  white-space: nowrap;
+  padding-right: 14px;
+  color: var(--epic-muted);
+  font-size: 0.86rem;
+}
+.epic-invoice button {
+  appearance: none;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 650;
+  padding: 9px 16px;
+  min-height: 41px;
+  border: 1px solid var(--epic-divider);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--epic-text);
+  cursor: pointer;
+}
+.epic-invoice button[data-primary] {
+  background: var(--epic-accent);
+  border-color: var(--epic-accent);
+  color: var(--epic-on-accent);
+}
+.epic-invoice button:enabled:hover {
+  filter: brightness(0.92);
+}
+.epic-invoice button:focus-visible {
+  outline: 2px solid var(--epic-accent);
+  outline-offset: 3px;
+}
+.epic-invoice button:disabled {
+  opacity: 0.54;
+  cursor: default;
+}
+.epic-invoice .epic-details {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--epic-divider);
+  border-radius: 10px;
+}
+.epic-invoice > .epic-details {
+  border: 0;
+  border-block: 1px solid var(--epic-divider);
+  border-radius: 0;
+  padding: 16px 0;
+  margin: 16px 0 0;
+}
+.epic-invoice > .epic-details dd:first-of-type {
+  font-size: clamp(1.7rem, 7cqi, 2.5rem);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+.epic-invoice > .epic-details dt:not(:first-child) {
+  margin-top: 18px;
+}
+.epic-invoice .epic-technical summary {
+  cursor: pointer;
+  padding: 12px 0;
+  width: fit-content;
+  color: var(--epic-muted);
+  font-size: 0.86rem;
+}
+.epic-invoice .epic-technical dl {
+  padding-bottom: 14px;
+}
+.epic-invoice .epic-technical dt:first-child {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.epic-invoice .epic-actions:not(:empty) {
+  margin-top: 10px;
+}
+.epic-invoice .epic-technical summary:focus-visible {
+  outline: 2px solid var(--epic-accent);
+  outline-offset: 2px;
+}
+.epic-invoice dl {
+  margin: 0;
+}
+.epic-invoice dt {
+  color: var(--epic-muted);
+  font-size: 0.83rem;
+  margin-top: 9px;
+}
+.epic-invoice dt:first-child {
+  margin-top: 0;
+}
+.epic-invoice dd {
+  margin: 3px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.epic-invoice code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.86rem;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.epic-invoice .epic-status {
+  margin: 12px 0 0;
+}
+.epic-invoice .epic-status:empty {
+  display: none;
+}
+.epic-invoice .epic-status[data-error] {
+  color: var(--epic-error);
+}
+.epic-invoice dialog {
+  width: min(430px, calc(100% - 32px));
+  padding: 24px;
+  border: 1px solid var(--epic-divider);
+  border-radius: 16px;
+  color: var(--epic-text);
+  background: var(--epic-paper);
+}
+.epic-invoice dialog .epic-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: baseline;
+  margin-block: 16px;
+  background: color-mix(in srgb, var(--epic-accent) 5%, var(--epic-paper));
+}
+.epic-invoice dialog .epic-details :is(dt, dd) {
+  margin: 0;
+}
+.epic-invoice dialog .epic-details dd {
+  text-align: end;
+}
+.epic-invoice .epic-details dt:has(+ .epic-total),
+.epic-invoice .epic-total {
+  color: var(--epic-text);
+  font-size: 1rem;
+  font-weight: 700;
+  padding-top: 8px;
+  border-top: 1px solid var(--epic-divider);
+}
+.epic-invoice dialog .epic-destination code {
+  font-size: 0.8rem;
+}
+.epic-invoice dialog::backdrop {
+  background: rgba(5, 8, 18, 0.66);
+}
+.epic-invoice dialog .epic-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+@container (max-width: 380px) {
+  .epic-invoice .epic-network {
+    flex-basis: 100%;
+  }
+  .epic-invoice .epic-form label,
+  .epic-invoice .epic-form button {
+    flex-basis: 100%;
+  }
+}

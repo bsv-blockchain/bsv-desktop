@@ -172,21 +172,25 @@ npm install
 
 ### Local EPIC development
 
-The optional fixed-key invoice panel uses the current wallet on **Payments → Get paid** and **Payments → Pay**. Only enable it with a trusted development panel and a separate test profile. Mainnet approvals spend real funds.
+The opt-in fixed-key invoice panel appears under **Payments → Get paid** and **Payments → Pay** for BSV mainnet accounts. Vite loads the checked-in panel from `integrations/epic-fixed-invoice` using the published `@bsv/epic` package. No local package links are needed. **Issuing and paying spend real funds.** Use separate test profiles with small balances.
 
-Use `codex/epic-desktop-wallets` in both desktop repositories. Set `METANET` to the companion Metanet checkout and `TS_STACK` to the TS Stack checkout with [EPIC](https://github.com/bsv-blockchain/ts-stack/pull/1840) and its workspace dependencies built. Run the link command from this checkout, then start the loopback service in a separate terminal.
+Use the matching Metanet Client Desktop integration checkout for the loopback invoice service. Install each checkout's locked dependencies before starting the service in a separate terminal.
 
 ```sh
-export TS_STACK
-node "$METANET/integrations/epic-fixed-invoice/link.mjs" "$PWD"
 node "$METANET/integrations/epic-fixed-invoice/overlay.mjs"
 ```
 
 ```sh
-VITE_EPIC_LOCAL=1 BSV_DESKTOP_USER_DATA="$HOME/Library/Application Support/BSV Desktop EPIC Local" npm run dev
+VITE_EPIC_LOCAL=1 npm run dev:vite
 ```
 
-This mode uses the internal wallet and leaves the external HTTP bridge to the installed wallet. Normal development and packaged builds require neither the panel nor the service. Follow the companion checkout’s `integrations/epic-fixed-invoice/README.md` for the isolated two-wallet regtest.
+After Vite reports that this checkout owns localhost port 5173, launch Electron in another terminal.
+
+```sh
+VITE_EPIC_LOCAL=1 BSV_DESKTOP_USER_DATA="$HOME/Library/Application Support/BSV Desktop EPIC Local" npm run dev:electron
+```
+
+This development mode reserves localhost port 5173 for the renderer and proxies the service on 127.0.0.1 port 17466. It uses the internal wallet and leaves the external HTTP bridge to the installed wallet. The user data override separates the vault and browser state. Wallet databases remain keyed by identity under `~/.bsv-desktop`, so never open one profile in both copies. Packaged builds leave the panel and proxy disabled. See the companion checkout’s `integrations/epic-fixed-invoice/README.md` for the isolated two-wallet regtest.
 
 <br/>
 

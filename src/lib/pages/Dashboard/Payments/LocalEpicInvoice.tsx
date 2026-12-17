@@ -4,57 +4,57 @@ import { useEffect, useRef, useState } from 'react'
 import { beginUserWalletOperation as beginOperation } from '../../../services/httpBridgeSession'
 import type { WalletInterface } from '@bsv/sdk'
 
-/** The opt-in development bundle uses this account's existing signer and storage. */
+/** The opt-in EPIC panel uses the selected wallet's signer and payment checks. */
 export default function LocalEpicInvoice({
   wallet,
   originator,
   identity,
   confirmPayment,
+  confirmIssuance,
   role
 }: {
   wallet: WalletInterface
   originator: string
   identity: string
   confirmPayment: (request: { satoshis: number }) => Promise<boolean>
+  confirmIssuance: () => Promise<boolean>
   role: 'issuer' | 'payer'
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
   // Opening the auth sheet re-renders Payments. Keep the review mounted while it is open.
   const requestApproval = useEventCallback(confirmPayment)
+  const requestIssuance = useEventCallback(confirmIssuance)
   useEffect(() => {
     let active = true
     let dispose: (() => void) | undefined
     const root = ref.current
     setError('')
-    // Resolve only on the opted-in dev server. Packaged Electron runs on file://.
-    const panelUrl = new URL('/epic-local/panel.js', window.location.href).href
-    void import(/* @vite-ignore */ panelUrl)
-      .then(async (module) => {
+    // Vite resolves the checked-in source and this wallet's locked npm dependencies.
+    void import('../../../../../integrations/epic-fixed-invoice/panel.mjs')
+      .then((module) => {
         if (!active || !root) return
-        if (module.paymentAuthVersion !== 1) throw new Error('Relink the EPIC panel.')
-        const stop = await module.mount(root, {
+        if (module.paymentAuthVersion !== 2) throw new Error('Incompatible EPIC panel.')
+        dispose = module.mount(root, {
           wallet,
           originator,
           expectedIdentity: identity,
           role,
           beginOperation,
           confirmPayment: requestApproval,
+          confirmIssuance: requestIssuance,
           onBalanceChange: () => window.dispatchEvent(new CustomEvent('balance-changed')),
           isCurrent: () => active
         })
-        if (!active) stop()
-        else dispose = stop
       })
       .catch(() => {
-        if (active)
-          setError('The local EPIC panel is unavailable. Run its local link command and reload.')
+        if (active) setError('Could not load EPIC invoices. Reload the wallet to try again.')
       })
     return () => {
       active = false
       dispose?.()
     }
-  }, [wallet, originator, identity, requestApproval, role])
+  }, [wallet, originator, identity, requestApproval, requestIssuance, role])
   return (
     <Box
       component="section"

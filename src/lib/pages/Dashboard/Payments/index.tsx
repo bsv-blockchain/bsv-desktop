@@ -778,6 +778,7 @@ export default function Payments() {
               wallet={context.wallet}
               originator={adminOriginator}
               confirmPayment={payAuth.confirm}
+              confirmIssuance={() => payAuth.verify({ title: 'Issue this EPIC invoice?' })}
             />
           )}
         {tab === 'send' && <Box ref={sendPanel} role="tabpanel" id="payments-panel-send" aria-labelledby="payments-tab-send" onKeyDown={onPanelKeyDown}>

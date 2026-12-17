@@ -13,6 +13,12 @@ function validCode(text) {
 
 function explainFailure(error, issuer) {
   const message = typeof error?.message === 'string' ? error.message : ''
+  if (
+    /^(failed to fetch|fetch failed|load failed|network request failed|networkerror when attempting to fetch resource)\.?$/i.test(
+      message
+    )
+  )
+    return 'Couldn’t reach the wallet network. Check your connection and try again.'
   if (error?.code === 'WERR_INSUFFICIENT_FUNDS' || /insufficient funds/i.test(message))
     return issuer
       ? 'Add a little BSV to this profile for the invoice marker and fees, then resume the invoice.'

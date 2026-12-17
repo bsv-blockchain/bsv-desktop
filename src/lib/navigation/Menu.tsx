@@ -19,7 +19,8 @@ import DeleteProfileDialog from '../components/DeleteProfileDialog'
 import { arrangeProfiles, hideProfile, hideRefusal, isProfileHidden, moveProfile, pruneProfileLayout, readProfileLayout, saveProfileLayout, showProfile, visibleProfiles, type ProfileLayout } from '../services/profileOrder'
 import { forgetProfileOverrides, setActiveSettingsProfile } from '../utils/profileSettings'
 import TryOutChip from '../components/tryout/TryOutChip'
-import { MnemonicProfileWalletManager } from '../services/MnemonicProfileWalletManager'
+import { MAX_PROFILE_NAME_LENGTH, MnemonicProfileWalletManager } from '../services/MnemonicProfileWalletManager'
+import { networkLabel } from '../pages/Dashboard/Payments/paymentProtocol'
 import { beginUserWalletOperation, setHttpBridgePaused, walletChangeBlocker } from '../services/httpBridgeSession'
 import { usePaymentsWaiting } from '../components/shell/usePaymentsWaiting'
 import { registerCommands } from '../components/shell/commands'
@@ -78,6 +79,12 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
   // Phrase wallets keep profile names in the snapshot config, so any of them, Default included, can be renamed.
   const walletManager: unknown = managers.walletManager
   const phraseProfiles = walletManager instanceof MnemonicProfileWalletManager ? walletManager : null
+  // Recovery-phrase profiles by identity key: the saved name (for rename) and the network each runs on.
+  const phraseRecords = new Map((phraseProfiles?.profileRecords() ?? []).map(record => [record.identityKey, record]))
+  const profileNetworkNote = (profile: WalletProfile) => {
+    const network = phraseRecords.get(profile.identityKey)?.network
+    return network && network !== 'main' ? ` · ${networkLabel(network)}` : ''
+  }
 
   const mac = isMacPlatform()
   /** Bumped when profiles are added or renamed, to read the list again. */
@@ -168,7 +175,8 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       assertIdle()
       release = beginUserWalletOperation()
       setHttpBridgePaused(true)
-      await managers.walletManager.switchProfile(profile.id)
+      // A recovery-phrase profile on another network reopens the wallet on that network.
+      await getWalletService().switchMnemonicProfile(profile.id)
       const current = getWalletService().getSnapshot()
       if (!current.wallet || current.lifecycle !== 'ready' || !current.managers.permissionsManager) throw new Error("This profile couldn't be opened. Reopen your saved wallet and try again.")
       const { publicKey } = await current.managers.permissionsManager.getPublicKey({ identityKey: true }, current.adminOriginator)
@@ -193,7 +201,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     finally { if (release) { if (bridgeReady) setHttpBridgePaused(false); release() }; setBusy(false) }
   }
   const createProfile = async () => {
-    if (!name.trim() || busy) return
+    if ((!phraseProfiles && !name.trim()) || busy) return
     setBusy(true)
     let release: (() => void) | undefined
     let bridgeReady = false
@@ -201,13 +209,15 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       assertIdle()
       release = beginUserWalletOperation()
       setHttpBridgePaused(true)
-      await managers.walletManager.addProfile(name.trim())
+      const addedId: number[] = await managers.walletManager.addProfile(name.trim())
       await secrets.persistSnapshot(saveEnhancedSnapshot())
       await refreshAppWallet()
       bridgeReady = true
-      setProfiles(await managers.walletManager.listProfiles())
+      const listed: WalletProfile[] = await managers.walletManager.listProfiles()
+      setProfiles(listed)
       window.dispatchEvent(new Event(WALLET_PROFILES_CHANGED_EVENT))
-      toast.success(t('profiles_added_toast', { name: name.trim() }))
+      const addedKey = Array.isArray(addedId) ? addedId.map(b => b.toString(16).padStart(2, '0')).join('') : ''
+      toast.success(t('profiles_added_toast', { name: name.trim() || listed.find(p => p.identityKey === addedKey)?.name || '' }))
       setName('')
     } catch (error) {
       if (release) {
@@ -219,7 +229,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
     finally { if (release) { if (bridgeReady) setHttpBridgePaused(false); release() }; setBusy(false) }
   }
   const renameProfile = async () => {
-    if (!phraseProfiles || !renaming?.name.trim() || busy) return
+    if (!phraseProfiles || !renaming || busy) return
     setBusy(true)
     try {
       await phraseProfiles.renameProfile(renaming.id, renaming.name)
@@ -465,8 +475,8 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
       onBack={managing ? () => setManaging(false) : undefined}
       actions={managing ? <Button size="large" variant="contained" fullWidth onClick={() => setManaging(false)}>{t('profiles_manage_done')}</Button> : supportsProfiles ? (adding
         ? <Box component="form" onSubmit={event => { event.preventDefault(); void createProfile().then(() => setAdding(false)) }} sx={{ display: 'flex', gap: 1, width: '100%' }}>
-            <TextField size="small" label={t('profiles_new_name')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setAdding(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
-            <Button type="submit" variant="contained" disabled={!name.trim() || busy} sx={{ flexShrink: 0 }}>{t('profiles_add_button')}</Button>
+            <TextField size="small" label={phraseProfiles ? t('profiles_name_optional') : t('profiles_new_name')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setAdding(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: phraseProfiles ? MAX_PROFILE_NAME_LENGTH : 60 }} />
+            <Button type="submit" variant="contained" disabled={(!phraseProfiles && !name.trim()) || busy} sx={{ flexShrink: 0 }}>{t('profiles_add_button')}</Button>
           </Box>
         : <Button size="large" variant="outlined" fullWidth startIcon={<AddIcon />} onClick={() => setAdding(true)} disabled={busy}>{t('profiles_add')}</Button>) : undefined}>
         {/* What the last hide, show or move did, for screen readers. */}
@@ -502,22 +512,22 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
           if (renaming?.key === key) return <ListItem key={key} disablePadding sx={{ py: 0.5 }}>
             <Box component="form" onSubmit={event => { event.preventDefault(); void renameProfile() }} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', width: '100%' }}>
               {/* Escape cancels the rename instead of closing the sheet. */}
-              <TextField size="small" label={t('profiles_new_name')} value={renaming.name} onChange={event => setRenaming({ ...renaming, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: 60 }} />
-              <IconButton type="submit" aria-label={t('wallet_rename_save')} disabled={!renaming.name.trim() || busy}><CheckmarkIcon /></IconButton>
+              <TextField size="small" label={t('profiles_name_optional')} placeholder={profile.name} value={renaming.name} onChange={event => setRenaming({ ...renaming, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: MAX_PROFILE_NAME_LENGTH }} />
+              <IconButton type="submit" aria-label={t('wallet_rename_save')} disabled={busy}><CheckmarkIcon /></IconButton>
               <IconButton aria-label={t('wallet_rename_cancel')} onClick={() => setRenaming(null)} disabled={busy}><CloseIcon /></IconButton>
             </Box>
           </ListItem>
           // At the row's end: rename (recovery-phrase profiles), this wallet's settings (the open one), and its check.
           const tools = (phraseProfiles ? 1 : 0) + (profile.active ? 1 : 0)
           return <ListItem key={key} disablePadding secondaryAction={(phraseProfiles || profile.active) && <Stack direction="row" alignItems="center" gap={0.25}>
-              {phraseProfiles && <IconButton aria-label={t('profiles_rename', { name: profile.name })} disabled={busy} onClick={() => setRenaming({ key, id: profile.id, name: profile.name })} sx={{ color: 'text.secondary' }}><PencilOutlineIcon fontSize="small" /></IconButton>}
+              {phraseProfiles && <IconButton aria-label={t('profiles_rename', { name: profile.name })} disabled={busy} onClick={() => setRenaming({ key, id: profile.id, name: phraseRecords.get(profile.identityKey)?.name ?? '' })} sx={{ color: 'text.secondary' }}><PencilOutlineIcon fontSize="small" /></IconButton>}
               {profile.active && <Tooltip title={t('wallet_settings_title')}><IconButton aria-label={t('wallet_settings_title')} disabled={busy} onClick={() => { setProfileOpen(false); setMenuOpen(false); history.push('/dashboard/wallet-settings') }} sx={{ color: 'text.secondary' }}><SettingsOutlineIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip>}
               {profile.active && <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 26, color: 'text.primary', ml: 0.5 } /* ink disc, its check cut out: white with a dark check in dark mode, black with a light check in light */} />}
             </Stack>} sx={{ '& .MuiListItemSecondaryAction-root': { right: 12 } }}>
             <ListItemButton aria-current={profile.active ? 'true' : undefined} aria-keyshortcuts={shortcut ? ariaKeyShortcuts(shortcut, mac) : undefined} disabled={busy} onClick={() => profile.active ? setProfileOpen(false) : void switchProfile(profile)}
               sx={{ borderRadius: 2, gap: 1.5, py: 1, pr: 2 + tools * 5 + (profile.active ? 3.5 : 0), ...(profile.active ? { bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } } : {}) }}>
               <WalletAvatar name={profile.name} identityKey={profile.identityKey} size={40} />
-              <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${profile.identityKey?.slice(0, 8)}…${profile.identityKey?.slice(-6)}`} secondaryTypographyProps={{ title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
+              <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${profile.identityKey?.slice(0, 8)}…${profile.identityKey?.slice(-6)}${profileNetworkNote(profile)}`} secondaryTypographyProps={{ title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
               {shortcut && <ShortcutKeys shortcut={shortcut} />}
             </ListItemButton>
           </ListItem>

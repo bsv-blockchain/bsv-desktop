@@ -174,7 +174,7 @@ npm install
 
 The optional fixed-key invoice panel uses the current wallet on **Payments → Get paid** and **Payments → Pay**. Only enable it with a trusted development panel and a separate test profile. Mainnet approvals spend real funds.
 
-With the matching desktop integration checkout in `METANET` and the built [TS Stack EPIC candidate](https://github.com/bsv-blockchain/ts-stack/pull/1840) in `TS_STACK`, run the following from this checkout. Start the companion loopback service in a separate terminal.
+Use `codex/epic-desktop-wallets` in both desktop repositories. Set `METANET` to the companion Metanet checkout and `TS_STACK` to the TS Stack checkout with [EPIC](https://github.com/bsv-blockchain/ts-stack/pull/1840) and its workspace dependencies built. Run the link command from this checkout, then start the loopback service in a separate terminal.
 
 ```sh
 export TS_STACK

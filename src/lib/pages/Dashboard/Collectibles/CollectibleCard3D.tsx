@@ -20,6 +20,7 @@ import type { Chain } from '../../../utils/woc'
 import '@fontsource/caveat/600.css'
 import CollectibleImage from './CollectibleImage'
 import { useIssuedAt } from './issuedAt'
+import { frequency, rarestFirst } from './twetch'
 import { displayName, splitTraits, traitLabel, traitSize, type Collectible } from './collectiblesModel'
 
 /** layers stacked between the faces, so the card shows an edge when it turns */
@@ -147,9 +148,10 @@ const CollectibleCard3D = forwardRef<CardHandle, {
   const subtitle = `${item.collectionName}${number && ` · ${number}`}`
   const issuedAt = useIssuedAt(item, chain)
   // identifiers and addresses aren't for the card (they can't be copied there): only what describes it
-  const { described } = splitTraits(item.traits)
+  const attributes = item.twetch && rarestFirst(item.twetch)
+  const described = attributes ? item.traits : splitTraits(item.traits).described
   const { layout, shown } = traitLayout(described.length)
-  const traits = described.slice(0, shown)
+  const traits = described.slice(0, attributes ? 5 : shown)
   const more = described.length - traits.length
 
   // The app's neutral materials: a white (dark: graphite) card with a soft grey edge.
@@ -202,7 +204,16 @@ const CollectibleCard3D = forwardRef<CardHandle, {
             <Typography component="p" color="text.secondary" sx={{ fontSize: '2.9cqi', fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', lineHeight: 1 }}>{t('collect_traits')}</Typography>
             <Box sx={{ flex: 1, height: '1px', bgcolor: rim }} />
           </Box>
-          {layout === 'list'
+          {attributes ? <Box component="dl" sx={{ m: 0 }}>
+            {attributes.slice(0, traits.length).map((attribute, index) =>
+              <Box key={index} sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '0.5cqi 2cqi', py: '1.3cqi', borderBottom: `1px solid ${rim}` }}>
+                <Typography component="dt" noWrap color="text.secondary" sx={{ fontSize: '3.2cqi', lineHeight: 1.2 }}>{traitLabel(attribute.name)}</Typography>
+                <Typography component="dd" noWrap sx={{ m: 0, justifySelf: 'end', fontSize: '3cqi', fontWeight: 600, maxWidth: '29cqi', borderRadius: '3cqi', bgcolor: rim, px: '1.5cqi' }}>{attribute.rarity}</Typography>
+                <Typography component="dd" noWrap dir="auto" sx={{ m: 0, fontSize: '4cqi', fontWeight: 600, lineHeight: 1.2 }}>{attribute.value}</Typography>
+                <Typography component="dd" sx={{ m: 0, fontSize: '3.5cqi', textAlign: 'end', fontVariantNumeric: 'tabular-nums' }}>{frequency(attribute.count, item.twetch?.series, i18n.language)}</Typography>
+              </Box>)}
+            {more > 0 && <Typography component="p" color="text.secondary" sx={{ fontSize: '3.3cqi', pt: '1.2cqi', textAlign: 'center' }}>{t('collect_card_more_traits', { count: more })}</Typography>}
+          </Box> : layout === 'list'
             // many: compact rows, key at the start and value at the end, hairlines between
             ? <Box component="dl" sx={{ m: 0, flex: 1, minHeight: 0, overflow: 'hidden' }}>
                 {traits.map(([key, value]) => <Box key={key} sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '3cqi', py: '1.1cqi', '& + &': { borderTop: `1px solid ${rim}` } }}>

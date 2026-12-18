@@ -1,5 +1,5 @@
 /**
- * Collectibles, as the page shows them: the wallet's 1Sat Ordinals, each with a name, a number,
+ * Collectibles, as the page shows them: the wallet's 1Sat Ordinals and Twetch tokens, each with a name, a number,
  * a picture source and traits, grouped into collections. Pure, so it can be tested.
  *
  * Names come only from the chain (the inscription's MAP metadata), never from an outside service.
@@ -10,6 +10,7 @@
  *   - the wallet basket it sits in.
  * Its cover is the first item (by number) that has a picture.
  */
+import { parseTwetch, validContract, rarestFirst, type TwetchDetails } from './twetch'
 import { bLinkTxid, parseOrdinal, parseUnlockParams, type UnlockParams } from './ordinals'
 
 /** Where a collectible's picture comes from. */
@@ -20,6 +21,8 @@ export type Picture =
   | { kind: 'none'; contentType: string }
 
 export interface Collectible {
+  contract?: string
+  twetch?: TwetchDetails
   /** txid.vout */
   outpoint: string
   txid: string
@@ -112,7 +115,28 @@ export function pictureOf(contentType: string, content: number[]): Picture {
   return { kind: 'none', contentType: type || 'unknown' }
 }
 
-/** A wallet output as a collectible, or null when it isn't a spendable 1-sat 1Sat Ordinal. */
+// Twetch outputs are candidates only until loadBasket verifies their outpoint.
+export function twetchCandidate(output: ListedOutput, basket: string): Collectible | null {
+  if (basket !== RECEIVED_BASKET || output.spendable === false || !output.lockingScript ||
+      !Number.isSafeInteger(output.satoshis) || output.satoshis <= 0 || !/^[a-f0-9]{64}\.\d{1,9}$/.test(output.outpoint)) return null
+  let contract: string
+  try {
+    const instructions = JSON.parse(output.customInstructions || '{}')
+    contract = instructions.contract ?? instructions.contractId
+  } catch { return null }
+  const token = parseTwetch(output.lockingScript, contract)
+  if (!token) return null
+  const [txid, index] = output.outpoint.split('.')
+  return {
+    contract, txid, vout: Number(index), basket, outpoint: output.outpoint, lockingScript: output.lockingScript,
+    satoshis: output.satoshis, name: token.title, number: token.number, collectionId: collectionSlug('twetch:' + contract),
+    collectionName: token.title.replace(/\s*#\d+$/, '') || 'Twetch', twetch: token.details,
+    traits: rarestFirst(token.details).map(a => [a.name, a.value]),
+    picture: { kind: 'b', txid: bLinkTxid(token.image)! }, map: {}, tags: output.tags ?? [],
+    unlock: parseUnlockParams(output.customInstructions),
+  }
+}
+
 export function toCollectible(output: ListedOutput, basket: string): Collectible | null {
   if (output.spendable === false || output.satoshis !== 1 || !output.lockingScript) return null
   const parsed = parseOrdinal(output.lockingScript)
@@ -285,7 +309,7 @@ export function matchesItem(item: Collectible, query: string): boolean {
   const q = fold(query.trim()).replace(/^#/, '')
   if (!q) return true
   if (item.number !== undefined && String(item.number) === q) return true
-  return [item.name, item.collectionName, ...item.traits.map(([, value]) => value)].some(text => fold(text).includes(q))
+  return [item.name, item.collectionName, ...(item.twetch ? [item.twetch.rarity ?? '', String(item.twetch.rank ?? ''), item.twetch.score ?? '', String(item.twetch.series ?? ''), ...item.twetch.attributes.flatMap(a => [a.name, a.rarity ?? ''])] : []), ...item.traits.map(([, value]) => value)].some(text => fold(text).includes(q))
 }
 
 export function matchesCollection(collection: Collection, query: string): boolean {
@@ -319,14 +343,14 @@ export function basketsToScan(found: Array<{ name?: string; isDeleted?: boolean 
 
 /**
  * A rough network fee for moving one collectible: its 1-sat input, one funding input, the new
- * output (`outputBytes` of script, 0 sats when burnt) and change. The wallet works out the exact
+ * output (`outputBytes` of script, same value even when burnt) and change. The wallet works out the exact
  * fee when it builds the transaction; the 1 sat in the collectible goes toward it.
  */
-export function estimateMoveFee(outputBytes: number, rate: number): number {
+export function estimateMoveFee(outputBytes: number, rate: number, twetch = false): number {
   const varInt = (n: number) => (n <= 0xfc ? 1 : n <= 0xffff ? 3 : 5)
   const input = 32 + 4 + 1 + 108 + 4
   const output = (bytes: number) => 8 + varInt(bytes) + bytes
-  const size = 4 + 1 + 2 * input + 1 + output(outputBytes) + output(25) + 4
+  const size = 4 + 1 + 2 * input + (twetch ? 33 : 0) + 1 + output(outputBytes) + output(25) + 4
   return Math.max(1, Math.ceil((size / 1000) * Math.max(0, rate)))
 }
 
@@ -345,6 +369,7 @@ export function burnConfirmed(typed: string, names: string | string[], words: st
 export const COLLECTIBLES_INBOX = 'collectibles_inbox'
 
 export interface CollectibleDelivery {
+  contract?: string
   type: 'collectible'
   version: 1
   /** AtomicBEEF of the transaction that holds it */
@@ -364,5 +389,6 @@ export function parseDelivery(body: unknown): CollectibleDelivery | null {
   if (!Number.isSafeInteger(value.outputIndex) || value.outputIndex < 0) return null
   const unlock = parseUnlockParams(JSON.stringify({ protocolID: value.protocolID, keyID: value.keyID, counterparty: 'self' }))
   if (!unlock) return null
-  return { type: 'collectible', version: 1, transaction: value.transaction, outputIndex: value.outputIndex, protocolID: unlock.protocolID as [number, string], keyID: unlock.keyID, name: typeof value.name === 'string' ? value.name.slice(0, 200) : undefined }
+  if (value.contract !== undefined && !validContract(value.contract)) return null
+  return { contract: value.contract, type: 'collectible', version: 1, transaction: value.transaction, outputIndex: value.outputIndex, protocolID: unlock.protocolID as [number, string], keyID: unlock.keyID, name: typeof value.name === 'string' ? value.name.slice(0, 200) : undefined }
 }

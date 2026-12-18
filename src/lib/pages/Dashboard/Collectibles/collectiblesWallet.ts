@@ -3,7 +3,7 @@
  * (Burn), and take in the ones other wallets sent. Kept free of React so it can be tested with a
  * stand-in wallet.
  *
- * Moving a collectible is one transaction: its 1-sat output goes in as an input the page signs
+ * Moving a collectible is one transaction: its output goes in as an input the page signs
  * itself (the wallet doesn't know how; the basket entry's customInstructions say which key), the
  * wallet adds inputs for the fee and takes the change.
  *
@@ -12,9 +12,11 @@
  * wallet can find and spend it. Sending to a BSV address locks it to that address (any 1Sat
  * Ordinals wallet sees it there).
  */
+import { parseTwetch, relockTwetch, validContract } from './twetch'
+import { locateTwetch, rememberTwetch, verifyTwetch } from './twetchLookup'
 import { PublicKey, Random, Transaction, Utils, type WalletInterface } from '@bsv/sdk'
-import { COLLECTIBLES_INBOX, RECEIVED_BASKET, basketsToScan, dedupe, parseDelivery, toCollectible, type Collectible, type CollectibleDelivery, type ListedOutput } from './collectiblesModel'
-import { P2PKH_UNLOCK_LENGTH, TRANSFER_PROTOCOL, burnScript, keyHashOf, parseOrdinal, relockOrdinal, signOrdinalInput } from './ordinals'
+import { COLLECTIBLES_INBOX, RECEIVED_BASKET, basketsToScan, dedupe, parseDelivery, toCollectible, twetchCandidate, type Collectible, type CollectibleDelivery, type ListedOutput } from './collectiblesModel'
+import { type UnlockParams, P2PKH_UNLOCK_LENGTH, TRANSFER_PROTOCOL, burnScript, keyHashOf, parseOrdinal, relockOrdinal, signOrdinalInput } from './ordinals'
 
 export const SEND_LABEL = 'collectible send'
 export const BURN_LABEL = 'collectible burn'
@@ -32,8 +34,8 @@ export interface LoadResult {
   failed: string[]
 }
 
-/** Every spendable 1-sat 1Sat Ordinal in every basket. */
-export async function loadCollectibles(wallet: Pick<WalletInterface, 'listOutputs'>, originator: string, storage: BasketFinder): Promise<LoadResult> {
+/** Spendable ordinals and verified Twetch tokens. */
+export async function loadCollectibles(wallet: Pick<WalletInterface, 'listOutputs'>, originator: string, storage: BasketFinder, chain = 'main'): Promise<LoadResult> {
   let found: Array<{ name?: string; isDeleted?: boolean }> | null = null
   try { found = storage ? await storage.findOutputBaskets({ partial: {} }) : null } catch { found = null }
   const baskets = basketsToScan(found)
@@ -44,7 +46,7 @@ export async function loadCollectibles(wallet: Pick<WalletInterface, 'listOutput
   const worker = async () => {
     while (next < baskets.length) {
       const basket = baskets[next++]
-      try { items.push(...await loadBasket(wallet, originator, basket)) } catch { failed.push(basket) }
+      try { await loadBasket(wallet, originator, basket, chain, items, failed) } catch { failed.push(basket) }
     }
   }
   await Promise.all([worker(), worker(), worker()])
@@ -52,14 +54,20 @@ export async function loadCollectibles(wallet: Pick<WalletInterface, 'listOutput
   return { items: dedupe(items), failed: found ? failed : [] }
 }
 
-async function loadBasket(wallet: Pick<WalletInterface, 'listOutputs'>, originator: string, basket: string): Promise<Collectible[]> {
-  const items: Collectible[] = []
+async function loadBasket(wallet: Pick<WalletInterface, 'listOutputs'>, originator: string, basket: string, chain: string, items: Collectible[], failed: string[]) {
   for (let offset = 0; ; offset += PAGE) {
     const page = await wallet.listOutputs({ basket, include: 'locking scripts', includeCustomInstructions: true, includeTags: true, limit: PAGE, offset }, originator)
-    for (const output of page.outputs as ListedOutput[]) { const item = toCollectible(output, basket); if (item) items.push(item) }
+    for (const output of page.outputs as ListedOutput[]) {
+      const item = toCollectible(output, basket)
+      if (item) { items.push(item); continue }
+      const token = chain === 'main' && twetchCandidate(output, basket)
+      if (!token) continue
+      try {
+        if (await verifyTwetch({ contract: token.contract!, number: token.number! }, token.outpoint)) items.push(token)
+      } catch { if (!failed.includes(basket)) failed.push(basket) }
+    }
     if (page.outputs.length < PAGE || offset + PAGE >= page.totalOutputs) break
   }
-  return items
 }
 
 /**
@@ -92,7 +100,7 @@ export async function moveCollectible(o: {
     description: o.description,
     labels: o.labels,
     ...(inputBEEF ? { inputBEEF } : {}),
-    inputs: [{ outpoint: item.outpoint, unlockingScriptLength: P2PKH_UNLOCK_LENGTH, inputDescription: 'Collectible' }],
+    inputs: [{ outpoint: item.outpoint, unlockingScriptLength: P2PKH_UNLOCK_LENGTH + (item.contract ? 33 : 0), inputDescription: 'Collectible' }],
     outputs: [o.output],
     options: { randomizeOutputs: false },
   }, originator)
@@ -104,7 +112,12 @@ export async function moveCollectible(o: {
     // The wallet may add its own inputs first: find ours.
     const index = tx.inputs.findIndex(input => (input.sourceTXID ?? input.sourceTransaction?.id('hex')) === item.txid && input.sourceOutputIndex === item.vout)
     if (index < 0) throw new Error('The collectible is missing from the transaction.')
-    const unlockingScript = await signOrdinalInput({ wallet, originator, tx, inputIndex: index, lockingScript: item.lockingScript, sourceSatoshis: item.satoshis, params: item.unlock })
+    // Ordinal tracking assigns sats in input order. A funding input first would
+    // send the inscribed sat to change instead of the reviewed destination.
+    if (!item.contract && index !== 0) throw new Error('The ordinal must be the first input.')
+    const first = tx.outputs[0]
+    if (first?.satoshis !== o.output.satoshis || first.lockingScript.toHex() !== o.output.lockingScript) throw new Error('The collectible destination changed.')
+    const unlockingScript = await signOrdinalInput({ contract: item.contract, wallet, originator, tx, inputIndex: index, lockingScript: item.lockingScript, sourceSatoshis: item.satoshis, params: item.unlock })
     spends = { [index]: { unlockingScript } }
   } catch (error) {
     try { await wallet.abortAction({ reference: signable.reference }, originator) } catch { /* the wallet frees it later */ }
@@ -122,12 +135,15 @@ export async function moveCollectible(o: {
   return { txid: signed.txid, tx: signed.tx ? Array.from(signed.tx) : undefined }
 }
 
-/** Sends the collectible to a BSV address (P2PKH): it stays inscribed, any 1Sat Ordinals wallet sees it there. */
+function relock(item: Collectible, hash: number[]) {
+  return item.contract ? relockTwetch(item.lockingScript, item.contract, hash) : relockOrdinal(item.lockingScript, hash)
+}
+
 export async function sendToAddress(o: { wallet: Wallet; originator: string; item: Collectible; address: string }): Promise<MoveResult> {
   const { data } = Utils.fromBase58Check(o.address)
   return moveCollectible({
     wallet: o.wallet, originator: o.originator, item: o.item,
-    output: { lockingScript: relockOrdinal(o.item.lockingScript, data as number[]), satoshis: 1, outputDescription: 'Collectible sent' },
+    output: { lockingScript: relock(o.item, data as number[]), satoshis: o.item.satoshis, outputDescription: 'Collectible sent' },
     description: `Sent ${o.item.name}`.slice(0, 200),
     labels: [SEND_LABEL],
   })
@@ -137,15 +153,16 @@ export async function sendToAddress(o: { wallet: Wallet; originator: string; ite
  * What a send to a wallet identity needs to become a delivery, known before anything is sent. The
  * keyID is the only way the recipient can find and spend the collectible, so it is never lost.
  */
-export interface DeliveryDraft { keyID: string; lockingScript: string; protocolID: [number, string]; name?: string }
+export interface DeliveryDraft { contract?: string; keyID: string; lockingScript: string; protocolID: [number, string]; name?: string }
 
 /** The delivery for a sent transaction (AtomicBEEF), or null when the collectible isn't in it. */
 export function deliveryFrom(transaction: number[], draft: DeliveryDraft): CollectibleDelivery | null {
   try {
     const tx = Transaction.fromAtomicBEEF(transaction)
-    const outputIndex = tx.outputs.findIndex(output => output.satoshis === 1 && output.lockingScript.toHex() === draft.lockingScript)
+    if (draft.contract && !parseTwetch(draft.lockingScript, draft.contract)) return null
+    const outputIndex = tx.outputs.findIndex(output => (draft.contract ? (output.satoshis ?? 0) > 0 : output.satoshis === 1) && output.lockingScript.toHex() === draft.lockingScript)
     if (outputIndex < 0) return null
-    return { type: 'collectible', version: 1, transaction, outputIndex, protocolID: [draft.protocolID[0], draft.protocolID[1]], keyID: draft.keyID, name: draft.name }
+    return { contract: draft.contract, type: 'collectible', version: 1, transaction, outputIndex, protocolID: [draft.protocolID[0], draft.protocolID[1]], keyID: draft.keyID, name: draft.name }
   } catch { return null }
 }
 
@@ -156,12 +173,13 @@ export function deliveryFrom(transaction: number[], draft: DeliveryDraft): Colle
  */
 export async function sendToIdentity(o: { wallet: Wallet; originator: string; item: Collectible; recipient: string }): Promise<MoveResult & { delivery?: CollectibleDelivery; draft: DeliveryDraft }> {
   const keyID = Utils.toBase64(Random(16))
-  const { publicKey } = await o.wallet.getPublicKey({ protocolID: TRANSFER_PROTOCOL, keyID, counterparty: o.recipient, forSelf: false }, o.originator)
-  const lockingScript = relockOrdinal(o.item.lockingScript, PublicKey.fromString(publicKey).toHash() as number[])
-  const draft: DeliveryDraft = { keyID, lockingScript, protocolID: [TRANSFER_PROTOCOL[0], TRANSFER_PROTOCOL[1]], name: o.item.name }
+  const protocolID: [2, string] = o.item.contract ? [2, 'sigil transfer'] : [2, TRANSFER_PROTOCOL[1]]
+  const { publicKey } = await o.wallet.getPublicKey({ protocolID, keyID, counterparty: o.recipient, forSelf: false }, o.originator)
+  const lockingScript = relock(o.item, PublicKey.fromString(publicKey).toHash() as number[])
+  const draft: DeliveryDraft = { contract: o.item.contract, keyID, lockingScript, protocolID, name: o.item.name }
   const moved = await moveCollectible({
     wallet: o.wallet, originator: o.originator, item: o.item,
-    output: { lockingScript, satoshis: 1, outputDescription: 'Collectible sent' },
+    output: { lockingScript, satoshis: o.item.satoshis, outputDescription: 'Collectible sent' },
     description: `Sent ${o.item.name}`.slice(0, 200),
     labels: [SEND_LABEL],
   })
@@ -169,14 +187,36 @@ export async function sendToIdentity(o: { wallet: Wallet; originator: string; it
   return { ...moved, draft, ...(delivery ? { delivery } : {}) }
 }
 
-/** Destroys the collectible: spent into OP_FALSE OP_RETURN (0 sats), the wallet pays the fee. */
+/** Destroys the collectible: plain payment of its full value to the genesis address, the wallet pays the fee. */
 export function burnCollectible(o: { wallet: Wallet; originator: string; item: Collectible }): Promise<MoveResult> {
   return moveCollectible({
     wallet: o.wallet, originator: o.originator, item: o.item,
-    output: { lockingScript: burnScript(), satoshis: 0, outputDescription: 'Collectible burned' },
+    output: { lockingScript: burnScript(), satoshis: o.item.satoshis, outputDescription: 'Collectible burned' },
     description: `Burned ${o.item.name}`.slice(0, 200),
     labels: [BURN_LABEL],
   })
+}
+
+const receiveKey: UnlockParams = { protocolID: [2, 'twetch token receive'], keyID: '1', counterparty: 'self' }
+
+export async function twetchAddress(wallet: Pick<Wallet, 'getPublicKey'>, originator: string) {
+  const { publicKey } = await wallet.getPublicKey({ ...receiveKey, forSelf: true }, originator)
+  return PublicKey.fromString(publicKey).toAddress()
+}
+
+export async function importTwetch(wallet: Pick<Wallet, 'getPublicKey' | 'internalizeAction'>, originator: string, id: { contract: string; number: number }) {
+  const { transaction, token, txid, vout } = await locateTwetch(id)
+  const { publicKey } = await wallet.getPublicKey({ ...receiveKey, forSelf: true }, originator)
+  if (token.pubKeyHash !== keyHashOf(publicKey)) return false
+  const result = await wallet.internalizeAction({
+    tx: transaction, description: 'Received a collectible', labels: [RECEIVE_LABEL],
+    outputs: [{ outputIndex: vout, protocol: 'basket insertion', insertionRemittance: {
+      basket: RECEIVED_BASKET, customInstructions: JSON.stringify({ ...receiveKey, contract: id.contract }), tags: ['received', 'twetch ' + id.number],
+    } }],
+  }, originator)
+  if (!result.accepted) throw new Error('Wallet declined this token.')
+  rememberTwetch(id.contract, txid + '.' + vout)
+  return true
 }
 
 /** The message box calls this needs (MessageBoxClient / PeerPayClient). */
@@ -201,13 +241,13 @@ export const MAX_INTAKE_ATTEMPTS = 5
 export const MIN_INTAKE_SPAN_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * Takes in collectibles other wallets delivered: each is checked (a 1-sat 1Sat Ordinal locked to
+ * Takes in collectibles other wallets delivered: each is checked (an ordinal or verified Twetch token locked to
  * the key this wallet derives for the sender and key id) and kept in the "collectibles" basket
  * with how to sign it. A delivery that is provably not for this wallet is cleared. One that hit an
  * error on our side stays for next time: it holds the only copy of the key id. One the wallet
  * keeps refusing is cleared after MAX_INTAKE_ATTEMPTS tries over MIN_INTAKE_SPAN_MS (`attempts`).
  */
-export async function receiveCollectibles(o: { wallet: Wallet; originator: string; inbox: Pick<Inbox, 'listMessages' | 'acknowledgeMessage'>; attempts?: IntakeAttempts; now?: () => number }): Promise<number> {
+export async function receiveCollectibles(o: { wallet: Wallet; originator: string; inbox: Pick<Inbox, 'listMessages' | 'acknowledgeMessage'>; chain?: string; attempts?: IntakeAttempts; now?: () => number }): Promise<number> {
   const { wallet, originator, inbox, attempts } = o
   const now = o.now ?? Date.now
   const messages = await inbox.listMessages({ messageBox: COLLECTIBLES_INBOX })
@@ -218,12 +258,20 @@ export async function receiveCollectibles(o: { wallet: Wallet; originator: strin
   for (const message of messages) {
     const delivery = parseDelivery(message.body)
     const sender = typeof message.sender === 'string' && /^(02|03)[0-9a-f]{64}$/i.test(message.sender) ? message.sender.toLowerCase() : ''
-    // What the message itself says: a 1-sat ordinal with a key hash, or nothing usable.
+    // Leave mainnet deliveries in the inbox while on another network.
+    if (delivery?.contract && o.chain && o.chain !== 'main') continue
+    let token: ReturnType<typeof parseTwetch> = null
+    let outpoint = ''
     let pubKeyHash: string | undefined
     if (delivery && sender) {
       try {
-        const output = Transaction.fromAtomicBEEF(delivery.transaction).outputs[delivery.outputIndex]
-        pubKeyHash = output && output.satoshis === 1 ? parseOrdinal(output.lockingScript.toHex())?.pubKeyHash ?? undefined : undefined
+        const tx = Transaction.fromAtomicBEEF(delivery.transaction)
+        const output = tx.outputs[delivery.outputIndex]
+        if (delivery.contract && output?.satoshis) {
+          token = parseTwetch(output.lockingScript.toHex(), delivery.contract)
+          outpoint = tx.id('hex') + '.' + delivery.outputIndex
+          pubKeyHash = token?.pubKeyHash
+        } else if (!delivery.contract && output?.satoshis === 1) pubKeyHash = parseOrdinal(output.lockingScript.toHex())?.pubKeyHash
       } catch { pubKeyHash = undefined }
     }
     if (!delivery || !pubKeyHash) { await acknowledge(message.messageId); continue }
@@ -234,10 +282,14 @@ export async function receiveCollectibles(o: { wallet: Wallet; originator: strin
       ours = keyHashOf(publicKey) === pubKeyHash
     } catch { continue }
     if (!ours) { await acknowledge(message.messageId); continue }
+    // An index outage or a transfer still propagating must not discard the key ID.
+    if (token) {
+      try { if (!await verifyTwetch(token, outpoint)) continue } catch { continue }
+    }
     try {
       await wallet.internalizeAction({
         tx: delivery.transaction,
-        outputs: [{ outputIndex: delivery.outputIndex, protocol: 'basket insertion', insertionRemittance: { basket: RECEIVED_BASKET, customInstructions: JSON.stringify({ protocolID: delivery.protocolID, keyID: delivery.keyID, counterparty: sender }), tags: ['received'] } }],
+        outputs: [{ outputIndex: delivery.outputIndex, protocol: 'basket insertion', insertionRemittance: { basket: RECEIVED_BASKET, customInstructions: JSON.stringify({ contract: delivery.contract, protocolID: delivery.protocolID, keyID: delivery.keyID, counterparty: sender }), tags: ['received'] } }],
         description: 'Received a collectible',
         labels: [RECEIVE_LABEL],
       }, originator)
@@ -265,7 +317,8 @@ function parseDraft(value: unknown): DeliveryDraft | null {
   const v = value as Partial<DeliveryDraft> | null
   if (!v || typeof v.keyID !== 'string' || !v.keyID || typeof v.lockingScript !== 'string' || !/^[0-9a-f]+$/i.test(v.lockingScript)) return null
   if (!Array.isArray(v.protocolID) || v.protocolID.length !== 2 || typeof v.protocolID[0] !== 'number' || typeof v.protocolID[1] !== 'string') return null
-  return { keyID: v.keyID, lockingScript: v.lockingScript, protocolID: [v.protocolID[0], v.protocolID[1]], name: typeof v.name === 'string' ? v.name.slice(0, 200) : undefined }
+  if (v.contract !== undefined && !validContract(v.contract)) return null
+  return { contract: v.contract, keyID: v.keyID, lockingScript: v.lockingScript, protocolID: [v.protocolID[0], v.protocolID[1]], name: typeof v.name === 'string' ? v.name.slice(0, 200) : undefined }
 }
 
 export const outboxKey = (identity: string, chain: string) => `collectibles-outbox-v1:${identity}:${chain}`

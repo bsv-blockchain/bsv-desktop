@@ -23,6 +23,7 @@ import { wocExplorerBase, type Chain } from '../../../utils/woc'
 import CollectibleImage from './CollectibleImage'
 import CollectibleCard3D, { type CardHandle } from './CollectibleCard3D'
 import { readChoice, writeChoice } from '../viewState'
+import { frequency, stats, rarestFirst } from './twetch'
 import { useIssuedAt } from './issuedAt'
 import { browse, displayName, shortId, shortLocation, splitTraits, traitLabel, traitSize, type Collectible, type TraitValue } from './collectiblesModel'
 import { identityName } from '../../../utils/identityNames'
@@ -206,10 +207,13 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
   const cardRef = useRef<CardHandle>(null)
   const wide = useMediaQuery((theme: any) => theme.breakpoints.up('md'))
   // Traits that describe it go in the tiles; identifiers and addresses go in Details.
-  const { described, references } = splitTraits(item?.traits ?? [])
+  const attributes = item?.twetch && rarestFirst(item.twetch)
+  const summary = item?.twetch && stats(item.twetch, i18n.language)
+  const { described, references } = attributes ? { described: item.traits, references: [] } : splitTraits(item?.traits ?? [])
   const issuedAt = useIssuedAt(item ?? { txid: '', map: {} }, chain, !!item)
   const formatDate = (ms: number) => new Date(ms).toLocaleDateString(i18n.language, { dateStyle: 'medium' })
   const explorer = wocExplorerBase(chain)
+  const market = item?.contract && `https://twetch.com/market/${item.contract}?token=${item.number}`
   const txUrl = (txid: string) => explorer ? `${explorer}/tx/${txid}` : ''
 
   useEffect(() => {
@@ -355,11 +359,27 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
       <Box sx={{ gridArea: 'rest', minWidth: 0, alignSelf: 'stretch', display: 'flex', flexDirection: 'column' }}>
         {/* Traits first (what makes this one itself), then the details (collapsed until asked for),
             then its story so far. Each section opens and closes from its heading, and stays as you left it. */}
+        {!!summary?.length && <Section id="statistics" title={t('collect_statistics')}>
+          <Box component="dl" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(104px, 1fr))', gap: 1.5, m: 0, py: 1 }}>
+            {summary.map(([key, value]) => <Box key={key}>
+              <Typography component="dt" variant="caption" color="text.secondary">{t(key)}</Typography>
+              <Typography component="dd" dir="auto" sx={{ m: 0, fontWeight: 600, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{value}</Typography>
+            </Box>)}
+          </Box>
+        </Section>}
         {described.length > 0 && <Section id="traits" title={t('collect_traits')}>
           <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gridAutoRows: '1fr', alignItems: 'stretch', gap: 1 }}>
-            {described.map(([key, value]) => <Box component="li" key={key} sx={{ p: 1.5, borderRadius: 2.5, bgcolor: theme => theme.tokens.fillTertiary, minWidth: 0 }}>
+            {described.map(([key, value], index) => <Box component="li" key={index} sx={{ display: 'flex', flexDirection: 'column', p: 1.5, borderRadius: 2.5, bgcolor: theme => theme.tokens.fillTertiary, minWidth: 0 }}>
               <Typography variant="caption" color="text.secondary" component="p" noWrap title={key}>{traitLabel(key)}</Typography>
               <Typography component="p" dir="auto" sx={{ ...TRAIT_VALUE_SX[traitSize(value)], overflowWrap: 'anywhere' }}>{value}</Typography>
+              {attributes && <Stack gap={0.75} sx={{ mt: 'auto', pt: 1.25, alignItems: 'flex-start' }}>
+                {attributes[index].rarity && <Typography variant="caption" sx={{ bgcolor: tint(0.08), borderRadius: 2, px: 1, py: 0.25, fontWeight: 600, maxWidth: '100%', overflowWrap: 'anywhere' }}>
+                  {attributes[index].rarity}
+                </Typography>}
+                {attributes[index].count && <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <bdi>{[attributes[index].count.toLocaleString(i18n.language), frequency(attributes[index].count, item.twetch?.series, i18n.language)].filter(Boolean).join(' · ')}</bdi>
+                </Typography>}
+              </Stack>}
             </Box>)}
           </Box>
         </Section>}
@@ -367,6 +387,9 @@ export default function CollectibleSheet({ list, outpoint, total, chain, receive
         <Section id="details" title={t('collect_details')} defaultOpen={false}>
         <Box component="dl" sx={{ m: 0 }}>
           <Row term={t('collect_collection')}><bdi>{item.collectionName}</bdi></Row>
+          {market && <Row term={t('collect_twetch_link')}>
+            <RefValue value={market} kind={{ kind: 'url', href: market }} label={t('collect_twetch_link')} explorer={explorer} list={list} onBrowse={onBrowse} />
+          </Row>}
           <Row term={t('collect_location')}>
             <Stack direction="row" alignItems="center" gap={0.5} component="span" dir="ltr" sx={{ justifyContent: rtl ? 'flex-end' : 'flex-start' }}>
               {explorer

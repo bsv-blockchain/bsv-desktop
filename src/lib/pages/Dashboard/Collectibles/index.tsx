@@ -1,5 +1,5 @@
 /**
- * Collectibles: the 1Sat Ordinals this wallet holds, in every basket, grouped into collections.
+ * Collectibles: the 1Sat Ordinals and Twetch tokens this wallet holds, in every basket, grouped into collections.
  *
  *   /dashboard/collectibles                 the collections, as cards (cover, name, how many)
  *   /dashboard/collectibles/<collection>    its items, as cards (picture, name, number)
@@ -35,6 +35,7 @@ import { COLLECTION_SORTS, ITEM_SORTS, displayName, splitTraits, traitLabel, gro
 import { useCollectibles } from './useCollectibles'
 import { relativeTime } from '../Apps/appsModel'
 import { isChosenCover, useCoverChoices, withCovers } from './coverChoice'
+import ReceiveTwetch from './ReceiveTwetch'
 import CoverPicker from './CoverPicker'
 import { RowMenu, useRowMenu } from '../RowMenu'
 
@@ -319,7 +320,10 @@ export default function Collectibles() {
           <Typography color="text.secondary" sx={{ mt: 1, mb: 4, fontVariantNumeric: 'tabular-nums' }}>{collection ? t('collect_items_count', { count: collection.items.length, n: numbers.format(collection.items.length) }) : ' '}</Typography>
         </>
       : <>
-          <Typography variant="h1">{t('collect_title')}</Typography>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={2}>
+            <Typography variant="h1">{t('collect_title')}</Typography>
+            {chain === 'main' && data.wallet && <ReceiveTwetch key={activeProfile?.identityKey} wallet={data.wallet} originator={data.originator} reload={data.reload} />}
+          </Stack>
           <Typography color="text.secondary" sx={{ mt: 1, mb: 4, maxWidth: '60ch' }}>{t('collect_subtitle')}</Typography>
         </>}
     {notices}

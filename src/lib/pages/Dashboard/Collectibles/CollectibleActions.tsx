@@ -26,12 +26,12 @@ import { loadFeeRate } from '../Payments/payMax'
 import CollectibleImage from './CollectibleImage'
 import { burnConfirmed, displayName, estimateMoveFee, type Collectible } from './collectiblesModel'
 import { burnCollectible, deliverCollectible, sendToAddress, sendToIdentity, type Inbox, type PendingDelivery } from './collectiblesWallet'
-import { burnScript } from './ordinals'
+import { burnScript, GENESIS_ADDRESS } from './ordinals'
 
 type Target = { kind: 'identity' | 'address'; recipient: string; name: string }
 
 /** The fee as the page shows it before sending: "about N sats". */
-function useFeeEstimate(chain: Chain, remote: boolean, outputBytes: number, active: boolean): number | null {
+function useFeeEstimate(chain: Chain, remote: boolean, outputBytes: number, active: boolean, twetch: boolean): number | null {
   const [rate, setRate] = useState<number | null>(null)
   useEffect(() => {
     if (!active) return
@@ -39,7 +39,7 @@ function useFeeEstimate(chain: Chain, remote: boolean, outputBytes: number, acti
     void loadFeeRate(chain, remote, (window as any).electronAPI?.fees).then(value => { if (alive) setRate(value.rate) })
     return () => { alive = false }
   }, [chain, remote, active])
-  return rate === null ? null : estimateMoveFee(outputBytes, rate)
+  return rate === null ? null : estimateMoveFee(outputBytes, rate, twetch)
 }
 
 function Thing({ item, chain }: { item: Collectible; chain: Chain }) {
@@ -76,7 +76,7 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
   const whoRef = useRef<HTMLInputElement>(null)
   const open = !!item
   useEffect(() => { if (open) { setStep('who'); setInput(''); setTarget(null); setProblem(''); setError(''); setBusy(false) } }, [open, item?.outpoint])
-  const fee = useFeeEstimate(chain, remoteStorage, item ? item.lockingScript.length / 2 : 0, open && step === 'review')
+  const fee = useFeeEstimate(chain, remoteStorage, item ? item.lockingScript.length / 2 : 0, open && step === 'review', !!item?.contract)
   const options = useMemo(() => contacts.filter(contact => contact.recipient.toLowerCase() !== ownKey.toLowerCase()), [contacts, ownKey])
 
   const choose = (text: string, contact?: Contact) => {
@@ -148,7 +148,8 @@ export function SendCollectibleSheet({ item, chain, wallet, originator, inbox, r
           <Typography component="dd" variant="body2" sx={{ m: 0, minWidth: 0 }}>{value}</Typography>
         </Box>)}
     </Box>
-    {target.kind === 'address' && <Alert severity="warning" icon={<InformationCircleOutlineIcon />}>{t('collect_review_address_warning')}</Alert>}
+    {item?.contract && <Alert severity="warning">{t('collect_twetch_warning', { amount: item.satoshis })}</Alert>}
+    {!item?.contract && target.kind === 'address' && <Alert severity="warning" icon={<InformationCircleOutlineIcon />}>{t('collect_review_address_warning')}</Alert>}
     <Typography variant="body2" color="text.secondary">{t('collect_review_final')}</Typography>
     {error && <Alert severity="error">{error}</Alert>}
   </Stack>
@@ -181,7 +182,7 @@ export function BurnCollectibleDialog({ item, chain, wallet, originator, remoteS
   const open = !!item
   const word = t('collect_burn_word')
   useEffect(() => { if (open) { setTyped(''); setError(''); setBusy(false) } }, [open, item?.outpoint])
-  const fee = useFeeEstimate(chain, remoteStorage, burnScript().length / 2, open)
+  const fee = useFeeEstimate(chain, remoteStorage, burnScript().length / 2, open, !!item?.contract)
   const can = !!item && burnConfirmed(typed, [item.name, displayName(item)], [word]) && !busy && !!wallet
 
   const burn = async () => {
@@ -204,10 +205,10 @@ export function BurnCollectibleDialog({ item, chain, wallet, originator, remoteS
       <Box sx={{ display: 'grid', placeItems: 'center', mb: 1.5 }} aria-hidden="true"><FlameOutlineIcon sx={{ fontSize: 32, color: theme => theme.tokens.error }} /></Box>
       <Typography id="burn-collectible-title" variant="h4" component="h2" sx={{ textAlign: 'center', mb: 2, textWrap: 'balance' }}>{t('collect_burn_title', { name: `\u2068${displayName(item)}\u2069` })}</Typography>
       <Stack id="burn-collectible-description" component="ul" gap={1.25} sx={{ listStyle: 'none', m: 0, p: 0, mb: 2.5 }}>
-        {[t('collect_burn_gone'), t('collect_burn_no_undo'), fee === null ? t('collect_burn_fee_unknown') : t('collect_burn_fee', { count: fee })].map((text, index) =>
+        {[t('collect_burn_gone', { amount: item.satoshis, address: GENESIS_ADDRESS }), t('collect_burn_no_undo'), fee === null ? t('collect_burn_fee_unknown') : t('collect_burn_fee', { count: fee })].map((text, index) =>
           <Stack component="li" key={index} direction="row" gap={1.5} alignItems="flex-start">
             <Box aria-hidden="true" sx={{ mt: '1px', display: 'flex', flexShrink: 0 }}>{index < 2 ? <CloseCircleIcon sx={{ fontSize: 18, color: theme => theme.tokens.error }} /> : <InformationCircleOutlineIcon sx={{ fontSize: 18, color: 'text.secondary' }} />}</Box>
-            <Typography variant="body2">{text}</Typography>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{text}</Typography>
           </Stack>)}
       </Stack>
       <TextField fullWidth size="small" label={t('collect_burn_type_word', { word })} value={typed} onChange={event => setTyped(event.target.value)}

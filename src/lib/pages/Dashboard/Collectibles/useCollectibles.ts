@@ -50,18 +50,18 @@ export function useCollectibles() {
   useEffect(() => { const listener = () => setTick(n => n + 1); listeners.add(listener); return () => { listeners.delete(listener) } }, [])
   const snapshot = cache.get(key) ?? EMPTY
 
-  const live = useRef({ wallet, storage, adminOriginator, key })
-  live.current = { wallet, storage, adminOriginator, key }
+  const live = useRef({ wallet, storage, adminOriginator, key, chain })
+  live.current = { wallet, storage, adminOriginator, key, chain }
 
   const reload = useCallback(async () => {
-    const { wallet, storage, adminOriginator, key } = live.current
+    const { wallet, storage, adminOriginator, key, chain } = live.current
     if (!wallet) return
     const running = inFlight.get(key)
     if (running) return running
     const run = (async () => {
       publish(key, { ...(cache.get(key) ?? EMPTY), loading: true, error: '' })
       try {
-        const { items, failed } = await loadCollectibles(wallet, adminOriginator, storage)
+        const { items, failed } = await loadCollectibles(wallet, adminOriginator, storage, chain)
         publish(key, { items, failed, loaded: true, loading: false, error: '', at: Date.now() })
       } catch (error) {
         publish(key, { ...(cache.get(key) ?? EMPTY), loading: false, error: (error as Error)?.message || 'error', at: Date.now() })
@@ -101,10 +101,10 @@ export function useCollectibles() {
     let release: (() => void) | undefined
     try {
       release = beginUserWalletOperation()
-      const count = await receiveCollectibles({ wallet, originator: adminOriginator, inbox, attempts: intakeAttempts(`collectibles-intake-v1:${key}`) })
+      const count = await receiveCollectibles({ chain, wallet, originator: adminOriginator, inbox, attempts: intakeAttempts(`collectibles-intake-v1:${key}`) })
       if (count > 0) { setReceived(count); await reload() }
     } catch { /* tried again next visit */ } finally { release?.() }
-  }, [inbox, reload, key])
+  }, [inbox, reload, key, chain])
   useEffect(() => {
     if (!wallet || !inbox || switchingNetwork) return
     void receive()

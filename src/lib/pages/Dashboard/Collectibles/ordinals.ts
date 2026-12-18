@@ -13,9 +13,10 @@
  * 0 of that transaction, a B:// upload (OP_FALSE OP_RETURN <B prefix> <file> <media type> …).
  *
  * Moving a collectible keeps its script and swaps only the 20-byte key hash (relockOrdinal), so
- * it stays the same inscription with the same metadata. Burning spends it into OP_FALSE OP_RETURN.
+ * it stays the same inscription with the same metadata. Burning removes the inscription and pays the genesis address.
  */
-import { Hash, LockingScript, OP, PublicKey, Script, Signature, Transaction, TransactionSignature, UnlockingScript, Utils, type WalletInterface, type WalletProtocol } from '@bsv/sdk'
+import { parseTwetch } from './twetch'
+import { P2PKH, Hash, LockingScript, OP, PublicKey, Script, Signature, Transaction, TransactionSignature, UnlockingScript, Utils, type WalletInterface, type WalletProtocol } from '@bsv/sdk'
 
 /** MAP's Bitcom prefix */
 export const MAP_PREFIX = '1PuQa7K62MiKCtssSLKy1kh56WWU7MtUR5'
@@ -153,9 +154,10 @@ export function relockOrdinal(script: string, pubKeyHash: number[]): string {
   return new LockingScript(chunks).toHex()
 }
 
-/** OP_FALSE OP_RETURN: an output nothing can spend. Spending a collectible into it destroys it. */
+// Block zero cannot receive payments. Use the address of its coinbase public key.
+export const GENESIS_ADDRESS = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'
 export function burnScript(): string {
-  return new LockingScript([{ op: OP.OP_FALSE }, { op: OP.OP_RETURN }]).toHex()
+  return new P2PKH().lock(GENESIS_ADDRESS).toHex()
 }
 
 /** The txid a "b://<txid>" link names (B:// file transactions), or null. */
@@ -231,6 +233,7 @@ export async function signOrdinalInput(o: {
   inputIndex: number
   lockingScript: string
   sourceSatoshis: number
+  contract?: string
   params: UnlockParams
 }): Promise<string> {
   const { wallet, originator, tx, inputIndex, params } = o
@@ -240,7 +243,7 @@ export async function signOrdinalInput(o: {
   if (!sourceTXID) throw new Error('The input does not say which transaction it spends.')
   const keyArgs = { protocolID: params.protocolID, keyID: params.keyID, counterparty: params.counterparty }
   const { publicKey } = await wallet.getPublicKey({ ...keyArgs, forSelf: true }, originator)
-  const expected = parseOrdinal(o.lockingScript)?.pubKeyHash
+  const expected = o.contract ? parseTwetch(o.lockingScript, o.contract)?.pubKeyHash : parseOrdinal(o.lockingScript)?.pubKeyHash
   if (!expected || expected !== keyHashOf(publicKey)) throw new Error("This wallet's key for this collectible doesn't match it, so it can't be moved from here.")
   const scope = TransactionSignature.SIGHASH_ALL | TransactionSignature.SIGHASH_FORKID
   const preimage = TransactionSignature.format({
@@ -260,5 +263,7 @@ export async function signOrdinalInput(o: {
   const raw = Signature.fromDER(signature)
   const sig = new TransactionSignature(raw.r, raw.s, scope).toChecksigFormat()
   const key = PublicKey.fromString(publicKey).encode(true) as number[]
-  return new UnlockingScript([{ op: sig.length, data: sig }, { op: key.length, data: key }]).toHex()
+  const chunks = [{ op: sig.length, data: sig }, { op: key.length, data: key }]
+  if (o.contract) chunks.push({ op: 32, data: Utils.toArray(o.contract, 'hex') })
+  return new UnlockingScript(chunks).toHex()
 }

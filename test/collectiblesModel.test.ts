@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LockingScript, P2PKH, PrivateKey, ProtoWallet, PublicKey, Spend, Transaction, UnlockingScript, Utils, type WalletInterface } from '@bsv/sdk'
+import { marketToken, parseTwetch } from '../src/lib/pages/Dashboard/Collectibles/twetch'
+import { locateTwetch } from '../src/lib/pages/Dashboard/Collectibles/twetchLookup'
+import { wocFetch } from '../src/lib/utils/RateLimitedFetch'
+
 import {
   basketsToScan, browse, burnConfirmed, collectionOf, displayName, sentenceCase, collectionSlug, estimateMoveFee, groupCollections, itemNumber, matchesCollection, matchesItem,
   parseDelivery, pictureOf, sortCollections, sortItems, toCollectible, type Collectible,
 } from '../src/lib/pages/Dashboard/Collectibles/collectiblesModel'
 import { MAP_PREFIX, parseOrdinal, parseUnlockParams } from '../src/lib/pages/Dashboard/Collectibles/ordinals'
-import { MAX_INTAKE_ATTEMPTS, MIN_INTAKE_SPAN_MS, burnCollectible, loadCollectibles, readOutbox, receiveCollectibles, retryOutbox, sendToAddress, sendToIdentity, writeOutbox, type IntakeAttempts } from '../src/lib/pages/Dashboard/Collectibles/collectiblesWallet'
+import { importTwetch, twetchAddress, MAX_INTAKE_ATTEMPTS, MIN_INTAKE_SPAN_MS, burnCollectible, loadCollectibles, readOutbox, receiveCollectibles, retryOutbox, sendToAddress, sendToIdentity, writeOutbox, type IntakeAttempts } from '../src/lib/pages/Dashboard/Collectibles/collectiblesWallet'
 
 const hex = (text: string) => Utils.toHex(Utils.toArray(text, 'utf8'))
 function ordScript(owner: string, content: string | number[], metadata: Record<string, string> | null, contentType = 'text/plain;charset=utf-8'): string {
@@ -179,6 +183,8 @@ function standInWallet(owner: ProtoWallet, outputs: Record<string, Array<{ outpo
       const tx = new Transaction()
       tx.addInput({ sourceTransaction: fundingSource, sourceOutputIndex: 0, unlockingScriptTemplate: new P2PKH().unlock(funding) })
       tx.addInput({ sourceTransaction: sources.get(id)!, sourceOutputIndex: Number(vout) })
+      // Ordinals must be first. For Twetch also exercise a wallet adding fee inputs first.
+      if (args.inputs[0].unlockingScriptLength === 108) tx.inputs.reverse()
       for (const output of args.outputs) tx.addOutput({ lockingScript: LockingScript.fromHex(output.lockingScript), satoshis: output.satoshis })
       tx.addOutput({ lockingScript: new P2PKH().lock(funding.toAddress()), satoshis: 4800 })
       // As the wallet returns it: unsigned inputs carry empty scripts until signAction.
@@ -190,10 +196,13 @@ function standInWallet(owner: ProtoWallet, outputs: Record<string, Array<{ outpo
       calls.signAction.push(args)
       const tx = pending!
       for (const [index, spend] of Object.entries(args.spends) as Array<[string, any]>) tx.inputs[Number(index)].unlockingScript = UnlockingScript.fromHex(spend.unlockingScript)
-      tx.inputs[0].unlockingScript = await tx.inputs[0].unlockingScriptTemplate!.sign(tx, 0)
-      const input = tx.inputs[1]
+      const index = Number(Object.keys(args.spends)[0])
+      const fundingIndex = 1 - index
+      const feeInput = tx.inputs[fundingIndex]
+      feeInput.unlockingScript = await feeInput.unlockingScriptTemplate!.sign(tx, fundingIndex)
+      const input = tx.inputs[index]
       const source = input.sourceTransaction!.outputs[input.sourceOutputIndex]
-      const ok = new Spend({ sourceTXID: input.sourceTransaction!.id('hex'), sourceOutputIndex: input.sourceOutputIndex, sourceSatoshis: source.satoshis!, lockingScript: source.lockingScript, transactionVersion: tx.version, otherInputs: [tx.inputs[0]], outputs: tx.outputs, inputIndex: 1, unlockingScript: input.unlockingScript!, inputSequence: input.sequence ?? 0xffffffff, lockTime: tx.lockTime } as any).validate()
+      const ok = new Spend({ sourceTXID: input.sourceTransaction!.id('hex'), sourceOutputIndex: input.sourceOutputIndex, sourceSatoshis: source.satoshis!, lockingScript: source.lockingScript, transactionVersion: tx.version, otherInputs: [feeInput], outputs: tx.outputs, inputIndex: index, unlockingScript: input.unlockingScript!, inputSequence: input.sequence ?? 0xffffffff, lockTime: tx.lockTime } as any).validate()
       if (!ok) throw new Error('script failed')
       return { txid: tx.id('hex'), tx: tx.toAtomicBEEF(true) }
     },
@@ -228,14 +237,14 @@ describe('send and burn, end to end against a stand-in wallet', () => {
     expect(item.unlock).not.toBeNull()
   })
 
-  it('burns it into OP_FALSE OP_RETURN, labelled, with a valid signature', async () => {
+  it('burns it to the genesis address, labelled, with a valid signature', async () => {
     const { wallet, item } = await heldCard()
     const result = await burnCollectible({ wallet, originator: 'admin', item })
     expect(result.txid).toMatch(/^[0-9a-f]{64}$/)
     const args = wallet.calls.createAction[0]
     expect(args.labels).toEqual(['collectible burn'])
     expect(args.inputs[0]).toMatchObject({ outpoint: item.outpoint, unlockingScriptLength: 108 })
-    expect(args.outputs[0]).toMatchObject({ lockingScript: '006a', satoshis: 0 })
+    expect(args.outputs[0]).toMatchObject({ lockingScript: '76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac', satoshis: 1 })
   })
 
   it('sends it to an address: same collectible, locked to that address', async () => {
@@ -425,5 +434,114 @@ describe('chosen collection covers', () => {
     ;(wallet as any).signAction = async () => { throw new Error('double spend') }
     await expect(burnCollectible({ wallet, originator: 'admin', item })).rejects.toThrow('double spend')
     expect(wallet.calls.abortAction).toEqual([{ reference: 'ref-1' }])
+  })
+})
+
+describe('Twetch transfers', () => {
+  const contract = '032d07205bb89fc56081925a9cfa6a486a4f32d2620e7c4812a43b79a2c554a7'
+  const token = { contract, number: 1469 }
+  const image = 'b://' + 'ab'.repeat(32)
+  const metadata = hex(JSON.stringify({ title: 'Apu Foxes #1469', number: 1469, image, rank: 24310, attributes: [{ trait_type: 'Fox', value: 'Black Fox' }] }))
+  const scriptFor = (address: string) => LockingScript.fromASM('OP_HASH160 429120f9aeed632208576f2d8084ef77e6ec9ef5 OP_EQUALVERIFY ' + new P2PKH().lock(address).toASM() + ' OP_RETURN ' + metadata)
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  async function fixture(satoshis = 546) {
+    const owner = new ProtoWallet(PrivateKey.fromRandom())
+    const sources = new Map<string, Transaction>()
+    const rows = []
+    const wallet = standInWallet(owner, { collectibles: rows }, sources)
+    const address = await twetchAddress(wallet, 'admin')
+    const source = new Transaction()
+    source.addOutput({ lockingScript: scriptFor(address), satoshis })
+    const id = source.id('hex')
+    sources.set(id, source)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ currentOutpoint: id + ':0', events: [{ kind: 'mint', txid: id }] })))
+    const woc = vi.spyOn(wocFetch, 'fetch').mockImplementation(async url => {
+      const tx = sources.get(url.split('/tx/')[1].split('/')[0])
+      if (url.endsWith('/spent')) return new Response('Not Found', { status: 404 })
+      return new Response(Utils.toHex(tx!.toBEEF(true)))
+    })
+    expect(await importTwetch(wallet, 'admin', token)).toBe(true)
+    const { customInstructions } = wallet.calls.internalizeAction[0].outputs[0].insertionRemittance
+    rows.push({ outpoint: id + '.0', satoshis, lockingScript: source.outputs[0].lockingScript.toHex(), customInstructions })
+    const [item] = (await loadCollectibles(wallet, 'admin', null)).items
+    return { wallet, owner, item, rows, woc, source, sources }
+  }
+
+  it('binds links and exact script pushes to the collection', () => {
+    expect(marketToken('https://twetch.com/market/' + contract + '?token=1469')).toEqual(token)
+    expect(marketToken('https://twetch.com.example/market/' + contract + '?token=1469')).toBeNull()
+    const script = scriptFor(PrivateKey.fromRandom().toAddress()).toHex()
+    expect(parseTwetch(script, contract)?.title).toBe('Apu Foxes #1469')
+    expect(parseTwetch(script, 'ff'.repeat(32))).toBeNull()
+    expect(parseTwetch(script + '00', contract)).toBeNull()
+    expect(parseTwetch(script.slice(0, -2), contract)).toBeNull()
+  })
+
+  it('checks ownership, rejects copied metadata and keeps mainnet tokens off testnet', async () => {
+    const { wallet, item, rows } = await fixture()
+    expect(item.picture).toEqual({ kind: 'b', txid: image.slice(4) })
+    expect(item.traits).toContainEqual(['Fox', 'Black Fox'])
+    rows.push({ ...rows[0], outpoint: txid(32) + '.0' })
+    expect((await loadCollectibles(wallet, 'admin', null)).items).toEqual([item])
+    expect((await loadCollectibles(wallet, 'admin', null, 'test')).items).toEqual([])
+    const other = standInWallet(new ProtoWallet(PrivateKey.fromRandom()), {}, new Map())
+    expect(await importTwetch(other, 'admin', token)).toBe(false)
+    expect(other.calls.internalizeAction).toHaveLength(0)
+  })
+
+  it('signs both locks and changes only the owner, including on tokens worth more than 546 sats', async () => {
+    const { wallet, item } = await fixture(2180)
+    const address = PrivateKey.fromRandom().toAddress()
+    await sendToAddress({ wallet, originator: 'admin', item, address })
+    const args = wallet.calls.createAction[0]
+    expect(args.inputs[0].unlockingScriptLength).toBe(141)
+    expect(args.outputs[0]).toMatchObject({ lockingScript: scriptFor(address).toHex(), satoshis: 2180 })
+    expect(wallet.calls.signAction[0].spends[1].unlockingScript.endsWith('20' + contract)).toBe(true)
+  })
+
+  it('burns the full token value as plain P2PKH to genesis', async () => {
+    const { wallet, item } = await fixture()
+    await burnCollectible({ wallet, originator: 'admin', item })
+    expect(wallet.calls.createAction[0].outputs[0]).toMatchObject({ lockingScript: '76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac', satoshis: 546 })
+  })
+
+  it('refuses ambiguous successors and burns when following the index', async () => {
+    for (const copies of [0, 2]) {
+      const { source, sources, woc } = await fixture()
+      const spend = new Transaction()
+      spend.addInput({ sourceTransaction: source, sourceOutputIndex: 0, unlockingScript: new UnlockingScript() })
+      spend.addOutput({ lockingScript: new P2PKH().lock(PrivateKey.fromRandom().toAddress()), satoshis: 546 })
+      for (let i = 0; i < copies; i++) spend.addOutput({ lockingScript: scriptFor(PrivateKey.fromRandom().toAddress()), satoshis: 546 })
+      sources.set(spend.id('hex'), spend)
+      const fetchTx = woc.getMockImplementation()!
+      woc.mockImplementation(async url => url.endsWith('/spent') ? Response.json({ txid: spend.id('hex') }) : fetchTx(url))
+      await expect(locateTwetch(token)).rejects.toThrow('burned or ambiguous')
+      woc.mockRestore()
+    }
+  })
+
+  it('follows an external spend beyond the index and lets the recipient move it again', async () => {
+    const { wallet, item, sources, owner, woc } = await fixture()
+    const friend = new ProtoWallet(PrivateKey.fromRandom())
+    const recipient = (await friend.getPublicKey({ identityKey: true })).publicKey
+    const sender = (await owner.getPublicKey({ identityKey: true })).publicKey
+    const sent = await sendToIdentity({ wallet, originator: 'admin', item, recipient })
+    expect(sent.delivery?.protocolID).toEqual([2, 'sigil transfer'])
+    expect(sent.delivery?.contract).toBe(contract)
+    const tx = Transaction.fromAtomicBEEF(sent.delivery!.transaction)
+    sources.set(sent.txid, tx)
+    const fetchTx = woc.getMockImplementation()!
+    woc.mockImplementation(async url => url.endsWith(item.txid + '/0/spent') ? Response.json({ txid: sent.txid }) : fetchTx(url))
+    const rows = []
+    const receiver = standInWallet(friend, { collectibles: rows }, sources)
+    const inbox = { listMessages: async () => [{ messageId: '1', sender, body: sent.delivery }], acknowledgeMessage: vi.fn() }
+    expect(await receiveCollectibles({ wallet: receiver, originator: 'admin', inbox })).toBe(1)
+    const { customInstructions } = receiver.calls.internalizeAction[0].outputs[0].insertionRemittance
+    rows.push({ outpoint: sent.txid + '.0', satoshis: 546, lockingScript: tx.outputs[0].lockingScript.toHex(), customInstructions })
+    const [received] = (await loadCollectibles(receiver, 'admin', null)).items
+    await burnCollectible({ wallet: receiver, originator: 'admin', item: received })
+    expect(receiver.calls.signAction).toHaveLength(1)
+    await expect(locateTwetch({ ...token, number: 1 })).rejects.toThrow('does not match')
   })
 })

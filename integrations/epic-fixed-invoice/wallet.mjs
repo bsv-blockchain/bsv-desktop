@@ -18,7 +18,7 @@ import {
   publishChainPayment
 } from '@bsv/epic/wallet'
 import {
-  assertMainWallet, assertTtnWallet, fixed, mainnet, requireLive,
+  assertMainWallet, assertTtnWallet, fixed, mainnet, requireLive, requireTtnOutput,
   ttn, ttnCheckpoint, ttnScope, verifyAncestry
 } from './chain.mjs'
 
@@ -67,13 +67,14 @@ export async function connect(options) {
   return openAccount(options, {
     request: transport,
     chain: testing ? { genesis: ttn, branch: 'ttn' } : { genesis: mainnet, branch: 'bsv-mainnet' },
+    checkTtnOutput: testing ? requireTtnOutput : undefined,
     withAccountLock: (key, operation) => navigator.locks.request(key, operation)
   })
 }
 
 export async function openAccount(
   { wallet, originator, expectedIdentity, role, isCurrent, store = localStorage },
-  { request, chain, events, withAccountLock = (_key, operation) => operation() }
+  { request, chain, events, checkTtnOutput, withAccountLock = (_key, operation) => operation() }
 ) {
   if (!wallet?.getServices || !wallet.pendingSignActions)
     throw Error('Unlock a local wallet account to use EPIC.')
@@ -98,7 +99,8 @@ export async function openAccount(
     const funding = kind === 'funding'
     const label = funding ? 'Wallet funding input' : kind === 'payment' ? 'Invoice payment' : 'Invoice marker'
     // A session observation cannot certify spendability. Keep the independent check.
-    await requireLive(services, tx, vout, label)
+    if (testing && checkTtnOutput) await checkTtnOutput(request, tx, vout, label)
+    else await requireLive(services, tx, vout, label)
     if (testing && funding) return
     const id = tx.id('hex')
     if (testing) {
@@ -144,6 +146,17 @@ export async function openAccount(
   }
   const published = async (tx) => {
     if (testing) {
+      // publishChainPayment probes the signed payment before its first submit.
+      // Only an explicit empty result for this known invoice permits publication.
+      if (role === 'payer') {
+        const marker = parentId(tx.inputs[0])
+        const { result: spend } = await request('/spender/' + marker)
+        if (spend.scope === ttnScope && spend.pending === true && !spend.beef && !spend.submitted)
+          return false
+        if (!spend.beef || spend.submitted !== tx.id('hex') ||
+            epicSubject(spend.beef).toHex() !== tx.toHex())
+          throw Error('A different or unresolved payment exists for this invoice.')
+      }
       const { result } = await request('/observed/' + tx.id('hex'))
       return result.scope === ttnScope && result.txid === tx.id('hex')
     }

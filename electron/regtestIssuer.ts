@@ -29,11 +29,12 @@ export function issuerPairing(work: string, file: string) {
   return { data, url };
 }
 
-export function issuerRequestAllowed(url: string, method: string) {
+export function issuerRequestAllowed(url: string, method: string, ttn = false) {
   if (!url.startsWith(origin + '/')) return false;
   const target = new URL(url);
   if (target.origin !== origin || target.username || target.password || target.search) return false;
   if (method === 'GET') {
+    if (ttn && /^\/epic-overlay\/observed\/[a-f0-9]{64}$/.test(target.pathname)) return true;
     return /^\/(Issuer\.(html|js)|epic-overlay\/(network|live\/[a-f0-9]{64}\/\d+|spender\/[a-f0-9]{64}))$/.test(target.pathname);
   }
   return method === 'POST' && /^\/(chain|epic-overlay\/(lookup|submit))$/.test(target.pathname);
@@ -47,16 +48,17 @@ export async function startRegtestIssuer(isDev: boolean) {
   app.setPath('sessionData', data);
   if (!app.requestSingleInstanceLock()) throw Error('Issuer is already open.');
   await app.whenReady();
-  const isolated = session.fromPartition('persist:epic-regtest-issuer');
+  const ttn = process.env.EPIC_QA_NETWORK === 'ttn';
+  const isolated = session.fromPartition(ttn ? 'epic-ttn-issuer' : 'persist:epic-regtest-issuer');
   await isolated.setProxy({ mode: 'direct' });
   isolated.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
   isolated.setPermissionCheckHandler(() => false);
   isolated.on('will-download', event => event.preventDefault());
   isolated.webRequest.onBeforeRequest(({ url, method }, reply) => {
-    reply({ cancel: !issuerRequestAllowed(url, method) });
+    reply({ cancel: !issuerRequestAllowed(url, method, ttn) });
   });
   issuerWindow = new BrowserWindow({
-    title: 'BSV Desktop · EPIC regtest issuer',
+    title: ttn ? 'BSV Desktop · TTN test wallet' : 'BSV Desktop · EPIC regtest issuer',
     width: 790, height: 865, minWidth: 380, minHeight: 500,
     backgroundColor: '#141414',
     webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true }

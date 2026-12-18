@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { ttnOutpoints } from './integrations/epic-fixed-invoice/ttn-evidence.mjs';
 import react from '@vitejs/plugin-react';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import path from 'path';
@@ -11,6 +12,7 @@ if (epicTtn && process.env.VITE_EPIC_LOCAL === '1') throw Error('Select one EPIC
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
+    ...(epicTtn ? [ttnOutpoints(5173)] : []),
     react(),
     // Polyfill Node globals (Buffer, process, global, etc.) for
     // dependencies that reference them in the browser.

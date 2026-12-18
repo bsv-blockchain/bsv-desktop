@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertTtnWallet, requireLive } from './chain.mjs'
+import { assertTtnWallet, requireLive, requireTtnOutput, ttnScope } from './chain.mjs'
 
 // TTN block 44000, fetched independently of the overlay.
 function le(value) {
@@ -12,7 +12,9 @@ const header = Buffer.concat([
   le(536870912),
   Buffer.from('00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722', 'hex').reverse(),
   Buffer.from('37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010', 'hex').reverse(),
-  le(1796494210), le(486604799), le(84727686)
+  le(1796494210),
+  le(486604799),
+  le(84727686)
 ]).toString('hex')
 const wallet = {
   getNetwork: async () => ({ network: 'testnet' }),
@@ -24,17 +26,70 @@ const wallet = {
 
 test('TTN requires the exact checkpoint as well as the wallet network', async () => {
   await assertTtnWallet(wallet)
-  await assert.rejects(assertTtnWallet({
-    ...wallet, getNetwork: async () => ({ network: 'mainnet' })
-  }), /TTN test account/)
-  await assert.rejects(assertTtnWallet({
-    ...wallet, getHeaderForHeight: async () => ({ header: '00'.repeat(80) })
-  }), /TTN branch/)
+  await assert.rejects(
+    assertTtnWallet({
+      ...wallet,
+      getNetwork: async () => ({ network: 'mainnet' })
+    }),
+    /TTN test account/
+  )
+  await assert.rejects(
+    assertTtnWallet({
+      ...wallet,
+      getHeaderForHeight: async () => ({ header: '00'.repeat(80) })
+    }),
+    /TTN branch/
+  )
 })
 
 test('a missing spend verdict must never authorize a payment', async () => {
-  const tx = { id: () => '00'.repeat(32), outputs: [{ satoshis: 1, lockingScript: { toHex: () => '51' } }] }
-  await assert.rejects(requireLive({
-    getUtxoStatus: async () => ({ status: 'error' })
-  }, tx, 0), /unavailable/)
+  const tx = {
+    id: () => '00'.repeat(32),
+    outputs: [{ satoshis: 1, lockingScript: { toHex: () => '51' } }]
+  }
+  await assert.rejects(
+    requireLive(
+      {
+        getUtxoStatus: async () => ({ status: 'error' })
+      },
+      tx,
+      0
+    ),
+    /unavailable/
+  )
+})
+
+test('TTN development verifies the exact script, amount, output and scope', async () => {
+  const txid = 'a'.repeat(64)
+  const tx = { id: () => txid, outputs: [{ satoshis: 1, lockingScript: { toHex: () => '51' } }] }
+  const validate = (overrides) =>
+    requireTtnOutput(
+      async (path) => {
+        assert.equal(path, '/outpoint/' + txid + '/0')
+        return {
+          result: {
+            scope: ttnScope,
+            outpoint: txid + '.0',
+            script: '51',
+            satoshis: 1,
+            unspent: true,
+            ...overrides
+          }
+        }
+      },
+      tx,
+      0,
+      'Invoice marker'
+    )
+  await validate({})
+  for (const fields of [
+    { unspent: false },
+    { unspent: undefined },
+    { outpoint: txid + '.1' },
+    { satoshis: 2 },
+    { script: '52' },
+    { scope: 'main' }
+  ]) {
+    await assert.rejects(validate(fields))
+  }
 })

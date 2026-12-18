@@ -73,6 +73,14 @@ describe('isolated regtest issuer', () => {
     )
   })
 
+  it('limits TTN observations to the isolated issuer session', () => {
+    const url = origin + '/epic-overlay/observed/' + id
+    expect(issuerRequestAllowed(url, 'GET', true)).toBe(true)
+    expect(issuerRequestAllowed(url, 'GET')).toBe(false)
+    expect(issuerRequestAllowed(url + '?test', 'GET', true)).toBe(false)
+    expect(issuerRequestAllowed(url, 'POST', true)).toBe(false)
+  })
+
   it('permits only paired assets, chain and regtest overlay requests', () => {
     for (const path of ['Issuer.html', 'Issuer.js', 'epic-overlay/network', 'epic-overlay/live/' + id + '/0', 'epic-overlay/spender/' + id]) {
       expect(issuerRequestAllowed(origin + '/' + path, 'GET')).toBe(true)

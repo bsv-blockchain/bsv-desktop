@@ -97,3 +97,21 @@ export async function requireLive(services, tx, vout, label = 'Output') {
   if (result.isUtxo !== true || !detail) throw Error(label + ' spendability could not be verified.')
   return detail
 }
+
+// The private TTN endpoint derives availability from linked blocks and two
+// identical mempool reads. Bind that observation to the caller's exact output.
+export async function requireTtnOutput(request, tx, vout, label) {
+  const txid = tx.id('hex')
+  const expected = tx.outputs[vout]
+  if (!txidPattern.test(txid) || !Number.isSafeInteger(vout) || vout < 0 || !expected)
+    throw Error('Invalid TTN outpoint.')
+  const { result } = await request('/outpoint/' + txid + '/' + vout)
+  if (
+    result?.scope !== ttnScope ||
+    result.outpoint !== txid + '.' + vout ||
+    result.script !== expected.lockingScript.toHex() ||
+    result.satoshis !== expected.satoshis
+  )
+    throw Error(label + ' spendability could not be verified.')
+  if (result.unspent !== true) throw Error(label + ' is no longer listed as spendable.')
+}

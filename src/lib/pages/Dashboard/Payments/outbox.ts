@@ -47,8 +47,8 @@ export function updateOutbox(key: string, change: (rows: OutgoingPayment[]) => O
  */
 export const addToOutbox = (key: string, row: OutgoingPayment) => updateOutbox(key, rows => [...rows, row], 'this payment was not saved, and nothing was spent')
 
-export const markBroadcastSubmitted = (key: string, txid: string, host: string) =>
-  updateOutbox(key, rows => rows.map(row => row.txid === txid ? { ...row, broadcastSubmitted: true, host } : row))
+export const markBroadcastSubmitted = (key: string, txid: string, host?: string) =>
+  updateOutbox(key, rows => rows.map(row => row.txid === txid ? { ...row, broadcastSubmitted: true, ...(host ? { host } : {}) } : row))
 
 export const markOutboxDelivered = (key: string, txid: string, via?: 'messagebox' | 'direct', host?: string) =>
   updateOutbox(key, rows => rows.map(row => (row.txid === txid

@@ -270,6 +270,7 @@ export default function Payments() {
   /** Every outbox write is one of outbox.ts's, which start from the rows stored at that moment; the page then shows what was stored. */
   const writeOutbox = useCallback((write: (key: string) => OutgoingPayment[]) => { if (!outboxKey) throw new Error(t('payy_identity_loading')); setOutgoing(write(outboxKey)) }, [outboxKey, t])
   const addOutgoing = useCallback((row: OutgoingPayment) => writeOutbox(key => addToOutbox(key, row)), [writeOutbox])
+  const markSubmitted = useCallback((txid: string) => writeOutbox(key => markBroadcastSubmitted(key, txid)), [writeOutbox])
   const markOutgoingDelivered = useCallback((txid: string) => writeOutbox(key => markOutboxDelivered(key, txid, 'direct')), [writeOutbox])
   // "Pay again": people paid from this device (stored here only; no lookups are made for them).
   const recentKeys = useMemo(() => identity ? { recents: recentsStorageKey(identity, chain), forgotten: forgottenStorageKey(identity, chain) } : null, [identity, chain])
@@ -515,7 +516,7 @@ export default function Payments() {
         const direct = !viaMessageBox && !review.request && directSendable ? async () => {
           dialAbort.current = dial; setReaching(true)
           try {
-            const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, recipient: target.recipient, amount: review.amount, host: target.host, note: cleanNote(payNote) || undefined, persist: row => { addOutgoing(row); sentTxid = row.txid; prepared = true; dialAbort.current = null; setReaching(false) }, markDelivered: markOutgoingDelivered, signal: dial.signal })
+            const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, markSubmitted, recipient: target.recipient, amount: review.amount, host: target.host, note: cleanNote(payNote) || undefined, persist: row => { addOutgoing(row); sentTxid = row.txid; prepared = true; dialAbort.current = null; setReaching(false) }, markDelivered: markOutgoingDelivered, signal: dial.signal })
             return { ackStatus: ack.status }
           } finally { dialAbort.current = null; setReaching(false) }
         } : undefined
@@ -551,15 +552,19 @@ export default function Payments() {
     } finally { release?.(); mutationLock.current = false; setBusy(false) }
   }
   const cancelReaching = () => { if (!dialAbort.current) return; setCancelling(true); dialAbort.current.abort() }
-  const retryDirect = async (payment: OutgoingPayment) => {
-    if (!wallet || mutationLock.current || switchingNetwork) return
+  const retryDirect = async (original: OutgoingPayment) => {
+    if (!wallet || !outboxKey || mutationLock.current || switchingNetwork) return
     mutationLock.current = true; setBusy(true); setError(''); setNotice('')
     let release: (() => void) | undefined
     try {
+      const pending = readOutbox(outboxKey)?.filter(row => row.txid === original.txid)
+      if (pending?.length !== 1 || pending[0].delivered || pending[0].request || pending[0].recipient !== original.recipient ||
+          pending[0].amount !== original.amount) throw new Error(t('pay_inbox_invalid'))
+      const payment = pending[0]
       const problem = deliveryProblem('direct', { messageBoxAvailable, directPay })
       if (problem) throw new Error(problem)
       release = beginUserWalletOperation()
-      const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, recipient: payment.recipient, amount: payment.amount, existing: payment, persist: () => {}, markDelivered: markOutgoingDelivered })
+      const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, markSubmitted, recipient: payment.recipient, amount: payment.amount, existing: payment, persist: () => {}, markDelivered: markOutgoingDelivered })
       notify(`${t('payy_saved_delivered')} ${payerReceipt(ack.status)}`); window.dispatchEvent(new CustomEvent('balance-changed'))
     } catch (error) { setError((error as Error).message || t('payy_still_pending')) } finally { release?.(); mutationLock.current = false; setBusy(false) }
   }

@@ -35,7 +35,8 @@ import QrScanner from './QrScanner'
 import { writeNote, actionNotesKey } from '../activity/actionNotes'
 import { cleanNote, identityKey, isFaceToFaceCode, networkLabel, parsePaymentTarget, PaymentTarget, peerPayLink, validAmount } from './paymentProtocol'
 import { broadcastPayment } from './broadcast'
-import { deliverMessageBoxPayment, OutgoingPayment, prepareMessageBoxPayment } from './messageBoxPayments'
+import { deliverMessageBoxPayment, OutgoingPayment, prepareRoutedPayment, redeliverReceipt, canShareReceipt, receiptHost, resolvePaymentHost, sendOnce } from './messageBoxPayments'
+import ReceiptRecovery from './ReceiptRecovery'
 import { deliverDirect } from './directPayments'
 import { payerReceipt } from './directReceipts'
 import { deliveryProblem, liveStatus } from './delivery'
@@ -44,7 +45,7 @@ import { ESTIMATE_MARGIN_BYTES, findMaxByDryRun, loadFeeRate, loadSpendableCoins
 import { INSUFFICIENT_FUNDS, sendErrorMessage } from './payFlow'
 import { identityName } from '../../../utils/identityNames'
 import { toast } from '../../../utils/toast'
-import { addToOutbox, markOutboxDelivered, outboxStorageKey, readOutbox, subscribeOutbox } from './outbox'
+import { addToOutbox, markBroadcastSubmitted, markOutboxDelivered, outboxStorageKey, readOutbox, repeatCandidate, subscribeOutbox } from './outbox'
 import { ArrowForwardIcon, ChevronDownIcon, ChevronForwardIcon, CopyOutlineIcon, QrCodeOutlineIcon, RefreshIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
 import { usePageCommands, type Command } from '../../../components/shell/commands'
@@ -103,7 +104,7 @@ export default function Payments() {
   const context = useContext(WalletContext)
   const { managers, chain, activeProfile, adminOriginator, peerPayClient, messageBoxUrl, useMessageBox, isHostAnointed, anointCurrentHost, anointmentLoading, switchingNetwork, directPay, openLiveReceiving, messageBoxReceived, retryMessageBoxPayment, settings, useRemoteStorage } = context
   const wallet = managers.permissionsManager
-  const scope = useMemo(() => ({ wallet, chain }), [wallet, chain])
+  const scope = useMemo(() => ({ wallet, chain, peerPayClient, profile: activeProfile?.identityKey }), [wallet, chain, peerPayClient, activeProfile?.identityKey])
   const scopeRef = useRef(scope)
   scopeRef.current = scope
   const location = useLocation(), history = useHistory()
@@ -123,6 +124,7 @@ export default function Payments() {
   const [notice, setNotice] = useState('')
   const [noticeSeverity, setNoticeSeverity] = useState<'success' | 'warning'>('success')
   const [busy, setBusy] = useState(false)
+  const [repeatTx, setRepeatTx] = useState('')
   const [review, setReview] = useState<Review | null>(null)
   /** The live attempt could not reach the recipient: the review asks before using their message box. */
   const [fallback, setFallback] = useState<FallbackReason | null>(null)
@@ -258,17 +260,17 @@ export default function Payments() {
   // What a send said belongs to the Send tab: switching tabs (by the tabs, a command or a link) clears it.
   useEffect(() => { setError(''); setNotice('') }, [tab])
   // Arrivals are announced app-wide by PaymentToasts; message box payments are taken by MessageBoxAutoReceiver.
-  useEffect(() => { setFallback(null); setCancelling(false) }, [review])
+  useEffect(() => { setFallback(null); setCancelling(false); setRepeatTx('') }, [review])
   useEffect(() => { let alive = true; setIdentityLabel(''); if (identity) void identityName(wallet, adminOriginator, identity).then(name => { if (alive) setIdentityLabel(name) }); return () => { alive = false } }, [wallet, adminOriginator, identity])
   useEffect(() => { let alive = true; setIdentity(''); if (wallet) wallet.getPublicKey({ identityKey: true }, adminOriginator).then(result => { if (alive) setIdentity(result.publicKey) }).catch(error => { if (alive) setError(error.message || t('payy_identity_load_failed')) }); return () => { alive = false } }, [wallet, chain, adminOriginator])
-  const readSaved = useCallback(() => { if (!outboxKey) return; const rows = readOutbox(outboxKey); setOutboxUnreadable(!rows); if (rows) setOutgoing(rows) }, [outboxKey])
+  const readSaved = useCallback(() => { if (!outboxKey) return; const rows = readOutbox(outboxKey); setOutboxUnreadable(!rows); setOutgoing(rows ?? []) }, [outboxKey])
   useEffect(() => { setOutgoing([]); setOutboxUnreadable(false); readSaved() }, [readSaved])
   // Show writes made elsewhere in this window too, such as a delivery that outlived an earlier visit to this page.
   useEffect(() => { if (!outboxKey) return; return subscribeOutbox(key => { if (key === outboxKey) setOutgoing(readOutbox(key) ?? []) }) }, [outboxKey])
   /** Every outbox write is one of outbox.ts's, which start from the rows stored at that moment; the page then shows what was stored. */
   const writeOutbox = useCallback((write: (key: string) => OutgoingPayment[]) => { if (!outboxKey) throw new Error(t('payy_identity_loading')); setOutgoing(write(outboxKey)) }, [outboxKey, t])
   const addOutgoing = useCallback((row: OutgoingPayment) => writeOutbox(key => addToOutbox(key, row)), [writeOutbox])
-  const markOutgoingDelivered = useCallback((txid: string) => writeOutbox(key => markOutboxDelivered(key, txid)), [writeOutbox])
+  const markOutgoingDelivered = useCallback((txid: string) => writeOutbox(key => markOutboxDelivered(key, txid, 'direct')), [writeOutbox])
   // "Pay again": people paid from this device (stored here only; no lookups are made for them).
   const recentKeys = useMemo(() => identity ? { recents: recentsStorageKey(identity, chain), forgotten: forgottenStorageKey(identity, chain) } : null, [identity, chain])
   const [storedRecents, setStoredRecents] = useState<RecentRecipient[]>([])
@@ -363,7 +365,7 @@ export default function Payments() {
   /** Typing an amount: Max's message no longer applies. */
   const changeAmount = (value: number | null) => { setAmount(value); setMaxProblem(''); setWantReview(false) }
   // Always a link, as BSV Wallet shows it: it names the message box only when there is one, so senders can always pay live.
-  const receiveLink = useMemo(() => { try { return identity ? peerPayLink(identity, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined, requestAmount ?? undefined, linkNote) : '' } catch { return '' } }, [useMessageBox, identity, messageBoxUrl, requestAmount, linkNote])
+  const receiveLink = useMemo(() => { try { return identity ? peerPayLink(identity, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined, requestAmount ?? undefined, linkNote, chain) : '' } catch { return '' } }, [useMessageBox, identity, messageBoxUrl, requestAmount, linkNote, chain])
   /** A scanned or pasted code. A face-to-face code (kilobytes long) stays the recipient, for its amount, but the field shows its payee. */
   const adoptCode = useCallback((value: string) => { setError(''); setNotice(''); setRecipient(value); setRecipientLabel(''); try { const parsed = parsePaymentTarget(value, chain); if (parsed.amount !== undefined) setAmount(parsed.amount); if (isFaceToFaceCode(value)) { setRecipientLabel(short(parsed.recipient)); void identityName(wallet, adminOriginator, parsed.recipient).then(name => { if (name) setRecipientLabel(label => label === short(parsed.recipient) ? name : label) }) } } catch (error) { if (isFaceToFaceCode(value)) setRecipient(''); setError((error as Error).message) } }, [chain, wallet, adminOriginator])
 
@@ -412,19 +414,46 @@ export default function Payments() {
   // Runs again only when the wallet, message box or network changes (not when the language does).
   useEffect(() => { setRequests([]); setRequestsLoaded(false); setInboxError(''); void checkOnEntry(); const timer = setInterval(() => { if (!document.hidden) void refresh() }, 20_000); return () => clearInterval(timer) }, [refresh])
 
-  const deliver = async (payment: OutgoingPayment) => {
-    if (!wallet || !peerPayClient) throw new Error(t('payy_connect_message_box'))
+  const finishHandoff = async (payment: OutgoingPayment, host: string) => {
+    if (payment.request) {
+      await sendOnce(peerPayClient, {
+        recipient: payment.recipient, messageBox: 'payment_request_responses',
+        body: JSON.stringify({ requestId: payment.request.requestId, status: 'paid', amountPaid: payment.amount })
+      }, host)
+      await peerPayClient.acknowledgeMessage({ messageIds: [payment.request.messageId], host: messageBoxUrl })
+    }
+    writeOutbox(key => markOutboxDelivered(key, payment.txid, 'messagebox', host))
+  }
+  const deliver = async (original: OutgoingPayment) => {
+    if (!wallet || !peerPayClient || !outboxKey) throw new Error(t('payy_connect_message_box'))
     const release = beginUserWalletOperation()
     try {
-      await broadcastPayment(wallet, payment.txid, adminOriginator)
-      await deliverMessageBoxPayment(peerPayClient, payment)
-      if (payment.request) {
-        await peerPayClient.sendMessage({ recipient: payment.recipient, messageBox: 'payment_request_responses', body: JSON.stringify({ requestId: payment.request.requestId, status: 'paid', amountPaid: payment.amount }) }, payment.host)
-        await peerPayClient.acknowledgeMessage({ messageIds: [payment.request.messageId], host: messageBoxUrl })
+      // Older pending rows and direct retries may have no saved route.
+      const host = await resolvePaymentHost(peerPayClient, original.recipient, original.host, chain)
+      const saved = readOutbox(outboxKey)?.find(row => row.txid === original.txid)
+      if (scopeRef.current !== scope || !saved || saved.delivered || saved.recipient !== original.recipient ||
+          saved.amount !== original.amount || saved.host !== original.host) throw new Error(t('pay_inbox_invalid'))
+      if (!saved.broadcastSubmitted) {
+        await broadcastPayment(wallet, saved.txid, adminOriginator)
+        writeOutbox(key => markBroadcastSubmitted(key, saved.txid, host))
+        window.dispatchEvent(new CustomEvent('balance-changed'))
       }
-      markOutgoingDelivered(payment.txid)
-      window.dispatchEvent(new CustomEvent('balance-changed'))
+      await deliverMessageBoxPayment(peerPayClient, { ...saved, host })
+      await finishHandoff(saved, host)
     } finally { release() }
+  }
+  const shareReceipt = async (original: OutgoingPayment, link: string) => {
+    if (!wallet || !peerPayClient || !outboxKey || mutationLock.current || switchingNetwork) throw new Error(t('pay_inbox_invalid'))
+    const saved = readOutbox(outboxKey)?.filter(row => row.txid === original.txid)
+    if (saved?.length !== 1 || saved[0].recipient !== original.recipient || saved[0].amount !== original.amount) throw new Error(t('pay_inbox_invalid'))
+    mutationLock.current = true
+    setBusy(true)
+    let release: (() => void) | undefined
+    try {
+      release = beginUserWalletOperation()
+      await redeliverReceipt(peerPayClient, saved[0], link, chain, wallet, adminOriginator, () => scopeRef.current === scope)
+      if (!saved[0].delivered) await finishHandoff(saved[0], receiptHost(saved[0], link, chain))
+    } finally { release?.(); mutationLock.current = false; setBusy(false) }
   }
   const payAuth = usePaymentAuth()
   /**
@@ -434,11 +463,11 @@ export default function Payments() {
    * are always paid through the message box, which answers them.
    */
   const send = async (viaMessageBox = false) => {
-    if (!review || !wallet || mutationLock.current || switchingNetwork) return
+    if (!review || !wallet || mutationLock.current || switchingNetwork || repeat === false) return
     // Touch ID for payments: at or over the chosen amount, ask first. Cancel pays nothing and
     // keeps the review. Send to message box continues the payment already confirmed.
     if (!viaMessageBox && !(await payAuth.confirm({ satoshis: review.amount }))) return
-    if (mutationLock.current) return
+    if (mutationLock.current || scopeRef.current !== scope) return
     // A failed fallback keeps its prompt, so Send to message box can be tried again.
     mutationLock.current = true; setBusy(true); setError(''); setNotice(''); if (!viaMessageBox) setFallback(null)
     // Read before this payment can show up in the activity.
@@ -447,10 +476,20 @@ export default function Payments() {
     /** The payment's transaction, once made: the sender's own note is kept on it in Activity. */
     let sentTxid: string | undefined
     let sent = t('payy_sent')
+    let viaInbox = false
     let release: (() => void) | undefined
     const dial = new AbortController()
     try {
       release = beginUserWalletOperation()
+      if (review.target.kind === 'identity' && !review.request) {
+        const current = outboxKey && readOutbox(outboxKey)
+        if (!current) throw new Error(t('payy_outbox_unreadable'))
+        const last = repeatCandidate(current, review.target.recipient, review.amount)
+        if (last && last !== repeatTx) {
+          setOutgoing(current)
+          throw new Error(t('payy_check_again'))
+        }
+      }
       const verifiedTarget = parsePaymentTarget(review.target.recipient, chain)
       if (verifiedTarget.kind !== review.target.kind || !validAmount(review.amount)) throw new Error(t('payy_check_again'))
       if (review.target.kind === 'identity') {
@@ -459,11 +498,18 @@ export default function Payments() {
           if (review.request) {
             const fresh = (await peerPayClient!.listIncomingPaymentRequests(messageBoxUrl)).find(request => request.messageId === review.request!.messageId)
             if (!fresh || fresh.sender !== target.recipient || fresh.amount !== review.amount || fresh.requestId !== review.request.requestId || fresh.expiresAt <= Date.now()) throw new Error(t('payy_request_changed'))
-            if (outgoing.some(payment => payment.request?.requestId === fresh.requestId && payment.recipient === fresh.sender)) throw new Error(t('payy_already_prepared'))
+            const saved = outboxKey && readOutbox(outboxKey)
+            if (!saved) throw new Error(t('payy_outbox_unreadable'))
+            if (saved.some(payment => payment.request?.requestId === fresh.requestId && payment.recipient === fresh.sender)) throw new Error(t('payy_already_prepared'))
           }
           // The saved row, not the returned one: deliver needs its `request` to answer the request.
           let payment: OutgoingPayment | undefined
-          await prepareMessageBoxPayment(wallet, target.recipient, review.amount, adminOriginator, target.host, original => { sentTxid = original.txid; payment = { ...original, via: 'messagebox' as const, ...(review.request ? { request: { requestId: review.request.requestId, messageId: review.request.messageId } } : {}) }; addOutgoing(payment); prepared = true })
+          await prepareRoutedPayment(peerPayClient!, wallet, target.recipient, review.amount, adminOriginator, target.host, chain, original => {
+            sentTxid = original.txid
+            payment = { ...original, via: 'messagebox' as const, ...(review.request ? { request: { requestId: review.request.requestId, messageId: review.request.messageId } } : {}) }
+            addOutgoing(payment)
+            prepared = true
+          }, () => scopeRef.current === scope)
           await deliver(payment!)
         } : undefined
         const direct = !viaMessageBox && !review.request && directSendable ? async () => {
@@ -480,9 +526,10 @@ export default function Payments() {
         if (outcome.kind === 'ask_fallback' && prepared) throw new Error(t('payy_not_delivered_directly'))
         if (outcome.kind === 'ask_fallback') { setFallback(outcome.reason); return }
         if (outcome.kind === 'failed') throw new Error(outcome.message)
+        viaInbox = outcome.kind === 'paid_messagebox'
         sent = outcome.kind === 'paid_live'
           ? `${t('payy_paid_live', { name: review.name, amount: formatAmount(review.amount) })}${outcome.ackStatus === 'accepted' ? '' : `. ${payerReceipt(outcome.ackStatus as 'received')}`}`
-          : t('payy_sent_message_box', { name: review.name })
+          : t('payy_sent_message_box')
       } else {
         await wallet.createAction({ description: 'Sent BSV to address', outputs: [{ lockingScript: new P2PKH().lock(review.target.recipient).toHex(), satoshis: review.amount, outputDescription: 'BSV payment' }], labels: ['legacy', 'outbound', toAddressLabel(review.target.recipient)] }, adminOriginator)
       }
@@ -493,7 +540,7 @@ export default function Payments() {
       // The Sent step says it; someone not saved yet is offered Save as contact, by the name they were paid by.
       const savedContact = findContact(contacts, review.target.recipient)
       const offerName = review.name !== short(review.target.recipient) && !savedContact ? review.name : ''
-      setPaid({ recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
+      setPaid({ viaInbox, recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
       setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setMaxFound(null); setPayNote(''); setNoteOpen(false); setPayStep('sent'); setNotice(sent)
       setCelebrate(noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
     } catch (error) {
@@ -601,7 +648,7 @@ export default function Payments() {
   })()
   // This wallet itself can't be paid: whatever the link or address asked, it stays on step 1 with the warning.
   const step = clampStep(payStep, { target: !!target && !ownIdentity, review: !!review, sent: !!paid })
-  const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : t('paystep_sent_title')
+  const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : paid?.viaInbox ? t('pay_inbox_pending') : t('paystep_sent_title')
   /** Whether a value chosen on step 1 needs its warning read first: a look-alike of someone known, an address never paid before, or this wallet itself. */
   const needsWarning = (value: string) => {
     try {
@@ -714,6 +761,11 @@ export default function Payments() {
   /** The review names the fee too (the same estimate, or Max's exact fee). */
   const reviewPreview = review && feeRate ? payPreview({ amount: review.amount, balance: overview.balance, coins, rate, max }) : null
   const savedForReview = review?.target.kind === 'identity' ? pending.find(row => row.recipient === review.target.recipient) : undefined
+  // Do not silently repeat a pending handoff when someone pastes a fresh link.
+  const previous = review?.target.kind === 'identity' && !review.request
+    ? repeatCandidate(outgoing, review.target.recipient, review.amount)
+    : undefined
+  const repeat = previous ? previous === repeatTx : undefined
   /** Said as soon as it is typed, not only in the review (which still holds Pay back); with the fee, once typing pauses. */
   const overBalance = !review && validAmount(sendAmount) && overview.balance !== null && (sendAmount! > overview.balance || (sendAmount === settledAmount && !!preview?.over))
   /** What this person was paid last time (a quick amount on step 2). */
@@ -792,7 +844,7 @@ export default function Payments() {
             linkNote={target.note} note={payNote} onNote={setPayNote} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} noteAllowed={target.kind === 'identity'} onEnter={openReview}
             alerts={<>{maxProblem && <Alert severity="warning">{maxProblem}</Alert>}{issueAlerts}{keyChangedAlert}{overBalance && <Alert severity="warning" action={fixedAmount === undefined && preview?.over && preview.max > 0 ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{preview?.over && preview.max > 0 ? t('payx_over_max', { max: formatAmount(preview.max) }) : preview?.over ? t('payx_nothing_to_send') : t('pay_insufficient_funds')}</Alert>}</>}
             next={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>{t('paystep_next')}</Button><SubmitHint /></Box>} />}
-          {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
+          {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} repeat={repeat} onRepeat={value => setRepeatTx(value ? previous : '')} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
           {step === 'sent' && paid && <PaySent headingRef={headings.sent} sent={paid} first={celebrate} onDone={startOver} onPayAgain={payAgain} onSave={saveSent} />}
         </Box>}
         {/* The Pay steps' news, kept out of Get paid (where it would be about the other tab). */}
@@ -820,7 +872,9 @@ export default function Payments() {
         </Stack>}
       </Paper>
       <Stack spacing={3}>
-        {pending.length > 0 && <Box ref={savedCard} tabIndex={-1} component="section" aria-labelledby="payments-saved-title" sx={{ outline: 'none' }}><SectionHead id="payments-saved-title" marker="warning.main" title={t('payy_saved_title')} description={t('payy_saved_body')} /><Paper elevation={0} sx={group}>{pending.map(payment => <Box key={payment.txid} sx={groupRow}><Typography variant="subtitle1" sx={{ fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{payment.amount}</AmountDisplay></Typography><Typography color="text.secondary" variant="caption" title={payment.recipient} sx={{ display: 'block', mt: 0.25 }}>{t(payment.via === 'direct' ? 'payy_saved_to_direct' : 'payy_saved_to_box', { who: short(payment.recipient) })}</Typography><Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap' }}><Button size="small" sx={tonal} disabled={busy || !messageBoxAvailable || switchingNetwork} onClick={async () => { if (mutationLock.current) return; mutationLock.current = true; setBusy(true); try { await deliver(payment); notify(t('payy_saved_delivered')); void refresh() } catch (error) { setError((error as Error).message || t('payy_still_pending')) } finally { mutationLock.current = false; setBusy(false) } }}>{t('payy_retry_box')}</Button>{!payment.request && <Button size="small" sx={tonal} disabled={busy || !!deliveryProblem('direct', { messageBoxAvailable, directPay }) || switchingNetwork} onClick={() => void retryDirect(payment)}>{t('payy_retry_direct')}</Button>}</Stack></Box>)}</Paper></Box>}
+        {pending.length > 0 && <Box ref={savedCard} tabIndex={-1} component="section" aria-labelledby="payments-saved-title" sx={{ outline: 'none' }}><SectionHead id="payments-saved-title" marker="warning.main" title={t('payy_saved_title')} description={t('payy_saved_body')} /><Paper elevation={0} sx={group}>{pending.map(payment => <Box key={payment.txid} sx={groupRow}><Typography variant="subtitle1" sx={{ fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{payment.amount}</AmountDisplay></Typography><Typography color="text.secondary" variant="caption" title={payment.recipient} sx={{ display: 'block', mt: 0.25 }}>{t(payment.via === 'direct' ? 'payy_saved_to_direct' : 'payy_saved_to_box', { who: short(payment.recipient) })}</Typography><Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap' }}><Button size="small" sx={tonal} disabled={busy || !messageBoxAvailable || switchingNetwork} onClick={async () => { if (mutationLock.current) return; mutationLock.current = true; setBusy(true); try { await deliver(payment); toast.info(t('payy_sent_message_box')); void refresh() } catch (error) { setError((error as Error).message || t('payy_still_pending')) } finally { mutationLock.current = false; setBusy(false) } }}>{t('payy_retry_box')}</Button>{!payment.request && <Button size="small" sx={tonal} disabled={busy || !!deliveryProblem('direct', { messageBoxAvailable, directPay }) || switchingNetwork} onClick={() => void retryDirect(payment)}>{t('payy_retry_direct')}</Button>}</Stack></Box>)}</Paper></Box>}
+        {outboxKey && !outboxUnreadable && <ReceiptRecovery key={outboxKey} rows={outgoing.filter(canShareReceipt)}
+          chain={chain} disabled={busy || switchingNetwork || !messageBoxAvailable} share={shareReceipt} />}
         {identity && <KeptDirectPayments identity={identity} chain={chain} />}
         {/* Requests and arrivals share one place, as tabs (like Apps' Connected / Discover). */}
         <Box component="section" aria-labelledby="payments-inbox-title" sx={{ outline: 'none' }}>

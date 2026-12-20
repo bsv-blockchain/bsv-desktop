@@ -54,7 +54,7 @@ describe('a payment the wallet cannot fund', () => {
     // The review is Pay's step 3 (steps/PayReview.tsx).
     const review = read('pages/Dashboard/Payments/steps/PayReview.tsx')
     expect(payments).toMatch(/<PayReview [^\n]*shortOfFunds=\{shortOfFunds\}/)
-    expect(review).toMatch(/disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(\)\}/)
+    expect(review).toMatch(/disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds \|\| repeat === false\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(\)\}/)
     expect(review).toMatch(/\{shortOfFunds && <Alert severity="warning" id="payments-review-funds">\{t\('pay_insufficient_funds'\)\}<\/Alert>\}/)
   })
 })

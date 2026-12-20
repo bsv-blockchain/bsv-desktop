@@ -5,7 +5,7 @@
  * at that moment: no delivery can drop another's row or undo its `delivered` flag.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addToOutbox, markOutboxDelivered, outboxStorageKey, readOutbox, subscribeOutbox, updateOutbox } from '../src/lib/pages/Dashboard/Payments/outbox'
+import { addToOutbox, markBroadcastSubmitted, markOutboxDelivered, outboxStorageKey, readOutbox, repeatCandidate, subscribeOutbox, updateOutbox } from '../src/lib/pages/Dashboard/Payments/outbox'
 import type { OutgoingPayment } from '../src/lib/pages/Dashboard/Payments/messageBoxPayments'
 
 const KEY = outboxStorageKey(`02${'42'.repeat(32)}`, 'main')
@@ -131,5 +131,31 @@ describe('the outbox', () => {
 
     expect(() => addToOutbox(KEY, row(1))).toThrow(/quota/)
     expect(heard).not.toHaveBeenCalled()
+  })
+})
+
+describe('what a handoff proves', () => {
+  it('remembers the service that accepted a retry while keeping the original token', () => {
+    const first = row(1)
+    addToOutbox(KEY, first)
+    markBroadcastSubmitted(KEY, first.txid, 'https://inbox.example.org')
+    expect(stored()[0]).toMatchObject({ broadcastSubmitted: true, host: 'https://inbox.example.org', delivered: false })
+    markOutboxDelivered(KEY, first.txid, 'messagebox', 'https://inbox.example.org')
+    addToOutbox(KEY, row(2))
+    const rows = readOutbox(KEY)!
+    expect(rows[0]).toEqual({ ...first, broadcastSubmitted: true, delivered: true, deliveredVia: 'messagebox', host: 'https://inbox.example.org' })
+    expect(repeatCandidate(rows, first.recipient, first.amount)).toBe(first.txid)
+    expect(repeatCandidate(rows, first.recipient, first.amount + 2)).toBeUndefined()
+    expect(repeatCandidate(rows, 'another', first.amount)).toBeUndefined()
+  })
+
+  it('flags previously relayed and unacknowledged payments, excluding direct confirmations', () => {
+    const first = row(1, { via: 'messagebox' })
+    addToOutbox(KEY, first)
+    expect(repeatCandidate(stored(), first.recipient, first.amount)).toBe(first.txid)
+    markOutboxDelivered(KEY, first.txid)
+    expect(repeatCandidate(stored(), first.recipient, first.amount)).toBe(first.txid)
+    markOutboxDelivered(KEY, first.txid, 'direct')
+    expect(repeatCandidate(stored(), first.recipient, first.amount)).toBeUndefined()
   })
 })

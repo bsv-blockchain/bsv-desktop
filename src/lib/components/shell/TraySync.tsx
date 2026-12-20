@@ -174,7 +174,7 @@ export default function TraySync() {
     timeOf: action => (action.txid ? times.get(action.txid) : undefined) ?? actionTimeOf(action),
   })
   let paymentLink = ''
-  try { paymentLink = activeProfile?.identityKey ? peerPayLink(activeProfile.identityKey, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined) : '' } catch { paymentLink = '' }
+  try { paymentLink = activeProfile?.identityKey ? peerPayLink(activeProfile.identityKey, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined, undefined, undefined, chain) : '' } catch { paymentLink = '' }
   const apps = [...(recentApps || [])].sort((a: any, b: any) => (b?.timestamp || 0) - (a?.timestamp || 0)).flatMap((app: any) => {
     const url = appUrl(app?.domain)
     return url ? [{ name: String(app.name || app.domain).slice(0, 60), url }] : []

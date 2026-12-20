@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { P2PKH, PrivateKey, Transaction, Utils } from '@bsv/sdk'
 import { encodeAnswerCode, encodeOfferCode } from '@bsv/webrtpay'
 import { identityKey, parsePaymentTarget, peerPayLink, validAmount } from '../src/lib/pages/Dashboard/Payments/paymentProtocol'
-import { deliverMessageBoxPayment, prepareMessageBoxPayment } from '../src/lib/pages/Dashboard/Payments/messageBoxPayments'
+import { deliverMessageBoxPayment, prepareMessageBoxPayment, prepareRoutedPayment, redeliverReceipt, relayed, resolvePaymentHost, canShareReceipt } from '../src/lib/pages/Dashboard/Payments/messageBoxPayments'
 
 const key = new PrivateKey(1).toPublicKey().toString()
 const address = new PrivateKey(1).toPublicKey().toAddress()
@@ -93,5 +93,109 @@ describe('payments remain recoverable after interrupted delivery', () => {
     expect(client.sendMessage.mock.calls[0]).toEqual(client.sendMessage.mock.calls[1])
     expect(wallet.createAction).toHaveBeenCalledTimes(1)
     expect(JSON.parse(client.sendMessage.mock.calls[1][0].body).transaction).toEqual(payment.token.transaction)
+  })
+})
+
+describe('delivery to the recipient’s inbox', () => {
+  const other = new PrivateKey(2).toPublicKey().toString()
+  const remote = 'https://receive.example.org'
+  const link = peerPayLink(key, remote, 1200, undefined, 'main')
+  const lookup = (...hosts: string[]) => ({ queryAdvertisements: vi.fn().mockResolvedValue(hosts.map(host => ({ host }))) })
+
+  it('does not reserve, sign, save or silently use the sender relay when no single route is known', async () => {
+    for (const client of [lookup(), lookup(host, remote), { queryAdvertisements: vi.fn().mockRejectedValue(Error('offline')) }]) {
+      const wallet = walletMock(), persist = vi.fn()
+      await expect(prepareRoutedPayment(client, wallet as any, key, 1200, 'wallet', undefined, 'main', persist)).rejects.toThrow(/payment link/)
+      expect(wallet.getPublicKey).not.toHaveBeenCalled()
+      expect(wallet.createAction).not.toHaveBeenCalled()
+      expect(wallet.signAction).not.toHaveBeenCalled()
+      expect(persist).not.toHaveBeenCalled()
+    }
+  })
+  it('deduplicates verified advertisements and saves the exact chosen route before handoff', async () => {
+    const wallet = walletMock(), persist = vi.fn(), client = { ...lookup(remote, remote + '/'), sendMessage: vi.fn() }
+    const payment = await prepareRoutedPayment(client, wallet as any, key, 1200, 'wallet', undefined, 'main', persist)
+    expect(client.queryAdvertisements).toHaveBeenCalledWith(key)
+    expect(persist).toHaveBeenCalledWith(expect.objectContaining({ host: remote }))
+    await expect(deliverMessageBoxPayment(client, { ...payment, host: undefined })).rejects.toThrow()
+    await deliverMessageBoxPayment(client, payment)
+    expect(client.sendMessage).toHaveBeenCalledTimes(1)
+    expect(client.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ recipient: key, messageBox: 'payment_inbox' }), remote)
+  })
+  it('uses an explicit recipient route without a mainnet lookup, including on test networks', async () => {
+    const client = lookup(host)
+    await expect(resolvePaymentHost(client, key, undefined, 'ttn')).rejects.toThrow()
+    await expect(resolvePaymentHost(client, key, remote, 'ttn')).resolves.toBe(remote)
+    expect(client.queryAdvertisements).not.toHaveBeenCalled()
+    for (const bad of ['http://127.0.0.1', 'https://10.1.0.2', 'https://localhost', 'https://[::1]', 'https://inbox.lan', remote + '/?x=y']) {
+      await expect(resolvePaymentHost(client, key, bad)).rejects.toThrow()
+    }
+    expect(() => parsePaymentTarget(link, 'ttn')).toThrow('Switch networks')
+    expect(() => parsePaymentTarget(link + '&network=main', 'main')).toThrow('duplicate')
+    expect(() => parsePaymentTarget(link + '?url=' + host, 'main')).toThrow('duplicate')
+  })
+  it('stops when the profile changes during a lookup', async () => {
+    const wallet = walletMock()
+    await expect(prepareRoutedPayment(lookup(remote), wallet as any, key, 1200, 'wallet', undefined, 'main', vi.fn(), () => false)).rejects.toThrow()
+    expect(wallet.createAction).not.toHaveBeenCalled()
+  })
+  it('a legacy relay success can be recovered after reload with a receipt only, even after a lost reply', async () => {
+    const wallet = walletMock()
+    const original = await prepareMessageBoxPayment(wallet as any, key, 1200, 'wallet', undefined, vi.fn())
+    const saved = JSON.parse(JSON.stringify({ ...original, delivered: true }))
+    const client = { sendMessage: vi.fn().mockRejectedValueOnce(Error('lost reply')).mockResolvedValueOnce({}) }
+    expect(relayed(saved)).toBe(true)
+    expect(relayed({ ...saved, deliveredVia: 'direct' })).toBe(false)
+    expect(relayed({ ...saved, via: 'direct', deliveredVia: 'messagebox' })).toBe(true)
+    await expect(redeliverReceipt(client, saved, link, 'main', wallet)).rejects.toThrow('lost reply')
+    await redeliverReceipt(client, saved, link, 'main', wallet)
+    expect(client.sendMessage.mock.calls[1]).toEqual(client.sendMessage.mock.calls[0])
+    expect(client.sendMessage).toHaveBeenCalledWith({ recipient: key, messageBox: 'payment_inbox', body: JSON.stringify(original.token) }, remote)
+    expect(wallet.getPublicKey.mock.calls[0]).toEqual(wallet.getPublicKey.mock.calls[2])
+    expect(wallet.createAction).toHaveBeenCalledTimes(1)
+    expect(wallet.signAction).toHaveBeenCalledTimes(1)
+  })
+  it('rejects mismatched, direct, stale and corrupt records before sharing anything', async () => {
+    const wallet = walletMock(), client = { sendMessage: vi.fn() }
+    const saved = { ...await prepareMessageBoxPayment(wallet as any, key, 1200, 'wallet', host, vi.fn()), delivered: true }
+    for (const bad of [peerPayLink(other, remote), peerPayLink(key, remote, 1199), peerPayLink(key), key, address, link.replace('main', 'ttn')]) {
+      await expect(redeliverReceipt(client, saved, bad, 'main', wallet)).rejects.toThrow()
+    }
+    for (const fields of [{ via: 'direct' as const }, { delivered: false }, { txid: 'a'.repeat(64) }, { amount: 1 }, { token: { ...saved.token, transaction: [1, 2] } }, { token: { ...saved.token, outputIndex: 1 } }]) {
+      await expect(redeliverReceipt(client, { ...saved, ...fields }, link, 'main', wallet)).rejects.toThrow()
+    }
+    await expect(redeliverReceipt(client, saved, link, 'main', wallet, 'wallet', () => false)).rejects.toThrow()
+    wallet.getPublicKey.mockResolvedValueOnce({ publicKey: other })
+    await expect(redeliverReceipt(client, saved, link, 'main', wallet)).rejects.toThrow()
+    expect(client.sendMessage).not.toHaveBeenCalled()
+    expect(wallet.createAction).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('relay retry after the first send', () => {
+  it('treats only the exact Message Box duplicate response as an existing handoff', async () => {
+    const payment = await prepareMessageBoxPayment(walletMock() as any, key, 1200, 'wallet', host, vi.fn())
+    const client = { sendMessage: vi.fn() }
+    for (const reason of ['ERR_DUPLICATE_MESSAGE', 'Message Box send failed with HTTP 500 (ERR_DUPLICATE_MESSAGE).', 'connection lost']) {
+      client.sendMessage.mockRejectedValueOnce(Error(reason))
+      await expect(deliverMessageBoxPayment(client, payment)).rejects.toThrow(reason)
+    }
+    client.sendMessage.mockRejectedValueOnce(Error('Message Box send failed with HTTP 400 (ERR_DUPLICATE_MESSAGE).'))
+    await expect(deliverMessageBoxPayment(client, payment)).resolves.toBeUndefined()
+    for (const call of client.sendMessage.mock.calls) expect(call).toEqual(client.sendMessage.mock.calls[0])
+  })
+
+  it('accepts a corrected link after storage handoff even when the first relay never replied', async () => {
+    const wallet = walletMock()
+    const payment = await prepareMessageBoxPayment(wallet as any, key, 1200, 'wallet', host, vi.fn())
+    const client = { sendMessage: vi.fn() }
+    expect(canShareReceipt(payment)).toBe(false)
+    const submitted = { ...payment, broadcastSubmitted: true }
+    expect(canShareReceipt(submitted)).toBe(true)
+    const alternate = 'https://inbox.example.org'
+    await redeliverReceipt(client, submitted, peerPayLink(key, alternate), 'main', wallet)
+    expect(client.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ recipient: key, body: JSON.stringify(payment.token) }), alternate)
+    expect(wallet.createAction).toHaveBeenCalledTimes(1)
+    expect(wallet.signAction).toHaveBeenCalledTimes(1)
   })
 })

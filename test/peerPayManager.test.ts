@@ -22,7 +22,7 @@ const client = {
 }
 
 vi.mock('@bsv/message-box-client', () => ({
-  PeerPayClient: vi.fn(function () { return client }),
+  PeerPayClient: vi.fn(function () { return Object.assign(client, { authFetch: { fetch: vi.fn() } }) }),
 }))
 
 async function managerWithClient() {

@@ -11,6 +11,20 @@
 import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
 import { EventEmittable } from './EventEmittable'
 
+/**
+ * Relaying a receipt must never buy a second service. MessageBoxClient owns
+ * this AuthFetch and omits its HTTP 402 policy. Restrict just this instance,
+ * including authenticated retries and WebSocket fallback to HTTP. Explicit
+ * wallet actions (e.g. anointing a host) keep their own approval flow.
+ */
+export function requireUnpaidRelayTransport(client: Pick<PeerPayClient, 'authFetch'>): void {
+  const transport = client.authFetch
+  const fetch = transport.fetch.bind(transport)
+  transport.fetch = (url, options) => fetch(url, {
+    ...options, allowPayments: false, requireMutualAuth: true
+  })
+}
+
 export type PeerPaySnapshot = {
   peerPayClient: PeerPayClient | null
   isHostAnointed: boolean
@@ -67,6 +81,8 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
         enableLogging: true,
         originator: adminOriginator,
       })
+
+      requireUnpaidRelayTransport(client)
 
       // Don't anoint here: it creates a transaction and needs spending
       // authorization. The user anoints explicitly via anointCurrentHost().

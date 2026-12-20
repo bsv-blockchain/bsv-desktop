@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { PeerPayClient } from '@bsv/message-box-client'
+import { AuthFetch } from '@bsv/sdk/auth/clients/AuthFetch'
+import { PeerPayManager } from '../src/lib/services/PeerPayManager'
 import { P2PKH, PrivateKey, Transaction, Utils } from '@bsv/sdk'
 import { encodeAnswerCode, encodeOfferCode } from '@bsv/webrtpay'
 import { identityKey, parsePaymentTarget, peerPayLink, validAmount } from '../src/lib/pages/Dashboard/Payments/paymentProtocol'
@@ -197,5 +200,56 @@ describe('relay retry after the first send', () => {
     expect(client.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ recipient: key, body: JSON.stringify(payment.token) }), alternate)
     expect(wallet.createAction).toHaveBeenCalledTimes(1)
     expect(wallet.signAction).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('PeerPay transport policy', () => {
+  it('refuses HTTP payment on the real client through send, recovery, acknowledgment and host changes', async () => {
+    const relay = 'https://receive.example.org'
+    const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+    const reply = (status: number) => new Response(JSON.stringify({ status: status === 200 ? 'success' : 'error' }), {
+      status, headers: { 'x-bsv-auth-identity-key': new PrivateKey(3).toPublicKey().toString() }
+    })
+    const transport = vi.spyOn(AuthFetch.prototype, 'fetch').mockImplementation(async () => reply(402))
+    const manager = new PeerPayManager()
+    try {
+      const wallet = {
+        ...walletMock(),
+        createHmac: async () => ({ hmac: Array(32).fill(1) }),
+        encrypt: async () => ({ ciphertext: Array(64).fill(2) })
+      }
+      const payment = await prepareMessageBoxPayment(wallet as any, key, 1200, 'wallet', relay, vi.fn())
+      const saved = { ...payment, delivered: true }
+      const link = peerPayLink(key, relay, 1200, undefined, 'main')
+      await manager.createClient(wallet, host, 'wallet')
+      const client = manager.getSnapshot().peerPayClient!
+      await expect(deliverMessageBoxPayment(client, payment)).rejects.toThrow('HTTP 402')
+      await expect(redeliverReceipt(client, saved, link, 'main', wallet)).rejects.toThrow('HTTP 402')
+      await expect(client.acknowledgeMessage({ host, messageIds: ['test'] })).rejects.toThrow()
+      expect(transport).toHaveBeenCalledTimes(3)
+      expect(transport.mock.calls.map(([url]) => url)).toEqual([
+        relay + '/sendMessage', relay + '/sendMessage', host + '/acknowledgeMessage'
+      ])
+
+      await manager.replaceClient(wallet, relay, 'wallet')
+      const replacement = manager.getSnapshot().peerPayClient!
+      await replacement.authFetch.fetch(relay, { allowPayments: true, requireMutualAuth: false })
+      transport.mockResolvedValueOnce(reply(200))
+      await expect(redeliverReceipt(replacement, saved, link, 'main', wallet)).resolves.toBeUndefined()
+      expect(transport).toHaveBeenCalledTimes(5)
+      for (const [, options] of transport.mock.calls) {
+        expect(options).toMatchObject({ allowPayments: false, requireMutualAuth: true })
+      }
+      expect(wallet.createAction).toHaveBeenCalledTimes(1)
+      expect(wallet.signAction).toHaveBeenCalledTimes(1)
+      // Other SDK consumers retain their own HTTP payment policy.
+      const independent = new AuthFetch(wallet as any)
+      await independent.fetch(relay, { allowPayments: true })
+      expect(transport).toHaveBeenLastCalledWith(relay, { allowPayments: true })
+    } finally {
+      manager.reset()
+      transport.mockRestore()
+      ads.mockRestore()
+    }
   })
 })

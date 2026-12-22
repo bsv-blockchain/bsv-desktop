@@ -8,6 +8,8 @@ export interface OutgoingPayment {
   recipient: string
   amount: number
   host?: string
+  /** Old saved receipts must retry with the same body and message ID. */
+  noticeFormat?: 'dual'
   createdAt: number
   /** Legacy flag for handoff. A message service accepting a token does not imply wallet receipt. */
   delivered: boolean
@@ -32,7 +34,7 @@ export async function prepareMessageBoxPayment(wallet: WalletInterface, recipien
     const signed = result.tx ? result : reference ? await wallet.signAction({ reference, spends: {}, options: { noSend: true } }, originator) : null
     if (!signed?.tx || !signed?.txid) throw new Error('The wallet did not return a payment transaction.')
     if (Transaction.fromAtomicBEEF(signed.tx).outputs[0]?.satoshis !== amount) throw new Error('The wallet returned an unexpected amount.')
-    const payment: OutgoingPayment = { txid: signed.txid, recipient, amount, host, createdAt: Date.now(), delivered: false, token: { transaction: Array.from(signed.tx), amount, outputIndex: 0, customInstructions: { derivationPrefix, derivationSuffix } } }
+    const payment: OutgoingPayment = { txid: signed.txid, recipient, amount, host, noticeFormat: 'dual', createdAt: Date.now(), delivered: false, token: { transaction: Array.from(signed.tx), amount, outputIndex: 0, customInstructions: { derivationPrefix, derivationSuffix } } }
     persist(payment); saved = true; return payment
   } catch (error) {
     if (reference && !saved) {
@@ -89,7 +91,9 @@ export async function prepareRoutedPayment(
 export async function deliverMessageBoxPayment(client: Relay, payment: OutgoingPayment): Promise<void> {
   if (!payment.host) throw unavailable()
   const host = receivingHost(payment.host)
-  await sendOnce(client, { recipient: payment.recipient, messageBox: 'payment_inbox', body: JSON.stringify(payment.token) }, host)
+  const token = payment.token
+  const body = JSON.stringify(payment.noticeFormat === 'dual' ? { ...token, ...token.customInstructions } : token)
+  await sendOnce(client, { recipient: payment.recipient, messageBox: 'payment_inbox', body }, host)
 }
 
 /** The client generates the same recipient/body message ID on retry. Only

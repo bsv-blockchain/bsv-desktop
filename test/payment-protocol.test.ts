@@ -153,7 +153,7 @@ describe('delivery to the recipient’s inbox', () => {
     await expect(redeliverReceipt(client, saved, link, 'main', wallet)).rejects.toThrow('lost reply')
     await redeliverReceipt(client, saved, link, 'main', wallet)
     expect(client.sendMessage.mock.calls[1]).toEqual(client.sendMessage.mock.calls[0])
-    expect(client.sendMessage).toHaveBeenCalledWith({ recipient: key, messageBox: 'payment_inbox', body: JSON.stringify(original.token) }, remote)
+    expect(client.sendMessage).toHaveBeenCalledWith({ recipient: key, messageBox: 'payment_inbox', body: JSON.stringify({ ...original.token, ...original.token.customInstructions }) }, remote)
     expect(wallet.getPublicKey.mock.calls[0]).toEqual(wallet.getPublicKey.mock.calls[2])
     expect(wallet.createAction).toHaveBeenCalledTimes(1)
     expect(wallet.signAction).toHaveBeenCalledTimes(1)
@@ -176,6 +176,16 @@ describe('delivery to the recipient’s inbox', () => {
 })
 
 describe('relay retry after the first send', () => {
+  it('keeps old journal bodies byte-for-byte and emits one dual-format notice for new sends', async () => {
+    const payment = await prepareMessageBoxPayment(walletMock() as any, key, 1200, 'wallet', host, vi.fn())
+    const client = { sendMessage: vi.fn() }
+    await deliverMessageBoxPayment(client, { ...payment, noticeFormat: undefined })
+    await deliverMessageBoxPayment(client, payment)
+    expect(client.sendMessage.mock.calls[0][0].body).toBe(JSON.stringify(payment.token))
+    expect(JSON.parse(client.sendMessage.mock.calls[1][0].body)).toEqual({ ...payment.token, ...payment.token.customInstructions })
+    expect(payment.token).not.toHaveProperty('derivationPrefix')
+  })
+
   it('treats only the exact Message Box duplicate response as an existing handoff', async () => {
     const payment = await prepareMessageBoxPayment(walletMock() as any, key, 1200, 'wallet', host, vi.fn())
     const client = { sendMessage: vi.fn() }
@@ -197,7 +207,7 @@ describe('relay retry after the first send', () => {
     expect(canShareReceipt(submitted)).toBe(true)
     const alternate = 'https://inbox.example.org'
     await redeliverReceipt(client, submitted, peerPayLink(key, alternate), 'main', wallet)
-    expect(client.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ recipient: key, body: JSON.stringify(payment.token) }), alternate)
+    expect(client.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ recipient: key, body: JSON.stringify({ ...payment.token, ...payment.token.customInstructions }) }), alternate)
     expect(wallet.createAction).toHaveBeenCalledTimes(1)
     expect(wallet.signAction).toHaveBeenCalledTimes(1)
   })
@@ -252,4 +262,32 @@ describe('PeerPay transport policy', () => {
       ads.mockRestore()
     }
   })
+})
+
+it('reads flat receipts in both the authenticated list and the fresh indexed lookup, rejecting contradictory instructions', async () => {
+  const flat = { amount: 1200, derivationPrefix: prefix, derivationSuffix: suffix, transaction: Utils.toBase64(atomicPayment().bytes) }
+  const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+  const transport = vi.spyOn(AuthFetch.prototype, 'fetch').mockImplementation(async () => Response.json({
+    status: 'success',
+    messages: [
+      { messageId: 'first', sender: key, body: JSON.stringify(flat) },
+      { messageId: 'second', sender: key, body: { ...flat, customInstructions: { derivationPrefix: suffix, derivationSuffix: suffix } } }
+    ]
+  }, { headers: { 'x-bsv-auth-identity-key': new PrivateKey(3).toPublicKey().toString() } }))
+  try {
+    const manager = new PeerPayManager()
+    await manager.createClient(walletMock() as any, host, 'wallet')
+    const client = manager.getSnapshot().peerPayClient!
+    const payments = await client.listIncomingPayments(host)
+    expect(payments).toMatchObject([{ messageId: 'first', token: { transaction: atomicPayment().bytes } }])
+    expect(await client.findIncomingPaymentsByMessageId('first')).toEqual(payments)
+    expect(await client.findIncomingPaymentsByMessageId('second')).toEqual([])
+    flat.amount++
+    flat.transaction = Utils.toBase64(atomicPayment(flat.amount).bytes)
+    await expect(client.acceptPayment(payments[0])).rejects.toThrow('Payment details changed')
+    expect(transport.mock.calls.some(([url]) => String(url).includes('acknowledgeMessage'))).toBe(false)
+  } finally {
+    transport.mockRestore()
+    ads.mockRestore()
+  }
 })

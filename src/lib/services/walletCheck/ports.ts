@@ -18,14 +18,13 @@ export interface WalletCheckDeps {
   peerPay: () => PeerPayView // read live: setting the URL creates the client
   useMessageBox: () => boolean
   loginType: string // only 'mnemonic' and 'direct-key' have a phrase to save on the Back up page
-  anoint: () => Promise<void> // anoints the current messageBoxUrl
+  refreshAdvertisement?: () => Promise<void>
   refreshAppWallet: () => Promise<void>
   repairCertTrust: () => Promise<{ trusted: boolean | null; repaired: boolean }>
   profileId: number[] | null
   fetch: (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number }>
   sleep: (ms: number) => Promise<void>
   storage: Pick<Storage, 'getItem'>
-  hasLocalAdvertisement: () => Promise<boolean> // wallet's own overlay advertisement exists
   /** The app-wide message box receiver's intake (MessageBoxAutoReceiver.takeWaiting); null when it is not running. */
   receiveWaiting?: () => Promise<{ count: number; sats: number; failed: number } | null>
 }
@@ -94,20 +93,14 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
       // Off means the user opted out (the default is on): never turn it back on.
       if (!deps.useMessageBox()) return { status: 'skipped', message: 'Message box is turned off in Settings' }
       if (!deps.peerPay().client) return { status: 'error', message: "Message box couldn't start. Run the check again in a moment.", fixed }
-      // queryAdvertisements swallows overlay errors, so an outage looks like "not anointed"; trust the local basket first
-      if (!deps.peerPay().isHostAnointed && !(await deps.hasLocalAdvertisement())) {
-        try {
-          await deps.anoint()
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e)
-          if (/insufficient|not enough|funds/i.test(msg)) {
-            return { status: 'attention', message: 'Add a small amount of BSV so others can find you, then run the check again.', fixed, action: { label: 'Get paid', to: '/dashboard/payments?tab=receive' } }
-          }
-          throw e
-        }
-        fixed.push('Made you discoverable for payments')
+      // Local basket entries can be stale or for a different host. Never
+      // purchase another advertisement to diagnose a failed lookup.
+      await deps.refreshAdvertisement?.()
+      if (!deps.peerPay().isHostAnointed) return {
+        status: 'attention', message: 'We couldn’t verify your receiving service. Share your payment link to get paid.',
+        fixed, action: { label: 'Receive', to: '/dashboard/payments?tab=receive' }
       }
-      return { status: 'ok', message: fixed.length ? 'Message box ready' : 'Others can find you for payments', fixed }
+      return { status: 'ok', message: 'Others can find you for payments', fixed }
     },
 
     async payments() {
@@ -121,14 +114,9 @@ export function createWalletCheckPorts(deps: WalletCheckDeps): WalletCheckPorts 
         if (received.failed > 0) return { status: 'attention', message: `${plural(received.failed, "payment couldn't", "payments couldn't")} be added to your wallet yet. Retry under Arrived while you were away.`, fixed, action: { label: 'Open Payments', to: '/dashboard/payments?tab=receive' } }
         return received.count > 0 ? { status: 'ok', message: 'Received payments', fixed } : { status: 'ok', message: 'No payments waiting' }
       }
-      const list = await client.listIncomingPayments()
-      let n = 0
-      let sats = 0
-      for (const p of list) {
-        try { await client.acceptPayment(p); n++; sats += p.token.amount } catch { /* ignore */ }
-      }
-      if (n > 0) return { status: 'ok', message: 'Received payments', fixed: [`Received ${plural(n, 'payment', 'payments')} (${sats} satoshis)`] }
-      return { status: 'ok', message: 'No payments waiting' }
+      // Keep acceptance, acknowledgement and duplicate suppression in the
+      // active receiver. A stopped session must not start a second intake.
+      return { status: 'attention', message: 'Open Receive when your wallet is ready to check for payments.', action: { label: 'Receive', to: '/dashboard/payments?tab=receive' } }
     },
 
     async backup() {
@@ -149,7 +137,7 @@ export function walletCheckDepsFromService(svc: WalletService, refreshAppWallet:
     peerPay: () => { const s = svc.peerPay.getSnapshot(); return { client: s.peerPayClient as any, isHostAnointed: s.isHostAnointed } },
     useMessageBox: () => svc.useMessageBox,
     loginType: svc.loginType,
-    anoint: () => svc.peerPay.anointCurrentHost(svc.messageBoxUrl),
+    refreshAdvertisement: () => svc.peerPay.checkAnointmentStatus(svc.messageBoxUrl),
     refreshAppWallet,
     repairCertTrust: async () => window.electronAPI?.cert?.checkAndRepair ? window.electronAPI.cert.checkAndRepair() : { trusted: null, repaired: false },
     profileId: svc.activeProfile?.id?.length ? Array.from(svc.activeProfile.id) : null,
@@ -157,6 +145,5 @@ export function walletCheckDepsFromService(svc: WalletService, refreshAppWallet:
     sleep: ms => new Promise(r => setTimeout(r, ms)),
     storage: window.localStorage,
     receiveWaiting: () => svc.messageBoxReceiver.takeWaiting(),
-    hasLocalAdvertisement: async () => ((await wallet.listOutputs({ basket: 'overlay advertisements', limit: 10 })).outputs ?? []).some((o: any) => o.spendable !== false),
   }
 }

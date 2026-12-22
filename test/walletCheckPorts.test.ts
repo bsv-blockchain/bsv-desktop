@@ -11,14 +11,13 @@ function deps(over: Partial<WalletCheckDeps> = {}): WalletCheckDeps {
     peerPay: () => ({ client: { listIncomingPayments: vi.fn(async () => []), acceptPayment: vi.fn(async () => ({})) }, isHostAnointed: true }),
     useMessageBox: () => true,
     loginType: 'mnemonic',
-    anoint: vi.fn(async () => {}),
+    refreshAdvertisement: vi.fn(async () => {}),
     refreshAppWallet: vi.fn(async () => {}),
     repairCertTrust: vi.fn(async () => ({ trusted: true, repaired: false })),
     profileId: [1, 2, 3],
     fetch: vi.fn(async () => ({ ok: true, status: 200 })),
     sleep: vi.fn(async () => {}),
     storage: { getItem: () => '2026-10-10T00:00:00.000Z' },
-    hasLocalAdvertisement: vi.fn(async () => false),
     ...over,
   }
 }
@@ -113,42 +112,21 @@ describe('messageBox', () => {
     const out = await createWalletCheckPorts(d).messageBox()
     expect(out).toEqual({ status: 'skipped', message: 'Message box is turned off in Settings' })
     expect(setMessageBoxUrl).not.toHaveBeenCalled()
-    expect(d.anoint).not.toHaveBeenCalled()
+    expect(d.refreshAdvertisement).not.toHaveBeenCalled()
   })
   it('errors when enabled but the client did not start', async () => {
     const out = await createWalletCheckPorts(deps({ peerPay: () => ({ client: null, isHostAnointed: false }) })).messageBox()
     expect(out.status).toBe('error')
   })
-  it('anoints when enabled and not yet discoverable', async () => {
+  it('asks for a payment link when the live route cannot be confirmed, without spending', async () => {
     const d = deps({ peerPay: () => ({ client: {} as any, isHostAnointed: false }) })
     const out = await createWalletCheckPorts(d).messageBox()
-    expect(d.anoint).toHaveBeenCalled()
-    expect(out.fixed).toEqual(['Made you discoverable for payments'])
-  })
-  it('asks for funds when anointing fails for lack of them', async () => {
-    const d = deps({ peerPay: () => ({ client: {} as any, isHostAnointed: false }), anoint: vi.fn(async () => { throw new Error('Insufficient funds in the available inputs') }) })
-    const out = await createWalletCheckPorts(d).messageBox()
-    expect(out).toMatchObject({ status: 'attention', action: { label: 'Get paid', to: '/dashboard/payments?tab=receive' } })
-  })
-})
-
-describe('messageBox advertisement', () => {
-  it('does not anoint when a local advertisement already exists', async () => {
-    const d = deps({ peerPay: () => ({ client: {} as any, isHostAnointed: false }), hasLocalAdvertisement: vi.fn(async () => true) })
-    const out = await createWalletCheckPorts(d).messageBox()
-    expect(out.status).toBe('ok')
-    expect(d.anoint).not.toHaveBeenCalled()
+    expect(d.refreshAdvertisement).toHaveBeenCalledOnce()
+    expect(out).toMatchObject({ status: 'attention', fixed: [], action: { to: '/dashboard/payments?tab=receive' } })
   })
 })
 
 describe('payments', () => {
-  it('accepts everything waiting and sums the amount', async () => {
-    const acceptPayment = vi.fn(async () => ({}))
-    const d = deps({ peerPay: () => ({ client: { listIncomingPayments: async () => [{ token: { amount: 500 } }, { token: { amount: 1000 } }], acceptPayment }, isHostAnointed: true }) })
-    const out = await createWalletCheckPorts(d).payments()
-    expect(acceptPayment).toHaveBeenCalledTimes(2)
-    expect(out.fixed).toEqual(['Received 2 payments (1500 satoshis)'])
-  })
   it('leaves accepting to the running message box receiver (desktop review finding 4)', async () => {
     const acceptPayment = vi.fn(async () => ({}))
     const listIncomingPayments = vi.fn(async () => [{ token: { amount: 500 } }])
@@ -166,11 +144,11 @@ describe('payments', () => {
     expect(out).toMatchObject({ status: 'attention', fixed: ['Received 1 payment (10 satoshis)'], action: { to: '/dashboard/payments?tab=receive' } })
     expect(out.message).toMatch(/^2 payments couldn't be added/)
   })
-  it('accepts by itself when the receiver is not running', async () => {
+  it('leaves acceptance to the active session when the receiver is not running', async () => {
     const acceptPayment = vi.fn(async () => ({}))
     const d = deps({ peerPay: () => ({ client: { listIncomingPayments: async () => [{ token: { amount: 700 } }], acceptPayment }, isHostAnointed: true }), receiveWaiting: async () => null })
-    expect((await createWalletCheckPorts(d).payments()).fixed).toEqual(['Received 1 payment (700 satoshis)'])
-    expect(acceptPayment).toHaveBeenCalledOnce()
+    expect((await createWalletCheckPorts(d).payments()).status).toBe('attention')
+    expect(acceptPayment).not.toHaveBeenCalled()
   })
   it('is skipped without a message box client', async () => {
     const out = await createWalletCheckPorts(deps({ peerPay: () => ({ client: null, isHostAnointed: false }) })).payments()

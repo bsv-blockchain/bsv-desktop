@@ -46,6 +46,8 @@ function payment(messageId: string, amount = 1000) {
 
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r }); return { promise, resolve } }
 
+const accepted = (payment: any) => ({ payment, paymentResult: { accepted: true } })
+
 function fakeClient(inbox: any[] = []) {
   let live: ((p: any) => void) | undefined
   const client = {
@@ -53,7 +55,7 @@ function fakeClient(inbox: any[] = []) {
     listIncomingPayments: vi.fn(async (_host?: string) => [...client.inbox]),
     listIncomingPaymentRequests: vi.fn(async () => []),
     listenForLivePayments: vi.fn(async ({ onPayment }: { onPayment: (p: any) => void }) => { live = onPayment }),
-    acceptPayment: vi.fn(async (p: any) => { client.inbox = client.inbox.filter(m => m.messageId !== p.messageId) }),
+    acceptPayment: vi.fn(async (p: any) => { client.inbox = client.inbox.filter(m => m.messageId !== p.messageId); return accepted(p) }),
     acknowledgeMessage: vi.fn(async ({ messageIds }: { messageIds: string[] }) => { client.inbox = client.inbox.filter(m => !messageIds.includes(m.messageId)); return 'success' }),
     findIncomingPaymentsByMessageId: vi.fn(async (id: string) => client.inbox.filter(m => m.messageId === id)),
     deliver: (p: any) => live!(p)
@@ -67,6 +69,43 @@ const start = (receiver: MessageBoxAutoReceiver, client: ReturnType<typeof fakeC
 const announced = () => events.filter(e => e.type === 'messagebox-payment-received').map(e => e.detail)
 
 describe('MessageBoxAutoReceiver', () => {
+  it('never announces a rejected acceptance or a different fresh payment', async () => {
+    for (const result of [{ paymentResult: { accepted: false } }, accepted(payment('same'))]) {
+      const client = fakeClient([payment('same')])
+      client.acceptPayment.mockResolvedValueOnce(result as any)
+      const receiver = new MessageBoxAutoReceiver()
+      await start(receiver, client)
+      expect(receiver.records()[0].status).toBe('failed')
+      expect(announced()).toEqual([])
+      await receiver.stop()
+    }
+  })
+
+  it('does not report an empty inbox if the check failed', async () => {
+    const client = fakeClient()
+    const receiver = new MessageBoxAutoReceiver()
+    await start(receiver, client)
+    client.listIncomingPayments.mockRejectedValueOnce(new Error('unavailable'))
+    await expect(receiver.takeWaiting()).rejects.toThrow('finish checking')
+    await receiver.stop()
+  })
+
+  it('takes one output once across concurrent live and listed copies with different IDs', async () => {
+    const p = payment('m1')
+    const client = fakeClient([p])
+    const gate = deferred()
+    client.acceptPayment.mockImplementationOnce(async row => { await gate.promise; return accepted(row) })
+    const receiver = new MessageBoxAutoReceiver()
+    const started = start(receiver, client)
+    await vi.waitFor(() => expect(client.acceptPayment).toHaveBeenCalledTimes(1))
+    client.deliver({ ...p, messageId: 'm2' })
+    gate.resolve()
+    await started
+    expect(client.acceptPayment).toHaveBeenCalledTimes(1)
+    expect(announced()).toHaveLength(1)
+    await receiver.stop()
+  })
+
   it('accepts waiting payments on start', async () => {
     const [a, b] = [payment('m1', 1000), payment('m2', 2500)]
     const client = fakeClient([a, b])
@@ -120,7 +159,7 @@ describe('MessageBoxAutoReceiver', () => {
     const p = payment('m1', 1000)
     const client = fakeClient([p])
     const gate = deferred()
-    client.acceptPayment.mockImplementationOnce(async () => { await gate.promise; client.inbox = [] })
+    client.acceptPayment.mockImplementationOnce(async p => { await gate.promise; client.inbox = []; return accepted(p) })
     const receiver = new MessageBoxAutoReceiver()
     const started = start(receiver, client)
     await vi.waitFor(() => expect(client.acceptPayment).toHaveBeenCalledTimes(1))
@@ -210,7 +249,7 @@ describe('MessageBoxAutoReceiver', () => {
   it('keeps an accept that finished after stop on the device, without announcing it', async () => {
     const client = fakeClient([payment('m1')])
     const gate = deferred()
-    client.acceptPayment.mockImplementationOnce(async () => { await gate.promise })
+    client.acceptPayment.mockImplementationOnce(async p => { await gate.promise; return accepted(p) })
     const receiver = new MessageBoxAutoReceiver()
     const started = start(receiver, client)
     await vi.waitFor(() => expect(client.acceptPayment).toHaveBeenCalled())
@@ -292,7 +331,7 @@ describe('MessageBoxAutoReceiver', () => {
     it('acknowledges quietly a payment it took whose acknowledgement was lost', async () => {
       const p = payment('m1')
       const client = fakeClient([p])
-      client.acceptPayment.mockImplementationOnce(async () => {}) // internalized, but the ack was lost: still listed
+      client.acceptPayment.mockImplementationOnce(async p => accepted(p)) // internalized, but the ack was lost: still listed
       const receiver = new MessageBoxAutoReceiver()
       await start(receiver, client)
       expect(client.inbox).toEqual([p])
@@ -321,7 +360,7 @@ describe('MessageBoxAutoReceiver', () => {
     it('does not accept twice across a restart, and keeps the record of the accept that outlived it', async () => {
       const client = fakeClient([payment('m1', 300)])
       const gate = deferred()
-      client.acceptPayment.mockImplementationOnce(async () => { await gate.promise; client.inbox = [] })
+      client.acceptPayment.mockImplementationOnce(async p => { await gate.promise; client.inbox = []; return accepted(p) })
       const receiver = new MessageBoxAutoReceiver()
       void start(receiver, client)
       await vi.waitFor(() => expect(client.acceptPayment).toHaveBeenCalledTimes(1))
@@ -371,6 +410,7 @@ describe('MessageBoxAutoReceiver', () => {
       client.acceptPayment.mockImplementation(async (p: any) => {
         if (p.messageId === 'm3') throw new Error('busy')
         client.inbox = client.inbox.filter(m => m.messageId !== p.messageId)
+        return accepted(p)
       })
 
       expect(await receiver.takeWaiting()).toEqual({ count: 2, sats: 1500, failed: 1 })
@@ -387,7 +427,7 @@ describe('MessageBoxAutoReceiver', () => {
       const [a, b] = [payment('m1', 1000), payment('m2', 2000)]
       const client = fakeClient([a, b])
       const gate = deferred()
-      client.acceptPayment.mockImplementationOnce(async () => { await gate.promise; client.inbox = client.inbox.filter(m => m !== a) })
+      client.acceptPayment.mockImplementationOnce(async p => { await gate.promise; client.inbox = client.inbox.filter(m => m !== a); return accepted(p) })
       const receiver = new MessageBoxAutoReceiver()
       const started = start(receiver, client)
       await vi.waitFor(() => expect(client.acceptPayment).toHaveBeenCalledTimes(1))
@@ -456,7 +496,7 @@ describe('MessageBoxAutoReceiver', () => {
       try {
         const client = fakeClient([payment('m1', 900)])
         const gate = deferred()
-        client.acceptPayment.mockImplementationOnce(async () => { await gate.promise; client.inbox = [] })
+        client.acceptPayment.mockImplementationOnce(async p => { await gate.promise; client.inbox = []; return accepted(p) })
         const receiver = new MessageBoxAutoReceiver()
         const started = start(receiver, client)
         await vi.advanceTimersByTimeAsync(0)

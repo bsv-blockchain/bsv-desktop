@@ -79,7 +79,8 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
   /** Message ids being accepted, kept across restarts so a new run never starts one twice (review minor 4). */
   private readonly _inFlight = new Set<string>()
   /** The listing in progress, if any (one at a time). */
-  private _listing: Promise<void> | null = null
+  private _listing: Promise<boolean> | null = null
+  private readonly _outputs = new Set<string>()
   private _timer: ReturnType<typeof setInterval> | null = null
   private _changes = walletChangeRequests()
   private _pausedUntil = 0
@@ -123,8 +124,9 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     if (!run) return null
     const before = new Set(this._records.filter(r => r.status === 'received').map(r => r.messageId))
     await this._listing // a listing already in progress may have started before a payment arrived
-    await this._relist(run.generation)
+    const complete = await this._relist(run.generation)
     if (!this._current(run.generation)) return null
+    if (!complete || this._yielding() || this._inFlight.size) throw new Error('Couldn’t finish checking for payments. Try again in a moment.')
     const added = this._records.filter(r => r.status === 'received' && !before.has(r.messageId))
     return { count: added.length, sats: added.reduce((sum, r) => sum + r.amount, 0), failed: this._records.filter(r => r.status === 'failed').length }
   }
@@ -169,18 +171,20 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
   private _find(messageId: string) { return this._records.find(r => r.messageId === messageId) }
 
   /** Lists and takes what is waiting; while a listing is in progress, that one. Never rejects. */
-  private _relist(generation: number): Promise<void> {
+  private _relist(generation: number): Promise<boolean> {
     const run = this._run
-    if (!run || run.generation !== generation) return Promise.resolve()
+    if (!run || run.generation !== generation) return Promise.resolve(false)
     if (this._listing) return this._listing
     const listing = (async () => {
       // Yield first: a client that throws synchronously must not reach `finally` before `listing` is assigned.
       await Promise.resolve()
       try {
         const payments = await withDeadline(run.client.listIncomingPayments(run.host), CALL_MS)
-        for (const payment of payments) { if (!this._current(generation) || this._yielding()) return; await this._take(payment, generation) }
+        for (const payment of payments) { if (!this._current(generation) || this._yielding()) return false; await this._take(payment, generation) }
+        return true
       } catch (error) {
         console.warn('[MessageBoxAutoReceiver] Could not list message box payments:', error)
+        return false
       } finally { if (this._listing === listing) this._listing = null }
     })()
     this._listing = listing
@@ -191,17 +195,23 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     const run = this._run
     const id = payment?.messageId
     if (!run || run.generation !== generation || typeof id !== 'string') return
-    if (this._inFlight.has(id)) return
-    // Taken, yet still listed: its acknowledgement was lost (acceptPayment does not retry it). Ack it quietly (review minor 3).
-    if (this._find(id)?.status === 'received') { await this._ackQuietly(run, id); return }
+    const flight = JSON.stringify([run.storageKey, run.host, id])
+    if (this._inFlight.has(flight)) return
     const inFlight = this._inFlight
-    inFlight.add(id)
+    inFlight.add(flight)
+    let output: string | undefined
     // Kept while an accept that took too long is still running, so it is not started twice.
     let settled: Promise<unknown> | undefined
     const base = { messageId: id, sender: String(payment.sender ?? ''), amount: Number(payment.token?.amount) || 0 }
     try {
       const seen = createSeenStore(run.identity, run.chain)
       const key = keyOf(payment)
+      // The same output may arrive live and in a list with different IDs.
+      // Keep the lock until the underlying acceptance actually settles.
+      const point = JSON.stringify([run.storageKey, key])
+      if (this._outputs.has(point)) return
+      this._outputs.add(point)
+      output = point
       if (seen.has(key)) { await this._ackQuietly(run, id); return } // already in the wallet: never a failure row (review minor 5)
       if (this._yielding()) return
       let release: () => void
@@ -215,7 +225,11 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
           win.dispatchEvent(new CustomEvent('balance-changed'))
         }
       }
-      const accepting = run.client.acceptPayment(payment)
+      const accepting = Promise.resolve().then(() => run.client.acceptPayment(payment)).then(result => {
+        if (result?.paymentResult?.accepted !== true || result.payment?.sender !== payment.sender ||
+            result.payment?.messageId !== id || result.payment?.token?.amount !== base.amount ||
+            keyOf(result.payment) !== key) throw new Error('Receiving was not confirmed. Check Activity before trying again.')
+      })
       try {
         await withDeadline(accepting, CALL_MS)
       } catch (error) {
@@ -229,8 +243,9 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     } catch (error) {
       this._record(run, { ...base, at: this._find(id)?.at ?? Date.now(), status: 'failed', error: messageOf(error) })
     } finally {
-      if (settled) void settled.finally(() => inFlight.delete(id))
-      else inFlight.delete(id)
+      const release = () => { inFlight.delete(flight); if (output) this._outputs.delete(output) }
+      if (settled) void settled.finally(release)
+      else release()
     }
   }
 

@@ -3,6 +3,7 @@ import { Box, Button, Stack, Typography } from '@mui/material'
 import { keyframes } from '@emotion/react'
 import { Link as RouterLink } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { TimeOutlineIcon } from '../../../../components/icons'
 import AmountDisplay from '../../../../components/AmountDisplay'
 import Celebration, { CELEBRATION_DONE_MS, CELEBRATION_EASE } from '../../../../components/Celebration'
 import SigilFace from '../../../../components/sigil/SigilFace'
@@ -25,6 +26,7 @@ export interface SentPayment {
   amount: number
   /** what the wallet said about the delivery ("Paid Alice live…", "Sent to their message box") */
   message: string
+  viaInbox?: boolean
   photo?: string
   /** not in the address book yet: offer to save them, by this name */
   saveAs?: { name: string }
@@ -49,16 +51,17 @@ export default function PaySent({ headingRef, sent, first, onDone, onPayAgain, o
   const { t } = useTranslation()
   // Done appears once the mark has landed (straight away under reduced motion): a button already
   // there while the check draws invites a click through the moment. It keeps its space meanwhile.
-  const [ready, setReady] = useState(reducedMotion)
+  const [ready, setReady] = useState(() => !!sent.viaInbox || reducedMotion())
   useEffect(() => {
+    if (sent.viaInbox) return
     const tone = setTimeout(() => playPaymentSound('send'), TONE_DELAY_MS)
     const landed = ready ? undefined : setTimeout(() => setReady(true), CELEBRATION_DONE_MS)
     return () => { clearTimeout(tone); if (landed) clearTimeout(landed) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Stack alignItems="center" justifyContent="center" sx={{ textAlign: 'center', minHeight: 420, py: 3 }}>
-    <Celebration size={88} />
-    <Typography ref={headingRef} id="paystep-sent-title" variant="h4" component="h2" tabIndex={-1} sx={{ mt: 4, fontWeight: 700, outline: 'none', textWrap: 'balance' }}>{first ? t('pay_first_sent_title') : t('paysent_title')}</Typography>
+    {sent.viaInbox ? <TimeOutlineIcon aria-hidden sx={{ fontSize: 60, color: 'text.secondary' }} /> : <Celebration size={88} />}
+    <Typography ref={headingRef} id="paystep-sent-title" variant="h4" component="h2" tabIndex={-1} sx={{ mt: 4, fontWeight: 700, outline: 'none', textWrap: 'balance' }}>{sent.viaInbox ? t('pay_inbox_pending') : <>{first ? t('pay_first_sent_title') : t('paysent_title')}</>}</Typography>
     {/* The focal figure. Everything else on this screen is a label. */}
     <Typography component="p" sx={{
       mt: 1, mb: 1, fontSize: 44, lineHeight: '52px', fontWeight: 700, fontVariantNumeric: 'tabular-nums', maxWidth: '100%', overflowWrap: 'anywhere',
@@ -77,7 +80,7 @@ export default function PaySent({ headingRef, sent, first, onDone, onPayAgain, o
     }}>
       <Button variant="contained" size="large" fullWidth onClick={onDone} sx={{ borderRadius: '12px', py: 1.5, fontWeight: 600 }}>{t('paystep_done')}</Button>
       <Stack direction="row" gap={1} justifyContent="center" flexWrap="wrap">
-        <Button onClick={onPayAgain}>{t('payments_v2_recent_title')}</Button>
+        {!sent.viaInbox && <Button onClick={onPayAgain}>{t('payments_v2_recent_title')}</Button>}
         <Button component={RouterLink} to="/dashboard/activity">{t('paystep_view_activity')}</Button>
       </Stack>
     </Stack>

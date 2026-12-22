@@ -6,6 +6,7 @@
  * one transaction: a failure after the payment was made is never offered the fallback, since
  * that would build a second one (it stays in Saved payments for a retry).
  */
+import { say } from './paymentProtocol'
 import { NotSentError } from './directPayments'
 
 /** Why the live attempt stopped before anything was made, so the message box is offered. */
@@ -92,10 +93,6 @@ export async function payIdentity(o: {
 }
 
 /** The fallback prompt for `reason`, naming the recipient. */
-export function fallbackPrompt(reason: FallbackReason, name: string): string {
-  switch (reason) {
-    case 'offline': return `${name} isn't online right now. Send it for later? They'll get it next time they open their wallet.`
-    case 'too_large': return `This payment is too large to send live (over 1 MB). Send it for later instead? ${name} gets it next time they open their wallet. Nothing has been spent yet.`
-    default: return `Couldn't connect to ${name} directly. Send it for later instead? They'll get it next time they open their wallet.`
-  }
+export function fallbackPrompt(_reason: FallbackReason, name: string): string {
+  return say('pay_inbox_offer', 'Can’t send directly to {{name}}. Send to their inbox for later? Nothing spent yet.', { name })
 }

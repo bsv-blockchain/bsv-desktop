@@ -109,7 +109,7 @@ export default function BalanceCard({ balance, loading, chain, profileName, remo
   const copyPaymentLink = async () => {
     try {
       if (!identityKey) throw new Error('no key')
-      await navigator.clipboard.writeText(peerPayLink(identityKey, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined))
+      await navigator.clipboard.writeText(peerPayLink(identityKey, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined, undefined, undefined, chain))
       toast.success(t('pay_link_copied'))
     } catch { toast.error(t('copy_failed')) }
   }

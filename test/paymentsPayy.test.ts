@@ -132,7 +132,7 @@ describe('a note on payment links', () => {
 
   it('is set on Get paid and shown to the payer on the form and in the review', () => {
     const page = read('pages/Dashboard/Payments/index.tsx')
-    expect(page).toMatch(/requestAmount \?\? undefined, linkNote\)/)
+    expect(page).toMatch(/requestAmount \?\? undefined, linkNote, chain\)/)
     expect(page).toMatch(/\{target\?\.note && <Typography[^\n]*t\('payy_for', \{ note: target\.note \}\)/)
     // ...and on How much (linkNote) and in the review, Pay's steps 2 and 3.
     expect(read('pages/Dashboard/Payments/steps/PayAmount.tsx')).toMatch(/\{linkNote && <Typography[^\n]*t\('payy_for', \{ note: linkNote \}\)/)

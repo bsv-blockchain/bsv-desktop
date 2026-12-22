@@ -36,7 +36,7 @@ function normalize(message: PeerMessage): PeerMessage {
 
 // The indexed lookup is part of SDK acceptance. Compare the fresh message
 // before the SDK can internalize a substituted payment with a recycled ID.
-function samePayment(a: IncomingPayment, b: IncomingPayment) {
+export function samePayment(a: IncomingPayment, b: IncomingPayment) {
   const left = a.token, right = b.token
   return a.messageId === b.messageId && a.sender === b.sender && left.amount === right.amount &&
     (left.outputIndex ?? 0) === (right.outputIndex ?? 0) &&

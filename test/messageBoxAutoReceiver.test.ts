@@ -284,6 +284,24 @@ describe('MessageBoxAutoReceiver', () => {
     expect(events).toEqual([])
   })
 
+  it('leaves a newly reused message ID alone when the original notice arrives late', async () => {
+    const previous = payment('reused')
+    const replacement = payment('reused')
+    const client = fakeClient([previous])
+    const receiver = new MessageBoxAutoReceiver()
+    await start(receiver, client)
+    client.inbox = [replacement]
+    client.deliver(previous)
+    await vi.waitFor(() => expect(client.findIncomingPaymentsByMessageId).toHaveBeenCalledWith('reused', HOST))
+    await Promise.resolve()
+    expect(client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(client.inbox).toEqual([replacement])
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(client.acceptPayment).toHaveBeenCalledWith(replacement))
+    expect(client.acceptPayment).toHaveBeenCalledTimes(2)
+    await receiver.stop()
+  })
+
   it('remembers what it took, so a later live copy of the same output is acked silently', async () => {
     const p = payment('m1')
     const client = fakeClient([p])

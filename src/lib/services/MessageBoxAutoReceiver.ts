@@ -19,6 +19,7 @@
  * in the message box for the next listing, with no record.
  */
 import { Transaction } from '@bsv/sdk'
+import { samePayment } from './peerPayNotice'
 import type { IncomingPayment, PeerPayClient } from '@bsv/message-box-client'
 import { paymentKey } from '@bsv/webrtpay'
 import { EventEmittable } from './EventEmittable'
@@ -212,7 +213,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
       if (this._outputs.has(point)) return
       this._outputs.add(point)
       output = point
-      if (seen.has(key)) { await this._ackQuietly(run, id); return } // already in the wallet: never a failure row (review minor 5)
+      if (seen.has(key)) { await this._ackQuietly(run, payment); return } // already in the wallet: never a failure row (review minor 5)
       if (this._yielding()) return
       let release: () => void
       try { release = beginBackgroundWalletOperation('messagebox-receive') } catch { return } // busy or switching: the next listing tries again
@@ -268,8 +269,16 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
   }
 
   /** Acknowledges a message whose payment the wallet already has; a failure only waits for the next listing. */
-  private async _ackQuietly(run: Run, messageId: string): Promise<void> {
-    try { await run.client.acknowledgeMessage({ messageIds: [messageId], host: run.host }) } catch (error) { console.warn('[MessageBoxAutoReceiver] Could not acknowledge a payment already received:', error) }
+  private async _ackQuietly(run: Run, payment: IncomingPayment): Promise<void> {
+    try {
+      // A stale live event can carry the ID of another pending payment.
+      // Never clear the current inbox entry on the strength of that event.
+      const rows = await withDeadline(run.client.findIncomingPaymentsByMessageId(payment.messageId, run.host), CALL_MS)
+      if (!this._current(run.generation) || rows.length !== 1 || !samePayment(payment, rows[0])) return
+      await run.client.acknowledgeMessage({ messageIds: [payment.messageId], host: run.host })
+    } catch (error) {
+      console.warn('[MessageBoxAutoReceiver] Could not acknowledge a payment already received:', error)
+    }
   }
 
   private _setRecords(rows: ReceivedRecord[]) {

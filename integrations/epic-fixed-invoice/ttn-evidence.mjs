@@ -55,10 +55,14 @@ export function encodeHeader(h) {
 export async function header(height) {
   check(Number.isSafeInteger(height) && height >= 0, 'Invalid height')
   const h = (await get(tracks + '/header/height/' + height)).value
+  // Bulk ChainTracks headers omit isActive. At the checkpoint only the
+  // pinned header qualifies. Newer blocks must be explicitly active.
   check(
-    h?.height === height && h.isActive !== false && (height < 44000 || h.isActive === true),
+    h?.height === height &&
+      (h.isActive === true || (height <= 44000 && !Object.hasOwn(h, 'isActive'))),
     'No active TTN header'
   )
+  if (height === 44000) check(h.hash === ttnCheckpoint, 'Wrong TTN checkpoint')
   encodeHeader(h)
   return h
 }
@@ -77,7 +81,10 @@ async function commonTip() {
   const h = a.value
   encodeHeader(h)
   check(
-    h.isActive && b.chain === 'teratestnet' && b.blocks === h.height && b.bestblockhash === h.hash,
+    h.isActive === true &&
+      b.chain === 'teratestnet' &&
+      b.blocks === h.height &&
+      b.bestblockhash === h.hash,
     'TTN chain tips disagree. Retry after synchronization.'
   )
   check(Math.abs(Date.now() / 1000 - h.time) < 7200, 'Stale TTN tip')

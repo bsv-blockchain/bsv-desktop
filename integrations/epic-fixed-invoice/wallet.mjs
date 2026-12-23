@@ -28,15 +28,17 @@ const lock = (key) => new P2PKH().lock(PublicKey.fromString(key).toAddress()).to
 const plan = { kind: 'fixed-invoice' }
 const maxPaymentFees = 10000
 const parentId = (i) => i?.sourceTXID ?? i?.sourceTransaction?.id('hex')
-async function request(path, options = {}) {
+async function request(path, options = {}, requestTtn) {
   let response, result
   try {
-    response = await fetch('/epic-overlay' + path, {
-      cache: 'no-store',
-      redirect: 'error',
-      signal: AbortSignal.timeout(60000),
-      ...options
-    })
+    response = requestTtn
+      ? await requestTtn(path, options.body)
+      : await fetch('/epic-overlay' + path, {
+          cache: 'no-store',
+          redirect: 'error',
+          signal: AbortSignal.timeout(60000),
+          ...options
+        })
     result = await response.json()
   } catch (cause) {
     throw Error('The local invoice service is unavailable. Reconnect and retry this invoice.', {
@@ -51,9 +53,11 @@ export async function connect(options) {
   const assertNetwork = testing ? assertTtnWallet : assertMainWallet
   await assertNetwork(options.wallet, options.originator)
   const transport = testing
-    ? (path, init = {}) => request(path, {
-        ...init, headers: { ...init.headers, 'X-Epic-Wallet': 'private-ttn' }
-      })
+    ? (path, init = {}) =>
+        request(path, {
+          ...init,
+          headers: { ...init.headers, 'X-Epic-Wallet': 'private-ttn' }
+        }, options.requestTtn)
     : request
   const { result: network } = await transport('/network')
   if (

@@ -172,6 +172,8 @@ npm install
 
 ### Local EPIC development
 
+For test funds, follow the [private TTN instructions](integrations/epic-fixed-invoice/README.md). Keep the mainnet development flag off during TTN testing.
+
 The opt-in fixed-key invoice panel appears under **Payments → Get paid** and **Payments → Pay** for BSV mainnet accounts. This development flow accepts only `epic-unsafe:` codes. **Issuing and paying spend real funds.** Use separate test profiles with small balances. Review the amount and recipient before paying. Issuance requires the device's wallet password or biometrics when a vault exists.
 
 Vite loads the checked-in panel from `integrations/epic-fixed-invoice` using the published `@bsv/epic` package. No local package links are needed. The lockfile keeps Mandala on its compatible 1Color module (0.2.2) and EPIC on its separate dependency (0.3.0).

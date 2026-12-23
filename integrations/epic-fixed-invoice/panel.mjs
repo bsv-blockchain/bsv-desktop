@@ -306,10 +306,10 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
   // and approval dialogs retain control of focus and the wallet-operation lock.
   let timer,
     polling = false
-  function scheduleCheck() {
+  function scheduleCheck(refreshReceipt = false) {
     clearTimeout(timer)
     if (current() && issuer && state?.marker && !state.credit && !fresh && !document.hidden)
-      timer = setTimeout(checkInBackground, 30000)
+      timer = setTimeout(checkInBackground, refreshReceipt && state.provisionalCredit ? 0 : 30000)
   }
   async function checkInBackground() {
     if (!current() || document.hidden || !state?.marker || state.credit) return
@@ -356,7 +356,7 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
       scheduleCheck()
     }
   }
-  document.addEventListener('visibilitychange', scheduleCheck, { signal })
+  document.addEventListener('visibilitychange', () => scheduleCheck(true), { signal })
   input.oninput = () => {
     say('')
     input.removeAttribute('aria-invalid')
@@ -444,6 +444,10 @@ export function mountInvoicePanel(root, options, openAccount, network = 'BSV mai
     state = api.read()
     if (!issuer && state?.code) input.value = state.code
     return ''
+  }).then(() => {
+    // Reconcile a saved receipt on return without blocking the panel or
+    // reporting another balance change for the same output.
+    if (current() && state?.provisionalCredit) scheduleCheck(true)
   })
   return () => {
     clearTimeout(timer)

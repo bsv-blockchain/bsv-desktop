@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertTtnWallet, requireLive, requireTtnOutput, ttnScope } from './chain.mjs'
+import {
+  assertTtnWallet,
+  requireLive,
+  requireTtnOutput,
+  ttnCheckpoint,
+  ttnScope
+} from './chain.mjs'
+
+import { header as getHeader } from './ttn-evidence.mjs'
 
 // TTN block 44000, fetched independently of the overlay.
 function le(value) {
@@ -92,4 +100,32 @@ test('TTN development verifies the exact script, amount, output and scope', asyn
   ]) {
     await assert.rejects(validate(fields))
   }
+})
+
+test('historical TTN headers require the exact checkpoint and never override inactivity', async (t) => {
+  const block = {
+    height: 44000,
+    hash: ttnCheckpoint,
+    version: 536870912,
+    previousHash: Buffer.from(header.slice(8, 72), 'hex').reverse().toString('hex'),
+    merkleRoot: Buffer.from(header.slice(72, 136), 'hex').reverse().toString('hex'),
+    time: 1796494210,
+    bits: 486604799,
+    nonce: 84727686
+  }
+  let value = block
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ value }))
+  assert.deepEqual(await getHeader(44000), block)
+  value = { ...block, isActive: true }
+  assert.deepEqual(await getHeader(44000), value)
+  for (const isActive of [false, null, 1, 'true']) {
+    value = { ...block, isActive }
+    await assert.rejects(getHeader(44000), /No active TTN header/)
+  }
+  value = { ...block, height: 44001 }
+  await assert.rejects(getHeader(44001), /No active TTN header/)
+  value = { ...block, hash: '00'.repeat(32) }
+  await assert.rejects(getHeader(44000), /Wrong TTN checkpoint/)
+  value = { ...block, nonce: block.nonce + 1 }
+  await assert.rejects(getHeader(44000), /Header hash mismatch/)
 })

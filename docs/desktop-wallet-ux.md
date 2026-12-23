@@ -36,6 +36,15 @@ Colored tokens (BRC-162 1Color outputs) are handled by the upstream BRC-207 wall
 - A request with `seekPermission: false` and no grant that covers it fails without a prompt: `Colored Tokens inventory read permission is required`, or `Colored Tokens spending permission is required`.
 - The admin originator reads silently, but its spends still prompt.
 
+**Check inventory consent on TTN.** Open a fresh local profile session in BSV Desktop, select TeraTestNet and keep the wallet unlocked. Run these commands in order from the repository root. Replace `23321` with the wallet’s HTTP bridge port if different.
+
+1. Run `node scripts/check-color-ttn.mjs --deny 23321` and decline **Share token holdings** for `1color-ttn-qa.localhost`. The next read must still require approval.
+2. Run `node scripts/check-color-ttn.mjs --approve 23321` and approve the same request. The next read must succeed without another prompt.
+
+Both checks verify the wallet’s TTN checkpoint before each read. They require no funds, print no holdings and request no transactions. To repeat after approval, reopen the wallet session or wait for the read grant to expire. Run `node --test scripts/check-color-ttn.test.mjs` for the offline checks.
+
+Run `node scripts/check-color-ttn.mjs --discover` separately to count TTN SHIP results for `tm_color` and `tm_mandala`. Exit code 2 means discovery returned no `tm_color` results. Exit code 1 indicates a failed check. A result count alone cannot establish overlay admission or settlement. Discovery does not test a manually configured Mandala overlay.
+
 **Holder-send linkage.** A Mandala holder send reveals the recipient output's linkage to the configured overlay, through the app's own wallet calls. With the encrypt / key-linkage-revelation prompts turned on in Settings, approving one `Mandala token sending` prompt lets that app make the `specific linkage revelation 2 p color …` calls toward a configured overlay key for 30 minutes. The `counterparty key linkage revelation <B>` call prompts once per (app, B) per 30 minutes. With the default settings these calls never prompt.
 
 **Mandala hand-overs (host runtime).** The desktop receives Mandala hand-overs itself: v4 bodies on MessageBox `mandala-color`, through `receiveHandovers` with the host ledger. Online, the chain is submitted to the configured overlay and the σ by its key is verified (`settled`); offline, COVER with the hop checks credits it as pending (`color_offline`). The receipt is then internalized through the permissions manager as the admin originator, so the module's issuer-v1 handler admits exactly what the ledger records. `settleReceipts` later submits pending records and calls the module's host-only `markSettled(txid)`. The ledger and `markSettled` are in-process only; no app can reach them over BRC-100. The `@bsv/mandala` lib is single-overlay, so with more than one Mandala overlay configured the runtime uses the first. The desktop has no token send screen, so it never signs a hand-over and offers holder sends to no app.

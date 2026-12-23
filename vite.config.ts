@@ -11,6 +11,15 @@ if (epicTtn && process.env.VITE_EPIC_LOCAL === '1') throw Error('Select one EPIC
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // Discover lazy payment dependencies before the first navigation. A Vite
+  // optimizer reload can otherwise interrupt enrollment or invoice approval.
+  optimizeDeps: epicEnabled ? {
+    include: [
+      '@bsv/epic/core', '@bsv/epic/advanced', '@bsv/epic/overlay', '@bsv/epic/wallet',
+      '@mui/material/utils', '@mui/material/Grid2', '@mui/material/Grid',
+      'react-dom/server', 'date-fns', 'react-router-dom/cjs/react-router-dom.min',
+    ],
+  } : undefined,
   plugins: [
     ...(epicTtn ? [ttnOutpoints(5173)] : []),
     react(),

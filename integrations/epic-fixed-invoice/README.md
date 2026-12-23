@@ -2,10 +2,17 @@
 
 ## Private TTN integration
 
-Start the authenticated Evans wallet bridge from Network Ops, then run this
-checkout's development server with `VITE_EPIC_TTN=1` and `VITE_EPIC_LOCAL`
-unset. Select TTN in the wallet. Check the **TTN · Test sats** badge before
-reviewing an invoice. Only use disposable TTN accounts. The bridge connects to
+Start the private TTN wallet bridge on loopback port 17467. Leave
+`VITE_EPIC_LOCAL` unset. Run `VITE_EPIC_TTN=1 npm run dev` with an isolated
+test data directory and unused wallet bridge ports. Switch the network to
+**TeraTestNet** before opening **Payments → Get paid**. Enter an invoice amount,
+approve issuance, and share the code with Metanet Client Staging. Keep the panel open for
+automatic credit. **Check payment** rechecks the same invoice. Expand
+**Credited output** to compare the transaction ID and output zero with the
+payer’s receipt. Check the wallet balance and Activity after reopening.
+Run `npm run test:ttn` for offline EPIC and 1Color checks.
+
+Check the **TTN · Test sats** badge before issuing or paying. Only use disposable TTN accounts. The bridge connects to
 a private session with no public discovery. The local development server verifies
 each output separately using matching ChainTracks and explorer tips, the
 transaction list for each linked block, and two matching mempool reads.

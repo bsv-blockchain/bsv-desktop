@@ -152,6 +152,12 @@ export interface ElectronAPI {
     openSettings(pane: 'local-network' | 'firewall' | 'camera' | 'notifications'): Promise<boolean>
     cameraAccess(): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'>
   }
+  openFeedbackDraft?(url: string): Promise<boolean>
+  /** A star on GitHub, given in a GitHub window over the app (electron/githubStar.ts). */
+  githubStar?: {
+    open(): Promise<'starred' | 'closed' | 'browser' | 'failed'>
+    browser(): Promise<void>
+  }
   /** Trusting the local HTTPS bridge's certificate: the in-app explanation (electron/sslCert.ts). */
   certTrust?: {
     ready(): Promise<boolean>

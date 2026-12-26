@@ -11,6 +11,8 @@
 
 ### Features
 
+- Give feedback or star the project from Settings. The GitHub issue draft is editable before publication. A one-time feedback invitation waits at least 30 days after the star prompt is answered or shown for the last time.
+
 - **Recovery-phrase profiles match the phone apps.** Profile records now follow BSV Wallet and the BSV Wallet app (`@bsv/expo-wallet-toolbox`), so one phrase means the same profiles on every platform. Names are optional and private: an unnamed profile shows "Profile n+1" in the app's language, so the profile that showed "Default" now shows "Profile 1". New and renamed names are at most 24 characters; longer names saved before stay. Each profile runs on its own network: a network change in Settings moves only the open profile, and opening a profile on another network reopens the wallet there (the profile sheet shows the network of a profile that is not on mainnet). Copy to phone offers the profiles on the wallet's network now. A profile removed on the other device stays removed after a copy (an optional `removed` list in the offer). Restore discovery (`services/profileDiscovery.ts`) is ready for the backup cache, which will call it after a phrase import.
 
 - **Mandala overlay setting.** Each network has a Mandala overlay URL and operator identity key (Settings → BSV network). Both are empty by default, and Mandala assets are refused until they are set (fail closed). Assets that require no profile use a SHIP/lookup-resolver default provider, which fails closed on TSTN.

@@ -22,6 +22,8 @@ import CommandPalette, { CommandPaletteButton } from '../../components/shell/Com
 import { ShortcutTooltip } from '../../components/shell/Kbd'
 import { WALLET_REFRESH_EVENT, hasOpenOverlay } from '../../components/shell/shortcuts'
 import WhatsNew from '../../components/shell/WhatsNew'
+import FeedbackHost from '../../components/feedback/FeedbackHost'
+import StarPrompt from '../../components/shell/StarPrompt'
 import AnnouncementBar from '../../components/shell/AnnouncementBar'
 import { dragRegion } from '../../components/shell/windowChrome'
 import { useAutoLock } from '../../components/shell/useAutoLock'
@@ -177,6 +179,8 @@ export default function Dashboard() {
     <TraySync />
     <CommandPalette />
     <WhatsNew />
+    <StarPrompt blocked={switchingNetwork || menuOpen && compact} />
+    <FeedbackHost blocked={switchingNetwork || menuOpen && compact} />
     {/* The page moves with a docked sidebar, in step with it; a floating one goes over it. */}
     <Box sx={{ pb: 'var(--announcement-height, 0px)', ml: `${contentOffset(layout, collapsed)}px`, transition: `margin-left ${SIDEBAR_DURATION_MS}ms ${SIDEBAR_EASE}`, '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
       {/* Sticky, as Raycast's and Linear's: the page scrolls under it, through frosted glass; a hairline

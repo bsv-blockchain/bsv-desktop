@@ -118,6 +118,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cameraAccess: (): Promise<'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'> => ipcRenderer.invoke('system:camera-access'),
   },
 
+  openFeedbackDraft: (url: string): Promise<boolean> => ipcRenderer.invoke('github-feedback:open', url),
+
+  // A star on GitHub, given in a GitHub window over the app (electron/githubStar.ts).
+  githubStar: {
+    open: (): Promise<'starred' | 'closed' | 'browser' | 'failed'> => ipcRenderer.invoke('github-star:open'),
+    browser: (): Promise<void> => ipcRenderer.invoke('github-star:browser'),
+  },
+
   // Trusting the local HTTPS bridge's certificate (electron/sslCert.ts): the page explains it in a
   // sheet (CertTrustSheet), then macOS asks for the password.
   certTrust: {

@@ -184,6 +184,14 @@ async function applyProxySettings(settings: NetworkProxySettings): Promise<void>
   console.log(`[Network] Proxy enabled: ${normalized.proxyRules}`);
 }
 
+/** Gives another session (the GitHub window's) the proxy the app uses now, so it can't go around it. */
+export async function copyProxyTo(target: Electron.Session): Promise<void> {
+  if (!appliedSettings) return; // never set: Chromium's default (the system's proxy), as the app itself
+  await target.setProxy(appliedSettings.mode === 'direct'
+    ? { mode: 'direct' }
+    : { mode: 'fixed_servers', proxyRules: appliedSettings.proxyRules, proxyBypassRules: LOCAL_BYPASS });
+}
+
 /**
  * Startup: only touch networking if the user previously saved settings.
  * No settings file → leave Chromium defaults (including system proxy) alone.

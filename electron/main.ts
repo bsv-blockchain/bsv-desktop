@@ -29,6 +29,7 @@ import { checkAndRepairCertTrust, registerCertTrustUi } from './sslCert.js';
 import { applyUserDataOverride } from './userDataOverride.js';
 import { hideLocalAddressesFromWebRtc, limitMediaToCamera, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
 import { registerSystemSettingsIpc } from './systemSettings.js';
+import { registerGithubStarIpc } from './githubStar.js';
 import { isDevMode } from './rendererSource.js';
 import { validateManifestUrl } from './manifestSecurity.js';
 import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
@@ -639,6 +640,7 @@ ipcMain.handle('cert:check-and-repair', async () => checkAndRepairCertTrust(main
 registerCertTrustUi(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
 // The device's permission settings (Local Network, firewall, camera, notifications), from where one is missing.
 registerSystemSettingsIpc(ipcMain, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
+registerGithubStarIpc(ipcMain, () => mainWindow, event => !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame);
 
 // Process exits in this handler; the invoke Promise is not observed by the renderer.
 ipcMain.handle('app:restart', async () => {

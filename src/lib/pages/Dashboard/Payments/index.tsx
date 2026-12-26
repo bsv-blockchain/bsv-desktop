@@ -1,3 +1,5 @@
+import { notePaymentSent } from '../../../utils/starPrompt'
+import { invitation } from '../../../components/feedback/invitation'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 
@@ -444,6 +446,7 @@ export default function Payments() {
     // Read before this payment can show up in the activity.
     const priorOutgoing = earlierOutgoing({ loaded: overview.balance !== null, actions: overview.actions, totalActions: overview.totalActions })
     let prepared = false
+    let completed = false
     /** The payment's transaction, once made: the sender's own note is kept on it in Activity. */
     let sentTxid: string | undefined
     let sent = t('payy_sent')
@@ -480,11 +483,17 @@ export default function Payments() {
         if (outcome.kind === 'ask_fallback' && prepared) throw new Error(t('payy_not_delivered_directly'))
         if (outcome.kind === 'ask_fallback') { setFallback(outcome.reason); return }
         if (outcome.kind === 'failed') throw new Error(outcome.message)
+        completed = outcome.kind !== 'paid_live' || outcome.ackStatus === 'accepted'
         sent = outcome.kind === 'paid_live'
           ? `${t('payy_paid_live', { name: review.name, amount: formatAmount(review.amount) })}${outcome.ackStatus === 'accepted' ? '' : `. ${payerReceipt(outcome.ackStatus as 'received')}`}`
           : t('payy_sent_message_box', { name: review.name })
       } else {
-        await wallet.createAction({ description: 'Sent BSV to address', outputs: [{ lockingScript: new P2PKH().lock(review.target.recipient).toHex(), satoshis: review.amount, outputDescription: 'BSV payment' }], labels: ['legacy', 'outbound', toAddressLabel(review.target.recipient)] }, adminOriginator)
+        const action = await wallet.createAction({ description: 'Sent BSV to address', outputs: [{ lockingScript: new P2PKH().lock(review.target.recipient).toHex(), satoshis: review.amount, outputDescription: 'BSV payment' }], labels: ['legacy', 'outbound', toAddressLabel(review.target.recipient)] }, adminOriginator)
+        completed = !!action?.txid && !action.sendWithResults?.some(result => result.status === 'failed')
+      }
+      if (completed) {
+        notePaymentSent()
+        void invitation.completed('payment')
       }
       rememberPaid(review)
       // The note goes on this payment in your own Activity too (it reaches them with a live payment).
@@ -542,6 +551,7 @@ export default function Payments() {
       release = beginUserWalletOperation()
       const key = identityKey(requestRecipient)
       await peerPayClient.requestPayment({ recipient: key, amount: requestAmount, description: requestDescription.trim() || 'BSV payment request', expiresAt: Date.now() + 86400_000 })
+      void invitation.completed('request')
       notify(t('payy_request_sent')); setRequestRecipient(''); setRequestDescription('')
     } catch (error) { setError((error as Error).message || t('payy_request_failed')) } finally { release?.(); setBusy(false) }
   }

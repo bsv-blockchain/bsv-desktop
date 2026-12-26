@@ -3,6 +3,18 @@ import { initReactI18next } from 'react-i18next'
 
 const en = {
   translation: {
+    star_ask_title: "Enjoying BSV Browser?",
+    star_ask_body: "Give us a star on GitHub to let us know!",
+    star_action: "Star on GitHub",
+    star_dismiss: "Dismiss",
+    star_waiting_title: "Finish in the GitHub window",
+    star_waiting_body: "Sign in, then press Star. BSV Browser doesn't read or keep your sign-in, and you're signed out when the window closes.",
+    star_use_browser: "Use my browser instead",
+    star_thanks_title: "Thanks for the star!",
+    star_thanks_body: "It really helps BSV Browser grow.",
+    star_failed: "Couldn't open GitHub. Check your connection.",
+    settings_star_title: "Star us on GitHub",
+    settings_star_hint: "Show your support. You need a free GitHub account.",
     copy_devices_title: "Your devices",
     copy_devices_subtitle: "Move this wallet between this computer and your phone. They talk to each other directly; no server is involved.",
     copy_empty_title: "Use this wallet on your phone",
@@ -3218,6 +3230,18 @@ const en = {
 
 const es = {
   translation: {
+    star_ask_title: "¿Te gusta BSV Browser?",
+    star_ask_body: "¡Danos una estrella en GitHub para que lo sepamos!",
+    star_action: "Dar estrella en GitHub",
+    star_dismiss: "Descartar",
+    star_waiting_title: "Termina en la ventana de GitHub",
+    star_waiting_body: "Inicia sesión y pulsa Star. BSV Browser no lee ni guarda tus datos de acceso, y la sesión se cierra con la ventana.",
+    star_use_browser: "Usar mi navegador",
+    star_thanks_title: "¡Gracias por la estrella!",
+    star_thanks_body: "Ayuda mucho a que BSV Browser crezca.",
+    star_failed: "No se pudo abrir GitHub. Comprueba tu conexión.",
+    settings_star_title: "Danos una estrella en GitHub",
+    settings_star_hint: "Muestra tu apoyo. Necesitas una cuenta gratuita de GitHub.",
     copy_devices_title: "Tus dispositivos",
     copy_devices_subtitle: "Lleva esta cartera entre este ordenador y tu teléfono. Se comunican directamente; no interviene ningún servidor.",
     copy_empty_title: "Usa esta cartera en tu teléfono",
@@ -6382,6 +6406,18 @@ const es = {
 
 const fr = {
   translation: {
+    star_ask_title: "Vous aimez BSV Browser ?",
+    star_ask_body: "Dites-le-nous avec une étoile sur GitHub !",
+    star_action: "Mettre une étoile sur GitHub",
+    star_dismiss: "Ignorer",
+    star_waiting_title: "Terminez dans la fenêtre GitHub",
+    star_waiting_body: "Connectez-vous, puis appuyez sur Star. BSV Browser ne lit ni ne conserve vos identifiants, et la session se ferme avec la fenêtre.",
+    star_use_browser: "Utiliser mon navigateur",
+    star_thanks_title: "Merci pour l’étoile !",
+    star_thanks_body: "Cela aide vraiment BSV Browser à grandir.",
+    star_failed: "Impossible d’ouvrir GitHub. Vérifiez votre connexion.",
+    settings_star_title: "Mettez-nous une étoile sur GitHub",
+    settings_star_hint: "Montrez votre soutien. Un compte GitHub gratuit est nécessaire.",
     copy_devices_title: "Vos appareils",
     copy_devices_subtitle: "Passez ce portefeuille entre cet ordinateur et votre téléphone. Ils communiquent directement ; aucun serveur n'intervient.",
     copy_empty_title: "Utilisez ce portefeuille sur votre téléphone",
@@ -9546,6 +9582,18 @@ const fr = {
 
 const pt = {
   translation: {
+    star_ask_title: "Gostando do BSV Browser?",
+    star_ask_body: "Dê uma estrela no GitHub para nos contar!",
+    star_action: "Dar estrela no GitHub",
+    star_dismiss: "Dispensar",
+    star_waiting_title: "Termine na janela do GitHub",
+    star_waiting_body: "Entre e clique em Star. O BSV Browser não lê nem guarda seu login, e a sessão é encerrada quando a janela fecha.",
+    star_use_browser: "Usar meu navegador",
+    star_thanks_title: "Obrigado pela estrela!",
+    star_thanks_body: "Isso ajuda muito o BSV Browser a crescer.",
+    star_failed: "Não foi possível abrir o GitHub. Verifique sua conexão.",
+    settings_star_title: "Dê uma estrela no GitHub",
+    settings_star_hint: "Mostre seu apoio. É preciso ter uma conta gratuita do GitHub.",
     copy_devices_title: "Seus dispositivos",
     copy_devices_subtitle: "Leve esta carteira entre este computador e seu telefone. Eles conversam diretamente; nenhum servidor é usado.",
     copy_empty_title: "Use esta carteira no telefone",
@@ -12710,6 +12758,18 @@ const pt = {
 
 const zh = {
   translation: {
+    star_ask_title: "喜欢 BSV Browser 吗?",
+    star_ask_body: "在 GitHub 上给我们一颗星,让我们知道!",
+    star_action: "在 GitHub 上加星",
+    star_dismiss: "忽略",
+    star_waiting_title: "在 GitHub 窗口中完成",
+    star_waiting_body: "登录后点击 Star。BSV Browser 不会读取或保存你的登录信息,窗口关闭后即退出登录。",
+    star_use_browser: "改用我的浏览器",
+    star_thanks_title: "感谢你的星标!",
+    star_thanks_body: "这对 BSV Browser 的成长很有帮助。",
+    star_failed: "无法打开 GitHub。请检查网络连接。",
+    settings_star_title: "在 GitHub 上为我们加星",
+    settings_star_hint: "表达你的支持。需要一个免费的 GitHub 账户。",
     copy_devices_title: "你的设备",
     copy_devices_subtitle: "在这台电脑和手机之间转移这个钱包。两台设备直接通信，不经过任何服务器。",
     copy_empty_title: "在手机上使用这个钱包",
@@ -15874,6 +15934,18 @@ const zh = {
 
 const hi = {
   translation: {
+    star_ask_title: "BSV Browser पसंद आ रहा है?",
+    star_ask_body: "GitHub पर हमें स्टार देकर बताएँ!",
+    star_action: "GitHub पर स्टार दें",
+    star_dismiss: "हटाएँ",
+    star_waiting_title: "GitHub विंडो में पूरा करें",
+    star_waiting_body: "साइन इन करें, फिर Star दबाएँ। BSV Browser आपका साइन-इन न पढ़ता है, न रखता है, और विंडो बंद होते ही आप साइन आउट हो जाते हैं।",
+    star_use_browser: "मेरा ब्राउज़र इस्तेमाल करें",
+    star_thanks_title: "स्टार के लिए धन्यवाद!",
+    star_thanks_body: "इससे BSV Browser को बढ़ने में सच में मदद मिलती है।",
+    star_failed: "GitHub नहीं खुल सका। अपना कनेक्शन जाँचें।",
+    settings_star_title: "GitHub पर हमें स्टार दें",
+    settings_star_hint: "अपना समर्थन दिखाएँ। मुफ़्त GitHub खाता चाहिए।",
     copy_devices_title: "आपके डिवाइस",
     copy_devices_subtitle: "यह वॉलेट इस कंप्यूटर और आपके फ़ोन के बीच ले जाएँ। दोनों सीधे बात करते हैं; कोई सर्वर शामिल नहीं होता।",
     copy_empty_title: "इस वॉलेट को फ़ोन पर इस्तेमाल करें",
@@ -19038,6 +19110,18 @@ const hi = {
 
 const bn = {
   translation: {
+    star_ask_title: "BSV Browser ভালো লাগছে?",
+    star_ask_body: "GitHub-এ একটি স্টার দিয়ে আমাদের জানান!",
+    star_action: "GitHub-এ স্টার দিন",
+    star_dismiss: "বাদ দিন",
+    star_waiting_title: "GitHub উইন্ডোতে শেষ করুন",
+    star_waiting_body: "সাইন ইন করে Star চাপুন। BSV Browser আপনার সাইন-ইন পড়ে না বা রাখে না, আর উইন্ডো বন্ধ হলে আপনি সাইন আউট হয়ে যান।",
+    star_use_browser: "আমার ব্রাউজার ব্যবহার করুন",
+    star_thanks_title: "স্টারের জন্য ধন্যবাদ!",
+    star_thanks_body: "এটি BSV Browser-কে বাড়তে সত্যিই সাহায্য করে।",
+    star_failed: "GitHub খোলা যায়নি। সংযোগ দেখে নিন।",
+    settings_star_title: "GitHub-এ আমাদের স্টার দিন",
+    settings_star_hint: "আপনার সমর্থন জানান। একটি বিনামূল্যের GitHub অ্যাকাউন্ট লাগবে।",
     copy_devices_title: "আপনার ডিভাইস",
     copy_devices_subtitle: "এই ওয়ালেটটি এই কম্পিউটার আর আপনার ফোনের মধ্যে নিয়ে যান। দুটো সরাসরি কথা বলে; কোনো সার্ভার লাগে না।",
     copy_empty_title: "এই ওয়ালেটটি ফোনে ব্যবহার করুন",
@@ -22202,6 +22286,18 @@ const bn = {
 
 const ar = {
   translation: {
+    star_ask_title: "هل يعجبك BSV Browser؟",
+    star_ask_body: "امنحنا نجمة على GitHub لتخبرنا!",
+    star_action: "امنح نجمة على GitHub",
+    star_dismiss: "تجاهل",
+    star_waiting_title: "أكمل في نافذة GitHub",
+    star_waiting_body: "سجّل الدخول ثم اضغط Star. لا يقرأ BSV Browser بيانات دخولك ولا يحتفظ بها، ويُسجَّل خروجك عند إغلاق النافذة.",
+    star_use_browser: "استخدام متصفحي",
+    star_thanks_title: "شكرًا على النجمة!",
+    star_thanks_body: "هذا يساعد BSV Browser على النمو حقًا.",
+    star_failed: "تعذّر فتح GitHub. تحقق من اتصالك.",
+    settings_star_title: "امنحنا نجمة على GitHub",
+    settings_star_hint: "أظهر دعمك. تحتاج إلى حساب GitHub مجاني.",
     copy_devices_title: "أجهزتك",
     copy_devices_subtitle: "انقل هذه المحفظة بين هذا الحاسوب وهاتفك. يتواصلان مباشرة؛ ولا يدخل أي خادم.",
     copy_empty_title: "استخدم هذه المحفظة على هاتفك",
@@ -25366,6 +25462,18 @@ const ar = {
 
 const ru = {
   translation: {
+    star_ask_title: "Нравится BSV Browser?",
+    star_ask_body: "Поставьте нам звезду на GitHub, чтобы мы об этом узнали!",
+    star_action: "Поставить звезду на GitHub",
+    star_dismiss: "Скрыть",
+    star_waiting_title: "Завершите в окне GitHub",
+    star_waiting_body: "Войдите и нажмите Star. BSV Browser не читает и не хранит данные для входа, а при закрытии окна вы выйдете из аккаунта.",
+    star_use_browser: "Открыть в моём браузере",
+    star_thanks_title: "Спасибо за звезду!",
+    star_thanks_body: "Это правда помогает BSV Browser расти.",
+    star_failed: "Не удалось открыть GitHub. Проверьте подключение.",
+    settings_star_title: "Поставьте нам звезду на GitHub",
+    settings_star_hint: "Поддержите нас. Нужен бесплатный аккаунт GitHub.",
     copy_devices_title: "Ваши устройства",
     copy_devices_subtitle: "Переносите этот кошелёк между этим компьютером и телефоном. Они общаются напрямую, без сервера.",
     copy_empty_title: "Пользуйтесь кошельком на телефоне",
@@ -28530,6 +28638,18 @@ const ru = {
 
 const id = {
   translation: {
+    star_ask_title: "Suka BSV Browser?",
+    star_ask_body: "Beri kami bintang di GitHub agar kami tahu!",
+    star_action: "Beri bintang di GitHub",
+    star_dismiss: "Tutup",
+    star_waiting_title: "Selesaikan di jendela GitHub",
+    star_waiting_body: "Masuk, lalu tekan Star. BSV Browser tidak membaca atau menyimpan data masuk Anda, dan Anda keluar saat jendela ditutup.",
+    star_use_browser: "Gunakan browser saya",
+    star_thanks_title: "Terima kasih atas bintangnya!",
+    star_thanks_body: "Ini sangat membantu BSV Browser berkembang.",
+    star_failed: "Tidak bisa membuka GitHub. Periksa koneksi Anda.",
+    settings_star_title: "Beri kami bintang di GitHub",
+    settings_star_hint: "Tunjukkan dukungan Anda. Perlu akun GitHub gratis.",
     copy_devices_title: "Perangkat Anda",
     copy_devices_subtitle: "Pindahkan dompet ini antara komputer ini dan ponsel Anda. Keduanya terhubung langsung; tanpa server.",
     copy_empty_title: "Gunakan dompet ini di ponsel",
@@ -31694,6 +31814,18 @@ const id = {
 
 const ja = {
   translation: {
+    star_ask_title: "BSV Browser はいかがですか?",
+    star_ask_body: "GitHub でスターを付けて教えてください!",
+    star_action: "GitHub でスターを付ける",
+    star_dismiss: "閉じる",
+    star_waiting_title: "GitHub のウィンドウで完了してください",
+    star_waiting_body: "サインインして Star を押してください。BSV Browser はサインイン情報を読み取ることも保存することもなく、ウィンドウを閉じるとサインアウトされます。",
+    star_use_browser: "自分のブラウザを使う",
+    star_thanks_title: "スターをありがとうございます!",
+    star_thanks_body: "BSV Browser の成長の大きな助けになります。",
+    star_failed: "GitHub を開けませんでした。接続を確認してください。",
+    settings_star_title: "GitHub でスターを付ける",
+    settings_star_hint: "応援をお願いします。無料の GitHub アカウントが必要です。",
     copy_devices_title: "あなたのデバイス",
     copy_devices_subtitle: "このウォレットを、このパソコンとスマートフォンの間で移せます。2台は直接やり取りし、サーバーは使いません。",
     copy_empty_title: "このウォレットをスマートフォンで使う",
@@ -34904,6 +35036,18 @@ const ja = {
 
 const pl = {
   translation: {
+    star_ask_title: "Podoba Ci się BSV Browser?",
+    star_ask_body: "Daj nam znać gwiazdką na GitHubie!",
+    star_action: "Daj gwiazdkę na GitHubie",
+    star_dismiss: "Odrzuć",
+    star_waiting_title: "Dokończ w oknie GitHuba",
+    star_waiting_body: "Zaloguj się i naciśnij Star. BSV Browser nie odczytuje ani nie zapisuje danych logowania, a zamknięcie okna Cię wylogowuje.",
+    star_use_browser: "Użyj mojej przeglądarki",
+    star_thanks_title: "Dzięki za gwiazdkę!",
+    star_thanks_body: "To naprawdę pomaga BSV Browser rosnąć.",
+    star_failed: "Nie udało się otworzyć GitHuba. Sprawdź połączenie.",
+    settings_star_title: "Daj nam gwiazdkę na GitHubie",
+    settings_star_hint: "Okaż wsparcie. Potrzebujesz darmowego konta GitHub.",
     copy_devices_title: "Twoje urządzenia",
     copy_devices_subtitle: "Przenoś ten portfel między tym komputerem a telefonem. Łączą się bezpośrednio, bez żadnego serwera.",
     copy_empty_title: "Używaj tego portfela na telefonie",

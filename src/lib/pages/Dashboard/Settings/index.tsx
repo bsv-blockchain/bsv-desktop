@@ -6,6 +6,9 @@
  * A filter field finds any setting by name or keyword ("/" focuses it, Down moves into the
  * results), and every preference is also in the ⌘K palette.
  */
+import { OPEN_FEEDBACK } from '../../../components/feedback/invitation'
+import { feedbackWords } from '../../../components/feedback/words'
+import { OPEN_STAR_EVENT } from '../../../utils/starPrompt'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useHistory } from 'react-router-dom'
 import { Box, Button, InputAdornment, MenuItem, Paper, Select, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
@@ -64,6 +67,7 @@ export default function Settings() {
   const { appVersion, setManualUpdateInfo } = useContext(UserContext)
   const { currentLanguage, setCurrentLanguage, supportedLanguages } = useLanguage()
   const { t, i18n } = useTranslation()
+  const feedback = feedbackWords(i18n?.language)
   const [checking, setChecking] = useState(false)
   // Apps blocked from a prompt ("Don't allow and block"), on this wallet profile.
   const { apps: blockedApps } = useBlockedApps()
@@ -310,6 +314,10 @@ export default function Settings() {
         <Button onClick={openFirstRun} aria-describedby={hintId} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('first_run_settings_button')}</Button> },
       { kind: 'control', id: 'updates', title: t('settings_version_title', { version: appVersion }), description: t('settings_version_hint'), text: ['version update updates upgrade about release'], render: ({ titleId, hintId }) =>
         <Button onClick={() => void checkUpdates()} disabled={checking} aria-describedby={`${titleId} ${hintId}`} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{checking ? t('settings_v2_checking') : t('cmd_check_updates')}</Button> },
+      ...(window.electronAPI?.githubStar ? [{ kind: 'control' as const, id: 'github-star', title: t('settings_star_title'), description: t('settings_star_hint'), text: ['star github support us like rate review feedback open source'], render: () =>
+        <Button onClick={() => window.dispatchEvent(new CustomEvent(OPEN_STAR_EVENT))} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{t('star_action')}</Button> }] : []),
+      { kind: 'control', id: 'feedback', title: feedback.title, description: feedback.prompt, text: ['feedback bug issue report suggestion problem github'], render: ({ hintId }) =>
+        <Button onClick={() => window.dispatchEvent(new CustomEvent(OPEN_FEEDBACK))} aria-describedby={hintId} sx={{ ...TONAL_BUTTON_SX, width: CONTROL_WIDTH }}>{feedback.title}</Button> },
       { kind: 'link', id: 'privacy-policy', to: '/privacy', title: t('settings_privacy_policy_title'), description: t('settings_privacy_policy_hint'), text: ['privacy policy data legal gdpr personal information'] },
       { kind: 'link', id: 'terms', to: '/usage', title: t('settings_terms_title'), description: t('settings_terms_hint'), text: ['terms of use conditions legal agreement licence license'] },
     ] },

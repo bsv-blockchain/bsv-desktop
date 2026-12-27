@@ -1,3 +1,4 @@
+import { identonym } from '../../../components/sigil/identityDisplay'
 /**
  * Pay as steps (after Phantom's send and Rabby's staged send): Who → How much → Review → Sent,
  * all in the one panel. Kept pure so the routing can be tested without a DOM.
@@ -130,7 +131,7 @@ export function whoLists(contacts: Contact[], recents: RecentRecipient[], query 
     .filter(row => {
       if (!needle) return true
       const contact = contactFor(row.recipient)
-      return contact ? matchesContact(contact, query) : row.name.toLowerCase().includes(needle) || row.recipient.toLowerCase().includes(needle)
+      return contact ? matchesContact(contact, query) : identonym(row.recipient).includes(needle) || row.name.toLowerCase().includes(needle) || row.recipient.toLowerCase().includes(needle)
     })
     .slice(0, o.recents ?? 5)
   const others = matching.filter(contact => !contact.favourite && !recent.some(row => sameRecipient(row.recipient, contact.recipient))).slice(0, o.contacts ?? 30)

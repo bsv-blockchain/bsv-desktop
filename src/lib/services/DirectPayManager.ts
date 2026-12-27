@@ -379,7 +379,7 @@ export class DirectPayManager extends EventEmittable<{ changed: DirectPaySnapsho
     try {
       // onPayment only: payment requests sent over a live session are dropped unanswered.
       await client.startReceiving({
-        onPayment: (p, ctx) => this._onPayment(o, p, ctx?.note),
+        onPayment: (p, ctx) => this._onPayment(o, p, ctx?.note, ctx?.txid),
         onError: e => console.warn('[DirectPayManager] Inbound direct payment session failed:', e)
       })
       // The status follows the relay's connection (see _relayChanged), or the message box's
@@ -515,7 +515,7 @@ export class DirectPayManager extends EventEmittable<{ changed: DirectPaySnapsho
   }
 
   /** Takes a payment into the wallet; a throw becomes a `rejected` ack for the payer. */
-  private async _onPayment(o: DirectPayStartOptions, p: IncomingPayment, note?: string): Promise<PaymentDecision> {
+  private async _onPayment(o: DirectPayStartOptions, p: IncomingPayment, note?: string, txid?: string): Promise<PaymentDecision> {
     let release: (() => void) | undefined
     try {
       release = beginUserWalletOperation()
@@ -540,7 +540,7 @@ export class DirectPayManager extends EventEmittable<{ changed: DirectPaySnapsho
         const current = this._started?.options
         if (current && isSameWallet(current, o)) this._set({ ...this._snapshot, received: this._snapshot.received + 1 })
         // `status` tells the page whether the wallet took it or only kept it (final review D6).
-        window.dispatchEvent(new CustomEvent('direct-payment-received', { detail: { amount: p.token.amount, sender: p.sender, status: receipt.status } }))
+        window.dispatchEvent(new CustomEvent('direct-payment-received', { detail: { amount: p.token.amount, sender: p.sender, status: receipt.status, txid } }))
       }
     } catch (e) {
       console.warn('[DirectPayManager] Could not announce a received direct payment:', e)

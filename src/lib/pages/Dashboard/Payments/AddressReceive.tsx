@@ -3,6 +3,7 @@ import { Alert, Box, Button, CircularProgress, Stack, TextField, Typography } fr
 
 import { P2PKH, PrivateKey, PublicKey, Utils } from '@bsv/sdk'
 import { QRCodeSVG } from 'qrcode.react'
+import { showArrival } from '../../../components/outcome/arrival'
 import { useTranslation } from 'react-i18next'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
 import CopyTextButton from '../CopyTextButton'
@@ -70,7 +71,7 @@ export default function AddressReceive({ identity, onSuccess }: { identity: stri
       release = beginUserWalletOperation()
       const remembered = JSON.parse(localStorage.getItem(storageKey) || '[]')
       const dates = [...new Set([date, ...Array.from({ length: 4 }, (_, i) => addressDate(i)), ...(Array.isArray(remembered) ? remembered : [])])] as string[]
-      let count = 0
+      let count = 0, amount = 0, lastTxid = ''
       for (const value of dates) {
         if (!mounted.current) return
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) continue
@@ -92,11 +93,17 @@ export default function AddressReceive({ identity, onSuccess }: { identity: stri
           const accepted = await wallet.internalizeAction({ tx: tx.toAtomicBEEF(), description: 'Received BSV at address', outputs: relevant.map((output: any) => ({ outputIndex: output.tx_pos, protocol: 'wallet payment' as const, paymentRemittance: { senderIdentityKey: new PrivateKey(1).toPublicKey().toString(), derivationPrefix: prefixFor(value), derivationSuffix: SUFFIX } })), labels: ['legacy', 'inbound', paymentAddress, `ts:${Date.now()}`, ...payerLabel(tx, chain)] }, adminOriginator)
           if (!accepted.accepted) throw new Error(tRef.current('addrrecv_not_accepted'))
           count++
+          lastTxid = txid
+          for (const output of relevant) amount += tx.outputs[output.tx_pos].satoshis!
         }
       }
       if (!mounted.current) return
       setChecked(true)
-      if (count) { window.dispatchEvent(new CustomEvent('balance-changed')); onSuccess(tRef.current(count === 1 ? 'addrrecv_received_one' : 'addrrecv_received_many', { count })) }
+      if (count) {
+        window.dispatchEvent(new CustomEvent('balance-changed'))
+        const message = tRef.current(count === 1 ? 'addrrecv_received_one' : 'addrrecv_received_many', { count })
+        if (!Number.isSafeInteger(amount) || amount <= 0 || !showArrival({ amount, message: count > 1 ? message : undefined, txid: count === 1 ? lastTxid : undefined })) onSuccess(message)
+      }
     } catch (error) { if (mounted.current) setError((error as Error).message || tRef.current('addrrecv_check_failed')) } finally { release?.(); inFlight.current = false; if (mounted.current) setChecking(false) }
   }, [wallet, switchingNetwork, storageKey, date, derive, chain, adminOriginator, onSuccess])
   useEffect(() => { if (!address) return; void check(); const timer = setInterval(() => { if (!document.hidden) void check() }, 30_000); return () => clearInterval(timer) }, [address, check])

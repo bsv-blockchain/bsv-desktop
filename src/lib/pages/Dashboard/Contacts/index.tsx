@@ -1,3 +1,4 @@
+import { personLabel } from '../../../components/sigil/identityDisplay'
 /**
  * Contacts: the people and addresses this wallet pays.
  *
@@ -207,7 +208,7 @@ export default function Contacts() {
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="subtitle2" noWrap>{label}</Typography>
                 <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
-                  {[contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
+                  {[contact.badgeLabel, contact.kind === 'address' ? t('contacts_kind_address') : '', contact.kind === 'identity' || contact.name ? shortRecipient(contact.recipient) : ''].filter(Boolean).join(' · ')}
                 </Typography>
               </Box>
             </Box>
@@ -232,12 +233,12 @@ export default function Contacts() {
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.25 }}>{t('contacts_suggested_hint')}</Typography>
       <Paper sx={{ borderRadius: 4, overflow: 'hidden' }}>
         <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>{suggestions.map(row => {
-          const label = row.name || shortRecipient(row.recipient)
+          const label = personLabel(row.recipient, row.name)
           return <Stack component="li" key={row.recipient} direction="row" alignItems="center" gap={2} sx={{ px: 2, py: 1.25 }}>
             <ContactAvatar contact={{ name: row.name, recipient: row.recipient, kind: row.kind }} size={36} />
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <Typography variant="body2" fontWeight={600} noWrap>{label}</Typography>
-              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{row.kind === 'address' ? t('contacts_kind_address') : t('contacts_kind_identity')}{row.name ? ` · ${shortRecipient(row.recipient)}` : ''}</Typography>
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{row.kind === 'address' ? t('contacts_kind_address') : t('contacts_kind_identity')}{row.kind === 'identity' || row.name ? ` · ${shortRecipient(row.recipient)}` : ''}</Typography>
             </Box>
             <Button size="small" startIcon={<PersonAddOutlineIcon />} aria-label={t('contacts_save_name', { name: label })} onClick={() => setAdding({ recipient: row.recipient, name: row.name || undefined, source: 'suggested' })}
               sx={{ borderRadius: 999, px: 1.5, color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary } }}>{t('contacts_save')}</Button>

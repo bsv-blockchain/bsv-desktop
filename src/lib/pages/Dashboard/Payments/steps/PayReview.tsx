@@ -1,3 +1,5 @@
+import { identonym, personLabel } from '../../../../components/sigil/identityDisplay'
+import IdentifierRow from '../../../../components/sigil/IdentifierRow'
 import React, { type Ref } from 'react'
 import { Alert, Box, Button, Stack, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
@@ -13,7 +15,6 @@ import { fallbackPrompt, type FallbackReason } from '../payFlow'
 import StepHeader from './StepHeader'
 
 const row = { bgcolor: (theme: any) => theme.tokens.fillTertiary, borderRadius: 2.5, p: 2 }
-const short = (value: string) => `${value.slice(0, 12)}…${value.slice(-6)}`
 
 /** One line of the summary: what it is on the left, the figure on the right. */
 function Line({ term, children, strong = false }: { term: string; children: React.ReactNode; strong?: boolean }) {
@@ -73,11 +74,13 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
       <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', minHeight: 20 }}><AmountDisplay counterpart>{review.amount}</AmountDisplay></Typography>
     </Box>
     <Box sx={{ ...row, display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>
-      <SigilFace recipient={review.target.recipient} kind={review.target.kind} photo={photo} />
+      <SigilFace recipient={review.target.recipient} kind={review.target.kind} photo={photo} size={48} />
       <Box sx={{ minWidth: 0 }}>
         <Typography variant="body2" color="text.secondary">{t(review.target.kind === 'identity' ? 'payy_to_identity' : 'payy_to_address')}</Typography>
-        {review.target.kind === 'identity' && review.name !== short(review.target.recipient) && <Typography variant="subtitle1" sx={{ mt: .5 }}>{review.name}</Typography>}
-        <Typography variant="body2" sx={{ fontFamily: theme => theme.fonts.mono, mt: .5, wordBreak: 'break-all' }}>{review.target.recipient}</Typography>
+        {review.target.kind === 'identity' ? <>
+          <Typography variant="subtitle1" sx={{ mt: .5 }}>{personLabel(review.target.recipient, review.name)}</Typography>
+          <IdentifierRow value={review.target.recipient} showName={review.name !== identonym(review.target.recipient)} />
+        </> : <Typography variant="body2" sx={{ fontFamily: theme => theme.fonts.mono, mt: .5, wordBreak: 'break-all' }}>{review.target.recipient}</Typography>}
       </Box>
     </Box>
     <Box component="dl" sx={{ m: 0, px: 0.5 }}>

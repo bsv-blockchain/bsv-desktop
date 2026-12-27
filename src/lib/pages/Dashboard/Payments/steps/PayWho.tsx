@@ -1,3 +1,4 @@
+import { personLabel } from '../../../../components/sigil/identityDisplay'
 import React, { type ReactNode, type Ref } from 'react'
 import { Box, ButtonBase, IconButton, Stack, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
@@ -10,7 +11,7 @@ import { tonal } from '../groupStyles'
 import { relativeTime, type WhoRow } from '../payStepsModel'
 import StepHeader from './StepHeader'
 
-const label = (row: WhoRow) => row.name || shortRecipient(row.recipient)
+const label = (row: WhoRow) => personLabel(row.recipient, row.name)
 const focusRing = (theme: Theme) => ({ outline: '2px solid', outlineColor: theme.tokens.focusRing, outlineOffset: -2 })
 /** A person in a list: the whole row is the button. */
 const rowButton = (theme: Theme) => ({
@@ -102,7 +103,7 @@ export default function PayWho({ headingRef, search, offer, chosen, lists, onPic
             <SigilFace recipient={row.recipient} kind={row.kind} photo={row.photo} size={36} />
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>{label(row)}</Typography>
-              <Typography variant="caption" color="text.secondary" noWrap component="p">{row.kind === 'address' ? t('contacts_badge_address') : row.name ? shortRecipient(row.recipient) : t('contacts_badge')}</Typography>
+              <Typography variant="caption" color="text.secondary" noWrap component="p">{row.kind === 'address' ? t('contacts_badge_address') : shortRecipient(row.recipient)}</Typography>
             </Box>
           </ButtonBase>
         </Box>)}

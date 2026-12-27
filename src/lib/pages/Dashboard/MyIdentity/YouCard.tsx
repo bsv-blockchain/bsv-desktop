@@ -1,3 +1,4 @@
+import { chosenName } from '../../../components/sigil/identityDisplay'
 /**
  * "This is you": the wallet's avatar and name, its identity key (short, copy, QR to scan), one
  * plain line on what the key is, and whether people can find this wallet by it (with the same
@@ -11,7 +12,7 @@ import IdentifierTerm from '../../../components/identifier/IdentifierTerm'
 import { QRCodeSVG } from 'qrcode.react'
 
 import BottomSheet from '../../../components/BottomSheet'
-import CopyButton from '../../../components/CopyButton'
+import IdentifierRow from '../../../components/sigil/IdentifierRow'
 import WalletAvatar from '../../../components/WalletAvatar'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
 import { CheckmarkCircleIcon, QrCodeOutlineIcon, SearchIcon } from '../../../components/icons'
@@ -19,7 +20,6 @@ import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
 import { toast } from '../../../utils/toast'
 import { WalletContext } from '../../../WalletContext'
 
-const short = (key: string) => `${key.slice(0, 10)}…${key.slice(-8)}`
 
 export default function YouCard({ identityKey }: { identityKey: string }) {
   const { t } = useTranslation()
@@ -27,7 +27,7 @@ export default function YouCard({ identityKey }: { identityKey: string }) {
   const [qr, setQr] = useState(false)
   const [busy, setBusy] = useState(false)
   const ready = !!identityKey && identityKey !== '...'
-  const name = activeProfile?.name || t('home_my_wallet')
+  const name = chosenName(activeProfile?.name) || t('home_my_wallet')
   const discoverable = useMessageBox && !!messageBoxUrl
 
   const makeFindable = async () => {
@@ -41,13 +41,12 @@ export default function YouCard({ identityKey }: { identityKey: string }) {
   return <Paper component="section" aria-labelledby="identity-you-name" elevation={0} sx={{ p: 3, borderRadius: 4, bgcolor: 'background.paper', mb: 3 }}>
     <Stack direction={{ xs: 'column', sm: 'row' }} gap={2.5} alignItems={{ sm: 'center' }}>
       <Stack direction="row" gap={2} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
-        <WalletAvatar name={name} size={56} />
+        <WalletAvatar name={name} identityKey={identityKey} size={56} />
         <Box sx={{ minWidth: 0 }}>
           <Typography id="identity-you-name" variant="h4" component="h2" noWrap>{name}</Typography>
           {ready
             ? <Stack direction="row" alignItems="center" gap={0.25}>
-                <Typography variant="body2" color="text.secondary" title={identityKey} sx={{ fontFamily: theme => theme.fonts.mono }}>{short(identityKey)}</Typography>
-                <CopyButton value={identityKey} label={t('a11y_identity_copy_everyday_key')} copiedMessage={t('home_identity_copied')} />
+                <IdentifierRow value={identityKey} showName own copyLabel={t('a11y_identity_copy_everyday_key')} copiedMessage={t('home_identity_copied')} />
               </Stack>
             : <SkeletonRegion label={t('identity_loading_key')} sx={{ mt: 0.75 }}><SkeletonBlock width={200} height={14} /></SkeletonRegion>}
         </Box>
@@ -72,8 +71,7 @@ export default function YouCard({ identityKey }: { identityKey: string }) {
         {/* QR codes stay dark on a white tile in both modes so they scan. */}
         <Box sx={{ p: 2, bgcolor: '#fff', borderRadius: 3 }}><QRCodeSVG value={identityKey} size={220} level="M" marginSize={1} role="img" aria-label={t('identity_qr_title')} /></Box>
         <Stack direction="row" alignItems="center" gap={0.5}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontFamily: theme => theme.fonts.mono }}>{short(identityKey)}</Typography>
-          <CopyButton value={identityKey} label={t('a11y_identity_copy_everyday_key')} copiedMessage={t('home_identity_copied')} />
+          <IdentifierRow value={identityKey} showName own copyLabel={t('a11y_identity_copy_everyday_key')} copiedMessage={t('home_identity_copied')} />
         </Stack>
       </Stack>
     </BottomSheet>

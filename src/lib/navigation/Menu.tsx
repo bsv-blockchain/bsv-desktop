@@ -1,3 +1,4 @@
+import { groupedIdentifier } from '../components/sigil/identityDisplay'
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, NavLink, useHistory, useLocation } from 'react-router-dom'
 
@@ -527,7 +528,7 @@ export default function Menu({ menuOpen, setMenuOpen, layout, expanded, onToggle
             <ListItemButton aria-current={profile.active ? 'true' : undefined} aria-keyshortcuts={shortcut ? ariaKeyShortcuts(shortcut, mac) : undefined} disabled={busy} onClick={() => profile.active ? setProfileOpen(false) : void switchProfile(profile)}
               sx={{ borderRadius: 2, gap: 1.5, py: 1, pr: 2 + tools * 5 + (profile.active ? 3.5 : 0), ...(profile.active ? { bgcolor: theme => theme.tokens.fillSecondary, '&:hover': { bgcolor: theme => theme.tokens.fill } } : {}) }}>
               <WalletAvatar name={profile.name} identityKey={profile.identityKey} size={40} />
-              <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${profile.identityKey?.slice(0, 8)}…${profile.identityKey?.slice(-6)}${profileNetworkNote(profile)}`} secondaryTypographyProps={{ title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
+              <ListItemText primary={profile.name} primaryTypographyProps={{ fontWeight: profile.active ? 600 : 500, noWrap: true }} secondary={`${groupedIdentifier(profile.identityKey ?? '')}${profileNetworkNote(profile)}`} secondaryTypographyProps={{ noWrap: true, title: profile.identityKey, sx: { fontFamily: theme => theme.fonts.mono } }} />
               {shortcut && <ShortcutKeys shortcut={shortcut} />}
             </ListItemButton>
           </ListItem>

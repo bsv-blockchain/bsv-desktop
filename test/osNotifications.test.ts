@@ -30,10 +30,10 @@ describe('when to notify', () => {
 })
 
 describe('names', () => {
-  it('prefers the contact name, then the overlay name, then a short key', () => {
+  it('prefers the contact name, then the overlay name, then the identonym', () => {
     expect(senderLabel(KEY, ' Alice ', 'alice@overlay')).toBe('Alice')
     expect(senderLabel(KEY, '', 'Bob')).toBe('Bob')
-    expect(senderLabel(KEY)).toBe(`${KEY.slice(0, 10)}…${KEY.slice(-4)}`)
+    expect(senderLabel(KEY)).toBe('~winwer-milnet')
   })
 
   it('shows apps by host', () => {

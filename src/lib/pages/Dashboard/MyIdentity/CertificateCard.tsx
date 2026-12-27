@@ -1,3 +1,4 @@
+import { personLabel } from '../../../components/sigil/identityDisplay'
 import React, { useState, useEffect, useContext } from 'react'
 import {
   Card,
@@ -330,11 +331,11 @@ const CertificateCard: React.FC<CertificateCardProps> = ({
         </Box>
       </Box>
 
-      {/* Who issued it, by name when it is a certifier you trust (else their sigil and short key). */}
+      {/* Who issued it, by name when it is a certifier you trust (else their identicon and identonym). */}
       <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1.25 }}>
         <SigilFace recipient={certificate.certifier} kind="identity" photo={issuer?.iconUrl || undefined} size={24} />
         <Typography variant="body2" color="text.secondary" noWrap title={certificate.certifier}>
-          {t('identity_cert_issued_by', { name: issuer?.name || `${certificate.certifier.slice(0, 8)}…${certificate.certifier.slice(-6)}` })}
+          {t('identity_cert_issued_by', { name: personLabel(certificate.certifier, issuer?.name) })}
         </Typography>
       </Stack>
 

@@ -79,7 +79,7 @@ describe('MessageBoxAutoReceiver', () => {
     expect(client.listIncomingPayments).toHaveBeenCalledWith(HOST)
     expect(client.acceptPayment).toHaveBeenCalledTimes(2)
     expect(receiver.records().map(r => [r.messageId, r.status, r.amount])).toEqual([['m2', 'received', 2500], ['m1', 'received', 1000]])
-    expect(announced()).toEqual([{ amount: 1000, sender: a.sender }, { amount: 2500, sender: b.sender }])
+    expect(announced()).toEqual([{ amount: 1000, sender: a.sender, txid: a.txid }, { amount: 2500, sender: b.sender, txid: b.txid }])
     expect(events.filter(e => e.type === 'balance-changed')).toHaveLength(2)
     expect(JSON.parse(local.get(recordsStorageKey(IDENTITY, CHAIN))!)).toEqual(receiver.records())
     expect(changed).toHaveBeenLastCalledWith(receiver.records())
@@ -112,7 +112,7 @@ describe('MessageBoxAutoReceiver', () => {
     await vi.waitFor(() => expect(receiver.records()).toHaveLength(1))
 
     expect(client.acceptPayment).toHaveBeenCalledWith(p)
-    expect(announced()).toEqual([{ amount: 700, sender: p.sender }])
+    expect(announced()).toEqual([{ amount: 700, sender: p.sender, txid: p.txid }])
     await receiver.stop()
   })
 
@@ -157,7 +157,7 @@ describe('MessageBoxAutoReceiver', () => {
     expect(client.findIncomingPaymentsByMessageId).toHaveBeenCalledWith('m1', HOST)
     expect(receiver.records()).toEqual([expect.objectContaining({ messageId: 'm1', status: 'received' })])
     expect(receiver.records()[0].error).toBeUndefined()
-    expect(announced()).toEqual([{ amount: 1200, sender: p.sender }])
+    expect(announced()).toEqual([{ amount: 1200, sender: p.sender, txid: p.txid }])
     await receiver.stop()
   })
 

@@ -56,7 +56,7 @@ describe('the Payments page notice for a direct payment that arrived', () => {
 describe('the payer\'s side of a delivered direct payment', () => {
   it('says it is in their wallet only when their wallet took it', () => {
     expect(payerReceipt('accepted')).toBe('It is in their wallet.')
-    expect(payerReceipt('received')).toBe('Their wallet received it but has not added it yet. Their wallet is retrying automatically and adds it once it can verify it.')
+    expect(payerReceipt('received')).toBe('Their wallet received the payment and is retrying verification automatically.')
   })
 })
 

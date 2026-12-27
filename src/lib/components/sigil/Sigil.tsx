@@ -9,7 +9,7 @@ import sigil from '@urbit/sigil-js/core'
  */
 export default function Sigil({ point, size, foreground, background }: { point: string; size: number; foreground: string; background: string }) {
   const svg = useMemo(() => {
-    try { return sigil({ point, size, foreground, background, detail: 'none', space: 'default' }) } catch { return null }
+    try { return sigil({ point, size, foreground, background, detail: size < 48 ? 'none' : 'default', space: 'default' }) } catch { return null }
   }, [point, size, foreground, background])
   if (!svg) return null
   return <Box aria-hidden="true" sx={{ width: size, height: size, lineHeight: 0, '& svg': { width: size, height: size } }} dangerouslySetInnerHTML={{ __html: svg }} />

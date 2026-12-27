@@ -1,3 +1,4 @@
+import { identonym } from '../../../components/sigil/identityDisplay'
 import React, { useEffect, useState } from 'react'
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Paper, Typography } from '@mui/material'
 import { group, groupRow, SectionHead } from './groupStyles'
@@ -7,7 +8,7 @@ import { dismissKeptDirectPayment, listKeptDirectPayments, subscribeKeptDirectPa
 import type { KeptDirectPaymentInfo, KeptDirectPaymentsList } from './directPayments'
 import { canDismissKept, dismissConfirmText, KEPT_UNREADABLE, keptStatusText, keptUnknownText, recoveryDetails } from './directReceipts'
 
-const short = (value: string) => `${value.slice(0, 12)}…${value.slice(-6)}`
+const short = (value: string) => identonym(value) || `${value.slice(0, 12)}…${value.slice(-6)}`
 
 /**
  * Direct payments this wallet acknowledged as received but has not added yet (see

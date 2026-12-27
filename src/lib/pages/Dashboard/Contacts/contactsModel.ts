@@ -1,3 +1,4 @@
+import { chosenName, groupedIdentifier, identonym, isIdentifier, personLabel } from '../../../components/sigil/identityDisplay'
 /**
  * The address book, kept pure so it can be tested.
  *
@@ -40,11 +41,12 @@ const SOURCES: readonly ContactSource[] = ['manual', 'scan', 'pay', 'search', 's
 
 export const contactId = (contact: Pick<Contact, 'recipient'>) => contact.recipient.toLowerCase()
 export const sameRecipient = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-export const shortRecipient = (value: string) => value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value
-export const contactLabel = (contact: Pick<Contact, 'name' | 'recipient'>) => contact.name.trim() || shortRecipient(contact.recipient)
+export const shortRecipient = (value: string) => isIdentifier(value) ? groupedIdentifier(value) : value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value
+export const contactLabel = (contact: Pick<Contact, 'name' | 'recipient' | 'certifiedName'>) => personLabel(contact.recipient, contact.name, contact.certifiedName)
 
 /** A name to keep: trimmed, no control characters, not too long. Blank stays blank (the label then falls back). */
 export function cleanName(name: string): string {
+  name = chosenName(name)
   return Array.from(name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, NAME_MAX).join('')
 }
 
@@ -59,7 +61,7 @@ export function kindOf(recipient: string): ContactKind | null {
 export function toStored(contact: Contact): { identity: DisplayableIdentity; metadata: Record<string, unknown> } {
   const key = contact.recipient.toLowerCase()
   return {
-    identity: { name: contactLabel(contact), avatarURL: contact.avatarURL ?? '', abbreviatedKey: `${key.slice(0, 10)}...`, identityKey: key, badgeIconURL: '', badgeLabel: contact.badgeLabel ?? '', badgeClickURL: '' },
+    identity: { name: cleanName(contact.name), avatarURL: contact.avatarURL ?? '', abbreviatedKey: shortRecipient(key), identityKey: key, badgeIconURL: '', badgeLabel: contact.badgeLabel ?? '', badgeClickURL: '' },
     metadata: { favourite: contact.favourite, source: contact.source, addedAt: contact.addedAt, ...(contact.certifiedName ? { certifiedName: contact.certifiedName } : {}) },
   }
 }
@@ -122,7 +124,7 @@ export function sortContacts(list: Contact[], locale?: string): Contact[] {
 export function matchesContact(contact: Contact, query: string): boolean {
   const needle = query.trim().toLowerCase().replace(/^@/, '')
   if (!needle) return true
-  const haystack = [contact.name, contact.certifiedName, contact.badgeLabel].filter(Boolean).join(' ').toLowerCase()
+  const haystack = [contact.name, contact.certifiedName, contact.badgeLabel, identonym(contact.recipient)].filter(Boolean).join(' ').toLowerCase()
   return needle.split(/\s+/).every(word => haystack.includes(word)) || contact.recipient.toLowerCase().includes(needle)
 }
 

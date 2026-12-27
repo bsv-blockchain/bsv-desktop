@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../../../components/sigil/identityDisplay'
 /**
  * Settings → Your devices (docs/copy-to-phone.md §3.1): the phones this wallet was copied to, and
  * Copy to phone.
@@ -50,7 +51,7 @@ type FileState =
   | { phase: 'hidden', made: MadeCopyFile, fileName: string, deleted?: boolean }
   | { phase: 'error' }
 
-const short = (key: string) => key ? `${key.slice(0, 6)}…${key.slice(-6)}` : ''
+const short = (key: string) => key && isIdentifier(key) ? groupedIdentifier(key) : key ? `${key.slice(0, 6)}…${key.slice(-6)}` : ''
 const backSx = { color: 'text.secondary', marginInlineStart: -1, mb: 2, gap: 0.75, '& .MuiButton-startIcon': { m: 0 } } as const
 
 export default function YourDevices () {

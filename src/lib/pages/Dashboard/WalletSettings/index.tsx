@@ -1,3 +1,4 @@
+import { chosenName } from '../../../components/sigil/identityDisplay'
 /**
  * Wallet settings: what belongs to the open wallet (its profile, backup, identity, message box,
  * storage and app permissions), apart from Settings, which hold for every wallet on this device.
@@ -7,7 +8,6 @@
 import { useContext, useMemo, useState } from 'react'
 import { useHistory } from 'react-router-dom'
 import { Box, Button, IconButton, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material'
-import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
 
 import { WalletContext } from '../../../WalletContext'
@@ -15,7 +15,7 @@ import RemoveWalletDialog from '../../../components/RemoveWalletDialog'
 import LeaveTryOutDialog from '../../../components/LeaveTryOutDialog'
 import TryOutChip from '../../../components/tryout/TryOutChip'
 import { isTryOutWallet } from '../../../services/walletCheck/tryOutMarker'
-import CopyButton from '../../../components/CopyButton'
+import IdentifierRow from '../../../components/sigil/IdentifierRow'
 import WalletAvatar from '../../../components/WalletAvatar'
 import ProfileColorPicker from './ProfileColorPicker'
 import { ProfileAutoLockControl, ProfileNotificationsControl } from './ProfileOverrides'
@@ -23,7 +23,7 @@ import { getWalletBackupTime } from '../../../services/walletCheck/backupMarker'
 import { ChatbubbleOutlineIcon, CloudUploadOutlineIcon, IdCardOutlineIcon, PeopleOutlineIcon, PersonCircleOutlineIcon, ShieldCheckmarkOutlineIcon, OptionsOutlineIcon, PhonePortraitOutlineIcon } from '../../../components/icons'
 import { usePageCommands } from '../../../components/shell/commands'
 import { parseBackupTime } from '../Settings/settingsHub'
-import { SettingsSection, shortKey, TONAL_BUTTON_SX, type SectionSpec } from '../Settings/settingsRows'
+import { SettingsSection, TONAL_BUTTON_SX, type SectionSpec } from '../Settings/settingsRows'
 import { useFocusTarget } from '../Settings/useFocusTarget'
 import { OPEN_WALLET_PROFILES_EVENT } from '../../../navigation/sidebarState'
 import { MAX_PROFILE_NAME_LENGTH, MnemonicProfileWalletManager } from '../../../services/MnemonicProfileWalletManager'
@@ -43,7 +43,7 @@ export default function WalletSettings() {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [savingName, setSavingName] = useState(false)
   const saveName = async () => {
-    const name = (renaming ?? '').trim().slice(0, 60)
+    const name = chosenName(renaming).slice(0, 60)
     if (!activeProfile || !name || savingName) return
     if (name === activeProfile.name) { setRenaming(null); return }
     setSavingName(true)
@@ -69,7 +69,7 @@ export default function WalletSettings() {
   const tryOut = isTryOutWallet(activeProfile?.id) && !(activeProfile?.id?.length && getWalletBackupTime(activeProfile.id))
   const networkName = networks[chain] || chain
   const storageLabel = useRemoteStorage ? t('settings_v2_storage_remote') : t('settings_v2_storage_local')
-  const profileName = activeProfile?.name || t('home_my_wallet')
+  const profileName = chosenName(activeProfile?.name) || t('home_my_wallet')
   const identityKey = activeProfile?.identityKey || ''
   const openProfiles = () => window.dispatchEvent(new CustomEvent(OPEN_WALLET_PROFILES_EVENT))
   // ?focus=wallet-rename (from Settings search): land on that control.
@@ -132,9 +132,9 @@ export default function WalletSettings() {
           <Box sx={{ flex: 1, minWidth: 0 }}>
             {renaming !== null
               ? <Box component="form" onSubmit={event => { event.preventDefault(); void saveName() }} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, maxWidth: 420 }}>
-                  <TextField size="small" autoFocus fullWidth value={renaming} onChange={event => setRenaming(event.target.value)} disabled={savingName} inputProps={{ maxLength: managers.walletManager instanceof MnemonicProfileWalletManager ? MAX_PROFILE_NAME_LENGTH : 60, 'aria-label': t('wallet_rename_label') }}
+                  <TextField size="small" autoFocus fullWidth value={renaming} error={!!renaming.trim() && !chosenName(renaming)} helperText={renaming.trim() && !chosenName(renaming) ? t('identity_name_reserved') : undefined} onChange={event => setRenaming(event.target.value)} disabled={savingName} inputProps={{ maxLength: managers.walletManager instanceof MnemonicProfileWalletManager ? MAX_PROFILE_NAME_LENGTH : 60, 'aria-label': t('wallet_rename_label') }}
                     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} />
-                  <IconButton type="submit" aria-label={t('wallet_rename_save')} disabled={!renaming.trim() || savingName}><CheckmarkIcon /></IconButton>
+                  <IconButton type="submit" aria-label={t('wallet_rename_save')} disabled={!chosenName(renaming) || savingName}><CheckmarkIcon /></IconButton>
                   <IconButton aria-label={t('wallet_rename_cancel')} onClick={() => setRenaming(null)} disabled={savingName}><CloseIcon /></IconButton>
                 </Box>
               : <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
@@ -144,8 +144,7 @@ export default function WalletSettings() {
                 </Stack>}
             <Typography variant="body2" color="text.secondary">{networkName} · {storageLabel}</Typography>
             {identityKey && <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.25 }}>
-              <Typography variant="caption" color="text.secondary" title={identityKey} sx={{ fontFamily: th => th.fonts.mono }}><Box component="span" sx={visuallyHidden}>{t('settings_v2_identity_key')}: </Box>{shortKey(identityKey)}</Typography>
-              <CopyButton value={identityKey} label={t('cmd_identity_copy_key')} />
+              <IdentifierRow value={identityKey} showName own copyLabel={t('cmd_identity_copy_key')} />
             </Stack>}
           </Box>
         </Stack>

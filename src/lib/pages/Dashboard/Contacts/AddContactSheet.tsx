@@ -1,3 +1,4 @@
+import { personLabel } from '../../../components/sigil/identityDisplay'
 /**
  * Add a contact: find a person by name (their identity certificates), or paste or scan their
  * identity key, payment link or BSV address, then name them. Opened empty from Contacts, or
@@ -89,12 +90,13 @@ export default function AddContactSheet({ open, onClose, initial, onOpenContact 
     if (reason !== 'input') return
     setWho(value); setPicked(null); setError('')
     if (adopt(value, 'manual')) { search.handleInputChange(null, '', 'clear'); return }
-    search.handleInputChange(null, CODE_LIKE.test(value) ? '' : value, CODE_LIKE.test(value) ? 'clear' : 'input')
+    const query = CODE_LIKE.test(value) ? '' : cleanName(value)
+    search.handleInputChange(null, query, query ? 'input' : 'clear')
   }
   const choose = (option: DisplayableIdentity) => {
     setPicked({ recipient: option.identityKey.toLowerCase(), kind: 'identity', certifiedName: option.name || undefined, avatarURL: option.avatarURL || undefined, badgeLabel: option.badgeLabel || undefined })
-    setWho(option.name || shortRecipient(option.identityKey)); setSource('search'); setError('')
-    if (!nameTouched.current && option.name) setName(option.name)
+    setWho(personLabel(option.identityKey, option.name)); setSource('search'); setError('')
+    if (!nameTouched.current && option.name) setName(cleanName(option.name))
   }
 
   const existing = picked ? findContact(contacts, picked.recipient) : undefined
@@ -102,7 +104,7 @@ export default function AddContactSheet({ open, onClose, initial, onOpenContact 
   const options = useMemo(() => search.identities.filter(option => !identity || !sameRecipient(option.identityKey, identity)), [search.identities, identity])
 
   const submit = async () => {
-    if (!picked || existing || own || saving) return
+    if (!picked || existing || own || saving || (!!name.trim() && !cleanName(name))) return
     const contact: Contact = { kind: picked.kind, recipient: picked.recipient, name: cleanName(name), favourite: false, source, addedAt: Date.now(), ...(picked.certifiedName ? { certifiedName: picked.certifiedName } : {}), ...(picked.avatarURL ? { avatarURL: picked.avatarURL } : {}), ...(picked.badgeLabel ? { badgeLabel: picked.badgeLabel } : {}) }
     setSaving(true); setError('')
     try {
@@ -117,21 +119,21 @@ export default function AddContactSheet({ open, onClose, initial, onOpenContact 
 
   return <>
     <BottomSheet open={open && !scan} onClose={onClose} busy={saving} width="xs" title={cleanName(name) ? t('contacts_save_title', { name: cleanName(name) }) : t('contacts_add_title')} /* names who is being saved once they have a name */
-      actions={<Button size="large" variant="contained" fullWidth disabled={!picked || !!existing || own || saving} onClick={() => void submit()}>{saving ? t('contacts_saving') : t('contacts_save')}</Button>}>
+      actions={<Button size="large" variant="contained" fullWidth disabled={!picked || !!existing || own || saving || (!!name.trim() && !cleanName(name))} onClick={() => void submit()}>{saving ? t('contacts_saving') : t('contacts_save')}</Button>}>
       <Box component="form" onSubmit={event => { event.preventDefault(); void submit() }}>
         <Stack spacing={2}>
           <Autocomplete freeSolo options={options} loading={search.isLoading} inputValue={who} value={null} filterOptions={list => list}
-            getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || shortRecipient(option.identityKey)}
+            getOptionLabel={(option: any) => typeof option === 'string' ? option : personLabel(option.identityKey, option.name)}
             onInputChange={changeWho} onChange={(_, value) => { if (value && typeof value !== 'string') choose(value) }}
             noOptionsText={t('contacts_add_no_people')}
             renderOption={(props, option) => <li {...props} key={option.identityKey}>
               <Box sx={{ mr: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={'identity'} photo={option.avatarURL || undefined} size={34} /></Box>
-              <Box><Typography variant="subtitle2">{option.name || shortRecipient(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, shortRecipient(option.identityKey)].filter(Boolean).join(' · ')}</Typography></Box>
+              <Box><Typography variant="subtitle2">{personLabel(option.identityKey, option.name)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, shortRecipient(option.identityKey)].filter(Boolean).join(' · ')}</Typography></Box>
             </li>}
             renderInput={params => <TextField {...params} autoFocus={!initial} label={t('contacts_add_who')}
               error={!!error} helperText={error || undefined}
               InputProps={{ ...params.InputProps, endAdornment: <>{search.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}<IconButton aria-label={t('contacts_scan')} title={t('contacts_scan')} sx={{ mr: .5 }} onClick={() => setScan(true)}><QrCodeOutlineIcon /></IconButton></> }} />} />
-          <TextField label={t('contacts_name_field')} value={name} onChange={event => { setName(event.target.value); nameTouched.current = true }} inputProps={{ maxLength: NAME_MAX }} autoFocus={!!initial}  />
+          <TextField label={t('contacts_name_field')} error={!!name.trim() && !cleanName(name)} helperText={name.trim() && !cleanName(name) ? t('identity_name_reserved') : undefined} value={name} onChange={event => { setName(event.target.value); nameTouched.current = true }} inputProps={{ maxLength: NAME_MAX }} autoFocus={!!initial}  />
           {existing && <Alert severity="info" action={onOpenContact && <Button color="inherit" size="small" onClick={() => { onClose(); onOpenContact(existing) }}>{t('contacts_open')}</Button>}>{t('contacts_already_saved', { name: contactLabel(existing) })}</Alert>}
           {own && <Alert severity="warning">{t('contacts_own_identity')}</Alert>}
           {picked && !existing && !own && <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 0.5 }}>

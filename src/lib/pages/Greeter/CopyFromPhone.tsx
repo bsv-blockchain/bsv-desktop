@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../../components/sigil/identityDisplay'
 /**
  * Copy from phone (docs/copy-to-phone.md §3.2): this computer shows a code, the phone scans it
  * (Settings → Your devices → Copy to computer), the person checks the matching code and taps
@@ -22,7 +23,7 @@ import CopyProgress from '../../components/walletCopy/CopyProgress'
 import { startCopyFromPhone, type CopyFromPhoneControl, type CopyFromPhoneState, type ReceivedWallet } from '../../services/walletCopy/desktopReceiver'
 import { keepTogether } from '../../services/walletCopy/devices'
 
-const short = (key: string) => key ? `${key.slice(0, 6)}…${key.slice(-6)}` : ''
+const short = (key: string) => key && isIdentifier(key) ? groupedIdentifier(key) : key ? `${key.slice(0, 6)}…${key.slice(-6)}` : ''
 /** errors where the two devices didn't reach each other (the tips can help) */
 const CONNECTION_ERRORS = ['no-network', 'internal', 'protocol', 'storage']
 const networkName = (chain: string | undefined, t: (k: string) => string) => chain === 'main' ? t('cfp_network_main') : t('cfp_network_test')

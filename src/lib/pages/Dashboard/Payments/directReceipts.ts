@@ -26,7 +26,7 @@ export function receivedNotice(r: { amount?: unknown; status?: unknown; requeste
 /** What the payer is told after delivering a direct payment, from the payee's acknowledgement. */
 export function payerReceipt(status: 'accepted' | 'received' | 'rejected'): string {
   if (status === 'accepted') return 'It is in their wallet.'
-  return 'Their wallet received it but has not added it yet. Their wallet is retrying automatically and adds it once it can verify it.'
+  return 'Their wallet received the payment and is retrying verification automatically.'
 }
 
 /** A kept payment's line in the Payments page's list of payments not yet in the wallet. */

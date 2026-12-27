@@ -1,3 +1,4 @@
+import { isIdentifier } from '../../../components/sigil/identityDisplay'
 /**
  * An app's page, as the stores show one: banner (if the listing has one), icon, name and
  * publisher, the one action (Get, or Open once you use it) and Manage access, then the full
@@ -12,7 +13,8 @@ import type { WalletInterface } from '@bsv/sdk'
 import BottomSheet from '../../../components/BottomSheet'
 import AppTile from '../../../components/AppTile'
 import { InformationCircleOutlineIcon, OpenOutlineIcon, SettingsOutlineIcon, ShieldCheckmarkOutlineIcon } from '../../../components/icons'
-import CopyButton from '../../../components/CopyButton'
+import IdentifierRow from '../../../components/sigil/IdentifierRow'
+import SigilFace from '../../../components/sigil/SigilFace'
 import { identityName } from '../../../utils/identityNames'
 import { WalletContext } from '../../../WalletContext'
 import { categoryLabel, isNew, launchableUrl, type AppCard } from './appsModel'
@@ -125,8 +127,8 @@ export default function AppDetailsSheet({ app, connected, onClose, onOpen, onMan
         </Typography>
         {view.publisher && <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.25 }}>
           <Typography variant="caption">{t('apps_details_publisher_key')}</Typography>
-          <Typography variant="caption" title={view.publisher} sx={{ fontFamily: theme => theme.fonts.mono, color: 'text.primary' }}>{view.publisher.slice(0, 8)}…{view.publisher.slice(-6)}</Typography>
-          <CopyButton value={view.publisher} label={t('apps_details_copy_publisher_key')} sx={{ p: 0.25, '& svg': { fontSize: 14 } }} />
+          {isIdentifier(view.publisher) && <SigilFace recipient={view.publisher} kind="identity" size={32} />}
+          <IdentifierRow value={view.publisher} showName={isIdentifier(view.publisher)} copyLabel={t('apps_details_copy_publisher_key')} />
         </Stack>}
       </Box>
     </Stack>

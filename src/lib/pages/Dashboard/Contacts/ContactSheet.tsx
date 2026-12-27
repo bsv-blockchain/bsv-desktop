@@ -1,3 +1,5 @@
+import { identonym } from '../../../components/sigil/identityDisplay'
+import IdentifierRow from '../../../components/sigil/IdentifierRow'
 /**
  * One contact: who they are, Pay and Request, star, rename, copy their key or address, the
  * payments between you (with what they add up to), and Remove (with Undo). What people come for
@@ -72,7 +74,7 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
   const both = canFindReceived(view)
   const totals = contactTotals(sent.actions)
   const amount = (sats: number) => masked ? <Box component="span" role="img" aria-label={t('home_balance_hidden')}>•••</Box> : <AmountDisplay>{sats}</AmountDisplay>
-  const rename = () => run(async () => { const next = cleanName(name); if (next !== view.name) await save({ ...view, name: next }); setRenaming(false) })
+  const rename = () => run(async () => { const next = cleanName(name); if (name.trim() && !next) return; if (next !== view.name) await save({ ...view, name: next }); setRenaming(false) })
   const star = () => run(() => save({ ...view, favourite: !view.favourite }))
   const drop = () => run(async () => {
     await remove(view)
@@ -85,8 +87,8 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
       <ContactAvatar contact={view} size={64} />
       {renaming
         ? <Box component="form" onSubmit={event => { event.preventDefault(); void rename() }} sx={{ display: 'flex', gap: 0.5, alignItems: 'center', width: '100%', maxWidth: 360 }}>
-            <TextField size="small" label={t('contacts_name')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: NAME_MAX }} />
-            <IconButton type="submit" aria-label={t('contacts_rename_save')} disabled={busy}><CheckmarkIcon /></IconButton>
+            <TextField size="small" label={t('contacts_name')} error={!!name.trim() && !cleanName(name)} helperText={name.trim() && !cleanName(name) ? t('identity_name_reserved') : undefined} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(false) } }} autoFocus fullWidth disabled={busy} inputProps={{ maxLength: NAME_MAX }} />
+            <IconButton type="submit" aria-label={t('contacts_rename_save')} disabled={busy || (!!name.trim() && !cleanName(name))}><CheckmarkIcon /></IconButton>
             <IconButton aria-label={t('contacts_rename_cancel')} onClick={() => setRenaming(false)} disabled={busy}><CloseIcon /></IconButton>
           </Box>
         : <Stack direction="row" alignItems="center" spacing={0.5}>
@@ -109,15 +111,17 @@ export default function ContactSheet({ contact, onClose, onPay, onRequest }: {
       </Tooltip>
     </Stack>
 
-    {/* The whole row copies; the key is cut in the middle so both ends can be checked. */}
-    <ButtonBase onClick={() => void copyFromCommand(view.recipient, t)} aria-label={t(view.kind === 'identity' ? 'contacts_copy_key' : 'contacts_copy_address')}
+    {view.kind === 'identity' ? <Box sx={{ mt: 2, px: 2, py: 1, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+      <Typography variant="caption" fontWeight={600}>{t('contacts_kind_identity_key')}</Typography>
+      <IdentifierRow value={view.recipient} showName={label !== identonym(view.recipient)} />
+    </Box> : <ButtonBase onClick={() => void copyFromCommand(view.recipient, t)} aria-label={t('contacts_copy_address')}
       sx={{ mt: 3, width: '100%', display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, borderRadius: 3, textAlign: 'left', bgcolor: theme => theme.tokens.fillTertiary, '&:hover': { bgcolor: theme => theme.tokens.fillSecondary }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="caption" color="text.secondary">{t(view.kind === 'identity' ? 'contacts_kind_identity_key' : 'contacts_kind_address')}</Typography>
+        <Typography variant="caption" color="text.secondary">{t('contacts_kind_address')}</Typography>
         <Typography variant="body2" title={view.recipient} sx={{ fontFamily: theme => theme.fonts.mono }}>{view.recipient.length > 30 ? `${view.recipient.slice(0, 14)}…${view.recipient.slice(-14)}` : view.recipient}</Typography>
       </Box>
       <CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 18, color: 'text.secondary' }} />
-    </ButtonBase>
+    </ButtonBase>}
 
     {/* Whether they may send you payment requests (the message box's allow / block), for people only. */}
     {view.kind === 'identity' && requests.available && <Stack component="label" direction="row" alignItems="center" gap={2} sx={{ mt: 1.5, px: 2, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary, cursor: 'pointer' }}>

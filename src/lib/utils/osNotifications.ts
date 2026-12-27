@@ -1,3 +1,4 @@
+import { isIdentifier, personLabel } from '../components/sigil/identityDisplay'
 /**
  * System notifications while BSV Browser isn't in front (hidden in the tray, minimized or behind
  * another app): payments received, payment requests and approvals apps ask for. The rules (when
@@ -35,8 +36,9 @@ export function shouldNotify({ enabled, inFront, supported }: { enabled: boolean
   return enabled && supported && !inFront
 }
 
-/** A sender's name: their contact name, else their name on the identity overlay, else a short key. */
+/** A sender's name: their contact name, else their name on the identity overlay, else their identonym. */
 export function senderLabel(identityKey: string, contactName?: string, overlayName?: string): string {
+  if (isIdentifier(identityKey)) return personLabel(identityKey, contactName, overlayName)
   const named = (contactName || '').trim() || (overlayName || '').trim()
   if (named) return named
   return identityKey.length > 16 ? `${identityKey.slice(0, 10)}…${identityKey.slice(-4)}` : identityKey

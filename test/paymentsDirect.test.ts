@@ -64,8 +64,8 @@ describe('Payments page wiring', () => {
     expect(page).not.toMatch(/aria-label="Delivery"/)
     expect(page).not.toMatch(/DELIVERY_HELP|useState<Delivery>|Delivery: /)
     expect(page).not.toMatch(/Confirm & send/)
-    expect(page).toMatch(/setReview\(\{ target, amount: sendAmount!, name: recipientLabel \|\| short\(target\.recipient\) \}\)/)
-    expect(page).toMatch(/request, name: short\(request\.sender\) \}\)/)
+    expect(page).toMatch(/setReview\(\{ target, amount: sendAmount!, name: target\.kind === 'identity' \? personLabel\(target\.recipient, targetContact\?\.name, recipientLabel, targetContact\?\.certifiedName\) : recipientLabel \|\| short\(target\.recipient\) \}\)/)
+    expect(page).toMatch(/request, name: personLabel\(request\.sender, findContact\(contacts, request\.sender\)\?\.name\) \}\)/)
   })
 
   it('pays live first through payIdentity, and pays requests and the fallback through the message box only', () => {
@@ -77,7 +77,8 @@ describe('Payments page wiring', () => {
     expect(page).toMatch(/const messageBox = messageBoxAvailable \? async \(\) => \{/)
     expect(page).toMatch(/const outcome = await payIdentity\(\{ direct, messageBox, name: review\.name \}\)/)
     expect(page).toMatch(/if \(outcome\.kind === 'ask_fallback'\) \{ setFallback\(outcome\.reason\); return \}/)
-    expect(page).toMatch(/t\('payy_paid_live', \{ name: review\.name, amount: formatAmount\(review\.amount\) \}\)/)
+    expect(page).toContain("pendingCredit ? payerReceipt('received') : ''")
+    expect(page).toContain("t('payy_sent_message_box')")
   })
 
   it('sends a live payment with deliverDirect, saving the row before broadcast, marking it delivered, cancellable', () => {
@@ -240,8 +241,8 @@ describe('a payment error is shown once', () => {
   it('Send: Review payment and Review & pay start without the last attempt\'s error', () => {
     const page = read('index.tsx')
     expect(page).toMatch(/onClick=\{openReview\}>\{t\('paystep_next'\)\}<\/Button>/)
-    expect(page).toMatch(/setNotice\(''\); setError\(''\); setReview\(\{ target, amount: sendAmount!, name: recipientLabel \|\| short\(target\.recipient\) \}\)/)
-    expect(page).toMatch(/onClick=\{\(\) => \{ setError\(''\); setReview\(\{ target: \{ kind: 'identity', recipient: request\.sender \}, amount: request\.amount, request, name: short\(request\.sender\) \}\) \}\}>\{t\('payy_review_pay'\)\}<\/Button>/)
+    expect(page).toMatch(/setNotice\(''\); setError\(''\); setReview\(\{ target, amount: sendAmount!, name: target\.kind === 'identity' \? personLabel\(target\.recipient, targetContact\?\.name, recipientLabel, targetContact\?\.certifiedName\) : recipientLabel \|\| short\(target\.recipient\) \}\)/)
+    expect(page).toMatch(/onClick=\{\(\) => \{ setError\(''\); setReview\(\{ target: \{ kind: 'identity', recipient: request\.sender \}, amount: request\.amount, request, name: personLabel\(request\.sender, findContact\(contacts, request\.sender\)\?\.name\) \}\) \}\}>\{t\('payy_review_pay'\)\}<\/Button>/)
   })
 
   // Clearing the error drops its "do not send a new payment"; the review says it itself instead.

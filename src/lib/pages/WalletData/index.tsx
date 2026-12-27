@@ -1,3 +1,4 @@
+import { groupedIdentifier } from '../../components/sigil/identityDisplay'
 import { useContext, useEffect, useRef, useState } from 'react'
 import InfoPopover from '../../components/InfoPopover'
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, Link as MuiLink, Paper, Stack, TextField, Typography, alpha } from '@mui/material'
@@ -179,7 +180,7 @@ export default function WalletData() {
         <Typography variant="body2" color="text.secondary">{[job.summary.chain === 'main' ? 'Mainnet' : job.summary.chain, `${job.summary.totalRecords.toLocaleString()} records`, job.summary.pendingTransactions ? `${job.summary.pendingTransactions} waiting to confirm` : ''].filter(Boolean).join(' · ')}</Typography>
         <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 0.75 }}>
           <SigilFace recipient={job.summary.identityKey} kind="identity" size={20} />
-          <Typography variant="caption" color="text.secondary" title={job.summary.identityKey} sx={{ fontFamily: theme => theme.fonts.mono }}>{`${job.summary.identityKey.slice(0, 10)}…${job.summary.identityKey.slice(-8)}`}{match(job) ? ' · this wallet' : ''}</Typography>
+          <Typography variant="caption" color="text.secondary" title={job.summary.identityKey} sx={{ fontFamily: theme => theme.fonts.mono }}>{groupedIdentifier(job.summary.identityKey)}{match(job) ? ' · this wallet' : ''}</Typography>
         </Stack>
         <Box component="details" sx={{ mt: 1, '& > summary': { cursor: 'pointer', typography: 'caption', color: 'text.secondary' } }}>
           <Typography component="summary">What’s in it</Typography>

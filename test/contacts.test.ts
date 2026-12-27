@@ -18,7 +18,7 @@ describe('contacts: kinds and names', () => {
   it('keeps names tidy and falls back to the short key', () => {
     expect(cleanName('  Rosa \n  Parks\u0000 ')).toBe('Rosa Parks')
     expect(cleanName('x'.repeat(80))).toHaveLength(60)
-    expect(contactLabel(person('', 'b'))).toBe(`${key('b').slice(0, 8)}…${key('b').slice(-6)}`)
+    expect(contactLabel(person('', 'b'))).toBe('~hobdet-pilrym')
     expect(contactInitials(person('Rosa Parks', 'c'))).toBe('RP')
     expect(contactInitials({ ...shop, name: '' })).toBe('1B')
   })

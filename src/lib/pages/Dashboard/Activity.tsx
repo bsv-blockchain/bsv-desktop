@@ -1,3 +1,4 @@
+import { identonym } from '../../components/sigil/identityDisplay'
 /**
  * Activity: every payment and app action in this wallet, newest first.
  *
@@ -340,7 +341,7 @@ export default function Activity() {
   const { noteOf, notes } = useActionNotes()
   const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
   const statusLabel = (status: string) => { const keys = statusKeys(status); return keys ? t(keys.label) : '' }
-  const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action), noteOf(action.txid)] }
+  const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), identonym(who.counterparty?.value ?? ''), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action), noteOf(action.txid)] }
   // Tab counts and the sheet's counts are both of what the other filters leave.
   const advancedOnly = useMemo(() => visibleActivity(actions, 'all', '', undefined, advanced, undefined, dates), [actions, advanced, dates])
   const counts = useMemo(() => countByFilter(advancedOnly), [advancedOnly])

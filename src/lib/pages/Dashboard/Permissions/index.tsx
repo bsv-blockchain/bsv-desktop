@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../../../components/sigil/identityDisplay'
 /**
  * All app permissions: every grant every app holds, on one page, to review and take back
  * (after Rabby's approvals page and 1Password's Watchtower).
@@ -50,7 +51,7 @@ import {
   type PermissionFilter, type PermissionRow,
 } from './permissionsModel'
 
-const abbreviate = (key: string) => (key.length <= 13 ? key : `${key.slice(0, 8)}…${key.slice(-4)}`)
+const abbreviate = (key: string) => key && isIdentifier(key) ? groupedIdentifier(key) : (key.length <= 13 ? key : `${key.slice(0, 8)}…${key.slice(-4)}`)
 const isParty = (counterparty?: string) => !!counterparty && !['self', 'anyone', ''].includes(counterparty)
 
 /** A basket's registry name, else its own. */

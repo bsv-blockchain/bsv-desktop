@@ -9,6 +9,7 @@
  * nothing covers an open approval or a payment in progress.
  */
 import { useContext, useEffect, useMemo, useRef } from 'react'
+import { showArrival } from './outcome/arrival'
 import { toast, type Id } from '../utils/toast'
 import { TOAST_LINE_PX } from './themeTypography'
 import { useTheme } from '@mui/material'
@@ -54,8 +55,12 @@ export default function PaymentToasts() {
 
   useEffect(() => {
     const arrival = (live: boolean) => (event: Event) => {
-      const detail = ((event as CustomEvent).detail ?? {}) as { amount?: unknown; sender?: unknown; status?: unknown }
-      if (live && detail.status !== undefined && detail.status !== 'accepted') { toast.warning(receivedNotice(detail).text); return }
+      const detail = ((event as CustomEvent).detail ?? {}) as { amount?: unknown; sender?: unknown; status?: unknown; txid?: unknown }
+      const pending = live && detail.status !== 'accepted'
+      const txid = typeof detail.txid === 'string' && /^[a-f0-9]{64}$/i.test(detail.txid) ? detail.txid : undefined
+      if (validAmount(detail.amount) && showArrival({ amount: detail.amount, pending, txid,
+        sender: typeof detail.sender === 'string' ? detail.sender : undefined })) return
+      if (live && detail.status !== 'accepted') { toast.warning(receivedNotice(detail).text); return }
       if (!validAmount(detail.amount)) return
       // BSV Browser's receive tone, once for a burst; in the background the system notification sounds instead (utils/paymentSounds.ts).
       playPaymentSound('receive', { systemNotice: shouldNotify({ enabled: readNotificationsEnabled() && !notificationsMuted(), inFront: windowInFront(typeof document === 'undefined' ? undefined : document), supported: typeof Notification === 'function' }) })

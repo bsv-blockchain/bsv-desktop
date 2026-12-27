@@ -1,3 +1,4 @@
+import { chosenName, personLabel } from '../../../components/sigil/identityDisplay'
 /**
  * Who can send you payment requests: the people allowed or blocked, and a way to add someone. Opened
  * from the foot of Payments' Requests tab.
@@ -44,8 +45,8 @@ export default function RequestPermissionsSheet({ open, onClose }: { open: boole
     const people = sortContacts(contacts.filter(contact => contact.kind === 'identity' && (!typed || matchesContact(contact, typed)))).slice(0, 6)
       .map(contact => ({ identityKey: contact.recipient, name: contactLabel(contact), avatarURL: contact.avatarURL, note: t('contacts_badge') }))
     const found = search.identities.filter(option => !people.some(person => sameRecipient(person.identityKey, option.identityKey)))
-      .map(option => ({ identityKey: option.identityKey.toLowerCase(), name: option.name || shortRecipient(option.identityKey), avatarURL: option.avatarURL, note: option.badgeLabel }))
-    const pasted = IDENTITY_KEY.test(typed) && ![...people, ...found].some(option => sameRecipient(option.identityKey, typed)) ? [{ identityKey: typed.toLowerCase(), name: nameOf(typed) || shortRecipient(typed), note: t('contacts_kind_identity_key') }] : []
+      .map(option => ({ identityKey: option.identityKey.toLowerCase(), name: personLabel(option.identityKey, option.name), avatarURL: option.avatarURL, note: option.badgeLabel }))
+    const pasted = IDENTITY_KEY.test(typed) && ![...people, ...found].some(option => sameRecipient(option.identityKey, typed)) ? [{ identityKey: typed.toLowerCase(), name: personLabel(typed, nameOf(typed)), note: t('contacts_kind_identity_key') }] : []
     return [...people, ...found, ...pasted].filter(option => !identity || !sameRecipient(option.identityKey, identity))
   }, [contacts, search.identities, text, identity, t]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -59,7 +60,7 @@ export default function RequestPermissionsSheet({ open, onClose }: { open: boole
   const pick = (option: Option) => { setText(''); search.handleInputChange(null, '', 'clear'); void change(option.identityKey, !anyone, option.name) } // with anyone allowed, adding someone means blocking them
   const adoptScan = (value: string) => {
     setScan(false)
-    try { const target = parsePaymentTarget(value, chain); if (target.kind === 'identity') pick({ identityKey: target.recipient.toLowerCase(), name: nameOf(target.recipient) || shortRecipient(target.recipient) }); else toast.error(t('requests_need_identity')) }
+    try { const target = parsePaymentTarget(value, chain); if (target.kind === 'identity') pick({ identityKey: target.recipient.toLowerCase(), name: personLabel(target.recipient, nameOf(target.recipient)) }); else toast.error(t('requests_need_identity')) }
     catch (problem) { toast.error((problem as Error).message) }
   }
 
@@ -78,7 +79,7 @@ export default function RequestPermissionsSheet({ open, onClose }: { open: boole
         </Stack>
         <Autocomplete freeSolo options={options} loading={search.isLoading} inputValue={text} value={null} filterOptions={list => list} openOnFocus
           getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name}
-          onInputChange={(_, value, reason) => { if (reason !== 'input' && reason !== 'clear') return; setText(value); const query = value.trim(); search.handleInputChange(null, query && !IDENTITY_KEY.test(query) ? query : '', query ? 'input' : 'clear') }}
+          onInputChange={(_, value, reason) => { if (reason !== 'input' && reason !== 'clear') return; setText(value); const query = chosenName(value); search.handleInputChange(null, query && !IDENTITY_KEY.test(query) ? query : '', query ? 'input' : 'clear') }}
           onChange={(_, value) => { if (value && typeof value !== 'string') pick(value) }}
           noOptionsText={t('requests_add_none')}
           renderOption={(props, option) => <li {...props} key={option.identityKey}>
@@ -93,7 +94,7 @@ export default function RequestPermissionsSheet({ open, onClose }: { open: boole
           : !sorted.length ? <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 2, textWrap: 'balance' }}>{anyone ? t('requests_who_empty_anyone') : t('requests_who_empty')}</Typography>
           : <Box component="ul" aria-label={t('requests_who_title')} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.5 }}>{sorted.map(row => {
             const contact = findContact(contacts, row.identityKey)
-            const name = contact ? contactLabel(contact) : shortRecipient(row.identityKey)
+            const name = contact ? contactLabel(contact) : personLabel(row.identityKey)
             return <Stack component="li" key={row.identityKey} direction="row" alignItems="center" gap={1.5} sx={{ px: 1, py: 1, borderRadius: 2, '&:hover': { bgcolor: theme => theme.tokens.fillTertiary } }}>
               <ContactAvatar contact={contact ?? { name: '', recipient: row.identityKey, kind: 'identity' }} size={36} />
               <Box sx={{ flex: 1, minWidth: 0 }}>

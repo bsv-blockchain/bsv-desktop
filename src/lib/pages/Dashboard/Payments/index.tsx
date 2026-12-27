@@ -1,3 +1,5 @@
+import IdentifierRow from '../../../components/sigil/IdentifierRow'
+import { chosenName, groupedIdentifier, identonym, isIdentifier, personLabel } from '../../../components/sigil/identityDisplay'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 
@@ -75,7 +77,12 @@ import PayWho from './steps/PayWho'
 import PayAmount from './steps/PayAmount'
 import PayReview from './steps/PayReview'
 import { usePaymentAuth } from '../../../components/paymentAuth/usePaymentAuth'
-import PaySent, { type SentPayment } from './steps/PaySent'
+import PaymentOutcome from '../../../components/outcome/PaymentOutcome'
+import { listenForArrivals, type Arrival } from '../../../components/outcome/arrival'
+import { addressOutcome, paymentState, outcomeCopy } from '../../../components/outcome/outcomePolicy'
+import { getWalletBackupTime } from '../../../services/walletCheck/backupMarker'
+import { playPaymentSound } from '../../../sounds/playPaymentSound'
+import PaySent, { sentState, type SentPayment } from './steps/PaySent'
 import GetPaidAmount from './steps/GetPaidAmount'
 
 /** Cards sit on the canvas without borders; rows inside them use a quiet fill instead of an outline. */
@@ -83,7 +90,7 @@ const card = { borderRadius: 4, p: 3, boxShadow: 'none', bgcolor: 'background.pa
 const row = { bgcolor: (theme: any) => theme.tokens.fillTertiary, borderRadius: 2.5, p: 2 }
 /** The amount is the one big thing on Send (Revolut): large, tabular figures. */
 const bigAmount = { '& input': { fontVariantNumeric: 'tabular-nums', fontSize: 36, fontWeight: 600, letterSpacing: '-0.4px', py: 2, textAlign: 'center' }, '& .MuiInputAdornment-root .MuiTypography-root': { fontSize: 18, fontWeight: 500 } }
-const short = (value: string) => `${value.slice(0, 12)}…${value.slice(-6)}`
+const short = (value: string) => identonym(value) || `${value.slice(0, 12)}…${value.slice(-6)}`
 const LIVE_DOT = { on: 'success.main', off: 'text.disabled', starting: 'text.secondary', error: 'error.main' } as const
 /** `name`: who is being paid, as the page shows them (their name, or their short key). */
 type Review = { target: PaymentTarget; amount: number; request?: IncomingPaymentRequest; name: string }
@@ -134,6 +141,20 @@ export default function Payments() {
   /** A link or code carried its amount: the review opens as soon as it can. */
   const [wantReview, setWantReview] = useState(false)
   /** The payment just made, for the Sent step. */
+  const [arrival, setArrival] = useState<Arrival | null>(null)
+  const arrivalHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { if (arrival) arrivalHeading.current?.focus() }, [arrival])
+  useEffect(() => { setArrival(null) }, [wallet, chain, tab])
+  useEffect(() => {
+    if (tab !== 'receive' || arrival || !wallet || switchingNetwork || busy) return
+    let claimed = false
+    return listenForArrivals(value => {
+      if (claimed) return false
+      claimed = true
+      setArrival(value)
+      return true
+    })
+  }, [tab, arrival, wallet, switchingNetwork, busy])
   const [paid, setPaid] = useState<SentPayment | null>(null)
   /** The payer's own note (live payments carry it; see deliverDirect). */
   const [payNote, setPayNote] = useState('')
@@ -301,7 +322,7 @@ export default function Payments() {
     let direct = false
     try { parsePaymentTarget(value, chain); direct = true } catch { direct = /^[a-z][a-z0-9+.-]*:/i.test(value) || /^(0[23][a-f0-9]{10,}|[1mn][1-9A-HJ-NP-Za-km-z]{24,})$/i.test(value) }
     // A pasted identity key is still looked up, so its owner's name can be shown and chosen.
-    const search = !direct || IDENTITY_KEY.test(value.trim())
+    const search = !!chosenName(value) && (!direct || IDENTITY_KEY.test(value.trim()))
     identitySearch.handleInputChange(null, search ? value : '', search ? 'input' : 'clear')
   }
   /**
@@ -439,14 +460,14 @@ export default function Payments() {
     // keeps the review. Send to message box continues the payment already confirmed.
     if (!viaMessageBox && !(await payAuth.confirm({ satoshis: review.amount }))) return
     if (mutationLock.current) return
-    // A failed fallback keeps its prompt, so Send to message box can be tried again.
     mutationLock.current = true; setBusy(true); setError(''); setNotice(''); if (!viaMessageBox) setFallback(null)
     // Read before this payment can show up in the activity.
     const priorOutgoing = earlierOutgoing({ loaded: overview.balance !== null, actions: overview.actions, totalActions: overview.totalActions })
-    let prepared = false
+    let prepared = false, pendingCredit = false
+    let addressStatus: ReturnType<typeof addressOutcome> = {}
     /** The payment's transaction, once made: the sender's own note is kept on it in Activity. */
     let sentTxid: string | undefined
-    let sent = t('payy_sent')
+    let sent = ''
     let release: (() => void) | undefined
     const dial = new AbortController()
     try {
@@ -480,11 +501,14 @@ export default function Payments() {
         if (outcome.kind === 'ask_fallback' && prepared) throw new Error(t('payy_not_delivered_directly'))
         if (outcome.kind === 'ask_fallback') { setFallback(outcome.reason); return }
         if (outcome.kind === 'failed') throw new Error(outcome.message)
+        pendingCredit = outcome.kind === 'paid_live' && outcome.ackStatus !== 'accepted'
         sent = outcome.kind === 'paid_live'
-          ? `${t('payy_paid_live', { name: review.name, amount: formatAmount(review.amount) })}${outcome.ackStatus === 'accepted' ? '' : `. ${payerReceipt(outcome.ackStatus as 'received')}`}`
-          : t('payy_sent_message_box', { name: review.name })
+          ? pendingCredit ? payerReceipt('received') : ''
+          : t('payy_sent_message_box')
       } else {
-        await wallet.createAction({ description: 'Sent BSV to address', outputs: [{ lockingScript: new P2PKH().lock(review.target.recipient).toHex(), satoshis: review.amount, outputDescription: 'BSV payment' }], labels: ['legacy', 'outbound', toAddressLabel(review.target.recipient)] }, adminOriginator)
+        const action = await wallet.createAction({ description: 'Sent BSV to address', outputs: [{ lockingScript: new P2PKH().lock(review.target.recipient).toHex(), satoshis: review.amount, outputDescription: 'BSV payment' }], labels: ['legacy', 'outbound', toAddressLabel(review.target.recipient)] }, adminOriginator)
+        sentTxid = action.txid
+        addressStatus = addressOutcome(sentTxid, action.sendWithResults)
       }
       rememberPaid(review)
       // The note goes on this payment in your own Activity too (it reaches them with a live payment).
@@ -493,14 +517,25 @@ export default function Payments() {
       // The Sent step says it; someone not saved yet is offered Save as contact, by the name they were paid by.
       const savedContact = findContact(contacts, review.target.recipient)
       const offerName = review.name !== short(review.target.recipient) && !savedContact ? review.name : ''
-      setPaid({ recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
+      const repeat = recents.some(row => sameRecipient(row.recipient, review.target.recipient))
+      setPaid({ ...addressStatus, pending: pendingCredit, txid: sentTxid, repeat, recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
       setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setMaxFound(null); setPayNote(''); setNoteOpen(false); setPayStep('sent'); setNotice(sent)
-      setCelebrate(noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
+      setCelebrate(!pendingCredit && !addressStatus.uncertain && addressStatus.broadcast !== false && noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)
       const shown = message === INSUFFICIENT_FUNDS ? t('pay_insufficient_funds') : plainWalletError(message, t)
-      setError(prepared ? t('payy_saved_retry', { problem: shown }) : shown); if (prepared) setReview(null)
+      if (prepared) {
+        setPaid({ uncertain: true, recipient: review.target.recipient, kind: review.target.kind, name: review.name,
+          amount: review.amount, txid: sentTxid, message: t('payy_saved_retry', { problem: shown }) })
+        setCelebrate(false)
+        setReview(null)
+        setRecipient('')
+        setRecipientLabel('')
+        setAmount(null)
+        setPayNote('')
+        setPayStep('sent')
+      } else setError(shown)
     } finally { release?.(); mutationLock.current = false; setBusy(false) }
   }
   const cancelReaching = () => { if (!dialAbort.current) return; setCancelling(true); dialAbort.current.abort() }
@@ -549,7 +584,7 @@ export default function Payments() {
   const canReview = !!target && !ownIdentity && validAmount(sendAmount) && !busy && !switchingNetwork && !!identity && !(target.kind === 'identity' && !!identityIssue)
   const openReview = () => {
     if (!target || !canReview) return
-    setWantReview(false); setNotice(''); setError(''); setReview({ target, amount: sendAmount!, name: recipientLabel || short(target.recipient) })
+    setWantReview(false); setNotice(''); setError(''); setReview({ target, amount: sendAmount!, name: target.kind === 'identity' ? personLabel(target.recipient, targetContact?.name, recipientLabel, targetContact?.certifiedName) : recipientLabel || short(target.recipient) })
     if (!sameRecipient(keyCheckFor.current, target.recipient)) startKeyCheck(target.recipient)
   }
   /** A saved person: check, without holding anything up, that their certified name still leads to this key (see keyCheck.ts). */
@@ -593,15 +628,15 @@ export default function Payments() {
    */
   const recipientChip = (() => {
     if (!target) return { recipient: '', kind: 'identity' as const, name: '', detail: '' }
-    const shortId = short(target.recipient)
+    const shortId = isIdentifier(target.recipient) ? groupedIdentifier(target.recipient) : short(target.recipient)
     // This wallet itself (it can't be paid; step 1 says so): its own name, not its id.
     if (ownIdentity) return { recipient: target.recipient, kind: target.kind, name: activeProfile?.name || t('home_my_wallet'), detail: t('paystep_own_wallet_detail'), photo: undefined }
-    const named = [recipientLabel, targetContact?.name].find(name => !!name && name !== shortId && name !== target.recipient)
+    const named = target.kind === 'identity' ? personLabel(target.recipient, targetContact?.name, recipientLabel, targetContact?.certifiedName) : targetContact?.name || recipientLabel
     return { recipient: target.recipient, kind: target.kind, name: named || shortId, detail: named ? shortId : t(target.kind === 'identity' ? 'payy_to_identity' : 'payy_to_address'), photo: targetContact?.avatarURL }
   })()
   // This wallet itself can't be paid: whatever the link or address asked, it stays on step 1 with the warning.
   const step = clampStep(payStep, { target: !!target && !ownIdentity, review: !!review, sent: !!paid })
-  const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : t('paystep_sent_title')
+  const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : paid ? outcomeCopy(i18n.language)[sentState(paid)] : t('paystep_sent_title')
   /** Whether a value chosen on step 1 needs its warning read first: a look-alike of someone known, an address never paid before, or this wallet itself. */
   const needsWarning = (value: string) => {
     try {
@@ -654,6 +689,20 @@ export default function Payments() {
   const startOver = () => { setPaid(null); setCelebrate(false); setNotice(''); setPayStep('who') }
   /** Pay again on Sent: the same person, on How much. */
   const payAgain = () => { if (!paid) return; const again = paid; setCelebrate(false); pickRow({ recipient: again.recipient, kind: again.kind, name: again.kind === 'identity' && again.name !== short(again.recipient) ? again.name : '' }) }
+  const paidContact = paid && findContact(contacts, paid.recipient)
+  const sender = arrival?.sender && IDENTITY_KEY.test(arrival.sender) ? arrival.sender : undefined
+  const senderContact = sender && findContact(contacts, sender)
+  const requestShare = (sats: number) => {
+    startOver()
+    setTab('receive')
+    setReceiveKind('wallet')
+    setRequestRecipient('')
+    setRequestDescription('')
+    setLinkNote('')
+    setRequestAmount(sats)
+    setGetPaidStep('share')
+    setRequestOpen(true)
+  }
   const saveSent = () => { if (paid?.saveAs) history.push(`/dashboard/contacts?add=${encodeURIComponent(paid.recipient)}${paid.saveAs.name ? `&name=${encodeURIComponent(paid.saveAs.name)}` : ''}`) }
   // A review opened from anywhere (Next, a link with an amount, a payment request) is step 3 of Pay.
   useEffect(() => { if (!review) return; setPaid(null); setPayStep('review'); if (tab !== 'send') setTab('send') }, [review]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -724,7 +773,7 @@ export default function Payments() {
   const issueAlerts = <>{ownIdentity && <Alert severity="warning">{t('payy_own_wallet')}</Alert>}{target?.kind === 'identity' && identityIssue && <Alert severity="warning">{identityIssue}</Alert>}</>
   /** The key check found this saved person's certified name on another key (said on steps 1 and 2, and in the review). */
   const keyChangedAlert = !review && keyCheck?.result === 'changed' && target && sameRecipient(keyCheck.recipient, target.recipient)
-    ? <Alert severity="warning" action={<Button color="inherit" size="small" disabled={busy} onClick={() => payNewKey(keyCheck.newKey)}>{t('contacts_key_use_new')}</Button>}>{t('contacts_key_changed', { name: recipientLabel || short(target.recipient), certified: keyCheck.newName })}</Alert>
+    ? <Alert severity="warning" action={<Button color="inherit" size="small" disabled={busy} onClick={() => payNewKey(keyCheck.newKey)}>{t('contacts_key_use_new')}</Button>}>{t('contacts_key_changed', { name: target.kind === 'identity' ? personLabel(target.recipient, targetContact?.name, recipientLabel, targetContact?.certifiedName) : recipientLabel || short(target.recipient), certified: keyCheck.newName })}</Alert>
     : null
   // What is waiting on the user, first thing on the page; each item moves to its card.
   const failedArrivals = messageBoxReceived.filter(record => record.status === 'failed').length
@@ -741,10 +790,13 @@ export default function Payments() {
     ...(failedArrivals ? [{ key: 'arrivals', tone: 'warning.main', label: t('payments_v2_status_arrivals', { count: failedArrivals }), show: () => { setInboxTab('arrived'); requestAnimationFrame(() => showCard(arrivedCard.current)) } }] : []),
   ]
   const mac = isMacPlatform()
+  const showingReceipt = tab === 'send' ? step === 'sent' : !!arrival
+  // Keep recovery and outstanding requests reachable while the receipt replaces payment setup.
+  const showInbox = !showingReceipt || !!failedArrivals || requests.length > 0 || !!inboxError
   if (!wallet) return <Alert severity="info">{t('payy_unlock')}</Alert>
   // The same page width as Wallet, Activity, Apps and Settings.
   return <Box sx={{ maxWidth: 880, pb: 5 }}>
-    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}><Box><Typography variant="h1">{t('a11y_page_payments')}</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>{t('payy_subtitle')}</Typography></Box>{/* Mainnet is the norm and the header says it; a test network is called out here too. The review always names the network. */}{chain !== 'main' && <Chip size="small" label={networkLabel(chain)} sx={theme => ({ ...tonal(theme), fontWeight: 600, color: 'warning.main', bgcolor: alpha(theme.palette.warning.main, 0.12) })} />}</Stack>
+    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}><Box><Typography variant="h1">{t('a11y_page_payments')}</Typography>{!showingReceipt && <Typography color="text.secondary" sx={{ mt: 1 }}>{t('payy_subtitle')}</Typography>}</Box>{/* Mainnet is the norm and the header says it; a test network is called out here too. The review always names the network. */}{chain !== 'main' && <Chip size="small" label={networkLabel(chain)} sx={theme => ({ ...tonal(theme), fontWeight: 600, color: 'warning.main', bgcolor: alpha(theme.palette.warning.main, 0.12) })} />}</Stack>
     {attention.length > 0
       ? <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mb: 3 }} aria-label={t('payments_v2_status_label')} component="nav">{attention.map(item => <Chip key={item.key} clickable onClick={item.show} label={item.label} icon={<Box component="span" aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: item.tone, ml: '10px !important' }} />} sx={{ bgcolor: 'background.paper', fontWeight: 500 }} />)}</Stack>
       : null}
@@ -752,13 +804,13 @@ export default function Payments() {
     {/* While the review step is open it shows the error itself. */}
     {error && !review && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
     {outboxUnreadable && <Alert severity="warning" sx={{ mb: 2 }}>{t('payy_outbox_unreadable')}</Alert>}
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.3fr) minmax(0, .9fr)' }, gap: 3, alignItems: 'start' }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: showingReceipt && !showInbox && !pending.length ? 'minmax(0, 506px)' : { xs: '1fr', lg: 'minmax(0, 1.3fr) minmax(0, .9fr)' }, justifyContent: 'center', gap: 3, alignItems: 'start' }}>
       {/* As wide as the page (880px, like the other views). */}
       <Paper elevation={0} sx={{ ...card, width: '100%' }}>
         {/* Pay and Get paid as two wide picture tabs: each takes half the width, its picture above its
             name, and the same sliding pill as every tab in the app marks the chosen one. Only the
             chosen picture moves. ⌘N and ⌘⇧N are on the tabs for assistive tech and in the menus. */}
-        <Tabs value={tab} onChange={(_, value) => { setTab(value); setError('') }} variant="fullWidth" aria-label={t('payy_options')}
+        {!showingReceipt && <Tabs value={tab} onChange={(_, value) => { setTab(value); setError('') }} variant="fullWidth" aria-label={t('payy_options')}
           sx={theme => ({ ...pillTabs(theme), alignSelf: 'stretch', mb: 3, borderRadius: 4, '& .MuiTabs-indicator': { ...(pillTabs(theme) as any)['& .MuiTabs-indicator'], borderRadius: 3.5 },
             '& .MuiTab-root': { ...(pillTabs(theme) as any)['& .MuiTab-root'], flex: 1, borderRadius: 3.5, py: 0.75, px: 1, minHeight: 0, gap: 0.25, fontSize: '0.95rem' },
             '& .MuiTab-root:not(.Mui-selected) .tab-art': { opacity: 0.55, filter: 'saturate(0.6)' }, '& .tab-art': { transition: 'opacity 200ms ease' } })}>
@@ -766,10 +818,10 @@ export default function Payments() {
             label={<Stack alignItems="center" gap={0.25} component="span"><Box className="tab-art" component="span" sx={{ display: 'block', maxWidth: '100%', overflow: 'hidden' }}><PayTabArt active={tab === 'send'} /></Box>{t('home_pay')}</Stack>} />
           <Tab value="receive" id="payments-tab-receive" aria-controls="payments-panel-receive" aria-keyshortcuts={ariaKeyShortcuts('mod+shift+N', mac)}
             label={<Stack alignItems="center" gap={0.25} component="span"><Box className="tab-art" component="span" sx={{ display: 'block', maxWidth: '100%', overflow: 'hidden' }}><GetPaidTabArt active={tab === 'receive'} /></Box>{t('home_get_paid')}</Stack>} />
-        </Tabs>
-        {tab === 'send' && <Box ref={sendPanel} role="tabpanel" id="payments-panel-send" aria-labelledby="payments-tab-send" onKeyDown={onPanelKeyDown}>
+        </Tabs>}
+        {tab === 'send' && <Box ref={sendPanel} role={showingReceipt ? 'region' : 'tabpanel'} id="payments-panel-send" aria-labelledby={showingReceipt ? 'paystep-sent-title' : 'payments-tab-send'} onKeyDown={onPanelKeyDown}>
           {step === 'who' && <PayWho headingRef={headings.who} step={1} total={PAY_STEPS.length} now={now} lists={lists} onPick={pickRow} onForget={row => forgetRecent({ ...row, lastAmount: row.lastAmount ?? 0, lastPaidAt: row.lastPaidAt ?? 0 })} pasteProblem={pasteProblem}
-            search={<Autocomplete freeSolo options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : option.name || short(option.identityKey)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') pickRow({ recipient: value.identityKey, kind: IDENTITY_KEY.test(value.identityKey) ? 'identity' : 'address', name: value.name }); else if (typeof value === 'string') continueWho() }} noOptionsText={t('payy_no_options')} renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ marginInlineEnd: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{option.name || short(option.identityKey)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, option.name ? short(option.identityKey) : ''].filter(Boolean).join(' · ') || t('contacts_kind_identity_key')}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label={t('payy_recipient')} placeholder={t('payy_recipient_placeholder')} error={!!recipient && !target && looksLikeCode} helperText={target ? undefined /* the card below says who it is */ : recipient ? looksLikeCode ? targetError : <Trans i18nKey="payy_recipient_choose" components={{ id: <IdentifierTerm about="theirs" /> }} /> : <Trans i18nKey="payy_recipient_help" components={{ id: <IdentifierTerm about="theirs" /> }} />} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}{/* Empty: scan a code from here (the clear button takes its place once something is typed). */}{!recipient && <Button size="small" onClick={() => setScan(true)} startIcon={<QrCodeOutlineIcon sx={{ fontSize: '18px !important' }} />} sx={{ ...tonal, marginInlineEnd: 0.5, flexShrink: 0, borderRadius: 99, px: 1.5, color: 'text.primary', whiteSpace: 'nowrap' }}>{t('paystep_scan')}</Button>}</> }} />} />}
+            search={<Autocomplete freeSolo options={recipientOptions} loading={identitySearch.isLoading} inputValue={recipientLabel || recipient} value={null} filterOptions={options => options} getOptionLabel={(option: any) => typeof option === 'string' ? option : personLabel(option.identityKey, option.name)} onInputChange={changeRecipient} onChange={(_, value) => { if (value && typeof value !== 'string') pickRow({ recipient: value.identityKey, kind: IDENTITY_KEY.test(value.identityKey) ? 'identity' : 'address', name: chosenName(value.name) }); else if (typeof value === 'string') continueWho() }} noOptionsText={t('payy_no_options')} renderOption={(props, option) => <li {...props} key={option.identityKey}><Box sx={{ marginInlineEnd: 1.5, display: 'flex' }}><SigilFace recipient={option.identityKey} kind={IDENTITY_KEY.test(option.identityKey) ? 'identity' : 'address'} photo={option.avatarURL || undefined} size={34} /></Box><Box><Typography variant="subtitle2">{personLabel(option.identityKey, option.name)}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{[option.badgeLabel, isIdentifier(option.identityKey) ? groupedIdentifier(option.identityKey) : short(option.identityKey)].filter(Boolean).join(' · ') || t('contacts_kind_identity_key')}</Typography></Box></li>} renderInput={params => <TextField {...params} inputRef={recipientInput} onFocus={offerClipboard} label={t('payy_recipient')} placeholder={t('payy_recipient_placeholder')} error={!!recipient && !target && looksLikeCode} helperText={target ? undefined /* the card below says who it is */ : recipient ? looksLikeCode ? targetError : <Trans i18nKey="payy_recipient_choose" components={{ id: <IdentifierTerm about="theirs" /> }} /> : <Trans i18nKey="payy_recipient_help" components={{ id: <IdentifierTerm about="theirs" /> }} />} InputProps={{ ...params.InputProps, endAdornment: <>{identitySearch.isLoading && <CircularProgress size={18} aria-label={t('a11y_pay_searching_people')} />}{params.InputProps.endAdornment}{/* Empty: scan a code from here (the clear button takes its place once something is typed). */}{!recipient && <Button size="small" onClick={() => setScan(true)} startIcon={<QrCodeOutlineIcon sx={{ fontSize: '18px !important' }} />} sx={{ ...tonal, marginInlineEnd: 0.5, flexShrink: 0, borderRadius: 99, px: 1.5, color: 'text.primary', whiteSpace: 'nowrap' }}>{t('paystep_scan')}</Button>}</> }} />} />}
             offer={clipOffer && !recipient && <Chip sx={tonal} icon={<CopyOutlineIcon aria-hidden="true" sx={{ fontSize: 16 }} />} label={t('pay_clipboard_offer', { value: short(clipOffer) })} title={clipOffer} onClick={() => { const value = clipOffer; setClipOffer(null); changeRecipient(undefined as never, value, 'input'); recipientInput.current?.focus() }} />}
             chosen={target ? <Stack spacing={1.5}>
               <Box sx={{ ...row, py: 1.5, display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -793,13 +845,24 @@ export default function Payments() {
             alerts={<>{maxProblem && <Alert severity="warning">{maxProblem}</Alert>}{issueAlerts}{keyChangedAlert}{overBalance && <Alert severity="warning" action={fixedAmount === undefined && preview?.over && preview.max > 0 ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{preview?.over && preview.max > 0 ? t('payx_over_max', { max: formatAmount(preview.max) }) : preview?.over ? t('payx_nothing_to_send') : t('pay_insufficient_funds')}</Alert>}</>}
             next={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>{t('paystep_next')}</Button><SubmitHint /></Box>} />}
           {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
-          {step === 'sent' && paid && <PaySent headingRef={headings.sent} sent={paid} first={celebrate} onDone={startOver} onPayAgain={payAgain} onSave={saveSent} />}
+          {step === 'sent' && paid && <PaySent headingRef={headings.sent} sent={paid} first={celebrate} onDone={startOver} onPayAgain={payAgain} onSave={saveSent}
+            onFavourite={paid.repeat && paidContact && !paidContact.favourite ? () => saveContact({ ...paidContact, favourite: true }) : undefined}
+            onSplit={messageBoxAvailable ? requestShare : undefined} />}
         </Box>}
         {/* The Pay steps' news, kept out of Get paid (where it would be about the other tab). */}
         <Box sx={visuallyHidden} role="status" aria-live="polite">{tab === 'send' ? stepNews : ''}</Box>
-        {tab === 'receive' && <Stack spacing={3} role="tabpanel" id="payments-panel-receive" aria-labelledby="payments-tab-receive" onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented && receiveKind === 'wallet' && getPaidStep === 'share') { event.preventDefault(); setGetPaidStep('amount') } }}>
-          <ToggleButtonGroup size="small" fullWidth exclusive sx={segmented} value={receiveKind} onChange={(_, value) => { if (value) setReceiveKind(value) }} aria-label={t('payy_receive_type')}><ToggleButton value="wallet">{t('payy_wallet_payment')}</ToggleButton><ToggleButton value="address">{t('contacts_kind_address')}</ToggleButton></ToggleButtonGroup>
-          {receiveKind === 'address' ? identity && <AddressReceive key={`${identity}:${chain}`} identity={identity} onSuccess={notify} /> : getPaidStep === 'amount'
+        {tab === 'receive' && <Stack spacing={3} role={showingReceipt ? 'region' : 'tabpanel'} id="payments-panel-receive" aria-labelledby={showingReceipt ? 'payment-arrival-title' : 'payments-tab-receive'} onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented && !arrival && receiveKind === 'wallet' && getPaidStep === 'share') { event.preventDefault(); setGetPaidStep('amount') } }}>
+          {!arrival && <ToggleButtonGroup size="small" fullWidth exclusive sx={segmented} value={receiveKind} onChange={(_, value) => { if (value) setReceiveKind(value) }} aria-label={t('payy_receive_type')}><ToggleButton value="wallet">{t('payy_wallet_payment')}</ToggleButton><ToggleButton value="address">{t('contacts_kind_address')}</ToggleButton></ToggleButtonGroup>}
+          {arrival ? <PaymentOutcome incoming headingRef={arrivalHeading} amount={arrival.amount} recipient={sender} name={senderContact?.name}
+            photo={senderContact?.avatarURL} txid={arrival.txid} message={arrival.message}
+            state={paymentState({ direction: 'received', verification: arrival.pending ? 'pending' : 'verified' })}
+            backup={!!activeProfile?.id?.length && !getWalletBackupTime(activeProfile.id)}
+            onSave={sender && contactsLoaded && !senderContact ? () => history.push('/dashboard/contacts?add=' + encodeURIComponent(sender)) : undefined}
+            onFeedback={() => playPaymentSound('receive')} onDone={() => {
+              setArrival(null)
+              requestAnimationFrame(() => document.getElementById('payments-tab-receive')?.focus())
+            }} /> :
+          receiveKind === 'address' ? identity && <AddressReceive key={`${identity}:${chain}`} identity={identity} onSuccess={notify} /> : getPaidStep === 'amount'
             ? <GetPaidAmount headingRef={getPaidHeadings.amount} amount={requestAmount} onAmount={setRequestAmount} note={linkNote} onNote={setLinkNote} onNext={() => setGetPaidStep('share')} onSkip={() => { setRequestAmount(null); setLinkNote(''); setGetPaidStep('share') }} />
             : <>
             <StepHeader ref={getPaidHeadings.share} id="getpaid-share-title" title={t('paystep_getpaid_share_title')} step={2} total={2} onBack={() => setGetPaidStep('amount')} backLabel={t('paystep_change_amount')} />
@@ -807,8 +870,11 @@ export default function Payments() {
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2, mx: 'auto', maxWidth: 380, textWrap: 'balance' }}>{t('payments_v2_get_paid_lead')}</Typography>
               {(validAmount(requestAmount) || cleanNote(linkNote)) && <Typography variant="subtitle1" component="p" sx={{ mb: 2, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{[validAmount(requestAmount) ? t('paystep_asking', { amount: formatAmount(requestAmount) }) : '', cleanNote(linkNote) ? t('payy_for', { note: cleanNote(linkNote) }) : ''].filter(Boolean).join(' · ')}</Typography>}
               {/* QR codes stay dark on a white tile in both modes so they scan. */}<Box sx={{ display: 'inline-flex', p: 1.5, bgcolor: receiveLink ? '#fff' : 'background.paper', borderRadius: 3 }}>{receiveLink ? <QRCodeSVG value={receiveLink} size={220} level="M" marginSize={2} role="img" aria-label={t('payy_qr_label')} /> : <Box sx={{ width: 220, height: 220, display: 'grid', placeItems: 'center', px: 3 }}><Typography color="text.secondary" variant="body2">{t('payy_qr_invalid')}</Typography></Box>}</Box>
-              {identityLabel && <Typography variant="subtitle1" sx={{ mt: 2 }}>{identityLabel}</Typography>}
-              <Stack direction="row" alignItems="flex-start" justifyContent="center" gap={0.5} sx={{ mt: identityLabel ? .5 : 2, mx: 'auto', maxWidth: 420 }}><Typography variant="caption" component="p" title={identity} sx={{ whiteSpace: 'nowrap', fontFamily: theme => theme.fonts.mono, color: 'text.secondary', pt: .5, minWidth: 0 }}>{/* One line, cut in the middle so both ends can be checked; the copy button has it all. */}{`${identity.slice(0, 16)}…${identity.slice(-16)}`}</Typography><CopyButton value={identity} label={t('pay_copy_identity_key')} /></Stack>
+              <Stack sx={{ mt: 2 }} alignItems="center" gap={0.5}>
+                <SigilFace recipient={identity} kind="identity" size={48} />
+                <Typography variant="subtitle1">{personLabel(identity, identityLabel)}</Typography>
+                <IdentifierRow value={identity} showName={!!chosenName(identityLabel)} />
+              </Stack>
               <Box sx={{ mt: 2.5, display: 'flex', justifyContent: 'center' }}><CopyTextButton variant="contained" size="large" value={receiveLink} disabled={!receiveLink} copiedMessage={t('pay_link_copied')} sx={{ minWidth: 240 }}>{t('cmd_payments_copy_link')}</CopyTextButton></Box>
             </Box> : !error && <SkeletonRegion label={t('pay_loading_identity')} sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5 }}><SkeletonBlock width={246} height={246} radius={12} /><SkeletonBlock width="70%" height={10} sx={{ mt: 1 }} /><SkeletonBlock width={240} height={42} radius={8} /></SkeletonRegion>}
             <Box sx={{ ...row, display: 'flex', alignItems: 'flex-start', gap: 1.5 }} aria-live="polite"><Box aria-hidden="true" sx={{ width: 10, height: 10, mt: .75, borderRadius: '50%', flexShrink: 0, bgcolor: LIVE_DOT[live.tone], boxShadow: theme => live.tone === 'on' ? `0 0 0 4px ${alpha(theme.palette.success.main, 0.18)}` : 'none' }} /><Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="subtitle1">{live.title}</Typography>{live.body && <Typography variant="body2" color="text.secondary" sx={{ mt: .25 }}>{live.body}</Typography>}</Box>{(live.tone === 'off' || live.tone === 'error') && <Button size="small" onClick={() => history.push('/dashboard/settings/advanced#direct-payments')}>{t('a11y_page_settings')}</Button>}</Box>
@@ -823,7 +889,7 @@ export default function Payments() {
         {pending.length > 0 && <Box ref={savedCard} tabIndex={-1} component="section" aria-labelledby="payments-saved-title" sx={{ outline: 'none' }}><SectionHead id="payments-saved-title" marker="warning.main" title={t('payy_saved_title')} description={t('payy_saved_body')} /><Paper elevation={0} sx={group}>{pending.map(payment => <Box key={payment.txid} sx={groupRow}><Typography variant="subtitle1" sx={{ fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{payment.amount}</AmountDisplay></Typography><Typography color="text.secondary" variant="caption" title={payment.recipient} sx={{ display: 'block', mt: 0.25 }}>{t(payment.via === 'direct' ? 'payy_saved_to_direct' : 'payy_saved_to_box', { who: short(payment.recipient) })}</Typography><Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap' }}><Button size="small" sx={tonal} disabled={busy || !messageBoxAvailable || switchingNetwork} onClick={async () => { if (mutationLock.current) return; mutationLock.current = true; setBusy(true); try { await deliver(payment); notify(t('payy_saved_delivered')); void refresh() } catch (error) { setError((error as Error).message || t('payy_still_pending')) } finally { mutationLock.current = false; setBusy(false) } }}>{t('payy_retry_box')}</Button>{!payment.request && <Button size="small" sx={tonal} disabled={busy || !!deliveryProblem('direct', { messageBoxAvailable, directPay }) || switchingNetwork} onClick={() => void retryDirect(payment)}>{t('payy_retry_direct')}</Button>}</Stack></Box>)}</Paper></Box>}
         {identity && <KeptDirectPayments identity={identity} chain={chain} />}
         {/* Requests and arrivals share one place, as tabs (like Apps' Connected / Discover). */}
-        <Box component="section" aria-labelledby="payments-inbox-title" sx={{ outline: 'none' }}>
+        {showInbox && <Box component="section" aria-labelledby="payments-inbox-title" sx={{ outline: 'none' }}>
           <Typography id="payments-inbox-title" component="h2" sx={visuallyHidden}>{t('payments_v2_inbox_title')}</Typography>
           <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ mb: 1.25, px: 0.5, minHeight: 42 }}>
             <Tabs value={inboxTab} onChange={(_, next: 'requests' | 'arrived') => setInboxTab(next)} aria-label={t('payments_v2_inbox_title')} sx={pillTabs}>
@@ -838,7 +904,7 @@ export default function Payments() {
               ? <Paper ref={requestsCard} tabIndex={-1} elevation={0} sx={{ ...group, outline: 'none' }}>
           {/* A failed refresh over requests already shown keeps them, with the problem above. */}
           {inboxError && requests.length > 0 && <Alert severity="warning" sx={{ mb: 2 }}>{inboxError}</Alert>}
-          {!messageBoxAvailable ? <Box sx={{ p: GROUP_PX }}><EmptyState compact headingComponent="h3" art={<RequestsArt scale={0.75} disconnected />} title={t('payy_not_connected')} body={t('payy_not_connected_body')} /></Box> : inboxError && requests.length === 0 ? <Box sx={{ p: GROUP_PX }}><LoadFailed compact title={t('pay_requests_load_failed')} body={inboxError} onRetry={() => { requestsCard.current?.focus(); void refresh() }} /></Box> : !requestsLoaded ? <SkeletonRegion label={t('pay_loading_requests')} sx={{ p: GROUP_PX }}><SkeletonList count={2} icon={false} divided={false} /></SkeletonRegion> : requests.length === 0 ? <Box sx={{ p: GROUP_PX }}><EmptyState compact headingComponent="h3" art={<RequestsArt scale={0.75} />} title={t('payy_no_requests')} body={t('payy_no_requests_body')} /></Box> : <Box>{requests.map(request => { const expiry = requestExpiry(request.expiresAt, now, i18n.language); return <Box key={request.messageId} sx={groupRow}><Stack direction="row" alignItems="baseline" justifyContent="space-between" gap={1}><Typography variant="caption" component="p" color="text.secondary" title={request.sender}>{t('payy_request_from', { who: short(request.sender) })}</Typography><Typography variant="caption" component="p" title={new Date(request.expiresAt).toLocaleString(i18n.language)} sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums', color: expiry.expired ? 'error.main' : expiry.soon ? 'warning.main' : 'text.secondary', fontWeight: expiry.expired || expiry.soon ? 600 : 400 }}>{expiry.expired ? t('payy_expired') : t('payy_expires', { when: expiry.when })}</Typography></Stack><Typography variant="h4" component="p" sx={{ mt: .5, fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{request.amount}</AmountDisplay></Typography><Typography variant="body2" sx={{ mt: .5 }}>{request.description}</Typography><Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1.5, flexWrap: 'wrap' }}><Button size="small" sx={tonal} disabled={busy || switchingNetwork || request.expiresAt <= Date.now() || outgoing.some(payment => payment.request?.requestId === request.requestId && payment.recipient === request.sender)} onClick={() => { setError(''); setReview({ target: { kind: 'identity', recipient: request.sender }, amount: request.amount, request, name: short(request.sender) }) }}>{t('payy_review_pay')}</Button><Button size="small" disabled={!!inboxBusy || switchingNetwork} aria-expanded={declining === request.messageId} aria-controls={`payments-decline-${request.messageId}`} onClick={() => declining === request.messageId ? setDeclining('') : openDecline(request.messageId)}>{t('payy_decline')}</Button><Button size="small" disabled={!!inboxBusy || switchingNetwork} onClick={async () => { setInboxBusy(request.messageId); let release: (() => void) | undefined; try { release = beginUserWalletOperation(); await setRequestPermission(request.sender, false); await peerPayClient!.declinePaymentRequest({ request }); notify(t('requests_blocked_toast', { name: findContact(contacts, request.sender) ? contactLabel(findContact(contacts, request.sender)!) : short(request.sender) })); void refresh() } catch (error) { setError((error as Error).message) } finally { release?.(); setInboxBusy('') } }} sx={{ color: theme => theme.tokens.error }}>{t('requests_block')}</Button></Stack>{declining === request.messageId && <Stack id={`payments-decline-${request.messageId}`} spacing={1.5} sx={{ mt: 1.5 }}><TextField size="small" fullWidth inputRef={declineNoteInput} label={t('payy_note_optional')} value={declineNote} inputProps={{ maxLength: 150 }} helperText={t('payy_decline_note_help')} onChange={event => setDeclineNote(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setDeclining('') } }} /><Stack direction="row" spacing={1}><Button size="small" sx={tonal} disabled={!!inboxBusy || switchingNetwork} aria-busy={inboxBusy === request.messageId} onClick={() => void decline(request)}>{t('payy_decline_confirm')}</Button><Button size="small" disabled={inboxBusy === request.messageId} onClick={() => setDeclining('')}>{t('msgbox_cancel')}</Button></Stack></Stack>}</Box> })}</Box>}
+          {!messageBoxAvailable ? <Box sx={{ p: GROUP_PX }}><EmptyState compact headingComponent="h3" art={<RequestsArt scale={0.75} disconnected />} title={t('payy_not_connected')} body={t('payy_not_connected_body')} /></Box> : inboxError && requests.length === 0 ? <Box sx={{ p: GROUP_PX }}><LoadFailed compact title={t('pay_requests_load_failed')} body={inboxError} onRetry={() => { requestsCard.current?.focus(); void refresh() }} /></Box> : !requestsLoaded ? <SkeletonRegion label={t('pay_loading_requests')} sx={{ p: GROUP_PX }}><SkeletonList count={2} icon={false} divided={false} /></SkeletonRegion> : requests.length === 0 ? <Box sx={{ p: GROUP_PX }}><EmptyState compact headingComponent="h3" art={<RequestsArt scale={0.75} />} title={t('payy_no_requests')} body={t('payy_no_requests_body')} /></Box> : <Box>{requests.map(request => { const expiry = requestExpiry(request.expiresAt, now, i18n.language); return <Box key={request.messageId} sx={groupRow}><Stack direction="row" alignItems="baseline" justifyContent="space-between" gap={1}><Typography variant="caption" component="p" color="text.secondary" title={request.sender}>{t('payy_request_from', { who: short(request.sender) })}</Typography><Typography variant="caption" component="p" title={new Date(request.expiresAt).toLocaleString(i18n.language)} sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums', color: expiry.expired ? 'error.main' : expiry.soon ? 'warning.main' : 'text.secondary', fontWeight: expiry.expired || expiry.soon ? 600 : 400 }}>{expiry.expired ? t('payy_expired') : t('payy_expires', { when: expiry.when })}</Typography></Stack><Typography variant="h4" component="p" sx={{ mt: .5, fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{request.amount}</AmountDisplay></Typography><Typography variant="body2" sx={{ mt: .5 }}>{request.description}</Typography><Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1.5, flexWrap: 'wrap' }}><Button size="small" sx={tonal} disabled={busy || switchingNetwork || request.expiresAt <= Date.now() || outgoing.some(payment => payment.request?.requestId === request.requestId && payment.recipient === request.sender)} onClick={() => { setError(''); setReview({ target: { kind: 'identity', recipient: request.sender }, amount: request.amount, request, name: personLabel(request.sender, findContact(contacts, request.sender)?.name) }) }}>{t('payy_review_pay')}</Button><Button size="small" disabled={!!inboxBusy || switchingNetwork} aria-expanded={declining === request.messageId} aria-controls={`payments-decline-${request.messageId}`} onClick={() => declining === request.messageId ? setDeclining('') : openDecline(request.messageId)}>{t('payy_decline')}</Button><Button size="small" disabled={!!inboxBusy || switchingNetwork} onClick={async () => { setInboxBusy(request.messageId); let release: (() => void) | undefined; try { release = beginUserWalletOperation(); await setRequestPermission(request.sender, false); await peerPayClient!.declinePaymentRequest({ request }); notify(t('requests_blocked_toast', { name: findContact(contacts, request.sender) ? contactLabel(findContact(contacts, request.sender)!) : short(request.sender) })); void refresh() } catch (error) { setError((error as Error).message) } finally { release?.(); setInboxBusy('') } }} sx={{ color: theme => theme.tokens.error }}>{t('requests_block')}</Button></Stack>{declining === request.messageId && <Stack id={`payments-decline-${request.messageId}`} spacing={1.5} sx={{ mt: 1.5 }}><TextField size="small" fullWidth inputRef={declineNoteInput} label={t('payy_note_optional')} value={declineNote} inputProps={{ maxLength: 150 }} helperText={t('payy_decline_note_help')} onChange={event => setDeclineNote(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setDeclining('') } }} /><Stack direction="row" spacing={1}><Button size="small" sx={tonal} disabled={!!inboxBusy || switchingNetwork} aria-busy={inboxBusy === request.messageId} onClick={() => void decline(request)}>{t('payy_decline_confirm')}</Button><Button size="small" disabled={inboxBusy === request.messageId} onClick={() => setDeclining('')}>{t('msgbox_cancel')}</Button></Stack></Stack>}</Box> })}</Box>}
           {/* The card's foot: who may send you requests (allowed and blocked), in a sheet. */}
           {messageBoxAvailable && <Button fullWidth onClick={() => setPermissionsOpen(true)} endIcon={<ChevronForwardIcon sx={{ fontSize: 16 }} />} sx={{ borderRadius: 0, py: 1.5, color: 'text.secondary', borderTop: theme => `1px solid ${theme.tokens.hairline}`, '&:hover': { color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary } }}>
             {t('requests_who_title')}{allowedCount > 0 && <Box component="span" sx={{ ml: 1, fontVariantNumeric: 'tabular-nums', color: 'text.secondary', fontWeight: 500 }}>{t('requests_allowed_count', { count: allowedCount })}</Box>}
@@ -857,7 +923,7 @@ export default function Payments() {
           {incoming.length > 0 && <Button fullWidth component={RouterLink} to="/dashboard/activity" endIcon={<ArrowForwardIcon sx={{ fontSize: 16 }} />} sx={{ borderRadius: 0, py: 1.5, color: 'text.secondary', borderTop: theme => `1px solid ${theme.tokens.hairline}`, '&:hover': { color: 'text.primary', bgcolor: theme => theme.tokens.fillTertiary } }}>{t('payments_v2_arrived_all')}</Button>}
         </Paper>}
           </Box>
-        </Box>
+        </Box>}
       </Stack>
     </Box>
     <QrScanner open={scan} onClose={closeScan} onRead={readCode} />

@@ -1,3 +1,4 @@
+import { groupedIdentifier, identonym, isIdentifier, personLabel } from '../sigil/identityDisplay'
 /**
  * What the palette finds besides commands, after 1Password and Raycast: your contacts, apps and
  * recent activity, in sections under the commands (CommandPalette.tsx). Pure, so ranking,
@@ -177,9 +178,9 @@ export function contactItems(contacts: ContactLike[], words: { pay: string; addr
     return {
       id: `contact:${contact.recipient.toLowerCase()}`,
       section: 'contacts',
-      title: name || shortValue(contact.recipient),
-      subtitle: [contact.badgeLabel, contact.kind === 'address' ? words.address : '', name ? shortValue(contact.recipient) : ''].filter(Boolean).join(' · ') || undefined,
-      keywords: [contact.certifiedName, contact.badgeLabel].filter((word): word is string => !!word),
+      title: personLabel(contact.recipient, name, contact.certifiedName),
+      subtitle: [contact.badgeLabel, contact.kind === 'address' ? words.address : '', isIdentifier(contact.recipient) ? groupedIdentifier(contact.recipient) : name ? shortValue(contact.recipient) : ''].filter(Boolean).join(' · ') || undefined,
+      keywords: [contact.certifiedName, contact.badgeLabel, identonym(contact.recipient)].filter((word): word is string => !!word),
       prefixes: [contact.recipient],
       rank: contact.favourite ? 1 : 0,
       action: { type: 'route', path: contactPath(contact.recipient) },

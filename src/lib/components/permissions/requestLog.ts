@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../sigil/identityDisplay'
 /**
  * The request log: what apps asked this wallet for and how each request was answered (after
  * Rabby's signature history and 1Password's activity log). Shown as "Recent requests" on an
@@ -242,7 +243,7 @@ export function relativeTime (at: number, now: number, locale = 'en'): string {
 /** The gate kinds PermissionQueueManager uses, mapped to log kinds. */
 export type QueueKind = 'spending' | 'protocol' | 'basket' | 'certificate' | 'counterparty' | 'group'
 
-const shortKey = (key: string) => (key.length <= 14 ? key : `${key.slice(0, 8)}…${key.slice(-4)}`)
+const shortKey = (key: string) => key && isIdentifier(key) ? groupedIdentifier(key) : (key.length <= 14 ? key : `${key.slice(0, 8)}…${key.slice(-4)}`)
 
 /** What the log keeps of a request as the permission callback receives it. */
 export function draftFromRequest (kind: QueueKind, request: any): RequestDraft | null {

@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../../../components/sigil/identityDisplay'
 /**
  * Have I paid this recipient before, and does it only LOOK like someone I have?
  * Ported from BSV Browser (@bsv/expo-wallet-toolbox core/services/recipientCheck.ts).
@@ -82,7 +83,7 @@ export function addressesFromLabels (actions: ReadonlyArray<{ labels?: string[] 
 
 /** Short enough to sit in a sentence, long enough to compare by eye. */
 export function shortRecipient (value: string): string {
-  return value.length <= 16 ? value : `${value.slice(0, 8)}…${value.slice(-6)}`
+  return value && isIdentifier(value) ? groupedIdentifier(value) : value.length <= 16 ? value : `${value.slice(0, 8)}…${value.slice(-6)}`
 }
 
 /** A name as compared: case-folded, spaces collapsed, no leading "@", look-alike letters as Latin. */

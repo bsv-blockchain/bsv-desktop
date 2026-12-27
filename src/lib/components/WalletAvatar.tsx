@@ -1,5 +1,7 @@
+import { isIdentifier } from './sigil/identityDisplay'
 import { useEffect, useState } from 'react'
 import Avatar from 'boring-avatars'
+import SigilFace from './sigil/SigilFace'
 import { Box, type SxProps, type Theme } from '@mui/material'
 import { WALLET_COLOR_CHANGED_EVENT, profileAvatarPalette, readLastOpenProfileColor, readProfileColor, type ProfileColorId } from '../services/walletColors'
 
@@ -20,14 +22,12 @@ export function useProfileColor(identityKey?: string | null, name?: string | nul
   return color
 }
 
-/**
- * A wallet profile's picture: a Boring Avatars "marble" in the profile's colour, its pattern drawn
- * from the profile's name, so the same profile looks the same everywhere (sidebar, profiles sheet,
- * header, Home, Settings, lock screen). Pass `identityKey` where it's known. Decorative: the name is
- * always written beside it.
- */
+// When the lock screen has only a name, keep its existing marble fallback.
 export default function WalletAvatar({ name, identityKey, size = 32, sx }: { name: string; identityKey?: string | null; size?: number; sx?: SxProps<Theme> }) {
   const color = useProfileColor(identityKey, name)
+  if (identityKey && isIdentifier(identityKey)) return <Box component="span" sx={[{ display: 'inline-flex', flexShrink: 0 }, ...(Array.isArray(sx) ? sx : [sx])]}>
+    <SigilFace recipient={identityKey} kind="identity" size={size} />
+  </Box>
   return <Box component="span" aria-hidden="true" sx={[{ display: 'inline-flex', width: size, height: size, flexShrink: 0, borderRadius: '50%', overflow: 'hidden' }, ...(Array.isArray(sx) ? sx : [sx])]}>
     <Avatar name={name || 'Wallet'} variant="marble" size={size} title={false} {...(color ? { colors: profileAvatarPalette(color) } : {})} />
   </Box>

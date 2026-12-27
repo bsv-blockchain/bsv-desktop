@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../../../components/sigil/identityDisplay'
 /**
  * The rows and grouped cards shared by Settings (device-wide preferences) and Wallet settings
  * (the open wallet's own), so both pages look and behave the same. Every row reads label and
@@ -136,5 +137,5 @@ export function SettingsSection({ section }: { section: SectionSpec }) {
 
 /** A long key shortened for display: the full key is in the title and the copy button. */
 export function shortKey(key: string) {
-  return key.length > 20 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key
+  return key && isIdentifier(key) ? groupedIdentifier(key) : key.length > 20 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key
 }

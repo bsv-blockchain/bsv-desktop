@@ -1,9 +1,8 @@
 /**
  * Generative faces for the other side of a transaction, after BitcoinSV Wallet
  * (@bsv/expo-wallet-toolbox core/pay/counterparty.ts and core/theme/sigilPalette.ts, Apache-2.0):
- * a counterparty's bytes give a 32-bit seed, the seed an Urbit @p name, and sigil-js draws that
- * name's glyph; four other bytes give the tile a hue. The same key or address always gets the
- * same face, so two payments to one person look alike at a glance, without showing hex.
+ * Wallet identifiers use the Design Guide v1 identonym and a theme palette.
+ * Addresses, apps and transactions retain their own seed and colour.
  *
  * Who the counterparty is comes from the labels this app writes (see Payments):
  *   <identity key>          an identity payment (peerpay)
@@ -14,6 +13,7 @@
  */
 import { Hash, PublicKey, Utils, type Transaction } from '@bsv/sdk'
 import { patp } from './patp'
+import { identonym } from './identityDisplay'
 
 export type Counterparty = { kind: 'identityKey' | 'address' | 'app' | 'txid'; value: string }
 
@@ -102,12 +102,13 @@ export function counterpartySeed(cp: Counterparty): number {
 
 /** The tile's hue: the four bytes before the seed, so a shared shape still gets its own colour. */
 export function counterpartyHue(cp: Counterparty): number {
+  if (cp.kind === 'identityKey') return 220
   const bytes = counterpartyBytes(cp)
   const src = bytes.length >= 8 ? bytes : Hash.sha256(bytes)
   return u32At(src, src.length - 8) % 360
 }
 
-export const sigilPointOf = (cp: Counterparty) => patp(counterpartySeed(cp))
+export const sigilPointOf = (cp: Counterparty) => (cp.kind === 'identityKey' && identonym(cp.value)) || patp(counterpartySeed(cp))
 
 /**
  * Symbol and tile colours for a hue. Saturation and lightness are fixed per theme so the tiles

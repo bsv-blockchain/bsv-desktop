@@ -1,6 +1,7 @@
 /**
- * Plays BSV Browser's payment tones (the same files as mobile: payment-send.wav and
- * payment-receive.wav). Vite copies them into dist/assets, which the packaged app ships with
+ * The two synth bells share inharmonic partials. Send rises E5 G5 B5 with a soft B4 underneath.
+ * Receive rises from B4 to G5 with a soft D5 and G4 underneath.
+ * Vite copies both files into dist/assets, which the packaged app ships with
  * dist/**. Fire and forget: it never throws and never waits. A blocked autoplay, a missing audio
  * device or a decode error just means the payment is quiet; the words on screen still say it.
  *

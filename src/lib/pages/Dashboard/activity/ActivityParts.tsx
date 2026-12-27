@@ -1,3 +1,4 @@
+import { personLabel } from '../../../components/sigil/identityDisplay'
 /**
  * The pieces a row and the details sheet share: the direction badge (with a small mark while
  * an action is pending or after it failed) and the amount (masked under "Hide balance").
@@ -8,6 +9,7 @@ import { Utils, type WalletAction } from '@bsv/sdk'
 import { Box, useTheme, type SxProps, type Theme } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import AppTile from '../../../components/AppTile'
+import SigilFace from '../../../components/sigil/SigilFace'
 import Sigil from '../../../components/sigil/Sigil'
 import { counterpartyHue, counterpartyOf, payerAddressOf, sigilPalette, sigilPointOf, type Counterparty } from '../../../components/sigil/sigilModel'
 import { WalletContext } from '../../../WalletContext'
@@ -117,7 +119,7 @@ export function useActionWho(): (action: Pick<WalletAction, 'labels' | 'txid'>) 
 
 /**
  * A row's face (after BitcoinSV Wallet's Face): a saved contact's photo, else the counterparty's
- * generative sigil in a round tile; an app's icon; or, when only the transaction is known, its
+ * generative identicon; an app's icon; or, when only the transaction is known, its
  * own sigil in a square tile (square so it never passes for a person). The direction circle sits on
  * its corner (in, out, nothing moved), or the pending or failed mark. Decorative: the row says
  * all of this in words.
@@ -133,6 +135,7 @@ export function TxFace({ action, who, size = 40 }: { action: Pick<WalletAction, 
   const ring = `0 0 0 1px ${theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'}`
   let face
   if (who.app) face = <AppTile name={who.app.name} icon={who.app.icon} domain={who.app.domain} size={size} />
+  else if (cp?.kind === 'identityKey') face = <SigilFace recipient={cp.value} kind="identity" photo={who.contact?.avatarURL} size={size} />
   else if (who.contact?.avatarURL) face = <Box component="img" src={who.contact.avatarURL} alt="" sx={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', boxShadow: ring }} />
   else if (cp && palette) face = <Box sx={{ width: size, height: size, borderRadius: round ? '50%' : `${Math.round(size * 0.27)}px`, overflow: 'hidden', bgcolor: palette.background, boxShadow: ring }}>
       <Sigil point={sigilPointOf(cp)} size={size} foreground={palette.foreground} background={palette.background} />
@@ -162,7 +165,7 @@ export function whoName(who: ActionWho): string {
   if (who.contact) return contactLabel(who.contact)
   if (who.app) return who.app.name
   const cp = who.counterparty
-  return cp && (cp.kind === 'identityKey' || cp.kind === 'address') ? shortRecipient(cp.value) : ''
+  return cp && (cp.kind === 'identityKey' || cp.kind === 'address') ? personLabel(cp.value) : ''
 }
 
 export type QuickAction = 'pay-again' | 'save-contact' | 'open-app' | 'manage-app' | 'check-again' | 'woc' | 'copy'

@@ -60,9 +60,10 @@ function readRecords(storageKey: string): ReceivedRecord[] {
 }
 
 /** The key the seen store uses for this payment's output (same rule as directPayments.ts). */
-function keyOf(p: IncomingPayment): string {
+function identifyPayment(p: IncomingPayment) {
   const txid = Transaction.fromAtomicBEEF(p.token.transaction).id('hex')
-  return paymentKey(txid, p.token.outputIndex ?? p.outputIndex ?? 0, p.token.customInstructions.derivationPrefix, p.token.customInstructions.derivationSuffix)
+  const key = paymentKey(txid, p.token.outputIndex ?? p.outputIndex ?? 0, p.token.customInstructions.derivationPrefix, p.token.customInstructions.derivationSuffix)
+  return { key, txid }
 }
 
 /** The window, when there is one that takes events (not in some tests and workers). */
@@ -201,7 +202,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     const base = { messageId: id, sender: String(payment.sender ?? ''), amount: Number(payment.token?.amount) || 0 }
     try {
       const seen = createSeenStore(run.identity, run.chain)
-      const key = keyOf(payment)
+      const { key, txid } = identifyPayment(payment)
       if (seen.has(key)) { await this._ackQuietly(run, id); return } // already in the wallet: never a failure row (review minor 5)
       if (this._yielding()) return
       let release: () => void
@@ -211,7 +212,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
         this._record(run, { ...base, at: Date.now(), status: 'received' })
         const win = events()
         if (this._current(generation) && win) {
-          win.dispatchEvent(new CustomEvent('messagebox-payment-received', { detail: { amount: base.amount, sender: base.sender } }))
+          win.dispatchEvent(new CustomEvent('messagebox-payment-received', { detail: { amount: base.amount, sender: base.sender, txid } }))
           win.dispatchEvent(new CustomEvent('balance-changed'))
         }
       }

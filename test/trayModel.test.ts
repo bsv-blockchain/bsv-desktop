@@ -28,9 +28,9 @@ describe('tray model: waiting items', () => {
     expect(many).toHaveLength(5)
   })
 
-  it('leaves amounts out while the balance is hidden, and shortens unknown requesters', () => {
+  it('leaves amounts out while the balance is hidden, and uses identonyms for unknown requesters', () => {
     const items = waitingItems({ queues: { spending: [{ requestID: 's', originator: 'peck.shop', authorizationAmount: 500 }] }, requests: [{ sender: KEY, amount: 10 }], nameOf: key => requesterName(key), format, hidden: true })
-    expect(items).toEqual([{ kind: 'spend', who: 'peck.shop' }, { kind: 'request', who: `${KEY.slice(0, 10)}…${KEY.slice(-4)}` }])
+    expect(items).toEqual([{ kind: 'spend', who: 'peck.shop' }, { kind: 'request', who: '~winwer-milnet' }])
   })
 })
 

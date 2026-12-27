@@ -1,3 +1,5 @@
+import { identonym } from '../../../components/sigil/identityDisplay'
+import IdentifierRow from '../../../components/sigil/IdentifierRow'
 /**
  * One action's details, after Revolut's transaction sheet: the amount and what it was first,
  * then where it stands in plain words (is it confirmed? is it final?), then the transaction ID
@@ -60,6 +62,7 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   const [technical, setTechnical] = useState(false)
   const technicalId = useId()
   const who = useActionWho()(action)
+  const identifier = who.counterparty?.kind === 'identityKey' ? who.counterparty.value : undefined
   const direction = activityDirection(action)
   const state = activityState(action.status)
   const keys = statusKeys(action.status)
@@ -91,6 +94,7 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
           {/* Direction and who, without repeating the description ("Received" over "Received BSV at address"). */}
           {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{subtitle}</Typography>}
         </Box>
+        {identifier && <IdentifierRow value={identifier} showName={whoName(who) !== identonym(identifier)} />}
         {!nothingMoved && <Typography sx={{ maxWidth: '40ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>}
       </Stack>
 

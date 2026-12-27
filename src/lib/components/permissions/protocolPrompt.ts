@@ -1,3 +1,4 @@
+import { groupedIdentifier, isIdentifier } from '../sigil/identityDisplay'
 /**
  * Ported from BSV Browser (@bsv/expo-wallet-toolbox ui/components/ui/protocolPrompt.ts) so a
  * BRC-29 payment-key request reads the same in both apps. Wording only: it changes no grant.
@@ -32,7 +33,7 @@ function classifyCounterparty(counterparty: unknown): Counterparty {
 }
 
 function abbreviate(key: string): string {
-  return key.length <= 13 ? key : key.slice(0, 8) + '…' + key.slice(-4)
+  return key && isIdentifier(key) ? groupedIdentifier(key) : key.length <= 13 ? key : key.slice(0, 8) + '…' + key.slice(-4)
 }
 
 /** One space-separated part of a key ID as text: the decoded value when the

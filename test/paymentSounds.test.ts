@@ -62,7 +62,7 @@ describe('when a payment tone plays', () => {
 })
 
 describe('where the tones are wired', () => {
-  it('ships the mobile tones as Vite assets (copied into dist/assets, packaged with dist/**)', () => {
+  it('ships the synth tones as Vite assets (copied into dist/assets, packaged with dist/**)', () => {
     const player = read('sounds/playPaymentSound.ts')
     expect(player).toMatch(/import sendUrl from '\.\/payment-send\.wav'/)
     expect(player).toMatch(/import receiveUrl from '\.\/payment-receive\.wav'/)

@@ -180,3 +180,9 @@ export function u32FromHexTail(hex: string): number {
   }
   return Number.parseInt(hex.slice(-8), 16)
 }
+
+/** A two-word generated name without punctuation, reserved for identonyms. */
+export function isPatpPair(text: string): boolean {
+  return text.length === 12 && PREFIXES.includes(text.slice(0, 3)) && SUFFIXES.includes(text.slice(3, 6)) &&
+    PREFIXES.includes(text.slice(6, 9)) && SUFFIXES.includes(text.slice(9))
+}

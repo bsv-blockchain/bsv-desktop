@@ -80,6 +80,8 @@ import { usePaymentAuth } from '../../../components/paymentAuth/usePaymentAuth'
 import PaySent, { type SentPayment } from './steps/PaySent'
 import GetPaidAmount from './steps/GetPaidAmount'
 
+const invoicePasswordHint = 'Use the device password you set up in this wallet. Your computer login password is not required.'
+
 const TtnTokenInvoice = colorTrial && import.meta.env.VITE_COLOR_TTN === '1' && import.meta.env.VITE_EPIC_TTN === '1'
   ? React.lazy(() => import('./TtnTokenInvoice'))
   : null
@@ -784,7 +786,10 @@ export default function Payments() {
               colorWallet={wallet}
               identity={identity}
               originator={adminOriginator}
-              confirmIssuance={() => payAuth.verify({ title: 'Issue this 1Color invoice?' })}
+              confirmIssuance={() => payAuth.verify({
+                title: 'Issue this 1Color invoice?',
+                description: invoicePasswordHint
+              })}
             />
           </React.Suspense>
         )}
@@ -810,7 +815,10 @@ export default function Payments() {
               wallet={context.wallet}
               originator={adminOriginator}
               confirmPayment={payAuth.confirm}
-              confirmIssuance={() => payAuth.verify({ title: 'Issue this EPIC invoice?' })}
+              confirmIssuance={() => payAuth.verify({
+                title: 'Issue this EPIC invoice?',
+                description: invoicePasswordHint
+              })}
             />
           )}
         {tab === 'send' && <Box ref={sendPanel} role="tabpanel" id="payments-panel-send" aria-labelledby="payments-tab-send" onKeyDown={onPanelKeyDown}>

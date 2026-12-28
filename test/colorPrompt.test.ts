@@ -219,6 +219,12 @@ describe('ColorPermissionPrompt', () => {
     expect(html).toBe('')
   })
 
+  test('the full token review is also visible in the tray popup', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../src/lib/permissionModules/color/Prompt.tsx'), 'utf8')
+    expect(src).toContain('showDetailsInPanel')
+    expect(src).toContain('<ColorConsentDetails view={view} />')
+  })
+
   test('the prompt never converts token amounts with Number()', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../src/lib/permissionModules/color/Prompt.tsx'), 'utf8')
     expect(src).not.toMatch(/Number\(|parseInt\(|parseFloat\(/)

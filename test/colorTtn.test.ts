@@ -1,3 +1,4 @@
+import { TtnColorAppWallet } from '../integrations/color-ttn/appWallet';
 import { checkPlainTransfer, checkSigned, settleTtn } from '../integrations/color-ttn/settlement';
 import { describe, expect, it, vi } from 'vitest';
 import { createHostLedger, memoryStorage } from '@bsv/mandala';
@@ -446,5 +447,181 @@ describe('TTN 1Color guard release', () => {
       lockingScript: new OneColor().lock(null, 100n, Array(20).fill(8), [123, 125]),
     });
     expect(() => checkPlainTransfer(custom, custom.id('hex') + '_0')).toThrow(/ordinary/);
+  });
+});
+
+describe('external TTN 1Color wallet', () => {
+  const origin = 'localhost:5184';
+
+  async function fixture(mode: 'issue' | 'transfer' = 'issue') {
+    const key = PrivateKey.fromRandom();
+    const pkh = Hash.hash160(key.toPublicKey().encode(true));
+    const coins = new P2PKH();
+    const color = new OneColor();
+    const funding = new Transaction();
+    funding.addOutput({ satoshis: 1000, lockingScript: coins.lock(pkh) });
+    const deploy = new Transaction();
+    deploy.addInput({
+      sourceTransaction: funding,
+      sourceOutputIndex: 0,
+      unlockingScriptTemplate: coins.unlock(key),
+    });
+    deploy.addOutput({ satoshis: 1, lockingScript: color.lock(null, 100n, pkh) });
+    deploy.addOutput({ satoshis: 900, lockingScript: coins.lock(pkh) });
+    await deploy.sign();
+    const asset = deploy.id('hex') + '_0';
+    const tx = mode === 'issue' ? deploy : new Transaction();
+    if (mode === 'transfer') {
+      tx.addInput({
+        sourceTransaction: deploy,
+        sourceOutputIndex: 0,
+        unlockingScriptTemplate: color.unlock(key),
+      });
+      tx.addInput({
+        sourceTransaction: deploy,
+        sourceOutputIndex: 1,
+        unlockingScriptTemplate: coins.unlock(key),
+      });
+      tx.addOutput({ satoshis: 1, lockingScript: color.lock(asset, 29n, pkh) });
+      tx.addOutput({ satoshis: 1, lockingScript: color.lock(asset, 71n, pkh) });
+      tx.addOutput({ satoshis: 800, lockingScript: coins.lock(pkh) });
+      await tx.sign();
+    }
+    const selector = mode === 'issue' ? 'ISSUE' : asset;
+    const args: CreateActionArgs = {
+      description: 'Test asset action',
+      outputs: [
+        {
+          satoshis: 1,
+          lockingScript: tx.outputs[0].lockingScript.toHex(),
+          outputDescription: 'Token',
+        },
+      ],
+      labels: ColorPlan.toLabels({
+        version: 1,
+        assets: [selector],
+        ownedOutputs: [],
+        operations: [
+          { assetId: selector, operation: mode === 'issue' ? 'deploy-fixed' : 'transfer' },
+        ],
+        inputPositions: [],
+        changePositions: [],
+        sighashTypes: [],
+      }),
+      options: { randomizeOutputs: false, acceptDelayedBroadcast: true, returnTXIDOnly: false },
+    };
+    const signed = { tx: tx.toAtomicBEEF(), txid: tx.id('hex') };
+    const guard = {
+      held: vi.fn(async () => ['aa'.repeat(32), signed.txid]),
+      release: vi.fn(async () => undefined),
+    };
+    const provider = createColorProvider(bridge, async (_path, init) => {
+      const { query } = JSON.parse(String(init!.body));
+      const transaction = query.outpoints[0].startsWith(deploy.id('hex')) ? deploy : tx;
+      return Response.json({
+        type: 'output-list',
+        outputs: query.outpoints.map((point: string) => ({
+          beef: transaction.toBEEF(),
+          outputIndex: Number(point.split('.')[1]),
+        })),
+      });
+    });
+    const active = vi.fn(() => true);
+    const createAction = vi.fn<WalletInterface['createAction']>().mockResolvedValue(signed);
+    const signAction = vi.fn<WalletInterface['signAction']>().mockResolvedValue(signed);
+    const internalizeAction = vi
+      .fn<WalletInterface['internalizeAction']>()
+      .mockResolvedValue({ accepted: true });
+    const getVersion = vi.fn(async () => ({ version: 'wallet-brc100-1.0.0; brc207-color=4;' }));
+    const app = new TtnColorAppWallet(
+      { identityKey: 'wallet', guard, provider, active },
+      wallet(sender, { createAction, signAction, internalizeAction, getVersion }),
+      'profile',
+      () => {}
+    );
+    return {
+      app,
+      args,
+      createAction,
+      signAction,
+      internalizeAction,
+      signed,
+      guard,
+      provider,
+      asset,
+      getVersion,
+      active,
+    };
+  }
+
+  it('advertises exactly the active capability in a short SDK version', async () => {
+    const { app, getVersion, active } = await fixture();
+    const { version } = await app.getVersion({}, origin);
+    expect(version).toEqual('wallet-1.0.0; brc207-color=4;');
+    expect(version.length).toBeLessThanOrEqual(30);
+    getVersion.mockResolvedValue({ version: 'wallet-brc100-1.0.0' });
+    expect((await app.getVersion({}, origin)).version).not.toContain('brc207-color');
+    active.mockReturnValue(false);
+    expect((await app.getVersion({}, origin)).version).not.toContain('brc207-color');
+  });
+
+  it.each(['issue', 'transfer'] as const)(
+    'releases only a matching approved %s and returns original signed bytes',
+    async (mode) => {
+      const { app, args, createAction, guard, signed } = await fixture(mode);
+      await expect(app.createAction(args, origin)).resolves.toEqual(signed);
+      expect(createAction).toHaveBeenCalledWith(args, origin);
+      expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', signed.txid]]);
+    }
+  );
+
+  it('settles a split action only after signing the same reference and origin', async () => {
+    const { app, args, createAction, guard, signed } = await fixture('transfer');
+    const reference = 'YWJj';
+    createAction.mockResolvedValueOnce({ signableTransaction: { reference, tx: signed.tx } });
+    await app.createAction(args, origin);
+    await app.signAction({ reference, spends: {} }, 'other.example');
+    expect(guard.release).not.toHaveBeenCalled();
+    await app.signAction({ reference, spends: {} }, origin);
+    expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', signed.txid]]);
+  });
+
+  it('requires wallet acceptance of the exact received color output', async () => {
+    const { app, signed, asset, guard, internalizeAction } = await fixture('transfer');
+    const receive: InternalizeActionArgs = {
+      tx: signed.tx,
+      description: 'Receive asset',
+      outputs: [
+        {
+          outputIndex: 0,
+          protocol: 'basket insertion',
+          insertionRemittance: { basket: assetBasket(asset, 'value') },
+        },
+      ],
+    };
+    internalizeAction.mockRejectedValueOnce(new Error('Declined'));
+    await expect(app.internalizeAction(receive, origin)).rejects.toThrow('Declined');
+    expect(guard.release).not.toHaveBeenCalled();
+    await app.internalizeAction(receive, origin);
+    expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', signed.txid]]);
+  });
+
+  it('preserves review bytes when admission fails, does not release or recreate', async () => {
+    const { app, args, signed, provider, guard, createAction } = await fixture('transfer');
+    provider.admission = async () => ({ type: 'output-list', outputs: [] });
+    await expect(app.createAction(args, origin)).rejects.toMatchObject({ code: 5, ...signed });
+    expect(guard.release).not.toHaveBeenCalled();
+    expect(createAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps holds on denials, noSend, unrelated actions and stale profile', async () => {
+    const { app, args, guard, createAction, active } = await fixture();
+    createAction.mockRejectedValueOnce(new Error('Declined'));
+    await expect(app.createAction(args, origin)).rejects.toThrow('Declined');
+    await app.createAction({ ...args, options: { noSend: true } }, origin);
+    await app.createAction({ ...args, labels: [] }, origin);
+    active.mockReturnValue(false);
+    await expect(app.createAction(args, origin)).rejects.toMatchObject({ code: 5 });
+    expect(guard.release).not.toHaveBeenCalled();
   });
 });

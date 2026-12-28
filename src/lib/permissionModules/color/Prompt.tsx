@@ -308,9 +308,9 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
         moreCount={queue.current.length}
         question={t('perm_q_tokens', { site })}
         summaryId="color-permission-summary"
-        // As before, opening it reads the sentence saying what the request does.
         describedBy="color-permission-description"
-        // The full review, under the question and outside the summary that opening announces.
+        // Show amounts, fees and access scope on both approval surfaces.
+        showDetailsInPanel
         details={<Box sx={{ mt: 2 }}><ColorConsentDetails view={view} /></Box>}
         actions={
           <PermissionActions

@@ -77,6 +77,8 @@ export interface PermissionSheetProps<K extends string = string> {
   escapeOnly?: boolean
   /** a PermissionDetails, under the scope choice */
   details?: ReactNode
+  /** Keep the breakdown visible in the tray when it affects the payment decision. */
+  showDetailsInPanel?: boolean
   /** a PermissionActions */
   actions: ReactNode
   DialogProps?: Partial<DialogProps>
@@ -84,7 +86,7 @@ export interface PermissionSheetProps<K extends string = string> {
 
 export default function PermissionSheet<K extends string> ({
   open, onClose, busy = false, hideClose = false, width = 'sm', originator, moreCount = 0,
-  question, summaryId, describedBy, children, scope, details, actions, DialogProps, escapeOnly = false,
+  question, summaryId, describedBy, children, scope, details, showDetailsInPanel = false, actions, DialogProps, escapeOnly = false,
 }: PermissionSheetProps<K>) {
   const baseId = useId()
   const questionId = `${baseId}-question`
@@ -113,9 +115,9 @@ export default function PermissionSheet<K extends string> ({
       )}
       <Box id={summaryId}>{children}</Box>
       {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={inPanel || scope.options.every(option => !!option.phrase) ? 'menu' : scope.variant} label={scope.label} trust={scope.trust} />}
-      {/* The popup keeps to the decision: the hint and the technical details stay in the app's sheet. */}
+      {/* Technical details stay in the app unless the decision depends on them. */}
       {!inPanel && scope?.hint && <Typography variant="caption" component="p" color="text.secondary" aria-live="polite" sx={{ mt: 0.75 }}>{scope.hint}</Typography>}
-      {!inPanel && details}
+      {(!inPanel || showDetailsInPanel) && details}
     </SheetContext.Provider>
   )
 

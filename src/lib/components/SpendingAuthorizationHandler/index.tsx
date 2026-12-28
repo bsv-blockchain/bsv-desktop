@@ -10,6 +10,7 @@ import { scopeFor } from '../permissions/queueChoice'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, PaymentOutcome, useSiteHistory } from '../permissions/ApprovalInsights'
 import WhereItGoes from './WhereItGoes'
+import { hasReservedInputs } from './spendingBreakdown'
 import { usePaymentAuth } from '../paymentAuth/usePaymentAuth'
 
 type Scope = 'once' | 'monthly'
@@ -55,9 +56,10 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const scope: Scope = scopeFor(chosen, currentPerm?.requestID, 'once')
   const setScope = (next: Scope) => setChosen({ requestID: currentPerm?.requestID, scope: next })
 
-  // A payment shows the balance it leaves and the site's monthly limit; a limit increase shows the current limit.
+  // Funded actions have already reserved inputs before this prompt appears.
+  const estimateBalance = isPayment && !hasReservedInputs(currentPerm?.lineItems)
   const spendContext = useSpendContext(currentPerm?.originator, currentPerm?.requestID, {
-    balance: isPayment,
+    balance: estimateBalance,
     allowance: isPayment || isSpendingLimitIncrease,
   })
 
@@ -139,6 +141,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
       // Where the money goes: the app's outputs, its own coins and the network fee (no addresses:
       // the request carries descriptions and amounts only). Outside the summary, so opening the
       // prompt doesn't read the whole list.
+      showDetailsInPanel
       details={isPayment ? (
         <WhereItGoes key={currentPerm.requestID} lineItems={currentPerm.lineItems} total={amount} format={formatSats} />
       ) : null}
@@ -165,7 +168,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
         secondary={amounts.secondary(amount) || undefined}
       />
       {/* What will happen: the amount paid and the balance it leaves (the balance line only once it loads). */}
-      {isPayment && <PaymentOutcome amount={amount} balance={spendContext?.balance} />}
+      {isPayment && <PaymentOutcome amount={amount} balance={estimateBalance ? spendContext?.balance : null} />}
       {/* The site's monthly limit, when it has one; the balance is in the outcome above. */}
       <SpendContextBlock context={spendContext} format={formatSats} />
       <ApprovalNotes history={history} spend={isPayment ? amount : undefined} />

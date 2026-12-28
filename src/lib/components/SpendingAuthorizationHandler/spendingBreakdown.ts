@@ -52,6 +52,15 @@ const SERVICE_CHARGE = 'Storage service charge'
 const isSats = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
+/**
+ * The permissions manager adds a typed fee after constructing and funding
+ * the transaction. The live wallet balance then excludes reserved inputs and
+ * may exclude unsigned change. Deducting this payment again is misleading.
+ */
+export function hasReservedInputs (lineItems: unknown): boolean {
+  return Array.isArray(lineItems) && lineItems.some(item => item?.type === 'fee' && isSats(item.satoshis))
+}
+
 const cleanDescription = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined
   const text = value.trim()

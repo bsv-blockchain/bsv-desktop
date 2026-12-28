@@ -41,6 +41,8 @@ import type { WalletProfile } from './types/WalletProfile'
 import { clearWalletForHttpRoute } from '../onWalletReady'
 import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './services/appWalletBridge'
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
+import { COLOR_TTN_BRIDGE, isTtnColorBridgeEnabled } from '../../integrations/color-ttn/bridge'
+import { createColorProvider } from '../../integrations/color-ttn/provider'
 import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
 import { isBlockedNow, setBlockedAppsScope } from './components/permissions/blockedApps'
@@ -480,7 +482,20 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
       const permissionsManager = current.managers.permissionsManager
       const profile = current.activeProfile
       if (!permissionsManager || !profile?.id) throw new Error('The wallet is not ready for app requests.')
-      interceptorWallet = new RequestInterceptorWallet(permissionsManager, Utils.toBase64(profile.id), updateRecentAppWrapper)
+      const args = [permissionsManager, Utils.toBase64(profile.id), updateRecentAppWrapper] as const
+      if (import.meta.env.DEV && isTtnColorBridgeEnabled(current.selectedNetwork) && !current.useRemoteStorage) {
+        const { TtnColorAppWallet } = await import('../../integrations/color-ttn/appWallet')
+        const active = () => svc.selectedNetwork === 'ttn' && !svc.useRemoteStorage && isAppWalletSnapshotCurrent(svc, current)
+        if (!active()) throw new Error('The TTN profile changed while connecting apps.')
+        interceptorWallet = new TtnColorAppWallet({
+          identityKey: profile.identityKey,
+          active,
+          guard: window.electronAPI.colorGuard,
+          provider: createColorProvider(COLOR_TTN_BRIDGE)
+        }, ...args)
+      } else {
+        interceptorWallet = new RequestInterceptorWallet(...args)
+      }
       await onWalletReady(interceptorWallet)
       if (!isAppWalletSnapshotCurrent(svc, current)) {
         throw new Error('The wallet changed while reconnecting apps. Try again when it is ready.')

@@ -203,6 +203,22 @@ The development server proxies same-origin POST requests from
 routes profile-free 1Color operations on TTN to that bridge while the app runs. The release renderer excludes the test panel.
 Quit the test wallet and stop the development server and bridge after testing.
 
+#### Test with an external BRC-100 app
+
+With that same local TTN profile open, point the browser app's HTTP wallet
+client at `http://127.0.0.1:23321`. Verify the TTN checkpoint and the wallet's
+`brc207-color=4` capability before requesting token operations. The wallet
+prompts for access under the browser origin. The app never needs the operator
+bridge URL or credentials.
+
+For a plain fixed-supply issue or transfer, request output zero, preserve
+output order, allow delayed broadcast and request the full signed transaction.
+The wallet checks the deployment and every token output against overlay
+admission before releasing the matching sender hold. Give the receiving app
+the original atomic BEEF and private remittance for `internalizeAction`.
+If the wallet returns `WERR_REVIEW_ACTIONS`, retain the signed bytes and
+remittance for review. Do not create a second transaction.
+
 ### EPIC invoice for 1Color on TeraTestNet
 
 This paired exercise uses the published EPIC 1Color invoice profile and

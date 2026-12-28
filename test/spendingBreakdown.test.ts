@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import {
-  buildSpendingBreakdown, visibleRows, hiddenRowCount, COLLAPSED_ROW_COUNT,
+  buildSpendingBreakdown, hasReservedInputs, visibleRows, hiddenRowCount, COLLAPSED_ROW_COUNT,
 } from '../src/lib/components/SpendingAuthorizationHandler/spendingBreakdown'
 
 // Line items as WalletPermissionsManager.computeNetSpend builds them: caller inputs, caller
@@ -10,6 +10,21 @@ import {
 const output = (satoshis: number, description = 'Pay for article') => ({ type: 'output', satoshis, description })
 const input = (satoshis: number, description = 'Token to redeem') => ({ type: 'input', satoshis, description })
 const fee = (satoshis: number) => ({ type: 'fee', satoshis, description: 'Network fee' })
+
+describe('funded spending requests', () => {
+  it('does not deduct a payment from its already reserved balance', () => {
+    const lines = [input(1), output(1), output(1), fee(120)]
+    expect(hasReservedInputs(lines)).toBe(true)
+    expect(buildSpendingBreakdown(lines, 121).fee).toBe(120)
+    expect(hasReservedInputs([fee(0)])).toBe(true)
+  })
+
+  it('leaves balance checks intact for requests without a wallet fee', () => {
+    expect(hasReservedInputs(undefined)).toBe(false)
+    expect(hasReservedInputs([output(100, 'Network fee')])).toBe(false)
+    expect(hasReservedInputs([null, fee(-1), fee(1.5)])).toBe(false)
+  })
+})
 
 describe('buildSpendingBreakdown', () => {
   it('lists the app outputs and reads the fee from the typed fee item', () => {
@@ -101,6 +116,8 @@ describe('collapsed list', () => {
 describe('spending approval wiring', () => {
   const read = (file: string) => fs.readFileSync(path.join(__dirname, '../src/lib/components/SpendingAuthorizationHandler', file), 'utf-8')
   it('shows where a payment goes, keyed by request, with the request total', () => {
+    expect(read('index.tsx')).toContain('showDetailsInPanel')
+    expect(read('index.tsx')).toContain('balance={estimateBalance ? spendContext?.balance : null}')
     expect(read('index.tsx')).toMatch(/<WhereItGoes key=\{currentPerm\.requestID\} lineItems=\{currentPerm\.lineItems\} total=\{amount\}/)
   })
   it('labels the fee with the shared "Network fee" key and the toggle with aria-expanded', () => {

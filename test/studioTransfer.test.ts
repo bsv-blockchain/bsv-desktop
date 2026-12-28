@@ -1,8 +1,12 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Beef,
   UnlockingScript,
   Hash,
+  LockingScript,
   P2PKH,
   PrivateKey,
   ProtoWallet,
@@ -10,13 +14,27 @@ import {
   Utils,
   type WalletInterface,
 } from '@bsv/sdk';
-import { COLOR_KEY_ID, ColorPlan, colorProtocolID } from '@bsv/color-permission-module';
+import {
+  COLOR_KEY_ID,
+  ColorPlan,
+  colorProtocolID,
+  createColorModule,
+} from '@bsv/color-permission-module';
 import { OneColor } from '@bsv/templates';
 import { studioTransfers } from '../integrations/color-ttn/studioTransfer';
 import { receiptStore, recoverTransfers } from '../integrations/color-ttn/receipt';
 import { buildColorConsentView } from '../src/lib/permissionModules/color/consentView';
 
-const origin = 'studio.example';
+import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client';
+import { ColorStoreService } from '../electron/colorStore';
+import { createIpcColorModuleStore } from '../src/lib/permissionModules/color/store';
+import { isTrialTransferHost, nativeTransferHost } from '../integrations/color-ttn/bridge';
+import { PendingAdmission } from '../integrations/color-ttn/provider';
+import { issueOrSend, parseTransfer } from '../integrations/color-ttn/actions';
+import { forgetRememberedApprovals } from '../src/lib/pages/Dashboard/Apps/disconnectApps';
+
+vi.mock('../electron/ttnPackage', () => ({ ttnStudioOrigin: 'https://studio.example' }));
+const host = 'studio.example';
 const reference = 'local-test-ref';
 const prefix = 'db'.repeat(16);
 const suffix = 'cc'.repeat(16);
@@ -25,7 +43,18 @@ const proto = new ProtoWallet(key);
 const sender = key.toPublicKey().toString();
 const recipient = PrivateKey.fromRandom().toPublicKey().toString();
 
-async function fixture() {
+const header = Buffer.concat([
+  Buffer.from('00000020', 'hex'),
+  Buffer.from('00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722', 'hex').reverse(),
+  Buffer.from('37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010', 'hex').reverse(),
+  ...[1796494210, 486604799, 84727686].map((n) => {
+    const buf = Buffer.alloc(4);
+    buf.writeUInt32LE(n);
+    return buf;
+  }),
+]).toString('hex');
+
+async function fixture(origin = host) {
   const owner = Hash.hash160(key.toPublicKey().encode(true));
   const color = new OneColor();
   const coin = new P2PKH();
@@ -65,13 +94,14 @@ async function fixture() {
   const unsigned = Transaction.fromAtomicBEEF(bytes);
   for (const input of unsigned.inputs) input.unlockingScript = new UnlockingScript();
   const wallet = Object.assign(Object.create(proto), {
+    storage: { getStores: () => [{ isActive: true }] },
     pendingSignActions: { [reference]: { tx: unsigned, dcr: { reference, inputBeef } } },
     createAction: vi.fn(),
     signAction: vi.fn(),
   }) as WalletInterface;
   const data = new Map<string, string>();
   const store = {
-    keys: async () => [...data.keys()],
+    keys: async (prefix: string) => [...data.keys()].filter((key) => key.startsWith(prefix)),
     get: async (key: string) => data.get(key),
     set: vi.fn(async (key: string, value: string) => {
       data.set(key, value);
@@ -158,13 +188,13 @@ async function fixture() {
     })),
   }));
   const submit = vi.fn(async ([topic]: string[]) => ({ [topic]: { outputsToAdmit: [0, 1] } }));
-  const recover = () =>
+  const recover = (app = origin) =>
     recoverTransfers(
       wallet,
       sender,
-      origin,
+      app,
       { admission, submit } as any,
-      receiptStore(wallet, sender, origin, store),
+      receiptStore(wallet, sender, app, store),
       history,
       { held } as any
     );
@@ -244,7 +274,7 @@ describe('Token Studio TTN recovery', () => {
     'disk full',
   ])('refuses signing · %s', async (reason) => {
     const f = await fixture();
-    if (reason !== 'missing') await f.observe(reason === 'wrong app' ? 'other.example' : origin);
+    if (reason !== 'missing') await f.observe(reason === 'wrong app' ? 'other.example' : host);
     if (reason === 'wrong script') f.msg.destinations[0].lockingScript = '00';
     if (reason === 'wrong units') f.msg.destinations[0].amount = '4';
     if (reason === 'wrong fee') f.msg.satoshis.fee = 11;
@@ -260,43 +290,271 @@ describe('Token Studio TTN recovery', () => {
     expect(f.data.size).toBe(0);
   });
 
-  it('retries a hold with the identical proof bytes without a second debit', async () => {
-    const f = await fixture();
-    await f.observe();
-    await f.approve();
-    await f.reply();
-    const [key] = f.data.keys();
-    const release = vi.fn();
-    f.held.mockResolvedValue([f.txid]);
-    const header = Buffer.concat([
-      Buffer.from('00000020', 'hex'),
-      Buffer.from(
-        '00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722',
-        'hex'
-      ).reverse(),
-      Buffer.from(
-        '37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010',
-        'hex'
-      ).reverse(),
-      ...[1796494210, 486604799, 84727686].map((n) => {
-        const buf = Buffer.alloc(4);
-        buf.writeUInt32LE(n);
-        return buf;
-      }),
-    ]).toString('hex');
-    Object.assign(f.wallet, {
-      getNetwork: async () => ({ network: 'testnet' }),
-      getHeaderForHeight: async () => ({ header }),
-    });
-    vi.stubGlobal('window', { electronAPI: { colorGuard: { held: f.held, release } } });
+  it.each([nativeTransferHost, host])(
+    'retries a hold with the identical proof bytes without a second debit · %s',
+    async (app) => {
+      const f = await fixture(app);
+      await f.observe();
+      await f.approve();
+      await f.reply();
+      const [key] = f.data.keys();
+      const release = vi.fn();
+      f.held.mockResolvedValue([f.txid]);
+      Object.assign(f.wallet, {
+        getNetwork: async () => ({ network: 'testnet' }),
+        getHeaderForHeight: async () => ({ header }),
+      });
+      vi.stubGlobal('window', { electronAPI: { colorGuard: { held: f.held, release } } });
+      try {
+        await expect(f.recover().code(key)).rejects.toThrow();
+        await expect(f.recover().file(key)).rejects.toThrow();
+        const lostResponse = new PendingAdmission(f.bytes, async () => {}, Error('offline'));
+        f.submit.mockRejectedValueOnce(lostResponse);
+        f.admission.mockResolvedValueOnce({ type: 'output-list', outputs: [] });
+        await expect(f.recover().retry(key)).rejects.toThrow();
+        expect(release).not.toHaveBeenCalled();
+        if (app === host) f.submit.mockRejectedValueOnce(lostResponse);
+        await f.recover().retry(key);
+        expect(f.submit).toHaveBeenCalledWith(expect.any(Array), f.bytes);
+        expect(release).toHaveBeenCalledWith(sender, 'ttn', f.txid);
+        expect(f.wallet.signAction).not.toHaveBeenCalled();
+        expect(f.wallet.createAction).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
+  it.each([nativeTransferHost, host])(
+    'separates code and file recovery after restart · %s',
+    async (app) => {
+      const other = app === nativeTransferHost ? host : nativeTransferHost;
+      const f = await fixture(app);
+      await f.observe(other);
+      await expect(f.approve()).rejects.toThrow();
+      await f.observe();
+      await f.approve();
+      f.signer.dispose();
+      const [id] = f.data.keys();
+      expect(await f.recover(other).list()).toEqual({ receipts: [], unresolved: 0 });
+      await expect(f.recover(other).file(id)).rejects.toThrow();
+      expect(await f.recover().file(id)).toBe(f.file);
+      expect(parseTransfer(await f.recover().code(id))).toMatchObject({
+        sender,
+        prefix,
+        suffix,
+        txid: f.txid,
+        units: 29n,
+      });
+      expect(f.sign).toHaveBeenCalledOnce();
+      Object.assign(f.wallet, {
+        storage: { getStores: () => [{ isActive: true, endpointURL: 'remote' }] },
+      });
+      await expect(f.recover().code(id)).rejects.toThrow();
+      await expect(f.recover().file(id)).rejects.toThrow();
+    }
+  );
+
+  it('scopes disconnects and auto-pay exclusions to the exact transfer origins', () => {
+    const target = new EventTarget();
+    const revoked: string[] = [];
+    target.addEventListener('studio-disconnect', (e) => revoked.push((e as CustomEvent).detail));
+    vi.stubGlobal('window', target);
     try {
-      await f.recover().retry(key);
-      expect(f.submit).toHaveBeenCalledWith(expect.any(Array), f.bytes);
-      expect(release).toHaveBeenCalledWith(sender, 'ttn', f.txid);
-      expect(f.wallet.signAction).not.toHaveBeenCalled();
-      expect(f.wallet.createAction).not.toHaveBeenCalled();
+      for (const app of [host, nativeTransferHost, 'color.local', host + '.invalid']) {
+        expect(isTrialTransferHost(app)).toBe([host, nativeTransferHost].includes(app));
+        forgetRememberedApprovals(undefined, 'https://' + app + '/');
+      }
+      expect(revoked).toEqual([host, nativeTransferHost]);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('recovers a native send via the published permission manager after reopening the local store', async () => {
+    // Use real module-managed token custody and input signatures. Only the
+    // TTN provider, local coin selection, IPC and UI are simulated.
+    const root = await mkdtemp(join(tmpdir(), 'color-ttn-reload-'));
+    const openStore = () =>
+      createIpcColorModuleStore(sender, 'ttn', new ColorStoreService({ root }));
+    const store = openStore();
+    const token = new OneColor();
+    const coin = new P2PKH();
+    const source = new Transaction();
+    const seed = {
+      version: 1,
+      assetId: 'ISSUE',
+      senderIdentityKey: sender,
+      derivationPrefix: prefix,
+      derivationSuffix: suffix,
+    };
+    const { publicKey } = await proto.getPublicKey({
+      protocolID: colorProtocolID('ISSUE', prefix, suffix),
+      keyID: COLOR_KEY_ID,
+      counterparty: sender,
+      forSelf: true,
+    });
+    source.addOutput({
+      satoshis: 1,
+      lockingScript: token.lock(null, 100n, Hash.hash160(Utils.toArray(publicKey, 'hex'))),
+    });
+    source.addOutput({ satoshis: 1000, lockingScript: coin.lock(key.toAddress()) });
+    const id = source.id('hex') + '_0';
+    const tx = new Transaction();
+    const lookup = async (_asset: string, points: string[]) => ({
+      type: 'output-list' as const,
+      outputs: points.map((point) => ({
+        outputIndex: Number(point.split('.')[1]),
+        beef: (point.startsWith(source.id('hex')) ? source : tx).toBEEF(),
+      })),
+    });
+    const submit = vi.fn(async () => ({}));
+    const provider = { admission: lookup, spendability: lookup, submit };
+    const storage = { getStores: () => [{ isActive: true }] };
+    const pendingSignActions = {};
+    const wallet = Object.assign(Object.create(proto), {
+      storage,
+      pendingSignActions,
+      getNetwork: async () => ({ network: 'testnet' }),
+      getHeaderForHeight: async () => ({ header }),
+      listOutputs: async () => ({
+        totalOutputs: 1,
+        BEEF: source.toBEEF(),
+        outputs: [
+          {
+            outpoint: source.id('hex') + '.0',
+            satoshis: 1,
+            spendable: true,
+            lockingScript: source.outputs[0].lockingScript.toHex(),
+            customInstructions: JSON.stringify(seed),
+            tags: ['p color ' + 'da'.repeat(32)],
+          },
+        ],
+      }),
+      createAction: vi.fn(async (args, app) => {
+        expect(app).toBe(nativeTransferHost);
+        expect(args.inputs[0].outpoint).toBe(source.id('hex') + '.0');
+        tx.addInput({
+          sourceTransaction: source,
+          sourceOutputIndex: 0,
+          unlockingScript: new UnlockingScript(),
+        });
+        tx.addInput({
+          sourceTransaction: source,
+          sourceOutputIndex: 1,
+          unlockingScript: new UnlockingScript(),
+          unlockingScriptTemplate: coin.unlock(key),
+        });
+        for (const output of args.outputs)
+          tx.addOutput({
+            satoshis: output.satoshis,
+            lockingScript: LockingScript.fromHex(output.lockingScript),
+          });
+        tx.addOutput({ satoshis: 900, lockingScript: coin.lock(key.toAddress()) });
+        Object.assign(pendingSignActions, {
+          [reference]: { tx, dcr: { reference, inputBeef: source.toBEEF() } },
+        });
+        return { signableTransaction: { reference, tx: tx.toAtomicBEEF() } };
+      }),
+      signAction: vi.fn(async (args) => {
+        expect(await store.keys('color.v1.local.ttn.')).toHaveLength(1);
+        tx.inputs[0].unlockingScript = UnlockingScript.fromHex(args.spends[0].unlockingScript);
+        tx.inputs[1].unlockingScript = await tx.inputs[1].unlockingScriptTemplate!.sign(tx, 1);
+        const signed = Transaction.fromBinary(tx.toBinary());
+        const proof = Beef.fromBinaryStrict(source.toBEEF());
+        proof.mergeTransaction(signed);
+        return { txid: signed.id('hex'), tx: proof.toBinaryAtomic(signed.id('hex')) };
+      }),
+    }) as WalletInterface;
+    const hosted = studioTransfers(wallet, sender, host, store, async () => true);
+    const native = studioTransfers(wallet, sender, nativeTransferHost, store, async () => true);
+    const reviews: string[] = [];
+    const mod = createColorModule({
+      wallet,
+      provider,
+      store,
+      requestTokenAccess: (app, msg) =>
+        native.confirm(app, msg, async (origin, review) => {
+          expect(origin).toBe(nativeTransferHost);
+          if (JSON.parse(review).type === 'color_send') reviews.push(review);
+          return true;
+        }),
+    });
+    const manager = new WalletPermissionsManager(wallet, 'admin.example', {
+      encryptWalletMetadata: false,
+      permissionModules: { color: native.decorate(hosted.decorate(mod)) },
+    });
+    vi.spyOn(manager, 'ensureSpendingAuthorization').mockResolvedValue(true);
+    vi.spyOn(manager, 'ensureProtocolPermission').mockResolvedValue(true);
+    try {
+      const sent = await issueOrSend(manager, sender, '29', {
+        recipient,
+        holding: { id, units: 100n },
+      });
+      expect(reviews).toHaveLength(1);
+      expect(buildColorConsentView(reviews[0]).studioTransfer).toEqual({ recipient, units: '29' });
+      const signed = vi.mocked(wallet.signAction).mock.results[0];
+      const signedBytes = (await signed.value).tx;
+      expect(submit).toHaveBeenCalledWith(['tm_color_' + id], signedBytes);
+      native.dispose();
+      hosted.dispose();
+      // Start fresh with the same wallet identity and no cached action.
+      const reopened = Object.assign(new ProtoWallet(key), {
+        storage,
+      }) as unknown as WalletInterface;
+      let completed = false;
+      const callMethod = vi.fn(async (identity, chain, method, [args]) => {
+        expect([identity, chain]).toEqual([sender, 'ttn']);
+        if (method === 'findTransactions') {
+          expect(args.partial).toEqual({ reference });
+          return {
+            success: true,
+            result: [
+              {
+                reference,
+                txid: sent.txid,
+                isOutgoing: true,
+                status: completed ? 'completed' : 'unproven',
+              },
+            ],
+          };
+        }
+        expect(method).toBe(completed ? 'findProvenTxs' : 'findProvenTxReqs');
+        expect(args.partial).toEqual({ txid: sent.txid });
+        return {
+          success: true,
+          result: [
+            {
+              txid: sent.txid,
+              rawTx: tx.toBinary(),
+              status: completed ? undefined : 'unconfirmed',
+            },
+          ],
+        };
+      });
+      vi.stubGlobal('window', {
+        electronAPI: { storage: { callMethod }, colorGuard: { held: async () => [] } },
+      });
+      const recovery = recoverTransfers(
+        reopened,
+        sender,
+        nativeTransferHost,
+        provider as any,
+        receiptStore(reopened, sender, nativeTransferHost, openStore())
+      );
+      const list = await recovery.list();
+      expect(list.unresolved).toBe(0);
+      expect(list.receipts).toHaveLength(1);
+      const entry = list.receipts[0];
+      expect(await recovery.code(entry.key)).toBe(sent.code);
+      completed = true;
+      expect(JSON.parse(await recovery.file(entry.key)).beef).toBe(Utils.toBase64(signedBytes));
+      expect(wallet.createAction).toHaveBeenCalledOnce();
+      expect(wallet.signAction).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      mod.dispose();
+      await rm(root, { recursive: true, force: true });
     }
   });
 

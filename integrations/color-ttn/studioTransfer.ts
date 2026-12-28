@@ -54,7 +54,7 @@ function plainTransfer(args?: CreateActionArgs) {
   return id;
 }
 
-// One instance per wallet build. Nothing persists until the user approves the
+// One instance per trusted origin and wallet build. Nothing persists until the user approves the
 // actual funded transaction. Every callback is restricted to the pinned app.
 export function studioTransfers(
   wallet: WalletInterface,
@@ -180,10 +180,10 @@ export function studioTransfers(
         msg.assets.length === 1 &&
         leg.assetId === intent.id &&
         leg.outgoingAmount === intent.units &&
-      leg.authorityInputs === 0 &&
-      leg.foreignAuthorityInputs === 0 &&
-      leg.outgoingAuthorities === 0 &&
-      leg.keptAuthorities === 0 &&
+        leg.authorityInputs === 0 &&
+        leg.foreignAuthorityInputs === 0 &&
+        leg.outgoingAuthorities === 0 &&
+        leg.keptAuthorities === 0 &&
         leg.minted === '0' &&
         leg.burned === '0' &&
         leg.foreignAmount === '0'

@@ -9,6 +9,7 @@ import {
   type ColorOverlayProvider,
 } from '@bsv/color-permission-module';
 import {
+  Beef,
   Hash,
   LockingScript,
   PublicKey,
@@ -19,6 +20,7 @@ import {
 } from '@bsv/sdk';
 import { OneColor } from '@bsv/templates';
 import { checkSigned, checkPlainTransfer, settleTtn } from './settlement';
+import { nativeTransferHost, studioHost } from './bridge';
 import { PendingAdmission } from './provider';
 
 // This release publishes SDK types through both CommonJS and ESM. Their
@@ -146,6 +148,7 @@ export async function issueOrSend(
   if (send && recipient === key) throw Error('Use the other wallet’s receiving key.');
   if (send && units > send.holding.units) throw Error('This amount exceeds the available balance.');
   const selector = send ? send.holding.id : ISSUE;
+  const app = send && studioHost ? nativeTransferHost : originator;
   await checkProfile(wallet, key);
   const prefix = nonce();
   const suffix = nonce();
@@ -156,7 +159,7 @@ export async function issueOrSend(
       counterparty: recipient,
       forSelf: !send,
     },
-    originator
+    app
   );
   const hash = Hash.hash160(Utils.toArray(publicKey, 'hex'));
   const script = new OneColor().lock(send ? selector : null, units, hash).toHex();
@@ -189,7 +192,7 @@ export async function issueOrSend(
         outputs: [{ lockingScript: script, satoshis: 1, outputDescription: 'TTN 1Color value' }],
         options: { randomizeOutputs: false, acceptDelayedBroadcast: true, returnTXIDOnly: false },
       },
-      originator
+      app
     )
     .catch((error: unknown) => {
       if (!(error instanceof PendingAdmission)) {
@@ -213,7 +216,14 @@ export async function issueOrSend(
     const original = pending;
     const settle = async () => {
       await checkProfile(wallet, key);
-      if (original) await original.retry();
+      if (original) {
+        try {
+          await original.retry();
+        } catch {
+          // A lost response or a duplicate submission can still have a
+          // complete admission. Always verify it independently below.
+        }
+      }
       await settleTtn(key, operator, id, tx, undefined, true);
     };
     if (original) pending = new PendingAdmission(Array.from(result.tx), settle, original);
@@ -307,6 +317,9 @@ export async function resumeHeld(
   bytes: number[]
 ): Promise<Transfer> {
   const { id, txid, sender, prefix, suffix, units } = parseTransfer(code);
+  if (Beef.fromBinaryStrict(bytes).atomicTxid !== txid) {
+    throw Error('The signed proof does not match this transfer.');
+  }
   const tx = Transaction.fromAtomicBEEF(bytes);
   await checkProfile(wallet, key);
   if (
@@ -336,10 +349,16 @@ export async function resumeHeld(
   checkSigned(tx);
   checkPlainTransfer(tx, id);
   const topic = 'tm_color_' + id;
-  const ack = await provider.submit([topic], [...bytes]);
-  const admitted = ack[topic]?.outputsToAdmit;
-  if (!checkPlainTransfer(tx, id).every((i) => admitted?.includes(i))) {
-    throw Error('Incomplete admission receipt.');
+  // The overlay may already have received the original submission before
+  // the wallet lost its response. Its full admission is required either way.
+  try {
+    const ack = await provider.submit([topic], [...bytes]);
+    const admitted = ack[topic]?.outputsToAdmit;
+    if (!checkPlainTransfer(tx, id).every((i) => admitted?.includes(i))) {
+      throw Error('Incomplete admission receipt.');
+    }
+  } catch (cause) {
+    if (!(cause instanceof PendingAdmission)) throw cause;
   }
   await settleTtn(key, provider, id, tx);
   return { id, txid, units, code };

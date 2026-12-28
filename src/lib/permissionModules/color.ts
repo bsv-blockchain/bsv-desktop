@@ -80,7 +80,7 @@ import { createIpcColorModuleStore } from './color/store'
 import { createColorConsentGate } from './color/consentGate'
 import { createAssetDisplayResolver, enrichConsentMessage } from './color/assetDisplay'
 import { studioTransfers } from '../../../integrations/color-ttn/studioTransfer'
-import { studioHost, COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
+import { studioHost, nativeTransferHost, COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../../integrations/color-ttn/provider'
 import { createShipColorProvider } from './color/defaultProvider'
 import { startColorSettleScheduler } from './color/settleScheduler'
@@ -294,9 +294,12 @@ export function createHostColorModule (
   const displayProviders: ColorOverlayProvider[] = [...configured.map(c => c.provider), provider]
   const display = createAssetDisplayResolver({ providers: () => displayProviders })
 
-  const transfers = studioHost && isTtnColorBridgeEnabled(context.chain)
-    ? studioTransfers(wallet, context.identityKey, studioHost, store, storage.check)
-    : undefined
+  const transfers = new Map<string, ReturnType<typeof studioTransfers>>()
+  if (studioHost && isTtnColorBridgeEnabled(context.chain)) {
+    for (const origin of [studioHost, nativeTransferHost]) {
+      transfers.set(origin, studioTransfers(wallet, context.identityKey, origin, store, storage.check))
+    }
+  }
   const gate = createColorConsentGate({
     adminOriginator,
     prompt: promptHandler ?? (async () => false),
@@ -308,7 +311,7 @@ export function createHostColorModule (
     module = d.createColorModule({
       wallet,
       provider,
-      requestTokenAccess: transfers ? (app, message) => transfers.confirm(app, message, gate) : gate,
+      requestTokenAccess: (app, message) => transfers.get(app)?.confirm(app, message, gate) ?? gate(app, message),
       store,
       profiles: {
         [MANDALA_PROFILE_ID]: d.createMandalaProfile({ overlays, ledger })
@@ -373,19 +376,21 @@ export function createHostColorModule (
     throw e
   }
 
-  const guarded = storageGuardedModule(module, storage, transfers?.decorate(module))
+  let hooks: PermissionsModule = module
+  for (const scope of transfers.values()) hooks = scope.decorate(hooks)
+  const guarded = storageGuardedModule(module, storage, hooks)
   const forget = (event: Event) => {
-    if ((event as CustomEvent<string>).detail !== studioHost) return
-    transfers?.revoke()
-    gate.clear()
+    const origin = (event as CustomEvent<string>).detail
+    const scope = transfers.get(origin)
+    if (!scope) return
+    scope.revoke()
+    gate.clear(origin)
   }
-  if (transfers) window.addEventListener('studio-disconnect', forget)
+  if (transfers.size) window.addEventListener('studio-disconnect', forget)
   setColorLinkageOverlayKeys(guarded, () => (storage.last() ? overlayKeys : []))
   cleanups.set(guarded, () => {
-    if (transfers) {
-      window.removeEventListener('studio-disconnect', forget)
-      transfers.dispose()
-    }
+    if (transfers.size) window.removeEventListener('studio-disconnect', forget)
+    for (const scope of transfers.values()) scope.dispose()
     setColorLinkageOverlayKeys(guarded, undefined)
     try { unsubscribeHeld() } catch (e) { console.error('[color] held listener removal failed', e) }
     try { scheduler.stop() } catch (e) { console.error('[color] scheduler stop failed', e) }

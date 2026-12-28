@@ -3,6 +3,7 @@ import { Utils, type WalletInterface } from '@bsv/sdk';
 import type { ColorOverlayProvider } from '@bsv/color-permission-module';
 import { recoverTransfers, type Receipt } from './receipt';
 import { checkedIdentity } from './actions';
+import { nativeTransferHost } from './bridge';
 
 type Props = {
   wallet: WalletInterface;
@@ -26,7 +27,7 @@ export default function RecoverTransfer({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  async function run(mode: 'refresh' | 'download' | 'copy' | 'retry', entry?: Receipt) {
+  async function run(mode: 'refresh' | 'download' | 'copy' | 'code' | 'retry', entry?: Receipt) {
     if (active.current) return;
     active.current = true;
     setBusy(true);
@@ -36,12 +37,18 @@ export default function RecoverTransfer({
     try {
       release = beginOperation?.();
       if ((await checkedIdentity(wallet)) !== identity) throw Error();
-      const recovery = recoverTransfers(wallet, identity, origin, provider);
+      const recovery = (app: string) => recoverTransfers(wallet, identity, app, provider);
       if (entry && mode === 'retry') {
-        await recovery.retry(entry.key);
+        await recovery(entry.origin).retry(entry.key);
         setNotice('Resubmitted the original transaction. Refresh to check its status.');
       } else if (entry) {
-        const file = await recovery.file(entry.key);
+        if (mode === 'code') {
+          const code = await recovery(entry.origin).code(entry.key);
+          await navigator.clipboard.writeText(code);
+          setNotice('Transfer code copied. Share only with the recipient for use under Receive.');
+          return;
+        }
+        const file = await recovery(entry.origin).file(entry.key);
         if (mode === 'copy') {
           await navigator.clipboard.writeText(file);
           setNotice(
@@ -56,9 +63,11 @@ export default function RecoverTransfer({
         }
         return;
       }
-      const list = await recovery.list();
-      setRecords(list.receipts);
-      setUnresolved(list.unresolved);
+      const lists = await Promise.all(
+        [origin, nativeTransferHost].map((app) => recovery(app).list())
+      );
+      setRecords(lists.flatMap((list) => list.receipts).sort((a, b) => b.time - a.time));
+      setUnresolved(lists.reduce((total, list) => total + list.unresolved, 0));
     } catch {
       setError(
         'Could not verify or complete recovery. Check Activity and refresh. Do not send again.'
@@ -79,7 +88,7 @@ export default function RecoverTransfer({
       <summary style={{ cursor: 'pointer' }}>Recover transfer</summary>
       <div className="ctresult" aria-busy={busy}>
         <small>
-          Token Studio · TTN. Retrieve the original receipt without signing another transaction.
+          Recover the original transfer code or receipt from this TTN wallet without signing again.
         </small>
         <button type="button" disabled={busy} onClick={() => void run('refresh')}>
           {busy ? 'Checking…' : 'Refresh transfers'}
@@ -96,7 +105,10 @@ export default function RecoverTransfer({
         )}
         {records?.map((row) => (
           <div className="ctresult" key={row.key}>
-            <strong>{row.units} units · TTN</strong>
+            <strong>
+              {row.units} units ·{' '}
+              {row.origin === nativeTransferHost ? 'BSV Desktop' : 'Token Studio'} · TTN
+            </strong>
             <small>
               {new Date(row.time).toLocaleString()} · {row.fee} sats network fee
             </small>
@@ -117,8 +129,13 @@ export default function RecoverTransfer({
             </small>
             {row.status === 'ready' ? (
               <>
-                <small>Receipt ready. Keep the file and its contents private.</small>
+                <small>
+                  Share privately. Use the code in a wallet or the .1color file in Token Studio.
+                </small>
                 <div className="ctr">
+                  <button type="button" disabled={busy} onClick={() => void run('code', row)}>
+                    Copy transfer code
+                  </button>
                   <button
                     type="button"
                     disabled={busy}

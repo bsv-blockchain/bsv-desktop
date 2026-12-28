@@ -430,11 +430,12 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
               </button>
             </>
           )}
-          {receipt.code && (
+          {receipt.code && (!studioHost || (!receipt.review && !receipt.pending)) && (
             <>
               {!receipt.review && !receipt.pending && (
                 <small>
-                  Save this code before leaving. Paste it under Receive in the other wallet.
+                  Paste this code under Receive in the other wallet.
+                  {studioHost && ' You can find it later under Recover transfer.'}
                 </small>
               )}
               <CopyField

@@ -12,15 +12,17 @@ import {
   Utils,
   type WalletInterface,
 } from '@bsv/sdk';
+import type { Wallet } from '@bsv/wallet-toolbox-client';
 import { OneColor } from '@bsv/templates';
 import {
   createIpcColorModuleStore,
   type ColorModuleStoreLike,
 } from '../../src/lib/permissionModules/color/store';
 import { checkPlainTransfer, checkSigned, verifyTtnAdmission } from './settlement';
+import { isLocalStoreActive } from '../../src/lib/services/localStoreActive';
 import { resumeHeld } from './actions';
+import { nativeTransferHost } from './bridge';
 
-const prefix = 'color.v1.studio.ttn.';
 const walletKey = /^0[23][0-9a-f]{64}$/;
 const hex = /^[0-9a-f]{64}$/;
 const invalid = 'Missing or inconsistent TTN transfer evidence. Check Activity before proceeding.';
@@ -80,7 +82,7 @@ export function template(tx: Transaction) {
   return copy.id('hex');
 }
 
-function key(reference: string) {
+function recordKey(prefix: string, reference: string) {
   requireEvidence(typeof reference === 'string' && reference.length > 0 && reference.length <= 128);
   return prefix + Utils.toHex(Hash.sha256(Utils.toArray(reference, 'utf8')));
 }
@@ -115,7 +117,10 @@ export function receiptStore(
   origin: string,
   store: ColorModuleStoreLike = createIpcColorModuleStore(sender, 'ttn')
 ) {
+  const prefix = origin === nativeTransferHost ? 'color.v1.local.ttn.' : 'color.v1.studio.ttn.';
+  const key = (reference: string) => recordKey(prefix, reference);
   async function read(id: string): Promise<RecordData> {
+    requireEvidence(id.startsWith(prefix));
     const value = await store.get(id);
     requireEvidence(value);
     const { plaintext } = await wallet.decrypt({
@@ -193,7 +198,7 @@ async function readHistory(sender: string, reference: string) {
   const action = await row(sender, 'findTransactions', { reference });
   requireEvidence(
     action.reference === reference &&
-      action.isOutgoing &&
+      (action.isOutgoing === true || action.isOutgoing === 1) &&
       hex.test(action.txid) &&
       ['completed', 'unproven', 'sending', 'unprocessed', 'nosend'].includes(action.status)
   );
@@ -209,11 +214,12 @@ async function readHistory(sender: string, reference: string) {
     broadcast:
       confirmed ||
       tx.wasBroadcast === true ||
-      ['unmined', 'callback', 'completed'].includes(tx.status),
+      tx.wasBroadcast === 1 ||
+      ['unmined', 'callback', 'unconfirmed', 'completed'].includes(tx.status),
   };
 }
 
-export type Receipt = Pick<Intent, 'recipient' | 'units' | 'id' | 'time' | 'fee'> & {
+export type Receipt = Pick<Intent, 'origin' | 'recipient' | 'units' | 'id' | 'time' | 'fee'> & {
   key: string;
   txid: string;
   status: 'held' | 'waiting' | 'ready';
@@ -228,8 +234,11 @@ export function recoverTransfers(
   history = readHistory,
   guard = window.electronAPI.colorGuard
 ) {
+  const local = () => isLocalStoreActive((wallet as unknown as Wallet).storage);
   async function load(key: string) {
+    requireEvidence(local());
     const record = await journal.read(key);
+    requireEvidence(record.origin === origin && record.sender === sender);
     requireEvidence((await wallet.getPublicKey({ identityKey: true })).publicKey === sender);
     await verifyDestination(wallet, record);
     const action = await history(sender, record.reference);
@@ -242,8 +251,29 @@ export function recoverTransfers(
     const held = (await guard.held(sender, 'ttn')).includes(saved.txid);
     const status: Receipt['status'] = held ? 'held' : action.broadcast ? 'ready' : 'waiting';
     const { recipient, units, id, time, fee, txid } = saved;
-    return { receipt: { key, recipient, units, id, time, fee, txid, status }, saved, bytes, tx };
+    requireEvidence(local());
+    const code = ['1color-ttn', '1', id, txid, sender, saved.prefix, saved.suffix, units].join(':');
+    return {
+      receipt: { origin, key, recipient, units, id, time, fee, txid, status },
+      saved,
+      bytes,
+      tx,
+      code,
+    };
   }
+
+  async function share(key: string) {
+    const { receipt, saved, tx, code } = await load(key);
+    requireEvidence(receipt.status === 'ready');
+    const { id, prefix, suffix, beef } = saved;
+    await verifyTtnAdmission(provider, id, tx);
+    requireEvidence(!(await guard.held(sender, 'ttn')).includes(saved.txid) && local());
+    return {
+      code,
+      file: JSON.stringify({ format: '1color-ttn-v1', id, prefix, suffix, sender, beef }),
+    };
+  }
+
   return {
     async list() {
       const receipts: Receipt[] = [];
@@ -258,19 +288,15 @@ export function recoverTransfers(
       return { receipts: receipts.sort((a, b) => b.time - a.time), unresolved };
     },
     async file(key: string) {
-      const { receipt, saved, tx } = await load(key);
-      requireEvidence(receipt.status === 'ready');
-      const { id, prefix, suffix, beef } = saved;
-      await verifyTtnAdmission(provider, id, tx);
-      requireEvidence(!(await guard.held(sender, 'ttn')).includes(saved.txid));
-      return JSON.stringify({ format: '1color-ttn-v1', id, prefix, suffix, sender, beef });
+      return (await share(key)).file;
+    },
+    async code(key: string) {
+      return (await share(key)).code;
     },
     async retry(key: string) {
-      const { receipt, saved, bytes } = await load(key);
+      const { receipt, bytes, code } = await load(key);
       requireEvidence(receipt.status === 'held');
-      const { id, txid, prefix, suffix, units, recipient } = saved;
-      const code = ['1color-ttn', '1', id, txid, sender, prefix, suffix, units].join(':');
-      await resumeHeld(wallet, sender, provider, code, recipient, bytes);
+      await resumeHeld(wallet, sender, provider, code, receipt.recipient, bytes);
     },
   };
 }

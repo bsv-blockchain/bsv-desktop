@@ -22,7 +22,7 @@ import { pillTabs } from '../../../components/pillTabs';
 import AccessPageSkeleton from '../AccessPageSkeleton';
 import { useBackCommand } from '../useBackCommand';
 import LoadFailed from '../LoadFailed';
-import { studioHost } from '../../../../../integrations/color-ttn/bridge';
+import { isTrialTransferHost } from '../../../../../integrations/color-ttn/bridge';
 import AutoPaySiteControl from '../../../components/autoPay/AutoPaySiteControl';
 import AppAccessManage from './AppAccessManage';
 
@@ -193,7 +193,7 @@ const AppAccess: React.FC = () => {
               own card elsewhere; here their surfaces give way to this one). */}
           <Box sx={{ bgcolor: 'background.paper', borderRadius: 4, overflow: 'hidden',
             '& > section': { bgcolor: 'transparent', borderRadius: 0, mb: 0 } }}>
-            {studioHost && appData.domain === studioHost
+            {isTrialTransferHost(appData.domain)
               ? <Typography sx={{ p: 2 }}>Auto-pay is off for this TTN trial. Every token transfer needs your approval.</Typography>
               : <AutoPaySiteControl originator={appData.domain} />}
             <Box sx={{ borderTop: theme => `1px solid ${theme.tokens.hairline}`, p: { xs: 2, sm: 2.5 },

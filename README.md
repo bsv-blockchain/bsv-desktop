@@ -235,15 +235,22 @@ bash qa/ttn/package.sh
 "$WALLET_WORK/app/release/mac-arm64/BSV Desktop TTN.app/Contents/MacOS/BSV Desktop TTN"
 ```
 
-In this packaged trial, Token Studio transfers always show the funded recipient,
-units and fee for approval. Disconnecting the app clears its temporary inventory
-access and recipient key cache. Under **Payments → 1Color → Recover transfer**, verify the
-asset, recipient and transaction ID. **Save .1color** or **Copy private receipt**
-recovers the original proof after broadcast and overlay verification. Keep this
-file private. For a held transfer, **Retry original transfer** submits only the
-saved signed bytes. If proof cannot be verified, check Activity. Do not sign a
-replacement. Recovery covers new Token Studio transfers on this local profile
-and does not backfill older payments.
+In this packaged trial, ordinary 1Color transfers from Token Studio and the
+wallet show the funded recipient, units and fee for approval. Native sends
+use the internal permission scope `transfer.color.local`. Disconnecting one
+app clears only its own temporary inventory access and recipient key cache.
+The encrypted journal stays with the local wallet.
+
+If the app closes during a transfer, reopen the same profile and go to
+**Payments → 1Color → Recover transfer**. Verify the asset, recipient and
+transaction ID. For a held transfer, **Retry original transfer** submits
+only the saved signed bytes and verifies admission. After broadcast and
+overlay verification, choose **Copy transfer code** for a wallet or **Save
+.1color** for Token Studio. **Copy private receipt** copies the original
+file contents. Share only with the intended recipient. If verification
+fails, check Activity and avoid signing a replacement. Recovery covers
+new fixed-supply transfers. Older payments, issuance and EPIC invoices
+are outside this journal.
 
 The builder reads committed HEAD, packages only a private projection,
 verifies its local signature and never publishes. Launch the executable

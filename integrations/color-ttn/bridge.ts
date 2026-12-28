@@ -4,6 +4,13 @@ import { ttnStudioOrigin } from '../../electron/ttnPackage';
 
 export const colorTrial = import.meta.env?.DEV === true || !!ttnStudioOrigin;
 export const studioHost = ttnStudioOrigin ? new URL(ttnStudioOrigin).host : undefined;
+// Native transfers have a separate permission scope. EPIC invoices, issuance
+// and inventory keep color.local. This is never added to HTTP bridge origins.
+export const nativeTransferHost = 'transfer.color.local';
+export function isTrialTransferHost(app?: string): boolean {
+  return !!studioHost && (app === studioHost || app === nativeTransferHost);
+}
+
 export const COLOR_TTN_BRIDGE = '/color-ttn';
 
 /** Keep the ordinary SHIP provider on every other network, including after switching profiles. */

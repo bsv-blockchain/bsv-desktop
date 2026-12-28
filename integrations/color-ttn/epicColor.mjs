@@ -287,6 +287,50 @@ export async function verifyExchange(exchange, asset, code, tx, receipt) {
   );
 }
 
+// EPIC records submission before paying for a separate basket reference.
+// A restart here must never repeat the paid write or replace the marker.
+export async function publishInvoice(client, state) {
+  const { code, marker, attempt } = state;
+  let history = await client.issuanceHistory(code);
+  if (!history[2]) {
+    try {
+      const txid = await client.publishIssued(code);
+      yes(txid === marker, 'Unexpected invoice publication.');
+      return { indexPending: false };
+    } catch (error) {
+      // Only a funding failure is eligible for immediate recovery. The
+      // message alone is never evidence that publication succeeded.
+      if (!(error instanceof Error) || !/insufficient funds/i.test(error.message)) throw error;
+      history = await client.issuanceHistory(code);
+      if (!history[2]) throw error;
+    }
+  }
+  const [start, signed, submitted] = history;
+  yes(
+    state.released &&
+      attempt &&
+      start?.kind === 'signing' &&
+      start.detail.operation === 'issue' &&
+      signed?.kind === 'signed' &&
+      submitted?.kind === 'submitted' &&
+      history.every((event) => event.attempt === attempt && event.detail.profile === profile) &&
+      signed.txid === marker &&
+      submitted.txid === marker,
+    'Reconcile the original invoice in Activity.'
+  );
+  // Resolve through the pinned relay, including TTN observation, ancestry
+  // and profile checks. Reconcile-only also validates the signed journal.
+  const { tx } = await client.resolve(code, profile, 'direct', 'issuer');
+  yes(hash(tx) === marker, 'Published invoice differs from the signed marker.');
+  yes((await client.publishIssued(code, true)) === marker, 'Invalid publication journal.');
+  const saved = await client.basket.find(code);
+  yes(
+    !saved || (saved.issuerTxid === marker && saved.profile === profile && saved.code === code),
+    'Conflicting wallet invoice reference.'
+  );
+  return { indexPending: !saved };
+}
+
 export async function connectInvoice(host, provider, asset) {
   const { wallet, originator: admin, colorWallet, epicFetch } = host;
   const issuer = host.role === 'issuer';
@@ -408,6 +452,7 @@ export async function connectInvoice(host, provider, asset) {
     stage: state.stage || 'start',
     code: state.code,
     marker: state.marker,
+    indexPending: state.indexPending,
     txid: state.txid,
     expires: state.expires,
     until: state.until,
@@ -505,8 +550,8 @@ export async function connectInvoice(host, provider, asset) {
       }
     }
     await openTerms(party, order, await secret(), unpack(state.markerBeef), state.code, true);
-    await client.publishIssued(state.code);
-    save({ stage: 'issued' });
+    const publication = await publishInvoice(client, state);
+    save({ stage: 'issued', ...publication });
   }
   async function review() {
     await current();

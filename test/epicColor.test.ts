@@ -26,7 +26,7 @@ import {
   signRecord,
 } from '@bsv/epic/protocol';
 import { ttn } from '../integrations/epic-fixed-invoice/chain.mjs';
-import { openTerms, checkPlan, destination, verifyExchange } from '../integrations/color-ttn/epicColor.mjs';
+import { publishInvoice, openTerms, checkPlan, destination, verifyExchange } from '../integrations/color-ttn/epicColor.mjs';
 import { assetBasket } from '@bsv/color-permission-module';
 
 const asBytes = (s) => Uint8Array.from(Utils.toArray(s, 'hex'));
@@ -212,4 +212,73 @@ test('a signed authorization binds the exact transaction, custody and both parti
   ).rejects.toThrow();
   tx.outputs[0].satoshis++;
   await expect(verifyExchange(exchange, asset, code, tx, receipt)).rejects.toThrow();
+});
+
+test('a missing wallet index after submission reopens only the verified original invoice', async () => {
+  const { tx, code } = await fixture();
+  const marker = tx.id('hex');
+  const attempt = '42'.repeat(32);
+  const state = { marker, attempt, code, released: true };
+  const history = [
+    { kind: 'signing', attempt, detail: { profile, operation: 'issue' } },
+    { kind: 'signed', attempt, txid: marker, detail: { profile } },
+  ];
+  const submitted = { kind: 'submitted', attempt, txid: marker, detail: { profile } };
+  let writes = 0;
+  const client = {
+    issuanceHistory: async () => history,
+    publishIssued: async (input, reconcile) => {
+      expect(input).toBe(code);
+      if (reconcile) return marker;
+      writes++;
+      history.push(submitted);
+      throw Error('Storage method createAction failed: Insufficient funds');
+    },
+    resolve: async () => ({ tx }),
+    basket: { find: async () => undefined },
+  };
+  expect(await publishInvoice(client, state)).toEqual({ indexPending: true });
+  expect(await publishInvoice(client, state)).toEqual({ indexPending: true });
+  expect(writes).toBe(1);
+  await expect(
+    publishInvoice(
+      {
+        ...client,
+        resolve: async () => {
+          throw Error('TTN unavailable');
+        },
+      },
+      state,
+    ),
+  ).rejects.toThrow(/TTN unavailable/);
+  await expect(
+    publishInvoice(
+      {
+        ...client,
+        basket: {
+          find: async () => ({
+            code,
+            issuerTxid: '00'.repeat(32),
+            profile,
+          }),
+        },
+      },
+      state,
+    ),
+  ).rejects.toThrow(/Conflicting/);
+  submitted.txid = '00'.repeat(32);
+  await expect(publishInvoice(client, state)).rejects.toThrow(/Reconcile/);
+  expect(writes).toBe(1);
+});
+
+test('issuer preserves failures before submission and never infers success from an error', async () => {
+  for (const reason of ['Insufficient funds', 'Access denied', 'Timed out']) {
+    const client = {
+      issuanceHistory: async () => [],
+      publishIssued: async () => {
+        throw Error(reason);
+      },
+    };
+    await expect(publishInvoice(client, {})).rejects.toThrow(reason);
+  }
 });

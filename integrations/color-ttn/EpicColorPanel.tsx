@@ -179,6 +179,9 @@ export default function EpicColorPanel(host: Host) {
       {stage === 'proposed' && view?.until && (
         <p>Sign by {new Date(view.until * 1000).toLocaleTimeString()}. Keep both wallets open.</p>
       )}
+      {view?.indexPending && stage === 'issued' && (
+        <p>The invoice is live. Keep this profile to collect it. No wallet shortcut was saved.</p>
+      )}
       {error && <p role="alert">{error}</p>}
       {(stage === 'start' || action[stage]) && (
         <button

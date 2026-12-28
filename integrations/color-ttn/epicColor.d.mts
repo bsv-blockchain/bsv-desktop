@@ -19,6 +19,7 @@ export interface Summary {
   code?: string;
   peer?: string;
   marker?: string;
+  indexPending?: boolean;
   txid?: string;
   expires?: number;
   until?: number;

@@ -36,6 +36,7 @@ const identity = /^0[23][0-9a-f]{64}$/;
 const asset = /^[0-9a-f]{64}_0$/;
 
 export type Holding = { id: string; units: bigint };
+export type InventoryHolding = Holding & { points: string[] };
 export type Transfer = {
   id: string;
   txid: string;
@@ -91,7 +92,7 @@ async function checkProfile(wallet: WalletInterface, key: string) {
     throw Error('Profile changed. Reconnect the test wallet.');
 }
 
-export async function holdings(wallet: WalletInterface): Promise<Holding[]> {
+export async function holdings(wallet: WalletInterface): Promise<InventoryHolding[]> {
   const page = await wallet.listOutputs(
     {
       basket: ASSETS_SELECTOR,
@@ -101,20 +102,28 @@ export async function holdings(wallet: WalletInterface): Promise<Holding[]> {
     originator
   );
   if (page.totalOutputs !== page.outputs.length) throw Error('Inventory is incomplete.');
-  const amounts = new Map<string, bigint>();
+  const amounts = new Map<string, InventoryHolding>();
   for (const entry of page.outputs) {
     if (!entry.spendable || !entry.lockingScript) continue;
     const [txid, index] = entry.outpoint.split('.');
     const token = readValue(LockingScript.fromHex(entry.lockingScript), txid, Number(index));
     if (token?.role === 'value' && asset.test(token.assetId)) {
-      amounts.set(token.assetId, (amounts.get(token.assetId) ?? 0n) + token.amount);
+      const current = amounts.get(token.assetId) ?? { id: token.assetId, units: 0n, points: [] };
+      current.units += token.amount;
+      current.points.push(entry.outpoint);
+      amounts.set(token.assetId, current);
     }
   }
-  return Array.from(amounts, ([id, units]) => ({ id, units }));
+  return Array.from(amounts.values());
 }
 
 function nonce() {
   return Utils.toHex(Array.from(crypto.getRandomValues(new Uint8Array(16))));
+}
+
+export function formatUnits(amount: bigint | string, test = false) {
+  const units = BigInt(amount);
+  return units.toLocaleString() + (test ? ' test ' : ' ') + (units === 1n ? 'unit' : 'units');
 }
 
 export function unitsFrom(text: string) {

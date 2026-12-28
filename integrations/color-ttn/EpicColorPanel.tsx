@@ -7,7 +7,13 @@ import {
   type Command,
 } from './epicColor.mjs';
 import { createColorProvider } from './provider';
-import { checkedIdentity, holdings } from './actions';
+import { formatUnits } from './actions';
+import {
+  confirmInvoiceAsset,
+  invoiceAsset,
+  invoiceInventory,
+  type InvoiceInventory,
+} from './invoiceAsset';
 
 const action: Record<string, [Command, string]> = {
   requested: ['review', 'Review invoice'],
@@ -40,6 +46,9 @@ export default function EpicColorPanel(host: Host) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [key, setKey] = useState('');
+  const [inventory, setInventory] = useState<InvoiceInventory>();
+  const choices = inventory?.assets;
+  const [selected, setSelected] = useState('');
   const issuer = host.role === 'issuer';
   const stage = view?.stage || 'start';
   const [command, label] =
@@ -53,18 +62,19 @@ export default function EpicColorPanel(host: Host) {
     try {
       stop = host.beginOperation?.();
       if (!session.current) {
-        const key = await checkedIdentity(host.colorWallet);
-        const list = await holdings(host.colorWallet);
-        if (list.length !== 1) throw Error('Use this trial’s single-asset TTN wallet.');
-        session.current = await connectInvoice(
-          host,
-          createColorProvider(host.overlayUrl, host.fetcher),
-          list[0].id
-        );
-        if (key !== session.current.summary().id) {
-          session.current = undefined;
-          throw Error('Wallet profile mismatch.');
+        const snapshot = inventory ?? (await invoiceInventory(host.colorWallet));
+        const asset = invoiceAsset(snapshot.assets, selected);
+        if (!asset) {
+          setInventory(snapshot);
+          return;
         }
+        const provider = createColorProvider(host.overlayUrl, host.fetcher);
+        if (inventory) await confirmInvoiceAsset(snapshot, host.colorWallet, asset, provider);
+        // connectInvoice independently checks the current TTN chain and profile.
+        const connected = await connectInvoice(host, provider, asset);
+        if (snapshot.identity !== connected.summary().id) throw Error('Wallet profile mismatch.');
+        session.current = connected;
+        setInventory(undefined);
       } else {
         const held = session.current;
         await navigator.locks.request(
@@ -77,6 +87,8 @@ export default function EpicColorPanel(host: Host) {
         );
       }
     } catch (e) {
+      setInventory(undefined);
+      setSelected('');
       setError(e instanceof Error ? e.message : 'Unable to verify this step. Check Activity.');
     } finally {
       setView(session.current?.summary());
@@ -93,16 +105,39 @@ export default function EpicColorPanel(host: Host) {
         <small>EPIC · TTN</small>
       </div>
       <div className="ec-amount">29 units</div>
+      {!view && !!choices?.length ? (
+        <label>
+          Invoice asset
+          <select
+            disabled={busy}
+            value={selected}
+            onChange={(e) => {
+              setSelected(e.target.value);
+              setError('');
+            }}
+          >
+            <option value="">Select the shared asset</option>
+            {choices.map(({ id, units }) => (
+              <option key={id} value={id}>
+                {formatUnits(units)} · {id.slice(0, 10)}…{id.slice(-8)}
+              </option>
+            ))}
+          </select>
+          {selected && <code>{selected}</code>}
+        </label>
+      ) : null}
       <p role="status">
         {copy[stage] ??
           (!view
-            ? 'Connect your test wallet to verify the asset and identity.'
+            ? choices?.length
+              ? 'Choose the same asset in both wallets. Check the full ID before continuing.'
+              : 'Connect your test wallet to verify the asset and identity.'
             : issuer
               ? 'Review the signed request from Metanet Client.'
               : 'Enter BSV Desktop’s receiving key to request a private invoice.')}
       </p>
       {view && (
-        <details open={stage === 'review' || stage === 'ready'}>
+        <details open={stage === 'start' || stage === 'review' || stage === 'ready'}>
           <summary>Invoice details</summary>
           <dl>
             {[
@@ -148,10 +183,14 @@ export default function EpicColorPanel(host: Host) {
       {(stage === 'start' || action[stage]) && (
         <button
           type="button"
-          disabled={busy || (!!view && !issuer && stage === 'start' && key.trim().length !== 66)}
+          disabled={
+            busy ||
+            (!view && !!choices?.length && !choices.some(({ id }) => id === selected)) ||
+            (!!view && !issuer && stage === 'start' && key.trim().length !== 66)
+          }
           onClick={() => void run()}
         >
-          {busy ? 'Verifying…' : !view ? 'Connect to TTN' : label}
+          {busy ? 'Verifying…' : view ? label : choices?.length ? 'Use this asset' : 'Connect to TTN'}
         </button>
       )}
     </section>
@@ -164,10 +203,11 @@ const styles = `
 .epic-color-test :is(p,dl,dd){margin:0}
 .epic-color-test :is(p,dt,small){opacity:.83;font-size:14px;line-height:1.5}
 .epic-color-test dt{margin-top:12px}.epic-color-test dd{font:13px/1.55 ui-monospace,monospace}
-.epic-color-test button,.epic-color-test input{font:inherit;border-radius:10px;padding:11px 14px}
+.epic-color-test :is(button,input,select){font:inherit;border-radius:10px;padding:11px 14px}
 .epic-color-test button{background:#acc9ff;color:#112948;font-weight:600;border:none;cursor:pointer;justify-self:start}
 .epic-color-test button:disabled{opacity:.6;cursor:default}
-.epic-color-test input{display:block;width:100%;box-sizing:border-box;margin-top:6px;color:inherit;background:transparent;border:1px solid #8298bd88}
+.epic-color-test code{display:block;margin-top:8px;font-size:13px}
+.epic-color-test :is(input,select){display:block;width:100%;box-sizing:border-box;margin-top:6px;color:inherit;background:transparent;border:1px solid #8298bd88}
 .epic-color-test summary{cursor:pointer;font-size:14px}
 .epic-color-test [role=alert]{color:#ffb895}
 `;

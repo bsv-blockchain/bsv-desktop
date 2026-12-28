@@ -1,3 +1,4 @@
+import { confirmInvoiceAsset, invoiceAsset, invoiceInventory } from '../integrations/color-ttn/invoiceAsset';
 import { TtnColorAppWallet } from '../integrations/color-ttn/appWallet';
 import { checkPlainTransfer, checkSigned, settleTtn } from '../integrations/color-ttn/settlement';
 import { describe, expect, it, vi } from 'vitest';
@@ -624,4 +625,38 @@ describe('external TTN 1Color wallet', () => {
     await expect(app.createAction(args, origin)).rejects.toMatchObject({ code: 5 });
     expect(guard.release).not.toHaveBeenCalled();
   });
+});
+
+it('confirms a chosen invoice asset from one wallet read and current spendability', async () => {
+  const txid = '11'.repeat(32);
+  const other = '22'.repeat(32) + '_0';
+  const outputs = [id, other, id].map((asset, index) => ({
+    outpoint: txid + '.' + index,
+    satoshis: 1,
+    spendable: true,
+    lockingScript: new OneColor().lock(asset, 20n, Array(20).fill(1)).toHex(),
+  }));
+  const listOutputs = vi.fn(async () => ({ totalOutputs: outputs.length, outputs }));
+  const getPublicKey = vi.fn(sender.getPublicKey.bind(sender));
+  const walletA = wallet(sender, { getPublicKey, listOutputs });
+  const session = await invoiceInventory(walletA);
+  expect(session.assets.map((item) => item.units)).toEqual([40n, 20n]);
+  expect(invoiceAsset(session.assets, '')).toBeUndefined();
+  const proof = (outputIndex: number) => ({ txid, outputIndex, beef: [] as number[] });
+  const spendability = vi.fn(async () => ({
+    type: 'output-list' as const,
+    outputs: [proof(2), proof(0)],
+  }));
+  const provider = { spendability };
+  await confirmInvoiceAsset(session, walletA, id, provider);
+  expect(spendability).toHaveBeenCalledWith(id, [txid + '.0', txid + '.2']);
+  await expect(confirmInvoiceAsset(session, wallet(recipient), id, provider)).rejects.toThrow(/wallet/);
+  await expect(confirmInvoiceAsset({ ...session, expires: 0 }, walletA, id, provider)).rejects.toThrow(/expired/);
+  expect(spendability).toHaveBeenCalledTimes(1);
+  for (const points of [[proof(0)], [proof(0), proof(0)], [proof(0), proof(1)]]) {
+    spendability.mockResolvedValueOnce({ type: 'output-list', outputs: points });
+    await expect(confirmInvoiceAsset(session, walletA, id, provider)).rejects.toThrow(/balance/);
+  }
+  expect(listOutputs).toHaveBeenCalledTimes(1);
+  expect(getPublicKey).toHaveBeenCalledTimes(1);
 });

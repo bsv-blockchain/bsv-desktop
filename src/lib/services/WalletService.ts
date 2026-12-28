@@ -57,6 +57,7 @@ import * as secrets from './secrets'
 import { deriveMnemonicWallet, verifyMnemonicWallet } from '../utils/mnemonicRecovery'
 import { profileLabel } from './profileLabel'
 import { MnemonicProfileWalletManager, defaultMnemonicProfiles, parseMnemonicProfiles, type MnemonicProfilesState } from './MnemonicProfileWalletManager'
+import { ttnStudioOrigin } from '../../../electron/ttnPackage'
 import { DEFAULT_CHAIN, ADMIN_ORIGINATOR, DEFAULT_SETTINGS, MESSAGEBOX_HOST } from '../config'
 import {
   type DisplayPreferences,
@@ -343,6 +344,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         if (!wabUrl) { toast.error('Enter a WAB server URL.'); return false }
         if (!wabInfo || !method) { toast.error('Choose a sign-in method.'); return false }
       }
+      if (ttnStudioOrigin && network !== 'ttn') { toast.error('This test wallet requires TTN.'); return false }
       if (!isWalletNetwork(network)) { toast.error('Choose a supported BSV network.'); return false }
       if (useRemoteStorage && !storageUrl) {
         toast.error('Enter a remote storage URL.')
@@ -412,6 +414,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
       console.log('[WalletService] Restoring config from V3 snapshot')
       this._wabUrl = config.wabUrl || ''
+      if (ttnStudioOrigin && config.network !== 'ttn') throw Error('This test wallet requires TTN.')
       this._selectedNetwork = isWalletNetwork(config.network) ? config.network : DEFAULT_CHAIN
       this._networkSettings = restoreNetworkSettings(config.networkSettings)
       this._selectedStorageUrl = config.storageUrl || ''
@@ -558,6 +561,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     previousIdentity: string
     prepare?: (manager: any) => void
   }): Promise<void> {
+    if (ttnStudioOrigin && network !== 'ttn') throw Error('This test wallet requires TTN.')
     // Pause synchronously so another app cannot start between the guard and
     // snapshot capture. Storage close drains already-running in-app operations.
     const previousNetwork = this._selectedNetwork

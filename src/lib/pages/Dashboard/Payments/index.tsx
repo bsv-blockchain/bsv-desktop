@@ -1,5 +1,5 @@
 import LocalEpicInvoice from './LocalEpicInvoice'
-import { COLOR_TTN_BRIDGE, isEpicColorBridgeEnabled, isTtnColorBridgeEnabled } from '../../../../../integrations/color-ttn/bridge'
+import { COLOR_TTN_BRIDGE, colorTrial, isEpicColorBridgeEnabled, isTtnColorBridgeEnabled } from '../../../../../integrations/color-ttn/bridge'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 
@@ -80,10 +80,10 @@ import { usePaymentAuth } from '../../../components/paymentAuth/usePaymentAuth'
 import PaySent, { type SentPayment } from './steps/PaySent'
 import GetPaidAmount from './steps/GetPaidAmount'
 
-const TtnTokenInvoice = import.meta.env.DEV && import.meta.env.VITE_COLOR_TTN === '1' && import.meta.env.VITE_EPIC_TTN === '1'
+const TtnTokenInvoice = colorTrial && import.meta.env.VITE_COLOR_TTN === '1' && import.meta.env.VITE_EPIC_TTN === '1'
   ? React.lazy(() => import('./TtnTokenInvoice'))
   : null
-const TtnColorPanel = import.meta.env.DEV && import.meta.env.VITE_COLOR_TTN === '1'
+const TtnColorPanel = colorTrial && import.meta.env.VITE_COLOR_TTN === '1'
   ? React.lazy(() => import('../../../../../integrations/color-ttn/ColorPanel'))
   : null
 

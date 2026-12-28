@@ -1,10 +1,13 @@
 import type { WalletNetwork } from '../../src/lib/networkConfig';
 
+import { ttnStudioOrigin } from '../../electron/ttnPackage';
+
+export const colorTrial = import.meta.env?.DEV === true || !!ttnStudioOrigin;
 export const COLOR_TTN_BRIDGE = '/color-ttn';
 
 /** Keep the ordinary SHIP provider on every other network, including after switching profiles. */
 export function isTtnColorBridgeEnabled(chain: WalletNetwork): boolean {
-  return import.meta.env?.DEV === true && import.meta.env.VITE_COLOR_TTN === '1' && chain === 'ttn';
+  return (import.meta.env?.DEV === true || !!ttnStudioOrigin) && import.meta.env.VITE_COLOR_TTN === '1' && chain === 'ttn';
 }
 
 /** EPIC token invoices opt in separately from ordinary TTN 1Color transfers. */
@@ -12,7 +15,19 @@ export function isEpicColorBridgeEnabled(chain: WalletNetwork): boolean {
   return isTtnColorBridgeEnabled(chain) && import.meta.env.VITE_EPIC_TTN === '1';
 }
 
-// The operator endpoint is selected by the dev server. No credentials, URLs or
+// The packaged QA renderer loads from file://. Its isolated preload forwards
+// the same requests to the fixed, local operator services in the main process.
+export const colorFetch: typeof fetch = async (route, init) => {
+  if (!ttnStudioOrigin) return fetch(route, init);
+  const post = (window as any).ttnPost;
+  if (typeof route !== 'string' || init?.method !== 'POST' || !post) throw Error('Expected a TTN request.');
+  init.signal?.throwIfAborted();
+  const topics = new Headers(init.headers).get('X-Topics') ?? undefined;
+  const response = await post(route, init.body, topics);
+  return new Response(response.body, { status: response.status });
+};
+
+// The operator endpoint is selected by the wallet host. No credentials, URLs or
 // arbitrary headers from an invoice are passed through to either service.
 export const epicColorFetch: typeof fetch = async (path, init) => {
   if (
@@ -23,7 +38,7 @@ export const epicColorFetch: typeof fetch = async (path, init) => {
   ) {
     throw Error('Expected a TTN token invoice request.');
   }
-  return fetch('/epic-color-ttn' + path, {
+  return colorFetch('/epic-color-ttn' + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: init.body,

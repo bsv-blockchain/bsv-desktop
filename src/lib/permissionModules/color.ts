@@ -79,7 +79,7 @@ import type { MandalaOverlaySetting } from '../networkConfig'
 import { createIpcColorModuleStore } from './color/store'
 import { createColorConsentGate } from './color/consentGate'
 import { createAssetDisplayResolver, enrichConsentMessage } from './color/assetDisplay'
-import { COLOR_TTN_BRIDGE, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
+import { COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../../integrations/color-ttn/provider'
 import { createShipColorProvider } from './color/defaultProvider'
 import { startColorSettleScheduler } from './color/settleScheduler'
@@ -271,7 +271,7 @@ export function createHostColorModule (
   const store = d.createStore(context.identityKey, context.chain)
   const mandalaStorage = d.createMandalaStorage(context.identityKey, context.chain)
   const ledger: HostLedger = d.createHostLedger(mandalaStorage)
-  const provider = import.meta.env?.DEV && isTtnColorBridgeEnabled(context.chain)
+  const provider = colorTrial && isTtnColorBridgeEnabled(context.chain)
     ? createColorProvider(COLOR_TTN_BRIDGE)
     : d.createDefaultProvider({ chain: context.chain })
 

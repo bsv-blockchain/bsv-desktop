@@ -2,7 +2,7 @@ import React, { useCallback } from 'react'
 import { useEventCallback } from '@mui/material/utils'
 import type { Transaction, WalletInterface } from '@bsv/sdk'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
-import { COLOR_TTN_BRIDGE, epicColorFetch } from '../../../../../integrations/color-ttn/bridge'
+import { COLOR_TTN_BRIDGE, colorFetch, epicColorFetch } from '../../../../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../../../../integrations/color-ttn/provider'
 import { settleTtn } from '../../../../../integrations/color-ttn/settlement'
 import EpicColorPanel from '../../../../../integrations/color-ttn/EpicColorPanel'
@@ -38,7 +38,7 @@ export default function TtnTokenInvoice({
       wallet={wallet}
       colorWallet={colorWallet}
       overlayUrl={COLOR_TTN_BRIDGE}
-      fetcher={fetch}
+      fetcher={colorFetch}
       epicFetch={epicColorFetch}
       originator={originator}
       beginOperation={beginUserWalletOperation}

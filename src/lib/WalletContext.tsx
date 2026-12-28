@@ -41,7 +41,7 @@ import type { WalletProfile } from './types/WalletProfile'
 import { clearWalletForHttpRoute } from '../onWalletReady'
 import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './services/appWalletBridge'
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
-import { COLOR_TTN_BRIDGE, isTtnColorBridgeEnabled } from '../../integrations/color-ttn/bridge'
+import { COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../integrations/color-ttn/provider'
 import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
@@ -483,7 +483,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
       const profile = current.activeProfile
       if (!permissionsManager || !profile?.id) throw new Error('The wallet is not ready for app requests.')
       const args = [permissionsManager, Utils.toBase64(profile.id), updateRecentAppWrapper] as const
-      if (import.meta.env.DEV && isTtnColorBridgeEnabled(current.selectedNetwork) && !current.useRemoteStorage) {
+      if (colorTrial && isTtnColorBridgeEnabled(current.selectedNetwork) && !current.useRemoteStorage) {
         const { TtnColorAppWallet } = await import('../../integrations/color-ttn/appWallet')
         const active = () => svc.selectedNetwork === 'ttn' && !svc.useRemoteStorage && isAppWalletSnapshotCurrent(svc, current)
         if (!active()) throw new Error('The TTN profile changed while connecting apps.')

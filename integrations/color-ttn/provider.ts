@@ -1,3 +1,4 @@
+import { colorFetch } from './bridge';
 import type { ColorOverlayProvider } from '@bsv/color-permission-module';
 import { Transaction, type LookupAnswer, type STEAK } from '@bsv/sdk';
 
@@ -16,7 +17,7 @@ export class PendingAdmission extends Error {
 // Development-only. The desktop host controls the bridge, never the sender.
 export function createColorProvider(
   overlayUrl: string,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = colorFetch
 ): ColorOverlayProvider {
   if (overlayUrl !== '/color-ttn') throw Error('Select the local TTN 1Color bridge.');
 

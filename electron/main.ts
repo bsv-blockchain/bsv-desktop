@@ -1,5 +1,6 @@
 // First: fixes app.name (data folder, keychain entry) before anything reads a path.
 import './appIdentity.js';
+import { ttnStudioOrigin } from './ttnPackage.js';
 import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard, globalShortcut } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -994,6 +995,7 @@ app.whenReady().then(async () => {
   let oldCopyTimer: NodeJS.Timeout | null = null;
   ipcMain.on('tray:update', (event, next: unknown) => {
     if (process.platform !== 'darwin' || !mainWindow || event.sender !== mainWindow.webContents) return;
+    if (ttnStudioOrigin) return;
     if ((next as { unlocked?: unknown } | null)?.unlocked !== true || oldCopyTimer) return;
     oldCopyTimer = setTimeout(() => {
       oldCopyTimer = null;

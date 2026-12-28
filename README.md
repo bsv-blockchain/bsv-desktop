@@ -219,11 +219,43 @@ the original atomic BEEF and private remittance for `internalizeAction`.
 If the wallet returns `WERR_REVIEW_ACTIONS`, retain the signed bytes and
 remittance for review. Do not create a second transaction.
 
+### Local packaged 1Color trial on macOS
+
+For the paired test, build an arm64 ad hoc app in a private QA workspace.
+Prepare a disposable, **local TTN** profile under `$WALLET_WORK/profile`
+while the original instance is closed. The per-identity test database
+remains under `~/.bsv-desktop`. Never open the same profile concurrently.
+Set `STUDIO` to the exact canonical HTTPS origin of the staging frontend
+without a trailing slash or port. Set `ELECTRON_ZIP` to the absolute path
+of the cached darwin-arm64 archive matching the installed Electron version.
+Use the checkout’s locked dependencies, including its Electron SQLite build.
+
+```sh
+bash qa/ttn/package.sh
+"$WALLET_WORK/app/release/mac-arm64/BSV Desktop TTN.app/Contents/MacOS/BSV Desktop TTN"
+```
+
+The builder reads committed HEAD, packages only a private projection,
+verifies its local signature and never publishes. Launch the executable
+with the same absolute `WALLET_WORK` exported and unlock the trial normally.
+The packaged renderer loads from disk and hands the six allowed POST routes
+to the main process. Keep the private bridges running as described below.
+The HTTP wallet interface on port 23321 requires the configured browser
+Origin. Other origins and Originator-only requests are refused. The normal
+wallet permissions still apply. An Origin check alone cannot authenticate a
+non-browser caller.
+
+This test bundle skips update checks, certificate trust installation and
+the phone-copy helper. Its QA launcher, local transport and staging origin
+are separate from the ordinary build. Keep this bundle private. Reconcile
+all transactions before retaining the updated disposable profile and
+closing the workspace.
+
 ### EPIC invoice for 1Color on TeraTestNet
 
 This paired exercise uses the published EPIC 1Color invoice profile and
 a private session on one Mac. Use dedicated TTN test profiles. Both must
-already hold the same single plain fixed-supply asset. Metanet needs at
+already hold a shared plain fixed-supply asset. Metanet needs at
 least 29 units. Both wallets need TTN sats, including issuance costs.
 
 1. Start the private 1Color bridge as above. In the Metanet checkout, set
@@ -235,7 +267,9 @@ least 29 units. Both wallets need TTN sats, including issuance costs.
    and launch Electron. In Metanet with the same private workspace, run
    `VITE_COLOR_TTN=1 VITE_EPIC_TTN=1 bash qa/epic-ttn/macos-staging.sh`.
    Choose **Connect to TTN** in BSV Desktop **Payments** and Metanet
-   **Send & Receive**.
+   **Send & Receive**. If the wallets hold multiple assets, select the
+   same asset in both wallets. Check the full ID and choose **Use this asset**
+   within two minutes. Stale or incomplete balances require reconnecting.
 3. In Metanet, enter the issuer's public identity key and choose **Request
    invoice**. In BSV Desktop, **Review request**, compare the payer and
    asset, then **Issue invoice** and approve on the device.

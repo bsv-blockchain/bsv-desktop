@@ -170,6 +170,30 @@ cd bsv-desktop
 npm install
 ```
 
+### Private 1Color test on TeraTestNet
+
+Start the private BRC-207 operator bridge on `http://127.0.0.1:33281`. In a private
+QA workspace, launch the development server and Electron from separate terminals.
+Choose unused bridge ports for the test instance.
+
+```sh
+VITE_COLOR_TTN=1 npm run dev:vite -- --strictPort
+BSV_DESKTOP_BRIDGE_PORTS=22121,23321 BSV_DESKTOP_USER_DATA="${WALLET_WORK:?}/trial" npm run dev:electron
+```
+
+1. Choose a disposable local profile, switch to **TeraTestNet**, and use test coins only.
+2. Open **Payments → 1Color → Connect wallet**. Review the inventory prompt from
+   `color.local`. **Receive** shows your public key.
+3. Create a fixed supply with **Issue**, or use **Send** to transfer units to
+   the other test wallet's receiving key. Check the permissions and amount.
+   If a submission fails, check Activity before trying again.
+4. Paste the private transfer code into **Receive** on the destination wallet.
+   Verify the asset ID and balances on both sides after refreshing and reopening.
+
+The development flag routes profile-free 1Color operations on TTN to the local
+bridge while the app runs. The release renderer excludes the test panel.
+Quit the test wallet and stop the development server and bridge after testing.
+
 ### Local EPIC development
 
 For test funds, follow the [private TTN instructions](integrations/epic-fixed-invoice/README.md). Keep the mainnet development flag off during TTN testing.

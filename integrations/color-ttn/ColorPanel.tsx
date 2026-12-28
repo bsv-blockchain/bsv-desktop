@@ -1,0 +1,370 @@
+import { useRef, useState } from 'react';
+import type { WalletInterface } from '@bsv/sdk';
+import {
+  checkedIdentity,
+  holdings,
+  issueOrSend,
+  parseTransfer,
+  receive,
+  type Holding,
+  type Transfer,
+} from './actions';
+import { createColorProvider } from './provider';
+
+type Props = {
+  wallet: WalletInterface;
+  overlayUrl: string;
+  fetcher?: typeof fetch;
+  beginOperation?: () => () => void;
+};
+
+const modes = ['Issue', 'Send', 'Receive'] as const;
+type Mode = (typeof modes)[number];
+
+function short(value: string) {
+  return value.slice(0, 10) + '…' + value.slice(-7);
+}
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  async function copy() {
+    input.current?.select();
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(value);
+    } catch {
+      setCopied('manual');
+    }
+  }
+  return (
+    <div>
+      <label>
+        {label}
+        <div className="ctr">
+          <input
+            ref={input}
+            aria-label={label}
+            readOnly
+            value={value}
+            onFocus={(e) => e.target.select()}
+          />
+          <button type="button" aria-label={'Copy ' + label.toLowerCase()} onClick={copy}>
+            {copied === value ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      </label>
+      {copied === 'manual' && <small role="status">Press ⌘C to copy the selected text.</small>}
+    </div>
+  );
+}
+
+export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation }: Props) {
+  const [key, setKey] = useState('');
+  const [assets, setAssets] = useState<Holding[]>([]);
+  const [selected, setSelected] = useState('');
+  const [mode, setMode] = useState<Mode>('Issue');
+  const [supply, setSupply] = useState('100');
+  const [amount, setAmount] = useState('29');
+  const [to, setTo] = useState('');
+  const [code, setCode] = useState('');
+  const [receipt, setReceipt] = useState<Transfer & { title: string }>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const holding = assets.find((a) => a.id === selected) ?? assets[0];
+
+  async function run(action: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    let release: undefined | (() => void);
+    try {
+      release = beginOperation?.();
+      await action();
+    } catch (cause) {
+      const cancelled =
+        cause instanceof Error &&
+        (cause.name === 'ColorConsentDeclinedError' ||
+          cause.message.includes('ColorConsentDeclinedError') ||
+          cause.message.includes('user has denied the request'));
+      setError(
+        cancelled
+          ? 'Request cancelled.'
+          : cause instanceof Error
+            ? cause.message
+            : 'Could not finish the TTN operation.'
+      );
+    } finally {
+      lock.current = false;
+      setBusy(false);
+      release?.();
+    }
+  }
+
+  async function connect() {
+    const current = await checkedIdentity(wallet);
+    if (key && key !== current) {
+      setKey('');
+      setReceipt(undefined);
+      setTo('');
+      setCode('');
+      setSelected('');
+      setAssets([]);
+    }
+    const list = await holdings(wallet);
+    setKey(current);
+    setAssets(list);
+    if (!key && list.length) setMode('Send');
+  }
+
+  async function submit() {
+    let result: Transfer;
+    if (mode === 'Receive') {
+      result = await receive(wallet, key, createColorProvider(overlayUrl, fetcher), code);
+      setCode('');
+    } else if (mode === 'Send') {
+      if (!holding) throw Error('Select an asset.');
+      result = await issueOrSend(wallet, key, amount, { holding, recipient: to });
+      setTo('');
+    } else {
+      result = await issueOrSend(wallet, key, supply);
+    }
+    const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Sent' : 'Accepted';
+    await showReceipt({ ...result, title });
+  }
+
+  async function showReceipt(result: Transfer & { title: string }) {
+    setReceipt(result);
+    if (result.pending) return;
+    setSelected(result.id);
+    setAssets([]);
+    setMode('Send');
+    try {
+      setAssets(await holdings(wallet));
+    } catch {
+      throw Error(
+        'Receipt saved on screen. Refresh the balance instead of repeating the transaction.'
+      );
+    }
+  }
+
+  async function retry() {
+    if (!receipt?.pending) return;
+    if (key !== (await checkedIdentity(wallet))) throw Error('Return to the signing profile.');
+    await receipt.pending.retry();
+    await showReceipt({ ...receipt, pending: undefined });
+  }
+
+  function preview() {
+    try {
+      const details = parseTransfer(code);
+      return (
+        <small>
+          Check {details.units.toString()} units of {short(details.id)} from {short(details.sender)}{' '}
+          against the overlay.
+        </small>
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  return (
+    <section className="cttn" aria-label="1Color on TTN" aria-busy={busy}>
+      <style>{styles}</style>
+      <div className="ctr">
+        <strong>
+          1Color <small>· TTN test assets</small>
+        </strong>
+        <button
+          type="button"
+          disabled={busy || !!receipt?.pending}
+          onClick={() => void run(connect)}
+        >
+          {key ? 'Refresh balance' : 'Connect wallet'}
+        </button>
+      </div>
+      {!key && (
+        <small>
+          Verify your TTN profile and view available tokens. This session uses a private test
+          overlay.
+        </small>
+      )}
+      {key && !receipt?.pending && (
+        <>
+          <div className="ctr">
+            <strong>
+              {holding ? holding.units.toLocaleString() + ' units' : 'No available units'}
+            </strong>
+            {assets.length > 1 && (
+              <select
+                aria-label="Choose asset"
+                value={holding.id}
+                disabled={busy}
+                onChange={(e) => setSelected(e.target.value)}
+              >
+                {assets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {short(a.id)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {holding && <CopyField label="Asset ID" value={holding.id} />}
+          <div className="ctr" role="group" aria-label="Token actions">
+            {modes.map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={mode === item}
+                disabled={busy || (item === 'Send' && !holding)}
+                onClick={() => {
+                  setMode(item);
+                  setError('');
+                }}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          {mode === 'Receive' ? (
+            <>
+              <CopyField label="Receiving key" value={key} />
+              <label>
+                Transfer code
+                <textarea
+                  autoComplete="off"
+                  rows={2}
+                  spellCheck={false}
+                  maxLength={320}
+                  value={code}
+                  disabled={busy}
+                  placeholder="Paste the sender’s TTN code"
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </label>
+              {preview()}
+            </>
+          ) : mode === 'Issue' ? (
+            <>
+              <label>
+                Fixed supply
+                <input
+                  inputMode="numeric"
+                  value={supply}
+                  disabled={busy}
+                  maxLength={9}
+                  onChange={(e) => setSupply(e.target.value)}
+                />
+              </label>
+              <small>
+                Creates a new test asset. Its supply cannot be increased. Pays a TTN network fee and
+                one carrier sat.
+              </small>
+            </>
+          ) : (
+            holding && (
+              <>
+                <label>
+                  Recipient
+                  <input
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={to}
+                    disabled={busy}
+                    maxLength={66}
+                    placeholder="Paste the other wallet’s receiving key"
+                    onChange={(e) => setTo(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Units
+                  <input
+                    inputMode="numeric"
+                    value={amount}
+                    disabled={busy}
+                    maxLength={9}
+                    onChange={(e) => setAmount(e.target.value)}
+                  />
+                </label>
+                <small>
+                  After approval, share the transfer code privately with the recipient. TTN fees
+                  apply.
+                </small>
+              </>
+            )
+          )}
+          {(mode !== 'Send' || holding) && (
+            <button
+              className="cta"
+              type="button"
+              disabled={
+                busy || (mode === 'Receive' ? !code : mode === 'Send' ? !to || !amount : !supply)
+              }
+              onClick={() => void run(submit)}
+            >
+              {mode === 'Receive'
+                ? 'Add to wallet'
+                : mode === 'Issue'
+                  ? 'Review issuance'
+                  : 'Review transfer'}
+            </button>
+          )}
+        </>
+      )}
+      {busy && <small role="status">Checking the wallet and overlay…</small>}
+      {error && <div role="alert">{error}</div>}
+      {receipt && (
+        <div className="ctresult" role="status">
+          <strong>
+            {receipt.pending ? 'Signed' : receipt.title} {receipt.units.toString()} units ·{' '}
+            {short(receipt.id)}
+          </strong>
+          {receipt.pending && (
+            <>
+              <small role="alert">
+                {receipt.pending.message} Keep this screen open. The wallet signed the transaction.
+                Retry sends the same bytes to the overlay without another debit.
+              </small>
+              <button type="button" disabled={busy} onClick={() => void run(retry)}>
+                Retry overlay submission
+              </button>
+            </>
+          )}
+          {receipt.code && (
+            <>
+              <small>
+                Save this code before leaving. Paste it under Receive in the other wallet.
+              </small>
+              <CopyField label="Transfer code to share" value={receipt.code} />
+            </>
+          )}
+          <CopyField label="Transaction ID" value={receipt.txid} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+const styles = `
+.cttn { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding:20px; border-radius:18px;
+  border:1px solid #8a97ad55; margin:16px 0; font:500 15px/1.45 system-ui; overflow-wrap:anywhere }
+.cttn .ctr { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.cttn strong { font-size:17px }
+.cttn small { font-size:13px; opacity:.85 }
+.cttn label { display:grid; gap:6px; font-size:13px; min-width:0; font-weight:600 }
+.cttn :is(input,textarea,select,button) { background:#8a97ad14; color:inherit; padding:10px 12px;
+  border:1px solid #8a97ad66; border-radius:10px; font:inherit; min-width:0; box-sizing:border-box }
+.cttn :is(input,textarea) { width:100%; font-size:15px; font-weight:400 }
+.cttn input[readonly] { flex:1; font:13px ui-monospace,monospace }
+.cttn button { cursor:pointer; font-size:14px; font-weight:600 }
+.cttn button[aria-pressed] { flex:1 }
+.cttn button[aria-pressed=true],.cttn .cta { background:#3160bd; color:white }
+.cttn button:disabled { opacity:.55; cursor:default }
+.cttn button:enabled:hover { box-shadow:inset 0 0 0 1px currentColor }
+.cttn .ctresult { display:grid; gap:10px; padding-top:14px; border-top:1px solid #8a97ad55 }
+.cttn [role=alert] { padding:8px 12px; border-left:3px solid #e17946; background:#e179461c }
+`;

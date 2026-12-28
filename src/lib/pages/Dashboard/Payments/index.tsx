@@ -1,4 +1,5 @@
 import LocalEpicInvoice from './LocalEpicInvoice'
+import { COLOR_TTN_BRIDGE, isTtnColorBridgeEnabled } from '../../../../../integrations/color-ttn/bridge'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 
@@ -78,6 +79,10 @@ import PayReview from './steps/PayReview'
 import { usePaymentAuth } from '../../../components/paymentAuth/usePaymentAuth'
 import PaySent, { type SentPayment } from './steps/PaySent'
 import GetPaidAmount from './steps/GetPaidAmount'
+
+const TtnColorPanel = import.meta.env.DEV && import.meta.env.VITE_COLOR_TTN === '1'
+  ? React.lazy(() => import('../../../../../integrations/color-ttn/ColorPanel'))
+  : null
 
 /** Cards sit on the canvas without borders; rows inside them use a quiet fill instead of an outline. */
 const card = { borderRadius: 4, p: 3, boxShadow: 'none', bgcolor: 'background.paper' }
@@ -768,6 +773,16 @@ export default function Payments() {
           <Tab value="receive" id="payments-tab-receive" aria-controls="payments-panel-receive" aria-keyshortcuts={ariaKeyShortcuts('mod+shift+N', mac)}
             label={<Stack alignItems="center" gap={0.25} component="span"><Box className="tab-art" component="span" sx={{ display: 'block', maxWidth: '100%', overflow: 'hidden' }}><GetPaidTabArt active={tab === 'receive'} /></Box>{t('home_get_paid')}</Stack>} />
         </Tabs>
+        {TtnColorPanel && isTtnColorBridgeEnabled(chain) && !switchingNetwork && identity && wallet && (
+          <React.Suspense fallback={<CircularProgress size={20} aria-label="Opening 1Color" />}>
+            <TtnColorPanel
+              key={identity}
+              wallet={wallet}
+              overlayUrl={COLOR_TTN_BRIDGE}
+              beginOperation={beginUserWalletOperation}
+            />
+          </React.Suspense>
+        )}
         {import.meta.env.DEV &&
           (import.meta.env.VITE_EPIC_TTN === '1'
             ? chain === 'ttn'

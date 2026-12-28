@@ -5,6 +5,7 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import path from 'path';
 
 // The test bridge is loopback-only. Its credential stays outside Vite and the renderer.
+const colorTtn = process.env.VITE_COLOR_TTN === '1'
 const epicTtn = process.env.VITE_EPIC_TTN === '1'
 const epicEnabled = epicTtn || process.env.VITE_EPIC_LOCAL === '1'
 if (epicTtn && process.env.VITE_EPIC_LOCAL === '1') throw Error('Select one EPIC network.')
@@ -13,8 +14,9 @@ if (epicTtn && process.env.VITE_EPIC_LOCAL === '1') throw Error('Select one EPIC
 export default defineConfig({
   // Discover lazy payment dependencies before the first navigation. A Vite
   // optimizer reload can otherwise interrupt enrollment or invoice approval.
-  optimizeDeps: epicEnabled ? {
+  optimizeDeps: epicEnabled || colorTtn ? {
     include: [
+      ...(colorTtn ? ['@bsv/templates'] : []),
       '@bsv/epic/core', '@bsv/epic/advanced', '@bsv/epic/overlay', '@bsv/epic/wallet',
       '@mui/material/utils', '@mui/material/Grid2', '@mui/material/Grid',
       'react-dom/server', 'date-fns', 'react-router-dom/cjs/react-router-dom.min',

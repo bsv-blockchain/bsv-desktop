@@ -79,6 +79,8 @@ import type { MandalaOverlaySetting } from '../networkConfig'
 import { createIpcColorModuleStore } from './color/store'
 import { createColorConsentGate } from './color/consentGate'
 import { createAssetDisplayResolver, enrichConsentMessage } from './color/assetDisplay'
+import { COLOR_TTN_BRIDGE, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
+import { createColorProvider } from '../../../integrations/color-ttn/provider'
 import { createShipColorProvider } from './color/defaultProvider'
 import { startColorSettleScheduler } from './color/settleScheduler'
 import { createColorReleaseDrain, type ColorGuardBridge } from './color/releaseDrain'
@@ -269,7 +271,9 @@ export function createHostColorModule (
   const store = d.createStore(context.identityKey, context.chain)
   const mandalaStorage = d.createMandalaStorage(context.identityKey, context.chain)
   const ledger: HostLedger = d.createHostLedger(mandalaStorage)
-  const provider = d.createDefaultProvider({ chain: context.chain })
+  const provider = import.meta.env?.DEV && isTtnColorBridgeEnabled(context.chain)
+    ? createColorProvider(COLOR_TTN_BRIDGE)
+    : d.createDefaultProvider({ chain: context.chain })
 
   // The lib is single-overlay: its journals, submit URL and K are module
   // globals, set for this wallet (and cleared when none is configured, so a

@@ -1,5 +1,5 @@
 import LocalEpicInvoice from './LocalEpicInvoice'
-import { COLOR_TTN_BRIDGE, isTtnColorBridgeEnabled } from '../../../../../integrations/color-ttn/bridge'
+import { COLOR_TTN_BRIDGE, isEpicColorBridgeEnabled, isTtnColorBridgeEnabled } from '../../../../../integrations/color-ttn/bridge'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, InputAdornment, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 
@@ -80,6 +80,9 @@ import { usePaymentAuth } from '../../../components/paymentAuth/usePaymentAuth'
 import PaySent, { type SentPayment } from './steps/PaySent'
 import GetPaidAmount from './steps/GetPaidAmount'
 
+const TtnTokenInvoice = import.meta.env.DEV && import.meta.env.VITE_COLOR_TTN === '1' && import.meta.env.VITE_EPIC_TTN === '1'
+  ? React.lazy(() => import('./TtnTokenInvoice'))
+  : null
 const TtnColorPanel = import.meta.env.DEV && import.meta.env.VITE_COLOR_TTN === '1'
   ? React.lazy(() => import('../../../../../integrations/color-ttn/ColorPanel'))
   : null
@@ -773,6 +776,18 @@ export default function Payments() {
           <Tab value="receive" id="payments-tab-receive" aria-controls="payments-panel-receive" aria-keyshortcuts={ariaKeyShortcuts('mod+shift+N', mac)}
             label={<Stack alignItems="center" gap={0.25} component="span"><Box className="tab-art" component="span" sx={{ display: 'block', maxWidth: '100%', overflow: 'hidden' }}><GetPaidTabArt active={tab === 'receive'} /></Box>{t('home_get_paid')}</Stack>} />
         </Tabs>
+        {TtnTokenInvoice && isEpicColorBridgeEnabled(chain) && !switchingNetwork && identity && wallet && context.wallet && !useRemoteStorage && (
+          <React.Suspense fallback={<CircularProgress size={20} aria-label="Opening token invoices" />}>
+            <TtnTokenInvoice
+              key={identity}
+              wallet={context.wallet}
+              colorWallet={wallet}
+              identity={identity}
+              originator={adminOriginator}
+              confirmIssuance={() => payAuth.verify({ title: 'Issue this 1Color invoice?' })}
+            />
+          </React.Suspense>
+        )}
         {TtnColorPanel && isTtnColorBridgeEnabled(chain) && !switchingNetwork && identity && wallet && (
           <React.Suspense fallback={<CircularProgress size={20} aria-label="Opening 1Color" />}>
             <TtnColorPanel
@@ -783,7 +798,7 @@ export default function Payments() {
             />
           </React.Suspense>
         )}
-        {import.meta.env.DEV &&
+        {import.meta.env.DEV && !isEpicColorBridgeEnabled(chain) &&
           (import.meta.env.VITE_EPIC_TTN === '1'
             ? chain === 'ttn'
             : import.meta.env.VITE_EPIC_LOCAL === '1' && chain === 'main') && !switchingNetwork && identity && context.wallet &&

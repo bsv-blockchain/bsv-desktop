@@ -1,9 +1,18 @@
 import { checkPlainTransfer, checkSigned, settleTtn } from '../integrations/color-ttn/settlement';
 import { describe, expect, it, vi } from 'vitest';
-import { ColorPlan, assetBasket, colorProtocolID } from '@bsv/color-permission-module';
+import { createHostLedger, memoryStorage } from '@bsv/mandala';
+import { createMandalaProfile, MANDALA_PROFILE_ID } from '@bsv/mandala/profile';
+import {
+  COLOR_KEY_ID,
+  ColorPlan,
+  assetBasket,
+  colorProtocolID,
+  createColorModule,
+} from '@bsv/color-permission-module';
 import {
   Hash,
   LockingScript,
+  P2PKH,
   PrivateKey,
   ProtoWallet,
   Transaction,
@@ -21,7 +30,11 @@ import {
   unitsFrom,
 } from '../integrations/color-ttn/actions';
 import { createColorProvider } from '../integrations/color-ttn/provider';
-import { isTtnColorBridgeEnabled } from '../integrations/color-ttn/bridge';
+import {
+  epicColorFetch,
+  isEpicColorBridgeEnabled,
+  isTtnColorBridgeEnabled,
+} from '../integrations/color-ttn/bridge';
 
 const bridge = '/color-ttn';
 const id = '07'.repeat(32) + '_0';
@@ -67,6 +80,157 @@ describe('TTN 1Color panel', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('requires both test flags to expose EPIC token invoices on TTN', () => {
+    try {
+      vi.stubEnv('VITE_COLOR_TTN', '1');
+      vi.stubEnv('VITE_EPIC_TTN', '0');
+      expect(isEpicColorBridgeEnabled('ttn')).toBe(false);
+      vi.stubEnv('VITE_EPIC_TTN', '1');
+      expect(isEpicColorBridgeEnabled('ttn')).toBe(true);
+      for (const chain of ['main', 'test', 'tstn'] as const) {
+        expect(isEpicColorBridgeEnabled(chain)).toBe(false);
+      }
+      vi.stubEnv('VITE_COLOR_TTN', '0');
+      expect(isEpicColorBridgeEnabled('ttn')).toBe(false);
+      vi.stubEnv('VITE_COLOR_TTN', '1');
+      vi.stubEnv('DEV', false);
+      expect(isEpicColorBridgeEnabled('ttn')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('allows only the four local EPIC invoice operations and never forwards caller headers', async () => {
+    const request = vi.fn(async () => Response.json({ ok: true }));
+    vi.stubGlobal('fetch', request);
+    try {
+      const init = { method: 'POST', body: '{}', headers: { 'X-Irrelevant': 'discard' } };
+      for (const path of [
+        '/',
+        '/other',
+        '/submit',
+        '/issue?new',
+        '//example.org/issue',
+        'https://example.org/issue',
+      ]) {
+        await expect(epicColorFetch(path, init)).rejects.toThrow(/TTN token invoice/);
+      }
+      await expect(epicColorFetch('/settle', { ...init, method: 'GET' })).rejects.toThrow();
+      expect(request).not.toHaveBeenCalled();
+      for (const path of ['/lookup', '/issue', '/settle', '/status']) {
+        await epicColorFetch(path, init);
+        expect(request).toHaveBeenLastCalledWith('/epic-color-ttn' + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          credentials: 'omit',
+          redirect: 'error',
+          signal: expect.any(AbortSignal),
+        });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('validates EPIC-style BRC-207 custody with Mandala registered, including sender and recipient binding', async () => {
+    const owner = PrivateKey.fromRandom();
+    const ownerHash = Hash.hash160(owner.toPublicKey().encode(true));
+    const color = new OneColor();
+    const coins = new P2PKH();
+    const source = new Transaction();
+    source.addOutput({ satoshis: 1, lockingScript: color.lock(null, 100n, ownerHash) });
+    source.addOutput({ satoshis: 1000, lockingScript: coins.lock(ownerHash) });
+    const assetId = source.id('hex') + '_0';
+    const derivationPrefix = Utils.toBase64(Array(16).fill(101));
+    const derivationSuffix = Utils.toBase64(Array(16).fill(198));
+    const senderIdentityKey = await checkedIdentity(wallet(sender));
+    const payee = await checkedIdentity(wallet(recipient));
+    const child = await sender.getPublicKey({
+      protocolID: colorProtocolID(assetId, derivationPrefix, derivationSuffix),
+      keyID: COLOR_KEY_ID,
+      counterparty: payee,
+      forSelf: false,
+    });
+    const tx = new Transaction();
+    tx.addInput({
+      sourceTransaction: source,
+      sourceOutputIndex: 0,
+      unlockingScriptTemplate: color.unlock(owner),
+    });
+    tx.addInput({
+      sourceTransaction: source,
+      sourceOutputIndex: 1,
+      unlockingScriptTemplate: coins.unlock(owner),
+    });
+    tx.addOutput({
+      satoshis: 1,
+      lockingScript: color.lock(assetId, 29n, Hash.hash160(Utils.toArray(child.publicKey, 'hex'))),
+    });
+    tx.addOutput({ satoshis: 1, lockingScript: color.lock(assetId, 71n, ownerHash) });
+    tx.addOutput({ satoshis: 850, lockingScript: coins.lock(ownerHash) });
+    await tx.sign();
+
+    const provider = createColorProvider(bridge, async (_path, init) => {
+      const { query } = JSON.parse(String(init?.body));
+      const transfer = query.type === 'color-spendability';
+      const requested = transfer ? tx : source;
+      expect(query.outpoints).toEqual([requested.id('hex') + '.0']);
+      return Response.json({
+        type: 'output-list',
+        outputs: [{ outputIndex: 0, beef: requested.toBEEF() }],
+      });
+    });
+    const data = new Map<string, string>();
+    const ledger = createHostLedger(memoryStorage());
+    const handler = createColorModule({
+      wallet: wallet(recipient),
+      provider,
+      requestTokenAccess: async () => false,
+      profiles: { [MANDALA_PROFILE_ID]: createMandalaProfile({ overlays: [], ledger }) },
+      store: {
+        get: async (key) => data.get(key),
+        set: async (key, value) => {
+          data.set(key, value);
+        },
+        delete: async (key) => {
+          data.delete(key);
+        },
+        keys: async (prefix) => [...data.keys()].filter((key) => key.startsWith(prefix)),
+      },
+    });
+    const receiveInvoice = (senderIdentityKey: string) =>
+      handler.onRequest({
+        method: 'internalizeAction',
+        originator: 'color.local',
+        args: {
+          tx: tx.toAtomicBEEF(),
+          description: 'Receive EPIC 1Color payment',
+          outputs: [
+            {
+              outputIndex: 0,
+              protocol: 'basket insertion',
+              insertionRemittance: {
+                basket: assetBasket(assetId, 'value'),
+                customInstructions: JSON.stringify({
+                  version: 1,
+                  assetId,
+                  senderIdentityKey,
+                  derivationPrefix,
+                  derivationSuffix,
+                }),
+              },
+            },
+          ],
+        },
+      });
+    await expect(receiveInvoice(payee)).rejects.toThrow(/BRC-207/);
+    await expect(receiveInvoice(senderIdentityKey)).resolves.toMatchObject({
+      args: { outputs: [{ outputIndex: 0, protocol: 'basket insertion' }] },
+    });
+    handler.dispose();
   });
 
   it('requires the exact TTN network and header', async () => {

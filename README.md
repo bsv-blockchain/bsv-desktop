@@ -203,6 +203,47 @@ The development server proxies same-origin POST requests from
 routes profile-free 1Color operations on TTN to that bridge while the app runs. The release renderer excludes the test panel.
 Quit the test wallet and stop the development server and bridge after testing.
 
+### EPIC invoice for 1Color on TeraTestNet
+
+This paired exercise uses the published EPIC 1Color invoice profile and
+a private session on one Mac. Use dedicated TTN test profiles. Both must
+already hold the same single plain fixed-supply asset. Metanet needs at
+least 29 units. Both wallets need TTN sats, including issuance costs.
+
+1. Start the private 1Color bridge as above. In the Metanet checkout, set
+   `ASSET_ID` to the deployment ID ending in `_0` and `WALLET_WORK` to an
+   owner-only directory. Run `node qa/color-ttn/epicSession.mjs`. It binds
+   to `127.0.0.1:33282` and keeps immutable records in `epic-color/`.
+2. In BSV Desktop, start the server with
+   `VITE_COLOR_TTN=1 VITE_EPIC_TTN=1 npm run dev:vite -- --strictPort`
+   and launch Electron. In Metanet with the same private workspace, run
+   `VITE_COLOR_TTN=1 VITE_EPIC_TTN=1 bash qa/epic-ttn/macos-staging.sh`.
+   Choose **Connect to TTN** in BSV Desktop **Payments** and Metanet
+   **Send & Receive**.
+3. In Metanet, enter the issuer's public identity key and choose **Request
+   invoice**. In BSV Desktop, **Review request**, compare the payer and
+   asset, then **Issue invoice** and approve on the device.
+4. In Metanet, **Review invoice**, check the terms and **Prepare payment**.
+   Keep both wallets open. Within five minutes, use **Check payment** in
+   BSV Desktop to authorize the proposed transaction, then **Pay 29 units**
+   in Metanet. Review the asset, token change and TTN fees before signing.
+5. In BSV Desktop, **Check payment** again. Refresh ordinary 1Color balances
+   and reopen both apps. Expect changes of +29 and −29 with constant supply.
+   The wallets check signed ancestry and network observation before mining.
+   A block inclusion proof is a separate check.
+
+The signed exchange uses a local mailbox and an `epic-unsafe:` registration.
+The URL in the sealed terms is an inert test identifier. This exercise omits
+public merchant hosting, cross-device discovery and portable BRC-177 delivery.
+The service sees payment metadata, signed messages and remittance. Preserve
+its journal, wallet data and receipts privately until reconciliation.
+
+If admission stalls, **Deliver signed receipt** reuses the signed payment.
+An interrupted signing step or expired draft requires reconciliation in
+Activity. Do not start a replacement payment. The session allows one invoice
+per pair and asset. Quit both apps, stop both services and unset the flags
+after the trial. Disable `VITE_COLOR_TTN` to return to fixed-key invoices.
+
 ### Local EPIC development
 
 For test funds, follow the [private TTN instructions](integrations/epic-fixed-invoice/README.md). Keep the mainnet development flag off during TTN testing.

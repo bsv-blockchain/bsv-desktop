@@ -18,12 +18,16 @@ import {
   type CreateActionResult,
 } from '@bsv/sdk';
 import { OneColor } from '@bsv/templates';
+import { checkSigned, checkPlainTransfer, settleTtn } from './settlement';
 import { PendingAdmission } from './provider';
 
 // This release publishes SDK types through both CommonJS and ESM. Their
 // private Script fields differ by declaration path, even for the same SDK.
 function readValue(script: ReturnType<typeof LockingScript.fromHex>, txid: string, vout: number) {
-  return readTokenOutput(script as unknown as Parameters<typeof readTokenOutput>[0], { txid, vout });
+  return readTokenOutput(script as unknown as Parameters<typeof readTokenOutput>[0], {
+    txid,
+    vout,
+  });
 }
 
 const originator = 'color.local';
@@ -38,7 +42,36 @@ export type Transfer = {
   units: bigint;
   code?: string;
   pending?: PendingAdmission;
+  review?: true;
 };
+
+// Once a signer returns a review result, a second action could pay twice.
+// Keep the handoff only if the signed local transaction can be verified.
+export class UnverifiedReview extends Error {
+  constructor() {
+    super('The wallet needs transaction review. Check Activity before taking further action.');
+  }
+}
+
+function verifyReview(error: unknown, script: string): CreateActionResult {
+  const review = error as { name?: string; code?: string; tx?: number[]; txid?: string };
+  if (review?.name !== 'WERR_REVIEW_ACTIONS' && review?.code !== 'WERR_REVIEW_ACTIONS') throw error;
+  try {
+    if (!review.tx || !review.txid) throw new UnverifiedReview();
+    const tx = Transaction.fromAtomicBEEF(review.tx);
+    if (
+      tx.id('hex') !== review.txid ||
+      tx.outputs[0]?.lockingScript.toHex() !== script ||
+      tx.outputs[0].satoshis !== 1 ||
+      !tx.inputs.length
+    )
+      throw new UnverifiedReview();
+    checkSigned(tx);
+    return { tx: review.tx, txid: review.txid };
+  } catch {
+    throw new UnverifiedReview();
+  }
+}
 
 export async function checkedIdentity(wallet: WalletInterface) {
   const { network } = await wallet.getNetwork({}, originator);
@@ -93,7 +126,8 @@ export async function issueOrSend(
   wallet: WalletInterface,
   key: string,
   unitsText: string,
-  send?: { holding: Holding; recipient: string }
+  send?: { holding: Holding; recipient: string },
+  operator?: ColorOverlayProvider
 ): Promise<Transfer> {
   const units = unitsFrom(unitsText);
   const recipient = send ? send.recipient.trim() : key;
@@ -137,18 +171,22 @@ export async function issueOrSend(
     sighashTypes: [],
   });
   let pending: PendingAdmission | undefined;
+  let review: true | undefined;
   const result = await wallet
     .createAction(
       {
         description: send ? 'Send TTN 1Color units' : 'Issue TTN 1Color units',
         labels,
         outputs: [{ lockingScript: script, satoshis: 1, outputDescription: 'TTN 1Color value' }],
-        options: { randomizeOutputs: false, acceptDelayedBroadcast: false, returnTXIDOnly: false },
+        options: { randomizeOutputs: false, acceptDelayedBroadcast: true, returnTXIDOnly: false },
       },
       originator
     )
     .catch((error: unknown) => {
-      if (!(error instanceof PendingAdmission)) throw error;
+      if (!(error instanceof PendingAdmission)) {
+        review = true;
+        return verifyReview(error, script);
+      }
       pending = error;
       return { tx: error.beef } as CreateActionResult;
     });
@@ -161,10 +199,27 @@ export async function issueOrSend(
     tx.outputs[0].satoshis !== 1
   )
     throw Error('Wallet returned a different transaction. Check Activity.');
-  if (!send) return { id: txid + '_0', txid, units, pending };
+  if (operator && !review) {
+    const id = send ? selector : txid + '_0';
+    const original = pending;
+    const settle = async () => {
+      await checkProfile(wallet, key);
+      if (original) await original.retry();
+      await settleTtn(key, operator, id, tx, undefined, true);
+    };
+    if (original) pending = new PendingAdmission(Array.from(result.tx), settle, original);
+    else {
+      try {
+        await settle();
+      } catch (cause) {
+        pending = new PendingAdmission(Array.from(result.tx), settle, cause);
+      }
+    }
+  }
+  if (!send) return { id: txid + '_0', txid, units, pending, review };
   // Private test handoff. Token ownership and amount are verified using the actual transaction.
   const code = ['1color-ttn', '1', selector, txid, key, prefix, suffix, units].join(':');
-  return { id: selector, txid, code, units, pending };
+  return { id: selector, txid, code, units, pending, review };
 }
 
 export function parseTransfer(text: string) {
@@ -188,7 +243,8 @@ export async function receive(
   wallet: WalletInterface,
   key: string,
   provider: ColorOverlayProvider,
-  code: string
+  code: string,
+  settle = false
 ): Promise<Transfer> {
   const { id, txid, sender, prefix, suffix, units } = parseTransfer(code);
   await checkProfile(wallet, key);
@@ -228,5 +284,54 @@ export async function receive(
     originator
   );
   if (!result.accepted) throw Error('The wallet did not accept this transfer.');
+  if (settle) await settleTtn(key, provider, id, tx);
   return { id, txid, units };
+}
+
+/** Re-present the exact signed bytes for an interrupted transfer. No createAction. */
+export async function resumeHeld(
+  wallet: WalletInterface,
+  key: string,
+  provider: ColorOverlayProvider,
+  code: string,
+  recipient: string,
+  bytes: number[]
+): Promise<Transfer> {
+  const { id, txid, sender, prefix, suffix, units } = parseTransfer(code);
+  const tx = Transaction.fromAtomicBEEF(bytes);
+  await checkProfile(wallet, key);
+  if (
+    sender !== key ||
+    tx.id('hex') !== txid ||
+    !identity.test(recipient) ||
+    recipient === key ||
+    !PublicKey.fromString(recipient).validate()
+  ) {
+    throw Error('The transfer, recipient or sending wallet does not match.');
+  }
+  const held = await window.electronAPI.colorGuard.held(key, 'ttn');
+  if (!held.includes(txid)) throw Error('This transaction is not held by the selected wallet.');
+  const { publicKey } = await wallet.getPublicKey(
+    {
+      protocolID: colorProtocolID(id, prefix, suffix),
+      keyID: COLOR_KEY_ID,
+      counterparty: recipient,
+      forSelf: false,
+    },
+    originator
+  );
+  const lock = new OneColor().lock(id, units, Hash.hash160(Utils.toArray(publicKey, 'hex')));
+  if (tx.outputs[0]?.satoshis !== 1 || tx.outputs[0].lockingScript.toHex() !== lock.toHex()) {
+    throw Error('The signed output does not match the receiving key and code.');
+  }
+  checkSigned(tx);
+  checkPlainTransfer(tx, id);
+  const topic = 'tm_color_' + id;
+  const ack = await provider.submit([topic], tx.toAtomicBEEF());
+  const admitted = ack[topic]?.outputsToAdmit;
+  if (!checkPlainTransfer(tx, id).every((i) => admitted?.includes(i))) {
+    throw Error('Incomplete admission receipt.');
+  }
+  await settleTtn(key, provider, id, tx);
+  return { id, txid, units, code };
 }

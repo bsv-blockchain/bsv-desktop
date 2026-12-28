@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import type { WalletInterface } from '@bsv/sdk';
 import {
   checkedIdentity,
+  resumeHeld,
+  UnverifiedReview,
   holdings,
   issueOrSend,
   parseTransfer,
@@ -20,6 +22,10 @@ type Props = {
 
 const modes = ['Issue', 'Send', 'Receive'] as const;
 type Mode = (typeof modes)[number];
+
+function quantity(units: bigint) {
+  return units.toLocaleString() + (units === 1n ? ' unit' : ' units');
+}
 
 function short(value: string) {
   return value.slice(0, 10) + '…' + value.slice(-7);
@@ -70,6 +76,10 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
   const [code, setCode] = useState('');
   const [receipt, setReceipt] = useState<Transfer & { title: string }>();
   const [error, setError] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [receiver, setReceiver] = useState('');
+  const [signedFile, setSignedFile] = useState<File>();
+  const [blocked, setBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const holding = assets.find((a) => a.id === selected) ?? assets[0];
@@ -84,6 +94,10 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
       release = beginOperation?.();
       await action();
     } catch (cause) {
+      if (cause instanceof UnverifiedReview) {
+        setBlocked(true);
+        setReceipt(undefined);
+      }
       const cancelled =
         cause instanceof Error &&
         (cause.name === 'ColorConsentDeclinedError' ||
@@ -120,16 +134,18 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
   }
 
   async function submit() {
+    setReceipt(undefined);
+    const operator = createColorProvider(overlayUrl, fetcher);
     let result: Transfer;
     if (mode === 'Receive') {
-      result = await receive(wallet, key, createColorProvider(overlayUrl, fetcher), code);
+      result = await receive(wallet, key, operator, code, true);
       setCode('');
     } else if (mode === 'Send') {
       if (!holding) throw Error('Select an asset.');
-      result = await issueOrSend(wallet, key, amount, { holding, recipient: to });
+      result = await issueOrSend(wallet, key, amount, { holding, recipient: to }, operator);
       setTo('');
     } else {
-      result = await issueOrSend(wallet, key, supply);
+      result = await issueOrSend(wallet, key, supply, undefined, operator);
     }
     const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Sent' : 'Accepted';
     await showReceipt({ ...result, title });
@@ -137,7 +153,7 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
 
   async function showReceipt(result: Transfer & { title: string }) {
     setReceipt(result);
-    if (result.pending) return;
+    if (result.pending || result.review) return;
     setSelected(result.id);
     setAssets([]);
     setMode('Send');
@@ -162,7 +178,7 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
       const details = parseTransfer(code);
       return (
         <small>
-          Check {details.units.toString()} units of {short(details.id)} from {short(details.sender)}{' '}
+          Check {quantity(details.units)} of {short(details.id)} from {short(details.sender)}{' '}
           against the overlay.
         </small>
       );
@@ -180,7 +196,7 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
         </strong>
         <button
           type="button"
-          disabled={busy || !!receipt?.pending}
+          disabled={busy || blocked || !!receipt?.review || !!receipt?.pending}
           onClick={() => void run(connect)}
         >
           {key ? 'Refresh balance' : 'Connect wallet'}
@@ -192,12 +208,10 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
           overlay.
         </small>
       )}
-      {key && !receipt?.pending && (
+      {key && !blocked && !receipt?.review && !receipt?.pending && (
         <>
           <div className="ctr">
-            <strong>
-              {holding ? holding.units.toLocaleString() + ' units' : 'No available units'}
-            </strong>
+            <strong>{holding ? quantity(holding.units) : 'No available units'}</strong>
             {assets.length > 1 && (
               <select
                 aria-label="Choose asset"
@@ -315,14 +329,85 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
           )}
         </>
       )}
-      {busy && <small role="status">Checking the wallet and overlay…</small>}
+      {key && !receipt?.pending && (
+        <details>
+          <summary>Recover a signed transfer</summary>
+          <p>
+            Use the original receipt and signed BEEF to submit a held transaction. This never signs
+            a second payment.
+          </p>
+          <label>
+            Original transfer code
+            <textarea
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={320}
+              disabled={busy}
+              value={recoveryCode}
+              onChange={(e) => setRecoveryCode(e.target.value)}
+            />
+          </label>
+          <label>
+            Original recipient key
+            <input
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={66}
+              disabled={busy}
+              value={receiver}
+              onChange={(e) => setReceiver(e.target.value)}
+            />
+          </label>
+          <label>
+            Signed BEEF
+            <input
+              type="file"
+              disabled={busy}
+              onChange={(e) => setSignedFile(e.target.files?.[0])}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy || !signedFile || !receiver || !recoveryCode}
+            onClick={() =>
+              void run(async () => {
+                if (!signedFile || signedFile.size > 2_097_152)
+                  throw Error('Select a signed BEEF up to 2 MiB.');
+                const bytes = Array.from(new Uint8Array(await signedFile.arrayBuffer()));
+                const result = await resumeHeld(
+                  wallet,
+                  key,
+                  createColorProvider(overlayUrl, fetcher),
+                  recoveryCode.trim(),
+                  receiver.trim(),
+                  bytes
+                );
+                setRecoveryCode('');
+                setReceiver('');
+                setSignedFile(undefined);
+                setBlocked(false);
+                await showReceipt({ ...result, title: 'Submitted' });
+              })
+            }
+          >
+            Submit original transfer
+          </button>
+        </details>
+      )}
+      {busy && <small role="status">Checking the wallet and overlay. Keep this screen open.</small>}
       {error && <div role="alert">{error}</div>}
       {receipt && (
         <div className="ctresult" role="status">
           <strong>
-            {receipt.pending ? 'Signed' : receipt.title} {receipt.units.toString()} units ·{' '}
-            {short(receipt.id)}
+            {receipt.review ? 'Review required for' : receipt.pending ? 'Signed' : receipt.title}{' '}
+            {quantity(receipt.units)} · {short(receipt.id)}
           </strong>
+          {receipt.review && (
+            <small role="alert">
+              The wallet signed this transaction but could not verify broadcast. Do not send again.
+              Keep the receipt private and reconcile the transaction in Activity before sharing.
+            </small>
+          )}
           {receipt.pending && (
             <>
               <small role="alert">
@@ -336,10 +421,19 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
           )}
           {receipt.code && (
             <>
-              <small>
-                Save this code before leaving. Paste it under Receive in the other wallet.
-              </small>
-              <CopyField label="Transfer code to share" value={receipt.code} />
+              {!receipt.review && !receipt.pending && (
+                <small>
+                  Save this code before leaving. Paste it under Receive in the other wallet.
+                </small>
+              )}
+              <CopyField
+                label={
+                  receipt.review || receipt.pending
+                    ? 'Private recovery code'
+                    : 'Transfer code to share'
+                }
+                value={receipt.code}
+              />
             </>
           )}
           <CopyField label="Transaction ID" value={receipt.txid} />

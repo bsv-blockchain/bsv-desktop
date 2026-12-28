@@ -1,7 +1,7 @@
 import type { ColorOverlayProvider } from '@bsv/color-permission-module';
 import { Transaction, type LookupAnswer, type STEAK } from '@bsv/sdk';
 
-// Only the permission module's signed overlay submission can raise this.
+// A signed transfer may still need overlay admission or a wallet guard release.
 // Keep the original BEEF in memory to retry without a second wallet action.
 export class PendingAdmission extends Error {
   constructor(
@@ -18,7 +18,7 @@ export function createColorProvider(
   overlayUrl: string,
   fetcher: typeof fetch = fetch
 ): ColorOverlayProvider {
-  if (overlayUrl !== 'http://127.0.0.1:33281') throw Error('Select the local TTN 1Color bridge.');
+  if (overlayUrl !== '/color-ttn') throw Error('Select the local TTN 1Color bridge.');
 
   async function post(path: string, headers: Record<string, string>, body: BodyInit) {
     const response = await fetcher(overlayUrl + path, {
@@ -66,6 +66,7 @@ export function createColorProvider(
       if (offChain?.length) throw Error('This TTN test supports only ordinary 1Color assets.');
       const signed = [...beef];
       const targets = [...topics];
+      if (!targets.length || !signed.length) throw Error('Missing overlay topic or signed BEEF.');
       async function admit() {
         const result: STEAK = await post(
           '/submit',

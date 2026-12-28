@@ -48,14 +48,35 @@ export default defineConfig({
     },
   },
   server: {
-    strictPort: epicEnabled,
-    proxy: epicEnabled ? {
-      '/epic-overlay/': {
-        target: epicTtn ? 'http://127.0.0.1:17467' : 'http://127.0.0.1:17466',
-        changeOrigin: true,
-        rewrite: (path: string) => path.replace(/^\/epic-overlay/, '')
-      }
-    } : undefined,
+    strictPort: epicEnabled || colorTtn,
+    proxy: {
+      ...(colorTtn ? {
+        // Electron can omit Origin on a loopback cross-site request. Accept
+        // only same-origin POSTs from this dev server on the two test paths.
+        '^/color-ttn/(lookup|submit)$': {
+          target: 'http://127.0.0.1:33281',
+          changeOrigin: true,
+          rewrite: (path: string) => path.slice('/color-ttn'.length),
+          bypass (req, res) {
+            const { host, origin } = req.headers
+            if (req.method !== 'POST' || host !== 'localhost:5173' ||
+                req.headers['sec-fetch-site'] !== 'same-origin' ||
+                (origin !== undefined && origin !== 'http://localhost:5173')) {
+              res.statusCode = 403
+              res.end()
+              return false
+            }
+          }
+        }
+      } : {}),
+      ...(epicEnabled ? {
+        '/epic-overlay/': {
+          target: epicTtn ? 'http://127.0.0.1:17467' : 'http://127.0.0.1:17466',
+          changeOrigin: true,
+          rewrite: (path: string) => path.replace(/^\/epic-overlay/, '')
+        }
+      } : {})
+    },
     port: 5173,
   },
 });

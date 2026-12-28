@@ -186,12 +186,21 @@ BSV_DESKTOP_BRIDGE_PORTS=22121,23321 BSV_DESKTOP_USER_DATA="${WALLET_WORK:?}/tri
    `color.local`. **Receive** shows your public key.
 3. Create a fixed supply with **Issue**, or use **Send** to transfer units to
    the other test wallet's receiving key. Check the permissions and amount.
-   If a submission fails, check Activity before trying again.
+   Keep the panel open. The wallet waits for the transaction to enter its
+   broadcast guard and verifies overlay admission before releasing it.
 4. Paste the private transfer code into **Receive** on the destination wallet.
    Verify the asset ID and balances on both sides after refreshing and reopening.
 
-The development flag routes profile-free 1Color operations on TTN to the local
-bridge while the app runs. The release renderer excludes the test panel.
+If signing succeeded but the overlay was unreachable, use **Retry overlay
+submission**. This resubmits the same signed transaction. If the wallet
+reports a review error, check **Activity** and keep the private code.
+**Recover a signed transfer** accepts only a held outgoing payment with the
+original recipient, code and signed atomic BEEF. Never send the same payment
+again to resolve a pending receipt.
+
+The development server proxies same-origin POST requests from
+`http://localhost:5173/color-ttn` to the private bridge. The development flag
+routes profile-free 1Color operations on TTN to that bridge while the app runs. The release renderer excludes the test panel.
 Quit the test wallet and stop the development server and bridge after testing.
 
 ### Local EPIC development

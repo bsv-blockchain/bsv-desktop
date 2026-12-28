@@ -1,3 +1,4 @@
+import { checkPlainTransfer, checkSigned, settleTtn } from '../integrations/color-ttn/settlement';
 import { describe, expect, it, vi } from 'vitest';
 import { ColorPlan, assetBasket, colorProtocolID } from '@bsv/color-permission-module';
 import {
@@ -12,11 +13,17 @@ import {
   type WalletInterface,
 } from '@bsv/sdk';
 import { OneColor } from '@bsv/templates';
-import { checkedIdentity, issueOrSend, parseTransfer, receive, unitsFrom } from '../integrations/color-ttn/actions';
+import {
+  checkedIdentity,
+  issueOrSend,
+  parseTransfer,
+  receive,
+  unitsFrom,
+} from '../integrations/color-ttn/actions';
 import { createColorProvider } from '../integrations/color-ttn/provider';
 import { isTtnColorBridgeEnabled } from '../integrations/color-ttn/bridge';
 
-const bridge = 'http://127.0.0.1:33281';
+const bridge = '/color-ttn';
 const id = '07'.repeat(32) + '_0';
 const holding = { id, units: 100n };
 const sender = new ProtoWallet(PrivateKey.fromRandom());
@@ -53,7 +60,8 @@ describe('TTN 1Color panel', () => {
       expect(isTtnColorBridgeEnabled('ttn')).toBe(false);
       vi.stubEnv('VITE_COLOR_TTN', '1');
       expect(isTtnColorBridgeEnabled('ttn')).toBe(true);
-      for (const chain of ['main', 'test', 'tstn'] as const) expect(isTtnColorBridgeEnabled(chain)).toBe(false);
+      for (const chain of ['main', 'test', 'tstn'] as const)
+        expect(isTtnColorBridgeEnabled(chain)).toBe(false);
       vi.stubEnv('DEV', false);
       expect(isTtnColorBridgeEnabled('ttn')).toBe(false);
     } finally {
@@ -192,5 +200,87 @@ describe('TTN 1Color panel', () => {
     await transfer.pending!.retry();
     expect(createAction).toHaveBeenCalledTimes(1);
     expect(posts).toEqual([posts[0], posts[0], posts[0]]);
+  });
+});
+
+describe('TTN 1Color guard release', () => {
+  function fixture() {
+    const template = new OneColor();
+    const keyHash = Array(20).fill(5);
+    const deploy = new Transaction();
+    deploy.addOutput({ satoshis: 1, lockingScript: template.lock(null, 100n, keyHash) });
+    const asset = deploy.id('hex') + '_0';
+    const transfer = new Transaction();
+    transfer.addOutput({ satoshis: 1, lockingScript: template.lock(asset, 9n, keyHash) });
+    transfer.addOutput({ satoshis: 1, lockingScript: template.lock(asset, 20n, keyHash) });
+    const txid = transfer.id('hex');
+    const unrelated = 'af'.repeat(32);
+    const guard = {
+      held: vi.fn(async () => [unrelated, txid]),
+      release: vi.fn(async () => undefined),
+    };
+    const outputs = [0, 1].map((outputIndex) => ({ beef: transfer.toBEEF(), outputIndex }));
+    const provider = createColorProvider(bridge, async (_url, init) => {
+      const { query } = JSON.parse(String(init?.body));
+      expect(query.type).toBe('color-admission');
+      expect(query.assetId).toBe(asset);
+      const requested = query.outpoints;
+      if (requested[0] === deploy.id('hex') + '.0') {
+        return Response.json({
+          type: 'output-list',
+          outputs: [{ beef: deploy.toBEEF(), outputIndex: 0 }],
+        });
+      }
+      expect(requested).toEqual([txid + '.0', txid + '.1']);
+      return Response.json({ type: 'output-list', outputs });
+    });
+    const run = () => settleTtn('wallet', provider, asset, transfer, guard, true);
+    return { run, guard, outputs, deploy, transfer, txid, asset, unrelated };
+  }
+
+  it('waits for the monitor then releases only the matched sender hold', async () => {
+    const { run, guard, txid, unrelated } = fixture();
+    guard.held.mockResolvedValueOnce([unrelated]);
+    vi.useFakeTimers();
+    try {
+      const settlement = run();
+      await vi.advanceTimersByTimeAsync(1200);
+      await settlement;
+      expect(guard.held).toHaveBeenCalledTimes(2);
+      expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', txid]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the transaction held when a change output is missing and retries the same transaction', async () => {
+    const { run, guard, outputs, txid } = fixture();
+    const change = outputs.pop()!;
+    await expect(run()).rejects.toThrow(/every 1Color output/);
+    expect(guard.release).not.toHaveBeenCalled();
+    outputs.push(change);
+    await run();
+    expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', txid]]);
+  });
+
+  it('rejects wrong transaction IDs and duplicate output admissions', async () => {
+    const { run, guard, outputs, deploy } = fixture();
+    outputs[1] = { outputIndex: 0, beef: deploy.toBEEF() };
+    await expect(run()).rejects.toThrow(/unexpected output/);
+    outputs[1] = outputs[0];
+    await expect(run()).rejects.toThrow(/unexpected output/);
+    expect(guard.release).not.toHaveBeenCalled();
+  });
+
+  it('refuses payload-bearing deployments, a different asset, and unsigned recovery', () => {
+    const { transfer } = fixture();
+    expect(() => checkPlainTransfer(transfer, id)).toThrow(/ordinary/);
+    expect(() => checkSigned(transfer)).toThrow(/signed/);
+    const custom = new Transaction();
+    custom.addOutput({
+      satoshis: 1,
+      lockingScript: new OneColor().lock(null, 100n, Array(20).fill(8), [123, 125]),
+    });
+    expect(() => checkPlainTransfer(custom, custom.id('hex') + '_0')).toThrow(/ordinary/);
   });
 });

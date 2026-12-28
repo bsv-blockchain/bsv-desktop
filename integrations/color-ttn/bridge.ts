@@ -3,6 +3,7 @@ import type { WalletNetwork } from '../../src/lib/networkConfig';
 import { ttnStudioOrigin } from '../../electron/ttnPackage';
 
 export const colorTrial = import.meta.env?.DEV === true || !!ttnStudioOrigin;
+export const studioHost = ttnStudioOrigin ? new URL(ttnStudioOrigin).host : undefined;
 export const COLOR_TTN_BRIDGE = '/color-ttn';
 
 /** Keep the ordinary SHIP provider on every other network, including after switching profiles. */

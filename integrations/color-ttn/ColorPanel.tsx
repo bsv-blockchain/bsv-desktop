@@ -11,9 +11,12 @@ import {
   type Holding,
   type Transfer,
 } from './actions';
+import RecoverTransfer from './RecoverTransfer';
+import { studioHost } from './bridge';
 import { createColorProvider } from './provider';
 
 type Props = {
+  account?: {wallet: WalletInterface; identity: string};
   wallet: WalletInterface;
   overlayUrl: string;
   fetcher?: typeof fetch;
@@ -65,7 +68,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
   );
 }
 
-export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation }: Props) {
+export default function ColorPanel({ wallet, account, overlayUrl, fetcher, beginOperation }: Props) {
   const [key, setKey] = useState('');
   const [assets, setAssets] = useState<Holding[]>([]);
   const [selected, setSelected] = useState('');
@@ -202,6 +205,14 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
           {key ? 'Refresh balance' : 'Connect wallet'}
         </button>
       </div>
+      {studioHost && account && <RecoverTransfer
+        key={account.identity}
+        wallet={account.wallet}
+        identity={account.identity}
+        origin={studioHost}
+        provider={createColorProvider(overlayUrl, fetcher)}
+        beginOperation={beginOperation}
+      />}
       {!key && (
         <small>
           Verify your TTN profile and view available tokens. This session uses a private test
@@ -331,7 +342,7 @@ export default function ColorPanel({ wallet, overlayUrl, fetcher, beginOperation
       )}
       {key && !receipt?.pending && (
         <details>
-          <summary>Recover a signed transfer</summary>
+          <summary>Retry with a transfer code and signed BEEF</summary>
           <p>
             Use the original receipt and signed BEEF to submit a held transaction. This never signs
             a second payment.

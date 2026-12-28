@@ -41,6 +41,7 @@ export interface ColorConsentView {
   title: string
   originatorNote?: string
   handoff: boolean
+  studioTransfer?: { recipient: string, units: string }
   assets: Array<{
     assetId: string
     name: string
@@ -353,6 +354,17 @@ export function buildColorConsentView (message: string): ColorConsentView {
       if (has(m, 'deploy')) view.deploy = readDeploy(m.deploy)
       view.destinations = readDestinations(m.destinations, displays)
       view.satoshis = readSatoshis(m.satoshis)
+      if (kind === 'color_send' && has(m, 'studioTransfer')) {
+        const trial = obj(m.studioTransfer, 'studioTransfer')
+        const recipient = identityKey(trial.recipient, 'studioTransfer.recipient')
+        const units = outputAmount(trial.units, 'studioTransfer.units')
+        const [output] = arr(m.destinations, 'destinations')
+        if (view.destinations.length !== 1 || obj(output, 'destination').amount !== units ||
+          view.destinations[0].outputIndex !== 0 || view.destinations[0].token?.role !== 'value' ||
+          units === '0' || view.handoff || view.deploy) fail('studioTransfer', 'does not match the transfer')
+        view.studioTransfer = { recipient, units }
+        view.title = 'Send ' + units + ' units on TTN?'
+      }
       view.signatures = readSignatures(m.signatures)
       if (has(m, 'lockTime')) view.lockTime = uint(m.lockTime, 'lockTime', UINT32_MAX)
       break

@@ -12,6 +12,7 @@
  * confirmation before it. The app asks again the next time it needs something.
  */
 import type { PermissionToken } from '@bsv/wallet-toolbox-client'
+import { studioHost } from '../../../../../integrations/color-ttn/bridge'
 import { forgetDeviceGrantsFor } from '../../../components/permissions/deviceGrants'
 import { sessionGrants } from '../../../components/permissions/sessionGrants'
 import { blockHost, currentBlockScope } from '../../../components/permissions/blockedApps'
@@ -67,6 +68,9 @@ export async function appPermissionTokens(manager: PermissionsRevoker, domain: s
  * so does revoking on the Permissions page (which lists tokens only). Never throws.
  */
 export function forgetRememberedApprovals(manager: Pick<PermissionsRevoker, 'revokeSessionPermissions'> | null | undefined, domain: string): void {
+  if (studioHost && originatorOf(domain) === studioHost) {
+    window.dispatchEvent(new CustomEvent('studio-disconnect', { detail: studioHost }))
+  }
   try { forgetDeviceGrantsFor(domain) } catch { /* nothing kept */ }
   try { sessionGrants.forgetApp(blockHost(originatorOf(domain)), currentBlockScope()) } catch { /* nothing held */ }
   try { manager?.revokeSessionPermissions?.(originatorOf(domain)) } catch { /* nothing held */ }

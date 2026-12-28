@@ -235,6 +235,16 @@ bash qa/ttn/package.sh
 "$WALLET_WORK/app/release/mac-arm64/BSV Desktop TTN.app/Contents/MacOS/BSV Desktop TTN"
 ```
 
+In this packaged trial, Token Studio transfers always show the funded recipient,
+units and fee for approval. Disconnecting the app clears its temporary inventory
+access and recipient key cache. Under **Payments → 1Color → Recover transfer**, verify the
+asset, recipient and transaction ID. **Save .1color** or **Copy private receipt**
+recovers the original proof after broadcast and overlay verification. Keep this
+file private. For a held transfer, **Retry original transfer** submits only the
+saved signed bytes. If proof cannot be verified, check Activity. Do not sign a
+replacement. Recovery covers new Token Studio transfers on this local profile
+and does not backfill older payments.
+
 The builder reads committed HEAD, packages only a private projection,
 verifies its local signature and never publishes. Launch the executable
 with the same absolute `WALLET_WORK` exported and unlock the trial normally.

@@ -336,7 +336,7 @@ export async function resumeHeld(
   checkSigned(tx);
   checkPlainTransfer(tx, id);
   const topic = 'tm_color_' + id;
-  const ack = await provider.submit([topic], tx.toAtomicBEEF());
+  const ack = await provider.submit([topic], [...bytes]);
   const admitted = ack[topic]?.outputsToAdmit;
   if (!checkPlainTransfer(tx, id).every((i) => admitted?.includes(i))) {
     throw Error('Incomplete admission receipt.');

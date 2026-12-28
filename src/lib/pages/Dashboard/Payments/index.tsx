@@ -798,6 +798,7 @@ export default function Payments() {
             <TtnColorPanel
               key={identity}
               wallet={wallet}
+              account={!useRemoteStorage && context.wallet ? { wallet: context.wallet, identity } : undefined}
               overlayUrl={COLOR_TTN_BRIDGE}
               beginOperation={beginUserWalletOperation}
             />

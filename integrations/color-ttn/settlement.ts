@@ -51,21 +51,7 @@ export function checkSigned(tx: Transaction) {
   }
 }
 
-/**
- * The main process holds all 1Color broadcasts. Release only the identified
- * transfer after matching its complete admission against the fixed local
- * provider and checking its original unprofiled deploy. Never release
- * unrelated holds, including transactions from other profiles or chains.
- */
-export async function settleTtn(
-  walletKey: string,
-  provider: ColorOverlayProvider,
-  asset: string,
-  tx: Transaction,
-  guard: Pick<ColorGuardBridge, 'held' | 'release'> = window.electronAPI.colorGuard,
-  waitForSender = false
-) {
-  const txid = tx.id('hex');
+export async function verifyTtnAdmission(provider: ColorOverlayProvider, asset: string, tx: Transaction) {
   const deployId = asset.slice(0, 64);
   const deployment = await provider.admission(asset, [deployId + '.0']);
   if (
@@ -90,6 +76,25 @@ export async function settleTtn(
   }
 
   await verify(tx);
+  return verify;
+}
+
+/**
+ * The main process holds all 1Color broadcasts. Release only the identified
+ * transfer after matching its complete admission against the fixed local
+ * provider and checking its original unprofiled deploy. Never release
+ * unrelated holds, including transactions from other profiles or chains.
+ */
+export async function settleTtn(
+  walletKey: string,
+  provider: ColorOverlayProvider,
+  asset: string,
+  tx: Transaction,
+  guard: Pick<ColorGuardBridge, 'held' | 'release'> = window.electronAPI.colorGuard,
+  waitForSender = false
+) {
+  const txid = tx.id('hex');
+  const verify = await verifyTtnAdmission(provider, asset, tx);
   // Delayed actions first reach the guard in the monitor's send tick (normally
   // 7–15 seconds). Do not mark a send successful before the journal exists.
   let held = new Set(await guard.held(walletKey, 'ttn'));

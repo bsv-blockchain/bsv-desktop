@@ -79,7 +79,8 @@ import type { MandalaOverlaySetting } from '../networkConfig'
 import { createIpcColorModuleStore } from './color/store'
 import { createColorConsentGate } from './color/consentGate'
 import { createAssetDisplayResolver, enrichConsentMessage } from './color/assetDisplay'
-import { COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
+import { studioTransfers } from '../../../integrations/color-ttn/studioTransfer'
+import { studioHost, COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../../integrations/color-ttn/provider'
 import { createShipColorProvider } from './color/defaultProvider'
 import { startColorSettleScheduler } from './color/settleScheduler'
@@ -190,19 +191,20 @@ function refusingColorModule (): HostColorModule {
  * it only finishes a request that `onRequest` already let in. Everything else
  * reaches the module itself.
  */
-function storageGuardedModule (module: ColorPermissionModule, storage: ReturnType<typeof localStorageCheck>): HostColorModule {
+function storageGuardedModule (module: ColorPermissionModule, storage: ReturnType<typeof localStorageCheck>, hooks: PermissionsModule = module): HostColorModule {
   const handleRequest: PermissionsModule['handleRequest'] = async (req, next) => {
     if (!(await storage.check())) throw new ColorLocalStorageRequiredError()
-    return await module.handleRequest(req, next)
+    return await hooks.handleRequest!(req, next)
   }
   const onRequest: PermissionsModule['onRequest'] = async req => {
     if (!(await storage.check())) throw new ColorLocalStorageRequiredError()
-    return await module.onRequest(req)
+    return await hooks.onRequest(req)
   }
   return new Proxy(module, {
     get (target, prop) {
       if (prop === 'handleRequest') return handleRequest
       if (prop === 'onRequest') return onRequest
+      if (prop === 'onResponse' && hooks !== module) return hooks.onResponse
       // getVersion reads this per call: no BRC-207 capability while refusing.
       if (prop === 'capabilities') return storage.last() ? target.capabilities : {}
       const value = Reflect.get(target, prop, target)
@@ -292,6 +294,9 @@ export function createHostColorModule (
   const displayProviders: ColorOverlayProvider[] = [...configured.map(c => c.provider), provider]
   const display = createAssetDisplayResolver({ providers: () => displayProviders })
 
+  const transfers = studioHost && isTtnColorBridgeEnabled(context.chain)
+    ? studioTransfers(wallet, context.identityKey, studioHost, store, storage.check)
+    : undefined
   const gate = createColorConsentGate({
     adminOriginator,
     prompt: promptHandler ?? (async () => false),
@@ -303,7 +308,7 @@ export function createHostColorModule (
     module = d.createColorModule({
       wallet,
       provider,
-      requestTokenAccess: gate,
+      requestTokenAccess: transfers ? (app, message) => transfers.confirm(app, message, gate) : gate,
       store,
       profiles: {
         [MANDALA_PROFILE_ID]: d.createMandalaProfile({ overlays, ledger })
@@ -368,9 +373,19 @@ export function createHostColorModule (
     throw e
   }
 
-  const guarded = storageGuardedModule(module, storage)
+  const guarded = storageGuardedModule(module, storage, transfers?.decorate(module))
+  const forget = (event: Event) => {
+    if ((event as CustomEvent<string>).detail !== studioHost) return
+    transfers?.revoke()
+    gate.clear()
+  }
+  if (transfers) window.addEventListener('studio-disconnect', forget)
   setColorLinkageOverlayKeys(guarded, () => (storage.last() ? overlayKeys : []))
   cleanups.set(guarded, () => {
+    if (transfers) {
+      window.removeEventListener('studio-disconnect', forget)
+      transfers.dispose()
+    }
     setColorLinkageOverlayKeys(guarded, undefined)
     try { unsubscribeHeld() } catch (e) { console.error('[color] held listener removal failed', e) }
     try { scheduler.stop() } catch (e) { console.error('[color] scheduler stop failed', e) }

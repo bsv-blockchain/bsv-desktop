@@ -50,6 +50,7 @@ import { sessionGrants, sessionKey, type SessionKind } from '../components/permi
 import { SESSION_GRANT_MS } from '../components/permissions/promptDuration'
 import { draftFromRequest, grantOutcome, type AnswerMethod, type RequestDraft, type RequestOutcome } from '../components/permissions/requestLog'
 import { recordRequestNow, setRequestLogScope } from '../components/permissions/requestLogStore'
+import { studioHost } from '../../../integrations/color-ttn/bridge'
 import { tryAutoPay } from './autoPay/autoPayStore'
 
 // ---- Internal types (mirrors WalletContext private types) ----
@@ -792,6 +793,9 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!pm) return false
     const { requestID, spending } = args
     const satoshis = Number((spending as any)?.satoshis)
+    // The packaged TTN studio always reviews costs. The token module
+    // separately confirms the funded recipient, even with a spending grant.
+    if (studioHost && args.originator === studioHost) return false
     if (!tryAutoPay(args as any).pay) return false
     this._logAs(requestID, 'autopaid')
     Promise.resolve()

@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { PermissionPromptHandler, PermissionPromptProps } from '../types'
 import { buildColorConsentView, type ColorConsentView } from './consentView'
+import { studioHost } from '../../../../integrations/color-ttn/bridge'
 import { colorTokens } from '../../components/themeTokens'
 import { createAppTheme } from '../../components/Theme'
 import { fontMono } from '../../components/themeTypography'
@@ -98,6 +99,15 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
   return (
     <Stack spacing={2.5}>
       <Typography id="color-permission-description" variant="body2" color="text.secondary">{descriptions[view.type]}</Typography>
+      {studioHost && view.studioTransfer && <Section title="Recipient · TTN test network">
+        <Typography variant="body2" sx={monoSx}>{view.studioTransfer.recipient}</Typography>
+        <Row label="Sending" value={view.studioTransfer.units + ' units'} strong />
+        <Row label="Network fee" value={sats(satoshis!.fee)} />
+        <Typography variant="caption" color="text.secondary">
+          The wallet verified this key against the funded output. This approval applies once.
+          Auto-pay cannot approve token transfers.
+        </Typography>
+      </Section>}
       {view.handoff && <Alert severity="info">{HANDOFF_NOTE}</Alert>}
 
       {view.assets.map((asset, index) => (

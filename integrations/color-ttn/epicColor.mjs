@@ -17,6 +17,7 @@ import {
   colorProtocolID,
   assertUnlocks,
 } from '@bsv/color-permission-module';
+import { readActionCost } from '@bsv/wallet-toolbox-client';
 import { OneColor } from '@bsv/templates';
 import {
   decodeCanonical,
@@ -40,6 +41,7 @@ import {
   verifyRecord,
 } from '@bsv/epic/protocol';
 import {
+  actionLabel,
   EpicWalletClient,
   IndexedDbEpicStore,
   newEpicAttempt,
@@ -286,6 +288,223 @@ export async function verifyExchange(exchange, asset, code, tx, receipt) {
   );
 }
 
+// One user decision covers setup, registration (which reuses setup's sat)
+// and at most one optional wallet shortcut. Keep the payer's fee limit.
+export const issuanceLimit = 500;
+const reconcileIssue =
+  'Check the original invoice in Activity before continuing. Do not pay again.';
+const skipShortcut = 'Invoice shortcut unavailable within this approval.';
+
+// The published client persists its signed anchor and marker. Bridge the
+// narrower gap between the wallet committing and the client saving its result
+// with the same encrypted, revision-checked EPIC journal. Never sign on replay.
+function issuerActions(host, state, current, save) {
+  const { wallet, originator: admin } = host;
+  const legs = ['setup', 'registration', 'shortcut'];
+  let client, approved, draft, signing;
+  const stream = () => 'invoice-cost:' + state.attempt;
+  async function check(store) {
+    await current();
+    const auth = await wallet.storage.getAuth(true);
+    yes(
+      wallet.chain === 'ttn' &&
+        auth.identityKey === state.order.payee &&
+        store === activeStore(wallet.storage),
+      reconcileIssue
+    );
+  }
+  function signed(detail, tx, txid) {
+    yes(txid === hash(tx) && same(blank(tx), detail.template), reconcileIssue);
+    for (const i of tx.inputs.keys()) assertUnlocks(tx, i);
+    return tx;
+  }
+  async function record(detail, tx) {
+    await check(detail.store);
+    await client.journal.transition(stream(), state.attempt, ['signing'], {
+      kind: 'signed',
+      time: Date.now(),
+      txid: hash(tx),
+      detail: { leg: detail.leg, total: detail.total, beef: Uint8Array.from(tx.toAtomicBEEF()) },
+    });
+    save({ issuance: { ...state.issuance, [detail.leg]: detail.total }, checkingCost: undefined });
+  }
+  async function resume(instance) {
+    client = instance;
+    approved = undefined;
+    if (!state.attempt) return;
+    const entries = await client.journal.page(stream(), 0, 6);
+    for (let i = 0; i < entries.length; i += 2) {
+      const { attempt, kind, detail } = entries[i];
+      const { leg, total, store, reference } = detail;
+      yes(
+        kind === 'signing' &&
+          attempt === state.attempt &&
+          leg === legs[i / 2] &&
+          detail.request === state.order.request &&
+          detail.payer === state.order.payer,
+        reconcileIssue
+      );
+      await check(store);
+      const done = entries[i + 1];
+      let tx;
+      if (done) {
+        yes(
+          done.attempt === attempt && done.kind === 'signed' && done.detail.total === total,
+          reconcileIssue
+        );
+        tx = signed(detail, Transaction.fromAtomicBEEF(done.detail.beef), done.txid);
+        if (state.issuance?.[leg] !== total)
+          save({ issuance: { ...state.issuance, [leg]: total }, checkingCost: undefined });
+      } else {
+        try {
+          const { txid, rawTx } = await host.issuanceHistory(state.order.payee, reference);
+          const proof = Beef.fromBinaryStrict(detail.proof);
+          proof.mergeTransaction(Transaction.fromBinary(rawTx));
+          tx = signed(detail, Transaction.fromAtomicBEEF(proof.toBinaryAtomic(txid)), txid);
+          yes(same(tx.toBinary(), rawTx), reconcileIssue);
+          await record(detail, tx);
+        } catch {
+          // Missing shortcut evidence cannot invalidate an observed invoice.
+          if (leg === 'shortcut' && state.released) return;
+          throw Error(reconcileIssue);
+        }
+      }
+      if (leg === 'setup') {
+        const history = await client.journal.page('anchor:' + attempt, 0, 2);
+        if (!history[1]) await client.recoverAnchor(tx, attempt);
+        else yes(history[1].txid === hash(tx), reconcileIssue);
+      } else if (leg === 'registration') {
+        await client.recordIssued(state.code, attempt, tx);
+      }
+    }
+  }
+  const guarded = new Proxy(wallet, {
+    get(target, method) {
+      if (method === 'createAction')
+        return async (args, originator) => {
+          const shortcut = args.outputs?.[0]?.basket === 'epic ttn color invoices';
+          if (shortcut && !approved) throw Error(skipShortcut);
+          yes(
+            approved &&
+              approved === state.attempt &&
+              originator === admin &&
+              !draft &&
+              args.options?.signAndProcess === false &&
+              args.outputs?.length === 1 &&
+              args.outputs[0].satoshis === 1,
+            reconcileIssue
+          );
+          const entries = await client.journal.page(stream(), 0, 6);
+          const leg = legs[entries.length / 2];
+          const registration = leg === 'registration';
+          yes(
+            leg &&
+              shortcut === (leg === 'shortcut') &&
+              shortcut === !!state.released &&
+              (args.inputs?.length ?? 0) === (registration ? 1 : 0) &&
+              (shortcut || args.labels?.[0] === actionLabel(state.attempt)) &&
+              !!args.options.noSend === registration &&
+              (!registration || args.inputs[0].outpoint === entries[1].txid + '.0'),
+            reconcileIssue
+          );
+          const store = activeStore(wallet.storage);
+          await check(store);
+          const result = await target.createAction(args, originator);
+          draft = { leg, store, result, inputs: args.inputBEEF, entries };
+          return result;
+        };
+      if (method === 'abortAction')
+        return (args, originator) => {
+          draft = undefined;
+          // completeBoundAction normally aborts after a rejected promise.
+          // Once handed to the signer, a missing reply is not a cancellation.
+          if (signing === args.reference) return { aborted: false };
+          return target.abortAction(args, originator);
+        };
+      if (method === 'signAction')
+        return async (args, originator) => {
+          const { reference } = args;
+          const { leg, store, result, inputs, entries } = draft;
+          const registration = leg === 'registration';
+          const cost = readActionCost(result, 1, registration ? 1 : 0);
+          const previous = entries.reduce(
+            (sum, event) => sum + (event.kind === 'signed' ? event.detail.total : 0),
+            0
+          );
+          const plan = target.pendingSignActions?.[reference];
+          const tx = Transaction.fromAtomicBEEF(result.signableTransaction.tx);
+          yes(
+            approved === state.attempt &&
+              originator === admin &&
+              cost.reference === reference &&
+              plan?.reference === reference &&
+              plan.dcr.reference === reference &&
+              plan.amount === cost.total &&
+              tx.toHex() === plan.tx.toHex() &&
+              !!args.options.noSend === registration,
+            reconcileIssue
+          );
+          yes(
+            cost.networkFee + cost.storageFee <= 250 &&
+              cost.total >= 0 &&
+              previous + cost.total <= issuanceLimit,
+            leg === 'shortcut'
+              ? skipShortcut
+              : 'Invoice cost exceeds the TTN limit. Check Activity.'
+          );
+          const proof = Beef.fromBinaryStrict(Array.from(plan.dcr.inputBeef));
+          if (inputs) proof.mergeBeef(inputs);
+          for (const input of tx.inputs)
+            yes(
+              proof.findAtomicTransaction(input.sourceTXID)?.toHex() ===
+                input.sourceTransaction.toHex(),
+              reconcileIssue
+            );
+          const detail = {
+            leg,
+            store,
+            reference,
+            total: cost.total,
+            template: blank(tx),
+            proof: Uint8Array.from(proof.toBinary()),
+            request: state.order.request,
+            payer: state.order.payer,
+          };
+          await check(store);
+          await client.journal.append(stream(), entries.length, {
+            kind: 'signing',
+            attempt: state.attempt,
+            time: Date.now(),
+            detail,
+          });
+          await check(store);
+          save({ checkingCost: cost.total });
+          signing = reference;
+          draft = undefined;
+          try {
+            const reply = await target.signAction(args, originator);
+            const original = signed(detail, Transaction.fromAtomicBEEF(reply.tx), reply.txid);
+            await record(detail, original);
+            return reply;
+          } catch {
+            throw Error(
+              'The wallet did not confirm this step. Resume the invoice to check Activity.'
+            );
+          }
+        };
+      const member = target[method];
+      return typeof member === 'function' ? member.bind(target) : member;
+    },
+  });
+  return {
+    wallet: guarded,
+    resume,
+    approve() {
+      approved = state.attempt;
+    },
+  };
+}
+
 // EPIC records submission before paying for a separate basket reference.
 // A restart here must never repeat the paid write or replace the marker.
 export async function publishInvoice(client, state) {
@@ -297,9 +516,13 @@ export async function publishInvoice(client, state) {
       yes(txid === marker, 'Unexpected invoice publication.');
       return { indexPending: false };
     } catch (error) {
-      // Only a funding failure is eligible for immediate recovery. The
-      // message alone is never evidence that publication succeeded.
-      if (!(error instanceof Error) || !/insufficient funds/i.test(error.message)) throw error;
+      // An unaffordable or unapproved shortcut is optional. Never take the
+      // error itself as evidence that publication succeeded.
+      if (
+        !(error instanceof Error) ||
+        !(/insufficient funds/i.test(error.message) || error.message.includes(skipShortcut))
+      )
+        throw error;
       history = await client.issuanceHistory(code);
       if (!history[2]) throw error;
     }
@@ -528,8 +751,9 @@ export async function connectInvoice(host, provider, asset) {
     );
     return Utils.toHex(plaintext);
   }
+  const actions = issuer && issuerActions(host, state, current, save);
   const client = await EpicWalletClient.connect({
-    wallet,
+    wallet: issuer ? actions.wallet : wallet,
     originator: admin,
     chain: { genesis: ttn, branch: 'ttn' },
     basket: 'epic ttn color invoices',
@@ -574,6 +798,9 @@ export async function connectInvoice(host, provider, asset) {
     expires: state.expires,
     until: state.until,
     fee: state.fee,
+    issuance: state.issuance,
+    issuanceTotal: state.issuance && Object.values(state.issuance).reduce((sum, v) => sum + v, 0),
+    checkingCost: state.checkingCost,
   });
   async function introduce(payee) {
     await current();
@@ -597,22 +824,58 @@ export async function connectInvoice(host, provider, asset) {
   }
   async function request() {
     await current();
-    yes(issuer && !state.marker, 'An invoice already exists.');
+    yes(issuer && !state.marker && !state.attempt, 'An invoice already exists.');
     const { introduction } = await status({ introduction: true });
     yes(introduction, 'Ask Metanet to request an invoice first.');
     const order = decodeCanonical(raw(introduction.request));
     checkOrder(order, id, asset, true);
     await readFrame(party, order, introduction, 'introduction');
-    save({ order, stage: 'ready' });
+    save({ order, introduction, stage: 'ready' });
   }
+  let issuing = false;
   async function issue() {
+    yes(!issuing, 'This invoice is already in progress.');
+    issuing = true;
+    try {
+      await issueOnce();
+    } finally {
+      issuing = false;
+    }
+  }
+  async function issueOnce() {
     await current();
-    yes(issuer && state.order && !state.txid, 'Select the signed invoice request.');
+    yes(
+      issuer && state.order && !state.txid && ['ready', 'issuing'].includes(state.stage),
+      'Select the signed invoice request.'
+    );
     const order = state.order;
     checkOrder(order, id, asset, true);
+    await actions.resume(client);
     if (!state.marker) {
-      yes(await host.confirmIssuance?.(), 'Issuance cancelled.');
-      if (!state.attempt) save({ attempt: newEpicAttempt(), stage: 'issuing' });
+      const issued = state.code && (await client.issuanceHistory(state.code));
+      if (!issued?.length) {
+        if (state.attempt) {
+          const anchorHistory = await client.journal.page('anchor:' + state.attempt, 0, 2);
+          yes(
+            !anchorHistory.length || (anchorHistory[1] && state.issuance?.setup !== undefined),
+            reconcileIssue
+          );
+        }
+        // Older ready snapshots kept only the decoded request. Require the
+        // identical signed request before approving any new work.
+        const intro = state.introduction ?? (await status({ introduction: true })).introduction;
+        yes(
+          intro && same(encodeCanonical(order), raw(intro.request)),
+          'The invoice request changed. Review it again.'
+        );
+        await readFrame(party, order, intro, 'introduction');
+        await current();
+        yes(await host.confirmIssuance?.(issuanceLimit), 'Issuance cancelled.');
+        await current();
+        if (!state.attempt)
+          save({ attempt: newEpicAttempt(), stage: 'issuing', introduction: intro });
+        actions.approve();
+      }
       const anchor = await client.createAnchor(state.attempt);
       const c = outpoint(hash(anchor.tx), anchor.vout);
       const payer = bytes(order.payer);

@@ -194,7 +194,7 @@ async function row(sender: string, method: string, partial: Record<string, strin
   return response.result[0];
 }
 
-async function readHistory(sender: string, reference: string) {
+export async function readHistory(sender: string, reference: string) {
   const action = await row(sender, 'findTransactions', { reference });
   requireEvidence(
     action.reference === reference &&

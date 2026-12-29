@@ -39,6 +39,11 @@ function short(value: string) {
   return value.slice(0, 10) + '…' + value.slice(-7);
 }
 
+// Reveal the result in short windows without moving focus away from the form.
+function showAlert(node: HTMLDivElement | null) {
+  node?.scrollIntoView?.({ block: 'nearest' });
+}
+
 function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -450,7 +455,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
             )
           )}
           {cancelled && <div role="status">Request cancelled.</div>}
-          {transferPause && <div role="alert">{transferPause}</div>}
+          {transferPause && <div ref={showAlert} key={transferPause} role="alert">{transferPause}</div>}
           {(mode !== 'Send' || holding) && (mode !== 'Issue' || !pending.length) && (
             <button
               className="cta"
@@ -535,7 +540,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
         </details>
       )}
       {busy && <small role="status">Checking the wallet and overlay. Keep this screen open.</small>}
-      {error && <div role="alert">{error}</div>}
+      {error && <div ref={showAlert} key={error} role="alert">{error}</div>}
       {receipt && (
         <div className="ctresult" role="status">
           <strong>

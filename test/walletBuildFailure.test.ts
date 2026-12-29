@@ -16,7 +16,7 @@ vi.mock('../src/lib/StorageElectronIPC', () => ({
 }))
 vi.mock('../src/lib/walletPortability/WalletDataStorageManager', () => ({
   WalletDataStorageManager: vi.fn(function (identityKey: string) {
-    return { _authId: { identityKey }, setServices: vi.fn(), getStores: () => [], setActive: vi.fn(async () => {}), closeForRestore: vi.fn(async () => {}) }
+    return { _authId: { identityKey }, setWalletChain: vi.fn(), setServices: vi.fn(), getStores: () => [], setActive: vi.fn(async () => {}), closeForRestore: vi.fn(async () => {}) }
   })
 }))
 

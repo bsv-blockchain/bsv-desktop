@@ -84,7 +84,7 @@ async function startMonitor(config: MonitorConfig): Promise<void> {
     const [
       { StorageKnex, Monitor, WalletStorageManager },
       { createArcadeServices },
-      { arcadeSseCursorPath, createArcadeMonitorOptions, startArcadeSsePump, tolerateTransientArcadeRejections },
+      { arcadeSseCursorPath, createArcadeMonitorOptions, startArcadeSsePump },
       { DEFAULT_MONITOR_FEE_RATE, getConfiguredFeeRate },
       colorGuard
     ] = await Promise.all([
@@ -191,7 +191,7 @@ async function startMonitor(config: MonitorConfig): Promise<void> {
     // Add default wallet monitoring tasks
     monitor.addDefaultTasks();
     console.log(`[Monitor Worker] Default tasks added`);
-    if (!tolerateTransientArcadeRejections(monitor)) {
+    if (!monitor._tasks.some(task => task.name === 'ArcadeSSE')) {
       console.warn(`[Monitor Worker] ArcadeSSE task not found; live status events are unavailable`);
     }
     // startTasks() below does not return while the monitor runs.

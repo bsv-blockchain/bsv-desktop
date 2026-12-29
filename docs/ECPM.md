@@ -8,8 +8,14 @@ Individual requests distinguish Allow once, a memory-only wallet session of up t
 
 Action Labels are DPACP scopes. Approval and grant-management consumers identify the exact label, applying versus reading matching history, and originator. Existing `action label <label>` records retain broad apply-and-read access. Opt-in wallet-internal operation scopes separate those rights, and cannot be called as ordinary key protocols. History access can reveal matching activity from other applications. Distinct grant outpoints are retained in inventories and revocation.
 
-The ECPM module is pinned to published `@bsv/ecpm-permission-module@0.2.0` with npm integrity. A point masked with 0.1.x cannot be unmasked by 0.2.0. Restart affected in-progress protocol sessions using updated wallets before applying or removing masks. The permission manager remains a source-derived candidate artifact locked by file path and integrity. Each Toolbox backport preserves that wallet's original storage/database/archive bundle version; it does not install a new database format. The upstream source proposal and exact artifact hashes are recorded with the PR. No npm publication is implied.
+The wallet uses registry ECPM 0.3.1 and Wallet Toolbox 3.0.2, with matching
+Toolbox Client and SDK 4.4.0. Permission sessions come from Toolbox. The
+lockfile records package integrity and a clean install needs no vendored
+archive. Restart sessions created with incompatible 0.1.x masks before
+applying or removing masks.
 
 `npm run test:ecpm` exercises the shipped adapter with real cryptography, an independent scalar oracle, inverse operations, binary BRC-100, denial, no-prompt refusal, scope isolation, protected keys and stale-wallet disposal. It also performs 167 point operations plus transcript signing under one grouped session decision and proves immediate revocation. Empty test token inventory and controlled manifest fixtures do not qualify network services, funding or physical devices. Production builds, repository tests and CI remain required.
 
-Source checkpoint: [TS Stack draft #1431](https://github.com/bsv-blockchain/ts-stack/pull/1431), commit `240b9c3a4c07266fae97e986dd62858cec62aa68`. Further TS Stack work is held by the operator; this wallet uses the frozen permission-only backport. `vendor/permission-session-provenance.json` records original and candidate hashes, lexical equality of the owning source methods, and byte equality of other bundle code and methods. No shared package publication is required for this review branch.
+The Mandala adapter shares the application's 1Color module through a scoped
+override. Exercise the real Mandala runtime, local store and remote-storage
+refusal cases after any change to these packages.

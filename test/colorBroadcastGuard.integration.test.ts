@@ -413,7 +413,24 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
       { outputIndex: 1 }, { txid: '11'.repeat(32) }, { derivationPrefix: 'AAAA' },
       { derivationSuffix: 'AAAA' }, { atomicBEEF: unproven }, { atomicBEEF: atomicBEEF + '00' },
     ]) await expect(review(edit)).rejects.toThrow()
+    // Valid date and shape, but the active wallet never displayed it.
     shown.mockReturnValueOnce('[]')
+    await expect(review()).rejects.toThrow()
+    // Reusing the proof with another shown date must not change its owner.
+    const otherDate = '2026-10-20'
+    shown.mockReturnValueOnce(JSON.stringify([otherDate]))
+    await expect(review({ derivationPrefix: Buffer.from(otherDate).toString('base64') })).rejects.toThrow()
+    const headers = vi.mocked(storage.getServices().getHeaderForHeight)
+    headers.mockImplementationOnce(async () => originalHeader).mockImplementationOnce(async () => originalHeader)
+    await expect(review()).rejects.toThrow()
+    const switchProfile = await review()
+    vi.stubEnv('VITE_COLOR_TTN', '0')
+    await expect(switchProfile.importOnce()).rejects.toThrow()
+    vi.stubEnv('VITE_COLOR_TTN', '1')
+    const tracker = vi.spyOn(wallet.getServices(), 'getChainTracker')
+    tracker.mockResolvedValueOnce({isValidRootForHeight: async () => false, currentHeight: async () => 1000})
+    await expect(review()).rejects.toThrow()
+    vi.spyOn(wallet.storage, 'getStores').mockReturnValueOnce([{isActive:true, endpointURL:'https://remote.invalid'}])
     await expect(review()).rejects.toThrow()
     vi.stubEnv('VITE_COLOR_TTN', '0')
     await expect(review()).rejects.toThrow()

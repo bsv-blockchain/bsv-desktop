@@ -353,7 +353,7 @@ describe.skipIf(!sqliteAvailable)('optional storage writer methods over IPC with
   // WERR_INSUFFICIENT_FUNDS, for one, lets WalletPermissionsManager keep a
   // grant whose token cannot be funded instead of asking for it again.
   test('an empty wallet createAction rejects with the toolbox error code over IPC', async () => {
-    const wallet = new Wallet({ chain: 'mock', keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services: new MockServices(db) })
+    const wallet = new Wallet({ chain, keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services: new MockServices(db) })
     const action = { description: 'empty wallet test', outputs: [{ lockingScript: '51', satoshis: 1, outputDescription: 'token' }] }
 
     const failure = await wallet.createAction(action).catch((error: unknown) => error)
@@ -379,13 +379,38 @@ describe.skipIf(!sqliteAvailable)('optional storage writer methods over IPC with
       // A mock coinbase can be spent after 100 confirmations.
       for (let i = 0; i < 101; i++) await services.mineBlock()
       storage.setServices(services)
-      const wallet = new Wallet({ chain: 'mock', keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services })
+      const wallet = new Wallet({ chain, keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services })
       await fundWallet(wallet, services, chainDb)
       await run(wallet, services)
     } finally {
       await chainDb.destroy()
     }
   }
+
+  test('authenticated receipt history preserves the exact locking script and basket across IPC', async () => {
+    await withFundedWallet(async wallet => {
+      const [active] = wallet.storage.getStores().filter(s => s.isActive)
+      expect(active).toMatchObject({ isEnabled: true, storageIdentityKey })
+      expect(active.endpointURL).toBeFalsy()
+      const auth = await wallet.storage.getAuth(true)
+      expect(auth.identityKey).toBe(identityKey)
+      const [funding] = await storage.findOutputs({ partial: { userId: auth.userId } })
+      expect(funding.lockingScript?.length).toBeGreaterThan(0)
+      const rows = await wallet.storage.findOutputs({
+        partial: { txid: funding.txid, vout: funding.vout },
+        noScript: false,
+        txStatus: ['completed', 'unproven'],
+        paged: { limit: 2 }
+      })
+      expect(rows).toHaveLength(1)
+      expect(rows[0].userId).toBe(auth.userId)
+      expect(Array.isArray(rows[0].lockingScript)).toBe(true)
+      expect(rows[0].lockingScript).toEqual(funding.lockingScript)
+      const baskets = await wallet.storage.findOutputBaskets({ partial: { basketId: funding.basketId }, paged: { limit: 2 } })
+      expect(baskets).toHaveLength(1)
+      expect(baskets[0].basketId).toBe(funding.basketId)
+    })
+  })
 
   test('a funded BRC-177 createAction completes over IPC and expires to its reclaim', async () => {
     await withFundedWallet(async (wallet, services) => {

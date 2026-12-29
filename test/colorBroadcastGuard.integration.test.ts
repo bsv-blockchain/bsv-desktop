@@ -400,26 +400,31 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(credit).toHaveBeenCalledOnce()
     cancelled.close()
 
-    // CPM 0.4.0 stages a selected input before storage prepares its fee.
-    // A pre-sign funding rejection leaves it in inventory, but reserved in
-    // this session. No release of other pending reservations is safe here.
-    const shortfall = new Error('Storage method createAction failed: Insufficient funds in the available inputs to cover ' +
-      'the cost of the required outputs and the transaction fee (36 more satoshis are needed, for a total of 37)')
-    const prepareSpend = vi.spyOn(wallet, 'createAction').mockRejectedValueOnce(shortfall)
-    const transfer = (manager: typeof reopened.manager) => issueOrSend(manager, identityKey, '5', send)
-    await expect(transfer(reopened.manager)).rejects.toThrow(/Nothing was charged.*36 TTN sats.*Quit and reopen/)
-    expect((await holdings(reopened.manager))[0].units).toBe(100n)
-    await expect(transfer(reopened.manager)).rejects.toThrow(/100 units.*reserved.*Activity.*refresh/)
-    expect((await holdings(reopened.manager))[0].units).toBe(100n)
-    expect(prepareSpend).toHaveBeenCalledOnce()
-    reopened.close()
-    const fresh = open()
-    prepareSpend.mockRejectedValueOnce(shortfall)
-    await expect(transfer(fresh.manager)).rejects.toThrow(/36 TTN sats.*Quit and reopen/)
-    expect(prepareSpend).toHaveBeenCalledTimes(2)
+    // A typed refusal from storage releases this selection only. A fresh
+    // review can prepare the same inputs without signing or restarting.
+    const detail = 'Storage method createAction failed: Insufficient funds in the available inputs to cover ' +
+      'the cost of the required outputs and the transaction fee (36 more satoshis are needed, for a total of 37)'
+    const shortfall = Object.assign(Error(detail), {
+      code: 'WERR_INSUFFICIENT_FUNDS', moreSatoshisNeeded: 36,
+    })
+    const prepareSpend = vi.spyOn(wallet, 'createAction')
+      .mockRejectedValueOnce(shortfall)
+      .mockRejectedValueOnce(shortfall)
+      .mockRejectedValueOnce(Error(detail))
+    const transfer = () => issueOrSend(reopened.manager, identityKey, '5', send)
+    for (let n = 1; n <= 2; n++) {
+      await expect(transfer()).rejects.toThrow(/Nothing was charged.*36 TTN sats.*review/)
+      expect(prepareSpend).toHaveBeenCalledTimes(n)
+      expect((await holdings(reopened.manager))[0].units).toBe(100n)
+    }
+    // A text-only error is inconclusive and must leave the reservation in place.
+    await expect(transfer()).rejects.toThrow(/Check Activity.*Do not send again/)
+    await expect(transfer()).rejects.toThrow(/100 units.*reserved.*Activity.*refresh/)
+    expect(prepareSpend).toHaveBeenCalledTimes(3)
     expect(signed).toHaveBeenCalledOnce()
+    expect(credit).toHaveBeenCalledOnce()
     expect(submit).toHaveBeenCalledTimes(2)
-    fresh.close()
+    reopened.close()
   })
 
   test.each([false, true])('TTN receive credits once across restart (interrupted release %s)', async (interrupted) => {

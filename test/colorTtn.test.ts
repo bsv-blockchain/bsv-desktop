@@ -274,12 +274,21 @@ describe('TTN 1Color panel', () => {
     const request = (error: Error, send = true) =>
       issueOrSend(wallet(sender, {createAction: async () => { throw error; }}),
         key, '5', send ? { holding, recipient: target } : undefined);
-    await expect(request(Error(message))).rejects.toThrow(
-      'Nothing was charged. This profile needed at least 76 TTN sats more for fees. Top up only if needed. Quit and reopen the wallet before reviewing this transfer.'
-    );
-    await expect(request(Object.assign(Error('Not enough'), {
-      code: 'WERR_INSUFFICIENT_FUNDS', moreSatoshisNeeded: 1,
-    }), false)).rejects.toThrow('This profile needed at least 1 TTN sat more for fees');
+    await expect(request(Error(message))).rejects.toThrow(/Check Activity.*Do not send again/);
+    const typed = () => Object.assign(Error(message), {
+      code: 'WERR_INSUFFICIENT_FUNDS', moreSatoshisNeeded: 76,
+    });
+    await expect(request(typed())).rejects.toThrow(/Nothing was charged.*76 TTN sats.*review/);
+    await expect(request(Object.assign(Error(message), {
+      name: 'WERR_INSUFFICIENT_FUNDS', moreSatoshisNeeded: 1,
+    }), false)).rejects.toThrow(/at least 1 TTN sat /);
+    for (const field of ['tx', 'txid', 'signableTransaction', 'reference', 'sendWithResults']) {
+      await expect(request(Object.assign(typed(), { [field]: undefined })))
+        .rejects.toThrow(/Check Activity.*Do not send again/);
+    }
+    await expect(request(Object.assign(Error('Storage method signAction failed: Insufficient funds'), {
+      code: 'WERR_INSUFFICIENT_FUNDS',
+    }))).rejects.toThrow(/Check Activity.*Do not send again/);
     for (const error of [
       Error('Insufficient funds reported after submission'),
       Object.assign(Error(message), { txid: '12'.repeat(32) }),

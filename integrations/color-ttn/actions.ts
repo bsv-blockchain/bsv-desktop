@@ -1,3 +1,4 @@
+import { fundingRejected, unfundedMessage } from './funding.mjs';
 import {
   ASSETS_SELECTOR,
   COLOR_KEY_ID,
@@ -142,8 +143,7 @@ export function unitsFrom(text: string, available?: bigint) {
   return BigInt(text);
 }
 
-// CPM 0.4.0 can keep the chosen inputs staged after local fee preparation
-// fails. Do not clear reservations belonging to other pending payments.
+// Pause only the affected asset if storage cannot prove the outcome.
 export class TransferFundingError extends Error {}
 
 // The bundled permission manager supplies a denial code. A bridge can retain
@@ -157,28 +157,17 @@ export function isTransferCancellation(error: unknown): boolean {
       error.message === 'The user has denied the request for permission.'));
 }
 
-// Only the local createAction funding rejection proves nothing was signed.
-// Never infer it from a timeout, review, failed submission or lost receipt.
-function fundingShortfall(error: unknown): string | undefined {
+// The local IPC envelope names the failing method. The same typed error
+// thrown by signAction must not invite another payment.
+function explainFundingFailure(error: unknown) {
   if (!error || typeof error !== 'object') return;
-  const e = error as {
-    message?: unknown; code?: string; name?: string; tx?: unknown; txid?: unknown;
-    sendWithResults?: unknown; moreSatoshisNeeded?: unknown;
-  };
-  if (e.tx !== undefined || e.txid !== undefined || e.sendWithResults !== undefined) return;
-  const code = e.code ?? e.name;
-  if (code && code !== 'Error' && code !== 'WERR_INSUFFICIENT_FUNDS') return;
-  const match = typeof e.message === 'string' && e.message.match(
-    /^Storage method createAction failed: Insufficient funds in the available inputs to cover the cost of the required outputs and the transaction fee \(([1-9][0-9]*) more satoshis are needed, for a total of [1-9][0-9]*\)/
-  );
-  if (code !== 'WERR_INSUFFICIENT_FUNDS' && !match) return;
-  const short = match ? Number(match[1]) : e.moreSatoshisNeeded;
-  const amount = typeof short === 'number' && Number.isSafeInteger(short) && short > 0
-    ? 'at least ' + short.toLocaleString() + ' TTN ' + (short === 1 ? 'sat' : 'sats')
-    : undefined;
-  return amount
-    ? 'Nothing was charged. This profile needed ' + amount + ' more for fees.'
-    : 'Nothing was charged. This profile needed more TTN funds for fees.';
+  const local = error instanceof Error &&
+    error.message.startsWith('Storage method createAction failed: Insufficient funds');
+  const message = unfundedMessage(error, local);
+  if (message) throw Error(message);
+  if (fundingRejected(error) || (local && !('code' in error || 'txid' in error || 'tx' in error || 'sendWithResults' in error))) {
+    throw new TransferFundingError('Could not confirm the result. Check Activity. Do not send again.');
+  }
 }
 
 export async function issueOrSend(
@@ -243,13 +232,7 @@ export async function issueOrSend(
     )
     .catch((error: unknown) => {
       if (!(error instanceof PendingAdmission)) {
-        const shortfall = fundingShortfall(error);
-        if (shortfall && send) {
-          throw new TransferFundingError(
-            shortfall + ' Top up only if needed. Quit and reopen the wallet before reviewing this transfer.'
-          );
-        }
-        if (shortfall) throw Error(shortfall + ' Check your balance before adding funds.');
+        explainFundingFailure(error);
         if (
           send && error instanceof Error &&
           (error.message === 'BRC-207: insufficient spendable balance of ' + selector ||
@@ -259,8 +242,7 @@ export async function issueOrSend(
         ) {
           throw Error(
             'Your wallet shows ' + formatUnits(send.holding.units) +
-            ', but some may be reserved. Check Activity and refresh your balance. ' +
-            'If you ran out of TTN funds for fees, quit and reopen the wallet.'
+            ', but some may be reserved. Check Activity and refresh your balance.'
           );
         }
         review = true;

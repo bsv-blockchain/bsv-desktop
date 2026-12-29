@@ -1,3 +1,4 @@
+import { unfundedMessage } from './funding.mjs';
 import {
   Beef,
   Hash,
@@ -1195,7 +1196,12 @@ export async function connectInvoice(host, provider, asset) {
         options: { ...options, signAndProcess: false },
       },
       origin
-    );
+    ).catch((error) => {
+      // This call prepares only. Never translate failures from sign or delivery.
+      const message = unfundedMessage(error, true);
+      if (message) throw Error(message);
+      throw error;
+    });
     const pending = created.signableTransaction;
     yes(pending, 'The wallet did not return the invoice for signing. Check Activity.');
     const { reference } = pending;

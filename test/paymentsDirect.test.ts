@@ -107,9 +107,10 @@ describe('Payments page wiring', () => {
     expect(page).toMatch(/<PayReview [^\n]*fallback=\{fallback\}[^\n]*send=\{send\} closeReview=\{closeReview\}[^\n]*cancelReaching=\{cancelReaching\}/)
     expect(dialog).toMatch(/\{fallback && review && <Alert severity="warning">\{fallbackPrompt\(fallback, review\.name\)\}<\/Alert>\}/)
     expect(dialog).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button><Button size="large" sx=\{\{ flex: 1 \}\} variant="contained" disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds \|\| repeat === false\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(true\)\}>\{busy \? t\('payy_sending'\) : t\('payy_send_to_box'\)\}/)
-    // Pay names the amount ("Pay 1,500 sats"); while reaching them, Cancel stops the dial (Back is the step's own).
+    // This step checks the total. Only the funded review names the exact debit.
     expect(dialog).toMatch(/\{busy \? reaching \? t\('payy_reaching', \{ name: review\?\.name \}\) : t\('payy_sending'\) : payLabel\}/)
-    expect(page).toMatch(/payLabel=\{t\('paystep_pay_amount', \{ amount: formatAmount\(review\.amount\) \}\)\}/)
+    expect(page).toContain("payLabel={t('debit_check')}")
+    expect(dialog).not.toContain("t('paystep_line_total')")
     expect(dialog).toMatch(/\{reaching && <Button[^\n]*onClick=\{cancelReaching\}>\{cancelling \? t\('payy_cancelling'\) : t\('msgbox_cancel'\)\}/)
   })
 

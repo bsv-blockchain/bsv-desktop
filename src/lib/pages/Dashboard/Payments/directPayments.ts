@@ -1,3 +1,4 @@
+import type { FinalReview } from './paymentCost'
 /**
  * Direct (peer-to-peer) payments: the send and receive flows over @bsv/webrtpay.
  *
@@ -120,6 +121,7 @@ export async function deliverDirect(o: {
   amount: number
   /** The message box host the payee's payment link named, kept on a new row for a later "Retry via message box". */
   host?: string
+  review?: FinalReview
   existing?: OutgoingPayment
   persist: (p: OutgoingPayment) => void
   markSubmitted?: (txid: string) => void
@@ -153,7 +155,7 @@ export async function deliverDirect(o: {
         const refusal = whyNotDeliverable(peer, row.token)
         if (refusal) throw new NotSentError(`${refusal.reason} Nothing was spent.`, '', refusal.tooLarge ? 'too_large' : undefined)
         o.persist({ ...row, via: 'direct' })
-      })
+      }, o.review && { ...o.review, current: () => o.review!.current() && peer.isOpen && peer.peerIdentityKey === recipient && !o.signal?.aborted })
       payment = { ...prepared, via: 'direct' }
     }
     // A lost inbox or peer reply can lead to a retry on either transport.

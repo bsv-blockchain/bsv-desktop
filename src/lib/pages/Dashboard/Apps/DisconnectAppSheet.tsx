@@ -27,6 +27,7 @@ export default function DisconnectAppSheet ({ app, onClose, onDone }: { app: { d
       const revoker = managers.permissionsManager as unknown as PermissionsRevoker | undefined
       if (!revoker) throw new Error('no wallet')
       const result = await disconnectApp(revoker, app.domain)
+      if (result.cancelled) return
       if (result.revoked.length) {
         window.dispatchEvent(new CustomEvent('protocol-permissions-changed', { detail: { op: 'revoke', originator: originatorOf(app.domain), revoked: result.revoked.map(token => ({ txid: token.txid, outputIndex: token.outputIndex, counterparty: token.counterparty })) } }))
       }

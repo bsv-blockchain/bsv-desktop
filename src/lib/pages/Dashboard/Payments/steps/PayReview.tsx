@@ -25,8 +25,8 @@ function Line({ term, children, strong = false }: { term: string; children: Reac
 
 /**
  * Step 3, Review: who (face, name, the key or address in full), the amount and its money value,
- * the network fee, the total, the notes, and every warning in plain words. Pay stays a click on the
- * named button. While a live attempt is reaching them, Back becomes Cancel; when it could not reach
+ * an estimate and any warnings. The funded review alone can approve the exact debit.
+ * While a live attempt is reaching them, Back becomes Cancel; when it could not reach
  * them, the review asks before using their message box.
  */
 export default function PayReview({ headingRef, review, photo, preview, note, chain, busy, reaching, cancelling, switchingNetwork, fallback, shortOfFunds, error, savedSats, repeat, onRepeat, reviewLookAlike, reviewFirstTime = false, keyCheck, payLabel: plainPayLabel, send, closeReview, onBack, cancelReaching, payNewKey, step, total }: {
@@ -84,9 +84,7 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
     </Box>
     <Box component="dl" sx={{ m: 0, px: 0.5 }}>
       <Line term={t('paystep_line_amount')}><AmountDisplay>{review.amount}</AmountDisplay></Line>
-      <Line term={t(preview?.exact ? 'paystep_line_fee' : 'paystep_line_fee_about')}>{fee === null ? '…' : <AmountDisplay>{fee}</AmountDisplay>}</Line>
-      <Box sx={{ borderTop: theme => `1px solid ${theme.tokens.hairline}`, my: 0.5 }} />
-      <Line term={t('paystep_line_total')} strong>{fee === null ? <AmountDisplay>{review.amount}</AmountDisplay> : <AmountDisplay>{review.amount + fee}</AmountDisplay>}</Line>
+      {fee !== null && <Line term={t('paystep_line_fee_about')}><AmountDisplay>{fee}</AmountDisplay></Line>}
       {review.target.kind === 'identity' && review.target.host && <Line term={t('paystep_line_where')}>{review.target.host.replace(/^https?:\/\//, '')}</Line>}
     </Box>
     {review.target.note && <Typography variant="body2" component="p" sx={{ ...row, py: 1.25, overflowWrap: 'anywhere' }}>{t('payy_for', { note: review.target.note })}</Typography>}

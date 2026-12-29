@@ -1,3 +1,4 @@
+import { DebitReview } from './components/DebitReview'
 /**
  * WalletContext — thin React provider wrapping WalletService.
  *
@@ -534,6 +535,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   return (
     <WalletContext.Provider value={contextValue}>
       {children}
+      <DebitReview manager={appWalletReady && !walletServiceValues.switchingNetwork ? managers.permissionsManager : undefined} chain={walletServiceValues.chain} />
       <PermissionPromptHost>
         <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={approvalFocusRequested} />
         {permissionModuleRegistry.map(module => {

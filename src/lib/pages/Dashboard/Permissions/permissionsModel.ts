@@ -239,19 +239,15 @@ export async function revokePlan(
   let finished = 0
   for (const batch of plan.batches) {
     const tokens = batch.rows.map(row => row.token)
-    if (typeof manager.revokePermissions === 'function') {
-      try { for (const token of (await manager.revokePermissions(tokens)) ?? []) revoked.add(outpointOf(token)) }
-      catch (problem) { error ??= problem }
-      finished += tokens.length
-      onProgress?.(finished, plan.total)
-    } else {
-      for (const token of tokens) {
-        try { await manager.revokePermission(token); revoked.add(outpointOf(token)) }
-        catch (problem) { error ??= problem }
-        finished += 1
-        onProgress?.(finished, plan.total)
-      }
+    if (!manager.revokePermissions) {
+      error = new Error('Access changes require a wallet update.')
+      break
     }
+    try { for (const token of (await manager.revokePermissions(tokens)) ?? []) revoked.add(outpointOf(token)) }
+    catch (problem) { error = problem }
+    finished += tokens.length
+    onProgress?.(finished, plan.total)
+    if (error) break
   }
   const failed = plan.batches.flatMap(batch => batch.rows).filter(row => !revoked.has(row.id))
   return { revoked, failed, error: failed.length ? error : undefined }

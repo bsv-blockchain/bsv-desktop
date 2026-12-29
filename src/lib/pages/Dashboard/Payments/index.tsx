@@ -1,3 +1,6 @@
+import { getWalletService } from '../../../hooks/useWalletService'
+import { currentReview, requestReview } from '../../../services/reviewedDebit'
+import { AddressPaymentUncertain, REVIEW_CANCELLED, sendToAddress, type FinalReview } from './paymentCost'
 import LocalEpicInvoice from './LocalEpicInvoice'
 import { COLOR_TTN_BRIDGE, colorTrial, isEpicColorBridgeEnabled, isTtnColorBridgeEnabled } from '../../../../../integrations/color-ttn/bridge'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -137,6 +140,15 @@ export default function Payments() {
   const [busy, setBusy] = useState(false)
   const [repeatTx, setRepeatTx] = useState('')
   const [review, setReview] = useState<Review | null>(null)
+  const visibleReview = useRef<Review | null>(null)
+  useEffect(() => {
+    visibleReview.current = review
+    return () => {
+      visibleReview.current = null
+      const open = currentReview()
+      if (open?.kind === 'payment' && open.manager === wallet) open.answer(false)
+    }
+  }, [review, wallet, tab])
   /** The live attempt could not reach the recipient: the review asks before using their message box. */
   const [fallback, setFallback] = useState<FallbackReason | null>(null)
   /** A live attempt is under way; Cancel aborts its dial. */
@@ -476,10 +488,7 @@ export default function Payments() {
    */
   const send = async (viaMessageBox = false) => {
     if (!review || !wallet || mutationLock.current || switchingNetwork || repeat === false) return
-    // Touch ID for payments: at or over the chosen amount, ask first. Cancel pays nothing and
-    // keeps the review. Send to message box continues the payment already confirmed.
-    if (!viaMessageBox && !(await payAuth.confirm({ satoshis: review.amount }))) return
-    if (mutationLock.current || scopeRef.current !== scope) return
+    // Use the final debit for the authentication threshold, including storage.
     // A failed fallback keeps its prompt, so Send to message box can be tried again.
     mutationLock.current = true; setBusy(true); setError(''); setNotice(''); if (!viaMessageBox) setFallback(null)
     // Read before this payment can show up in the activity.
@@ -491,6 +500,18 @@ export default function Payments() {
     let viaInbox = false
     let release: (() => void) | undefined
     const dial = new AbortController()
+    const finalReview: FinalReview = {
+      current: () => {
+        const current = getWalletService().getSnapshot()
+        return visibleReview.current === review && scopeRef.current === scope && current.lifecycle === 'ready' && !current.switchingNetwork &&
+          current.selectedNetwork === chain && current.activeProfile?.identityKey === scope.profile &&
+          current.managers.permissionsManager === wallet
+      },
+      confirm: async cost => {
+        const yes = await requestReview(wallet, { kind: 'payment', cost, recipient: review.target.recipient })
+        return yes && finalReview.current() && await payAuth.confirm({ satoshis: cost.total })
+      }
+    }
     try {
       release = beginUserWalletOperation()
       if (review.target.kind === 'identity' && !review.request) {
@@ -521,13 +542,13 @@ export default function Payments() {
             payment = { ...original, via: 'messagebox' as const, ...(review.request ? { request: { requestId: review.request.requestId, messageId: review.request.messageId } } : {}) }
             addOutgoing(payment)
             prepared = true
-          }, () => scopeRef.current === scope)
+          }, () => scopeRef.current === scope, finalReview)
           await deliver(payment!)
         } : undefined
         const direct = !viaMessageBox && !review.request && directSendable ? async () => {
           dialAbort.current = dial; setReaching(true)
           try {
-            const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, markSubmitted, recipient: target.recipient, amount: review.amount, host: target.host, note: cleanNote(payNote) || undefined, persist: row => { addOutgoing(row); sentTxid = row.txid; prepared = true; dialAbort.current = null; setReaching(false) }, markDelivered: markOutgoingDelivered, signal: dial.signal })
+            const { ack } = await deliverDirect({ client: directPay.client!, wallet, review: finalReview, originator: adminOriginator, markSubmitted, recipient: target.recipient, amount: review.amount, host: target.host, note: cleanNote(payNote) || undefined, persist: row => { addOutgoing(row); sentTxid = row.txid; prepared = true; dialAbort.current = null; setReaching(false) }, markDelivered: markOutgoingDelivered, signal: dial.signal })
             return { ackStatus: ack.status }
           } finally { dialAbort.current = null; setReaching(false) }
         } : undefined
@@ -543,7 +564,8 @@ export default function Payments() {
           ? `${t('payy_paid_live', { name: review.name, amount: formatAmount(review.amount) })}${outcome.ackStatus === 'accepted' ? '' : `. ${payerReceipt(outcome.ackStatus as 'received')}`}`
           : t('payy_sent_message_box')
       } else {
-        await wallet.createAction({ description: 'Sent BSV to address', outputs: [{ lockingScript: new P2PKH().lock(review.target.recipient).toHex(), satoshis: review.amount, outputDescription: 'BSV payment' }], labels: ['legacy', 'outbound', toAddressLabel(review.target.recipient)] }, adminOriginator)
+        sentTxid = await sendToAddress(wallet, adminOriginator, new P2PKH().lock(review.target.recipient).toHex(),
+          review.amount, toAddressLabel(review.target.recipient), finalReview)
       }
       rememberPaid(review)
       // The note goes on this payment in your own Activity too (it reaches them with a live payment).
@@ -558,6 +580,11 @@ export default function Payments() {
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)
+      if (message === REVIEW_CANCELLED) return
+      if (error instanceof AddressPaymentUncertain) {
+        setReview(null); setAmount(null); setPayStep('amount'); setError(message); void refresh()
+        return
+      }
       const shown = message === INSUFFICIENT_FUNDS ? t('pay_insufficient_funds') : plainWalletError(message, t)
       setError(prepared ? t('payy_saved_retry', { problem: shown }) : shown); if (prepared) setReview(null)
     } finally { release?.(); mutationLock.current = false; setBusy(false) }
@@ -904,7 +931,7 @@ export default function Payments() {
             linkNote={target.note} note={payNote} onNote={setPayNote} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} noteAllowed={target.kind === 'identity'} onEnter={openReview}
             alerts={<>{maxProblem && <Alert severity="warning">{maxProblem}</Alert>}{issueAlerts}{keyChangedAlert}{overBalance && <Alert severity="warning" action={fixedAmount === undefined && preview?.over && preview.max > 0 ? <Button color="inherit" size="small" disabled={maxBusy} onClick={() => void fillMax()}>{t('payx_use_max')}</Button> : undefined}>{preview?.over && preview.max > 0 ? t('payx_over_max', { max: formatAmount(preview.max) }) : preview?.over ? t('payx_nothing_to_send') : t('pay_insufficient_funds')}</Alert>}</>}
             next={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}><Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} sx={{ flex: 1 }} aria-keyshortcuts={submitKeyShortcuts()} disabled={!target || ownIdentity || !validAmount(sendAmount) || busy || maxBusy || switchingNetwork || !identity || target.kind === 'identity' && !!identityIssue} onClick={openReview}>{t('paystep_next')}</Button><SubmitHint /></Box>} />}
-          {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} repeat={repeat} onRepeat={value => setRepeatTx(value ? previous : '')} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('paystep_pay_amount', { amount: formatAmount(review.amount) })} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
+          {step === 'review' && review && <PayReview headingRef={headings.review} step={3} total={PAY_STEPS.length} review={review} photo={findContact(contacts, review.target.recipient)?.avatarURL} preview={reviewPreview} note={review.request || review.target.kind !== 'identity' ? '' : cleanNote(payNote)} chain={chain} busy={busy} reaching={reaching} cancelling={cancelling} switchingNetwork={switchingNetwork} fallback={fallback} shortOfFunds={shortOfFunds} error={error} repeat={repeat} onRepeat={value => setRepeatTx(value ? previous : '')} savedSats={savedForReview ? savedForReview.amount.toLocaleString(i18n.language) : undefined} reviewLookAlike={reviewLookAlike} reviewFirstTime={contactsLoaded && !!reviewCheck?.firstTime && !reviewLookAlike} keyCheck={keyCheck} payLabel={t('debit_check')} send={send} closeReview={closeReview} onBack={goBack} cancelReaching={cancelReaching} payNewKey={payNewKey} />}
           {step === 'sent' && paid && <PaySent headingRef={headings.sent} sent={paid} first={celebrate} onDone={startOver} onPayAgain={payAgain} onSave={saveSent} />}
         </Box>}
         {/* The Pay steps' news, kept out of Get paid (where it would be about the other tab). */}

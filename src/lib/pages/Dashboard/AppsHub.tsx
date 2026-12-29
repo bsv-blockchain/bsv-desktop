@@ -214,7 +214,7 @@ export default function AppsHub() {
     if (!revoker) { toast.error(t('appsx_disconnect_failed', { count: domains.length })); return }
     const results = await disconnectApps(revoker, domains, onProgress)
     const done = results.filter(result => result.done)
-    const failed = results.length - done.length
+    const failed = results.some(result => result.cancelled) ? 0 : domains.length - done.length
     for (const result of results) {
       if (!result.revoked.length) continue
       // Any Manage access list still on screen drops what was revoked.

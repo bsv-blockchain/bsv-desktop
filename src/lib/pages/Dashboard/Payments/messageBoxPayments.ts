@@ -1,3 +1,4 @@
+import { approvePayment, type FinalReview } from './paymentCost'
 import { PeerPayClient } from '@bsv/message-box-client'
 import { P2PKH, PublicKey, Random, Transaction, Utils, WalletInterface } from '@bsv/sdk'
 import { PAYMENT_PROTOCOL } from './broadcast'
@@ -22,18 +23,27 @@ export interface OutgoingPayment {
   token: { transaction: number[]; amount: number; outputIndex: number; customInstructions: { derivationPrefix: string; derivationSuffix: string } }
 }
 /** Persist the signed token before any broadcast or delivery, so retry never pays twice. */
-export async function prepareMessageBoxPayment(wallet: WalletInterface, recipient: string, amount: number, originator: string, host: string | undefined, persist: (payment: OutgoingPayment) => void): Promise<OutgoingPayment> {
+export async function prepareMessageBoxPayment(wallet: WalletInterface, recipient: string, amount: number, originator: string, host: string | undefined, persist: (payment: OutgoingPayment) => void, review?: FinalReview): Promise<OutgoingPayment> {
   recipient = identityKey(recipient)
   if (!validAmount(amount)) throw new Error('Enter a positive amount.')
   const derivationPrefix = Utils.toBase64(Random(16)), derivationSuffix = Utils.toBase64(Random(16))
   const { publicKey } = await wallet.getPublicKey({ protocolID: PAYMENT_PROTOCOL, keyID: `${derivationPrefix} ${derivationSuffix}`, counterparty: recipient, forSelf: false }, originator)
   let reference: string | undefined, saved = false
   try {
-    const result = await wallet.createAction({ description: 'Sent BSV', labels: ['peerpay', 'outbound', recipient], outputs: [{ lockingScript: new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex(), satoshis: amount, outputDescription: 'BSV payment', customInstructions: JSON.stringify({ derivationPrefix, derivationSuffix, type: 'BRC29' }) }], options: { noSend: true, signAndProcess: false, randomizeOutputs: false } }, originator)
+    const lockingScript = new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
+    const result = await wallet.createAction({ description: 'Sent BSV', labels: ['peerpay', 'outbound', recipient], outputs: [{ lockingScript, satoshis: amount, outputDescription: 'BSV payment', customInstructions: JSON.stringify({ derivationPrefix, derivationSuffix, type: 'BRC29' }) }], options: { noSend: true, signAndProcess: false, randomizeOutputs: false } }, originator)
     reference = result.signableTransaction?.reference
+    if (review) {
+      await approvePayment(result, lockingScript, amount, review)
+      if (!review.current()) throw Error('The wallet or recipient changed.')
+    }
     const signed = result.tx ? result : reference ? await wallet.signAction({ reference, spends: {}, options: { noSend: true } }, originator) : null
     if (!signed?.tx || !signed?.txid) throw new Error('The wallet did not return a payment transaction.')
-    if (Transaction.fromAtomicBEEF(signed.tx).outputs[0]?.satoshis !== amount) throw new Error('The wallet returned an unexpected amount.')
+    const transaction = Transaction.fromAtomicBEEF(signed.tx)
+    if (review && (transaction.outputs[0]?.lockingScript.toHex() !== lockingScript || transaction.id('hex') !== signed.txid)) {
+      throw Error('The payment does not match your review.')
+    }
+    if (transaction.outputs[0]?.satoshis !== amount) throw new Error('The wallet returned an unexpected amount.')
     const payment: OutgoingPayment = { txid: signed.txid, recipient, amount, host, noticeFormat: 'dual', createdAt: Date.now(), delivered: false, token: { transaction: Array.from(signed.tx), amount, outputIndex: 0, customInstructions: { derivationPrefix, derivationSuffix } } }
     persist(payment); saved = true; return payment
   } catch (error) {
@@ -81,11 +91,11 @@ export async function resolvePaymentHost(client: ReceiverLookup, recipient: stri
 export async function prepareRoutedPayment(
   client: ReceiverLookup, wallet: WalletInterface, recipient: string, amount: number, originator: string,
   host: string | undefined, chain: string, persist: (payment: OutgoingPayment) => void,
-  stillCurrent: () => boolean = () => true
+  stillCurrent: () => boolean = () => true, review?: FinalReview
 ): Promise<OutgoingPayment> {
   const route = await resolvePaymentHost(client, recipient, host, chain)
   if (!stillCurrent()) throw unavailable()
-  return prepareMessageBoxPayment(wallet, recipient, amount, originator, route, persist)
+  return prepareMessageBoxPayment(wallet, recipient, amount, originator, route, persist, review)
 }
 
 export async function deliverMessageBoxPayment(client: Relay, payment: OutgoingPayment): Promise<void> {

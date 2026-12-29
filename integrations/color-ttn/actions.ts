@@ -133,6 +133,10 @@ export function unitsFrom(text: string) {
   return BigInt(text);
 }
 
+// CPM 0.4.0 can keep the chosen inputs staged after local fee preparation
+// fails. Do not clear reservations belonging to other pending payments.
+export class TransferFundingError extends Error {}
+
 // Only the local createAction funding rejection proves nothing was signed.
 // Never infer it from a timeout, review, failed submission or lost receipt.
 function fundingShortfall(error: unknown): string | undefined {
@@ -151,8 +155,10 @@ function fundingShortfall(error: unknown): string | undefined {
   const short = match ? Number(match[1]) : e.moreSatoshisNeeded;
   const amount = typeof short === 'number' && Number.isSafeInteger(short) && short > 0
     ? 'at least ' + short.toLocaleString() + ' TTN ' + (short === 1 ? 'sat' : 'sats')
-    : 'TTN test funds';
-  return 'Nothing was charged. Add ' + amount + ' to this profile for fees, then try again.';
+    : undefined;
+  return amount
+    ? 'Nothing was charged. This profile needed ' + amount + ' more for fees.'
+    : 'Nothing was charged. This profile needed more TTN funds for fees.';
 }
 
 export async function issueOrSend(
@@ -219,7 +225,25 @@ export async function issueOrSend(
     .catch((error: unknown) => {
       if (!(error instanceof PendingAdmission)) {
         const shortfall = fundingShortfall(error);
-        if (shortfall) throw Error(shortfall);
+        if (shortfall && send) {
+          throw new TransferFundingError(
+            shortfall + ' Top up only if needed. Quit and reopen the wallet before reviewing this transfer.'
+          );
+        }
+        if (shortfall) throw Error(shortfall + ' Check your balance before adding funds.');
+        if (
+          send && error instanceof Error &&
+          (error.message === 'BRC-207: insufficient spendable balance of ' + selector ||
+            error.message === 'BRC-207: insufficient spendable balance') &&
+          !('tx' in error || 'txid' in error || 'sendWithResults' in error) &&
+          (error.name === 'Error' && !('code' in error))
+        ) {
+          throw Error(
+            'Your wallet shows ' + formatUnits(send.holding.units) +
+            ', but some may be reserved. Check Activity and refresh your balance. ' +
+            'If you ran out of TTN funds for fees, quit and reopen the wallet.'
+          );
+        }
         review = true;
         return verifyReview(error, script);
       }

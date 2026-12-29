@@ -4,6 +4,7 @@ import {
   checkedIdentity,
   resumeHeld,
   UnverifiedReview,
+  TransferFundingError,
   holdings,
   issueOrSend,
   parseTransfer,
@@ -89,9 +90,11 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   const [receiver, setReceiver] = useState('');
   const [signedFile, setSignedFile] = useState<File>();
   const [blocked, setBlocked] = useState(false);
+  const [paused, setPaused] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const holding = assets.find((a) => a.id === selected) ?? assets[0];
+  const transferPause = mode === 'Send' && holding ? paused[holding.id] : undefined;
 
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
@@ -103,6 +106,10 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       release = beginOperation?.();
       await action();
     } catch (cause) {
+      if (cause instanceof TransferFundingError && holding) {
+        setPaused((current) => ({ ...current, [holding.id]: cause.message }));
+        return;
+      }
       if (cause instanceof UnverifiedReview) {
         setBlocked(true);
         setReceipt(undefined);
@@ -174,6 +181,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       setTo('');
       setCode('');
       setSelected('');
+      setPaused({});
       setAssets([]);
     }
     setPending([]);
@@ -191,6 +199,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   }
 
   async function submit() {
+    if (transferPause) return;
     setReceipt(undefined);
     const operator = createColorProvider(overlayUrl, fetcher);
     let result: Transfer;
@@ -333,7 +342,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       {key && !blocked && !receipt?.review && !receipt?.pending && (
         <>
           {(holding || !pending.length) && <div className="ctr">
-            <strong>{holding ? quantity(holding.units) : 'No available units'}</strong>
+            <strong>{holding ? quantity(holding.units) + ' in wallet' : 'No available units'}</strong>
             {assets.length > 1 && (
               <select
                 aria-label="Choose asset"
@@ -432,12 +441,13 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
               </>
             )
           )}
+          {transferPause && <div role="alert">{transferPause}</div>}
           {(mode !== 'Send' || holding) && (mode !== 'Issue' || !pending.length) && (
             <button
               className="cta"
               type="button"
               disabled={
-                busy || (mode === 'Receive' ? !code : mode === 'Send' ? !to || !amount : !supply)
+                busy || !!transferPause || (mode === 'Receive' ? !code : mode === 'Send' ? !to || !amount : !supply)
               }
               onClick={() => void run(submit)}
             >

@@ -374,7 +374,28 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(await guard.held()).not.toContain(txid)
     expect(arc.posts.filter((p) => p.txids.includes(txid))).toHaveLength(1)
     expect(await reopened.recovery.pending()).toEqual([])
+
+    // CPM 0.4.0 stages a selected input before storage prepares its fee.
+    // A pre-sign funding rejection leaves it in inventory, but reserved in
+    // this session. No release of other pending reservations is safe here.
+    const send = {holding: list[0], recipient: PrivateKey.fromRandom().toPublicKey().toString()}
+    const shortfall = new Error('Storage method createAction failed: Insufficient funds in the available inputs to cover ' +
+      'the cost of the required outputs and the transaction fee (36 more satoshis are needed, for a total of 37)')
+    const prepareSpend = vi.spyOn(wallet, 'createAction').mockRejectedValueOnce(shortfall)
+    const transfer = (manager: typeof reopened.manager) => issueOrSend(manager, identityKey, '5', send)
+    await expect(transfer(reopened.manager)).rejects.toThrow(/Nothing was charged.*36 TTN sats.*Quit and reopen/)
+    expect((await holdings(reopened.manager))[0].units).toBe(100n)
+    await expect(transfer(reopened.manager)).rejects.toThrow(/100 units.*reserved.*Activity.*refresh/)
+    expect((await holdings(reopened.manager))[0].units).toBe(100n)
+    expect(prepareSpend).toHaveBeenCalledOnce()
     reopened.close()
+    const fresh = open()
+    prepareSpend.mockRejectedValueOnce(shortfall)
+    await expect(transfer(fresh.manager)).rejects.toThrow(/36 TTN sats.*Quit and reopen/)
+    expect(prepareSpend).toHaveBeenCalledTimes(2)
+    expect(signed).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledTimes(2)
+    fresh.close()
   })
 
   test('TTN Get paid imports only a proven local receipt, once, without a broadcast', async () => {

@@ -43,7 +43,7 @@ import { broadcastPayment } from './broadcast'
 import { deliverMessageBoxPayment, OutgoingPayment, prepareRoutedPayment, redeliverReceipt, canShareReceipt, receiptHost, resolvePaymentHost, sendOnce } from './messageBoxPayments'
 import ReceiptRecovery from './ReceiptRecovery'
 import { deliverDirect } from './directPayments'
-import { payerReceipt } from './directReceipts'
+import { pendingReceipt } from './directReceipts'
 import { deliveryProblem, liveStatus } from './delivery'
 import { payIdentity, type FallbackReason } from './payFlow'
 import { ESTIMATE_MARGIN_BYTES, findMaxByDryRun, loadFeeRate, loadSpendableCoins, maxSendable, payPreview, rateFromFee, txSize, type FeeRate, type MaxResult } from './payMax'
@@ -497,7 +497,7 @@ export default function Payments() {
     /** The payment's transaction, once made: the sender's own note is kept on it in Activity. */
     let sentTxid: string | undefined
     let sent = t('payy_sent')
-    let viaInbox = false
+    let pendingTitle: SentPayment['pendingTitle']
     let release: (() => void) | undefined
     const dial = new AbortController()
     const finalReview: FinalReview = {
@@ -559,10 +559,10 @@ export default function Payments() {
         if (outcome.kind === 'ask_fallback' && prepared) throw new Error(t('payy_not_delivered_directly'))
         if (outcome.kind === 'ask_fallback') { setFallback(outcome.reason); return }
         if (outcome.kind === 'failed') throw new Error(outcome.message)
-        viaInbox = outcome.kind === 'paid_messagebox'
-        sent = outcome.kind === 'paid_live'
-          ? `${t('payy_paid_live', { name: review.name, amount: formatAmount(review.amount) })}${outcome.ackStatus === 'accepted' ? '' : `. ${payerReceipt(outcome.ackStatus as 'received')}`}`
-          : t('payy_sent_message_box')
+        pendingTitle = pendingReceipt(outcome)
+        sent = outcome.kind === 'paid_messagebox'
+          ? t('payy_sent_message_box')
+          : pendingTitle ? t('pay_credit_wait') : t('payy_paid_live', { name: review.name, amount: formatAmount(review.amount) })
       } else {
         sentTxid = await sendToAddress(wallet, adminOriginator, new P2PKH().lock(review.target.recipient).toHex(),
           review.amount, toAddressLabel(review.target.recipient), finalReview)
@@ -574,9 +574,9 @@ export default function Payments() {
       // The Sent step says it; someone not saved yet is offered Save as contact, by the name they were paid by.
       const savedContact = findContact(contacts, review.target.recipient)
       const offerName = review.name !== short(review.target.recipient) && !savedContact ? review.name : ''
-      setPaid({ viaInbox, recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
+      setPaid({ pendingTitle, recipient: review.target.recipient, kind: review.target.kind, name: review.name, amount: review.amount, message: sent, ...(savedContact?.avatarURL ? { photo: savedContact.avatarURL } : {}), ...(savedContact ? {} : { saveAs: { name: offerName } }) })
       setReview(null); setRecipient(''); setRecipientLabel(''); setAmount(null); setMaxFound(null); setPayNote(''); setNoteOpen(false); setPayStep('sent'); setNotice(sent)
-      setCelebrate(noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
+      setCelebrate(!pendingTitle && noteFirstWalletPayment({ identityKey: identity, earlierOutgoing: priorOutgoing })); window.dispatchEvent(new CustomEvent('balance-changed')); void refresh()
     } catch (error) {
       // Known causes in plain words (the library's detail goes to the console).
       const message = sendErrorMessage(error)
@@ -603,7 +603,9 @@ export default function Payments() {
       if (problem) throw new Error(problem)
       release = beginUserWalletOperation()
       const { ack } = await deliverDirect({ client: directPay.client!, wallet, originator: adminOriginator, markSubmitted, recipient: payment.recipient, amount: payment.amount, existing: payment, persist: () => {}, markDelivered: markOutgoingDelivered })
-      notify(`${t('payy_saved_delivered')} ${payerReceipt(ack.status)}`); window.dispatchEvent(new CustomEvent('balance-changed'))
+      if (ack.status === 'accepted') notify(t('payy_saved_delivered'))
+      else toast.info(t('pay_credit_wait'))
+      window.dispatchEvent(new CustomEvent('balance-changed'))
     } catch (error) { setError((error as Error).message || t('payy_still_pending')) } finally { release?.(); mutationLock.current = false; setBusy(false) }
   }
   const retryReceived = async (messageId: string) => {
@@ -691,7 +693,7 @@ export default function Payments() {
   })()
   // This wallet itself can't be paid: whatever the link or address asked, it stays on step 1 with the warning.
   const step = clampStep(payStep, { target: !!target && !ownIdentity, review: !!review, sent: !!paid })
-  const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : paid?.viaInbox ? t('pay_inbox_pending') : t('paystep_sent_title')
+  const stepTitle = (value: PayStep) => value === 'who' ? t('paystep_who_title') : value === 'amount' ? t('paystep_amount_title') : value === 'review' ? t('payy_review_title') : paid?.pendingTitle ? t(paid.pendingTitle) : t('paystep_sent_title')
   /** Whether a value chosen on step 1 needs its warning read first: a look-alike of someone known, an address never paid before, or this wallet itself. */
   const needsWarning = (value: string) => {
     try {

@@ -331,6 +331,77 @@ export async function publishInvoice(client, state) {
   return { indexPending: !saved };
 }
 
+// A stopped renderer can leave the same durable intent on either side of
+// internalizeAction. Absence from the visible balance is not proof of absence
+// from storage. Check this user's exact outpoint, including spent outputs.
+export async function creditInvoice({
+  wallet,
+  colorWallet,
+  id,
+  tx,
+  receipt,
+  state,
+  save,
+  current,
+  settle,
+}) {
+  const txid = hash(tx);
+  const point = txid + '.0';
+  const hold = 'Check the original payment in Activity. Do not request another payment.';
+  yes(receipt.outputIndex === 0 && (!state.txid || state.txid === txid), hold);
+  if (state.stage === 'credited') return;
+  let filed = false;
+  if (state.creditStarted) {
+    yes(state.txid === txid && wallet.chain === 'ttn', hold);
+    await current();
+    const auth = await wallet.storage.getAuth(true);
+    yes(auth.identityKey === id && auth.userId > 0, hold);
+    const rows = await wallet.storage.findOutputs({
+      partial: { txid, vout: 0 },
+      paged: { limit: 2 },
+    });
+    yes(Array.isArray(rows) && rows.length <= 1, hold);
+    if (rows.length) {
+      const [row] = rows;
+      yes(
+        row.userId === auth.userId &&
+          row.txid === txid &&
+          row.vout === 0 &&
+          row.satoshis === tx.outputs[0].satoshis &&
+          row.spendable &&
+          !row.spentBy,
+        hold
+      );
+      // Also require the active module to recognize this exact owned script.
+      const page = await colorWallet.listOutputs(
+        { basket: ASSETS_SELECTOR, include: 'locking scripts', limit: 1000 },
+        origin
+      );
+      const matches = page.outputs.filter((o) => o.outpoint === point);
+      yes(
+        matches.length === 1 &&
+          matches[0].spendable &&
+          matches[0].lockingScript === tx.outputs[0].lockingScript.toHex(),
+        hold
+      );
+      filed = true;
+    }
+  }
+  if (!filed) {
+    await current();
+    save({ stage: 'crediting', creditStarted: true, txid });
+    const accepted = await colorWallet.internalizeAction(
+      { tx: tx.toAtomicBEEF(), description: 'Receive EPIC 1Color invoice', outputs: [receipt] },
+      origin
+    );
+    yes(accepted.accepted, 'Payment needs wallet review.');
+  }
+  await current();
+  await settle();
+  await current();
+  save({ stage: 'credited', txid });
+}
+
 export async function connectInvoice(host, provider, asset) {
   const { wallet, originator: admin, colorWallet, epicFetch } = host;
   const issuer = host.role === 'issuer';
@@ -650,25 +721,17 @@ export async function connectInvoice(host, provider, asset) {
     await inspect(tx, receipt, true);
     const point = txid + '.0';
     await verifyPoints([point]);
-    if (state.creditStarted) {
-      const page = await colorWallet.listOutputs(
-        { basket: ASSETS_SELECTOR, include: 'locking scripts', limit: 1000 },
-        origin
-      );
-      yes(
-        page.outputs.some((o) => o.outpoint === point && o.spendable),
-        'Reconcile the existing receipt in Activity.'
-      );
-    } else {
-      save({ creditStarted: true, txid });
-      const accepted = await colorWallet.internalizeAction(
-        { tx: tx.toAtomicBEEF(), description: 'Receive EPIC 1Color invoice', outputs: [receipt] },
-        origin
-      );
-      yes(accepted.accepted, 'Payment needs wallet review.');
-    }
-    await host.settlePayment?.(id, asset, tx);
-    save({ stage: 'credited', txid });
+    await creditInvoice({
+      wallet,
+      colorWallet,
+      id,
+      tx,
+      receipt,
+      state,
+      current,
+      save,
+      settle: () => host.settlePayment?.(id, asset, tx),
+    });
   }
   // Signable transactions can omit ancestry. Reattach only evidence matching
   // the selected input IDs from the wallet's own pending action and the marker.

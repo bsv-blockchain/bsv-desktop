@@ -21,6 +21,7 @@ const action: Record<string, [Command, string]> = {
   issuing: ['issue', 'Resume issuance'],
   issued: ['collect', 'Check payment'],
   authorized: ['collect', 'Check payment'],
+  crediting: ['collect', 'Resume credit'],
   review: ['pay', 'Prepare payment'],
   proposed: ['finish', 'Pay 29 units'],
   signed: ['deliver', 'Deliver signed receipt'],
@@ -32,6 +33,7 @@ const copy: Record<string, string> = {
   issued:
     'Invoice issued. Once the payer prepares payment, check it to authorize the exact transfer.',
   authorized: 'Payment authorized. The payer can now sign the transfer.',
+  crediting: 'Payment verified. Resume to check your wallet and finish adding these units.',
   review: 'Signature and terms verified. Review your TTN fees before signing.',
   proposed: 'Ask BSV Desktop to check the payment. Continue once it shows Payment authorized.',
   signing: 'Signing started. Reconcile this action in Activity before doing anything else.',

@@ -19,6 +19,7 @@
  * in the message box for the next listing, with no record.
  */
 import { Transaction } from '@bsv/sdk'
+import { acceptRequestedPayment, requestsCreditReceipt, type CreditSession } from './paymentCreditReceipt'
 import { samePayment } from './peerPayNotice'
 import type { IncomingPayment, PeerPayClient } from '@bsv/message-box-client'
 import { paymentKey } from '@bsv/webrtpay'
@@ -28,7 +29,7 @@ import { createSeenStore } from '../pages/Dashboard/Payments/directPayments'
 
 export interface ReceivedRecord { messageId: string; sender: string; amount: number; at: number; status: 'received' | 'failed'; error?: string }
 
-export type MessageBoxAutoReceiverOptions = { client: PeerPayClient; host: string; identity: string; chain: string; relistMs?: number }
+export type MessageBoxAutoReceiverOptions = { client: PeerPayClient; host: string; identity: string; chain: string; relistMs?: number; creditSession?: CreditSession }
 
 export const RECEIVED_RECORDS_PREFIX = 'messagebox-received-v1:'
 const RECORD_LIMIT = 200
@@ -71,7 +72,7 @@ const events = (): Window | undefined => typeof window !== 'undefined' && typeof
 
 const messageOf = (error: unknown) => (error instanceof Error && error.message) || "This payment couldn't be added to your wallet."
 
-type Run = Required<MessageBoxAutoReceiverOptions> & { generation: number; storageKey: string }
+type Run = MessageBoxAutoReceiverOptions & { generation: number; storageKey: string }
 
 export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRecord[] }> {
   private _generation = 0
@@ -200,6 +201,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     if (this._inFlight.has(flight)) return
     const inFlight = this._inFlight
     inFlight.add(flight)
+    let known = false
     let output: string | undefined
     // Kept while an accept that took too long is still running, so it is not started twice.
     let settled: Promise<unknown> | undefined
@@ -213,20 +215,32 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
       if (this._outputs.has(point)) return
       this._outputs.add(point)
       output = point
-      if (seen.has(key)) { await this._ackQuietly(run, payment); return } // already in the wallet: never a failure row (review minor 5)
+      known = seen.has(key) === true
+      const receipt = run.creditSession && requestsCreditReceipt(id) &&
+        ['main', 'test', 'ttn'].includes(run.chain) && run.host.startsWith('https://')
+      if (known && !receipt) { await this._ackQuietly(run, payment); return } // already in the wallet: never a failure row (review minor 5)
       if (this._yielding()) return
       let release: () => void
       try { release = beginBackgroundWalletOperation('messagebox-receive') } catch { return } // busy or switching: the next listing tries again
+      let report = true
       const taken = () => {
         seen.add(key)
+        if (!report && this._find(id)?.status !== 'failed') return
         this._record(run, { ...base, at: Date.now(), status: 'received' })
         const win = events()
-        if (this._current(generation) && win) {
+        if (report && this._current(generation) && win) {
           win.dispatchEvent(new CustomEvent('messagebox-payment-received', { detail: { amount: base.amount, sender: base.sender } }))
           win.dispatchEvent(new CustomEvent('balance-changed'))
         }
       }
-      const accepting = Promise.resolve().then(() => run.client.acceptPayment(payment)).then(result => {
+      let expired = false
+      const accepting = Promise.resolve().then(async () => {
+        if (receipt) {
+          report = await acceptRequestedPayment(run.creditSession!, payment, run,
+            () => !expired && this._current(generation) && !this._yielding(), known)
+          return
+        }
+        const result = await run.client.acceptPayment(payment)
         if (result?.paymentResult?.accepted !== true || result.payment?.sender !== payment.sender ||
             result.payment?.messageId !== id || result.payment?.token?.amount !== base.amount ||
             keyOf(result.payment) !== key) throw new Error('Receiving was not confirmed. Check Activity before trying again.')
@@ -235,6 +249,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
         await withDeadline(accepting, CALL_MS)
       } catch (error) {
         if (!(error instanceof TookTooLong)) throw error
+        expired = true
         // Release the wallet now; record the payment if the accept finishes after all, else
         // the next listing tries again. Not a failure.
         settled = accepting.then(taken, () => {})
@@ -242,6 +257,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
       } finally { release() }
       taken()
     } catch (error) {
+      if (known) return
       this._record(run, { ...base, at: this._find(id)?.at ?? Date.now(), status: 'failed', error: messageOf(error) })
     } finally {
       const release = () => { inFlight.delete(flight); if (output) this._outputs.delete(output) }

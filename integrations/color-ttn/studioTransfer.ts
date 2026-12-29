@@ -27,7 +27,52 @@ import {
 } from './receipt';
 
 type Derivation = Remittance & { child: string; expires: number };
-type Funding = { intent: Intent; proofs: number[]; approved: boolean; generation: number };
+type Funding = {
+  intent: Intent;
+  proofs: number[];
+  approved: boolean;
+  generation: number;
+  action: PermissionsModuleAction;
+  cost: ReturnType<typeof walletCost>;
+};
+
+// The permission module reports miner fees. Bind the full debit to the
+// current local signer plan, including storage and sats held with tokens.
+function walletCost(wallet: WalletInterface, action: PermissionsModuleAction) {
+  const plans = (wallet as unknown as Wallet).pendingSignActions;
+  const plan = plans && Object.prototype.hasOwnProperty.call(plans, action.reference)
+    ? plans[action.reference] : undefined;
+  const tx = action.transaction;
+  requireEvidence(
+    plan && !action.noSend && plan.reference === action.reference &&
+    plan.dcr.reference === action.reference && plan.tx.toHex() === tx.toHex()
+  );
+  const fees = plan.dcr.outputs.filter((row) => row.providedBy === 'storage' &&
+    (row.purpose === 'service-charge' || row.purpose === 'storage-commission'));
+  const storage = fees[0]?.satoshis ?? 0;
+  const outputs = action.createArgs?.outputs ?? [];
+  const inputs = action.createArgs?.inputs ?? [];
+  const issued = outputs.reduce((sum, output) => sum + output.satoshis, 0);
+  const recovered = inputs.reduce((sum, { outpoint }) => {
+    const input = tx.inputs.find((i) =>
+      (i.sourceTXID ?? i.sourceTransaction?.id('hex')) + '.' + i.sourceOutputIndex === outpoint);
+    const sats = input?.sourceTransaction?.outputs[input.sourceOutputIndex]?.satoshis;
+    requireEvidence(sats !== undefined && Number.isSafeInteger(sats) && sats >= 0);
+    return sum + sats;
+  }, 0);
+  const carrier = issued - recovered;
+  const debit = plan.amount;
+  const network = tx.getFee();
+  requireEvidence(
+    outputs.length && fees.length <= 1 && fees.every((row) =>
+      tx.outputs[row.vout]?.satoshis === row.satoshis &&
+      tx.outputs[row.vout]?.lockingScript.toHex() === row.lockingScript) &&
+    [network, storage, issued, recovered].every((n) => Number.isSafeInteger(n) && n >= 0) &&
+    Number.isSafeInteger(debit) && debit === network + storage + carrier &&
+    network + storage <= 500 && debit <= 500
+  );
+  return { debit, carrier, storage, network };
+}
 
 function plainTransfer(args?: CreateActionArgs) {
   const plan = ColorPlan.fromLabels(args?.labels);
@@ -145,7 +190,7 @@ export function studioTransfers(
     };
     await verifyDestination(wallet, intent);
     await check(gen);
-    return { intent, proofs, approved: false, generation: gen };
+    return { intent, proofs, approved: false, generation: gen, action, cost: walletCost(wallet, action) };
   }
 
   // The module calls this after spendability checks, immediately before
@@ -188,9 +233,14 @@ export function studioTransfers(
         leg.burned === '0' &&
         leg.foreignAmount === '0'
     );
-    const detail = { recipient: intent.recipient, units: intent.units };
+    const { debit, storage, carrier } = entry.cost;
+    const detail = { recipient: intent.recipient, units: intent.units, debit, storage, carrier };
     if (!(await prompt(app, JSON.stringify({ ...msg, studioTransfer: detail })))) return false;
     await check(gen);
+    const current = walletCost(wallet, entry.action);
+    requireEvidence(current.debit === debit && current.network === intent.fee &&
+      current.storage === storage && current.carrier === carrier &&
+      template(entry.action.transaction as unknown as Transaction) === intent.template);
     // If the write or its readback fails, refuse BEFORE returning true to signBound.
     await journal.approved(intent, entry.proofs);
     await check(gen);

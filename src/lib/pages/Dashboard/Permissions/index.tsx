@@ -1,3 +1,4 @@
+import { AccessChangeCancelled } from '../../../services/reviewedDebit'
 /**
  * All app permissions: every grant every app holds, on one page, to review and take back
  * (after Rabby's approvals page and 1Password's Watchtower).
@@ -184,7 +185,7 @@ export default function Permissions() {
     setSelected(current => new Set([...current].filter(id => !result.revoked.has(id))))
     if (!result.failed.length) {
       toast.success(plan.total === 1 ? t('perms_revoked_one') : t('perms_revoked_many', { n: plan.total }))
-    } else {
+    } else if (!(result.error instanceof AccessChangeCancelled)) {
       const reason = result.error ? plainWalletError(String((result.error as Error)?.message ?? result.error)) : ''
       toast.error([t('perms_revoke_partial', { failed: result.failed.length, total: plan.total }), reason].filter(Boolean).join(' '))
     }

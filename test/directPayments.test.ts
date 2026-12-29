@@ -387,6 +387,24 @@ describe('deliverDirect', () => {
     expect(txidOf(payee.internalizeAction.mock.calls[0][0].tx)).toBe(existing.txid)
   })
 
+  it('delivers an already submitted token over a live connection without rebroadcasting', async () => {
+    const hub = createMemoryHub()
+    const payer = await makePayer(), payee = await makePayee()
+    await receiving(hub, payee)
+    const row = await prepareMessageBoxPayment(payer.wallet, payee.identityKey, 2500, ORIGIN, undefined, () => {})
+    const existing = { ...row, broadcastSubmitted: true }
+    payer.createAction.mockClear(); payer.signAction.mockClear()
+    const box = outbox(), markSubmitted = vi.fn()
+    const { ack } = await deliverDirect({ client: client(hub, payer), wallet: payer.wallet, originator: ORIGIN, recipient: payee.identityKey,
+      amount: 2500, existing, persist: box.persist, markSubmitted, markDelivered: box.markDelivered })
+
+    expect(ack).toMatchObject({ status: 'accepted', txid: row.txid })
+    expect(payer.createAction).not.toHaveBeenCalled()
+    expect(payer.signAction).not.toHaveBeenCalled()
+    expect(markSubmitted).not.toHaveBeenCalled()
+    expect(txidOf(payee.internalizeAction.mock.calls[0][0].tx)).toBe(row.txid)
+  })
+
   it('refuses an invalid amount or a saved row for another recipient before connecting', async () => {
     const hub = createMemoryHub()
     const payer = await makePayer(), payee = await makePayee(), other = await makePayee()

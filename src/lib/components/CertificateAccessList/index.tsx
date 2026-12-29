@@ -149,13 +149,7 @@ const CertificateAccessList: React.FC<CertificateAccessListProps> = ({
         if (!currentApp || !currentApp.permissions) {
           throw new Error('Unable to revoke permissions!')
         }
-        for (const permission of currentApp.permissions) {
-          try {
-            await managers.permissionsManager.revokePermission(permission)
-          } catch (error) {
-            console.error(error)
-          }
-        }
+        await managers.permissionsManager.revokePermissions(currentApp.permissions)
         setCurrentApp(null)
       }
 

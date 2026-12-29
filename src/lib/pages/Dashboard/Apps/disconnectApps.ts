@@ -1,12 +1,11 @@
+import { AccessChangeCancelled } from '../../../services/reviewedDebit'
 /**
  * "Disconnect unused apps": take back everything each app was granted.
  *
  * It finds the same permission tokens the per-app Manage access page lists (its Protocols,
  * Spending, Baskets and Certificates tabs: listProtocolPermissions, listSpendingAuthorizations,
  * listBasketAccess and listCertificateAccess, each for the app's bare domain) and revokes them
- * through the permissions manager, as that page's Revoke does. Where the manager offers
- * revokePermissions it is used, which revokes them in a few transactions instead of one each;
- * otherwise each token goes through revokePermission, one at a time, as the page does.
+ * through one reviewed transaction per app. Never retry a failed batch as individual charges.
  *
  * Revoking spends each token on chain, so it can't be undone: there's no undo, only the
  * confirmation before it. The app asks again the next time it needs something.
@@ -24,7 +23,7 @@ export interface PermissionsRevoker {
   listCertificateAccess(args: { originator: string }): Promise<PermissionToken[]>
   listSpendingAuthorizations(args: { originator: string }): Promise<PermissionToken[]>
   revokePermission(token: PermissionToken): Promise<void>
-  /** batched, best effort: returns the tokens it revoked */
+  /** A single reviewed transaction for this app. */
   revokePermissions?(tokens: PermissionToken[]): Promise<PermissionToken[]>
   /** ends the toolbox's session grants ("Until I lock" groups, data masking) for an app */
   revokeSessionPermissions?(originator?: string): void
@@ -38,6 +37,7 @@ export interface DisconnectResult {
   revoked: PermissionToken[]
   /** every token found was revoked (an app with none counts as done) */
   done: boolean
+  cancelled?: boolean
 }
 
 /** The originator as the Manage access page asks for it: the domain without a protocol. */
@@ -77,26 +77,26 @@ export function forgetRememberedApprovals(manager: Pick<PermissionsRevoker, 'rev
 
 /** Revokes everything one app holds. Never throws: a failure shows as `done: false`. */
 export async function disconnectApp(manager: PermissionsRevoker, domain: string): Promise<DisconnectResult> {
-  forgetRememberedApprovals(manager, domain)
   let tokens: PermissionToken[]
   try { tokens = await appPermissionTokens(manager, domain) }
   catch (problem) {
     console.warn('[Apps] Couldn\'t list what this app can do:', domain, problem)
     return { domain, found: 0, revoked: [], done: false }
   }
-  if (!tokens.length) return { domain, found: 0, revoked: [], done: true }
   let revoked: PermissionToken[] = []
-  if (typeof manager.revokePermissions === 'function') {
+  if (tokens.length) {
+    if (!manager.revokePermissions || tokens.some(token => originatorOf(token.originator) !== originatorOf(domain))) {
+      return { domain, found: tokens.length, revoked, done: false }
+    }
     try { revoked = (await manager.revokePermissions(tokens)) ?? [] }
-    catch (problem) { console.warn('[Apps] Couldn\'t revoke this app\'s access:', domain, problem) }
-  } else {
-    for (const token of tokens) {
-      try { await manager.revokePermission(token); revoked.push(token) }
-      catch (problem) { console.warn('[Apps] Couldn\'t revoke a permission:', domain, token.txid, problem) }
+    catch (error) {
+      return { domain, found: tokens.length, revoked, done: false, cancelled: error instanceof AccessChangeCancelled }
     }
   }
   const gone = new Set(revoked.map(outpoint))
-  return { domain, found: tokens.length, revoked, done: tokens.every(token => gone.has(outpoint(token))) }
+  const done = tokens.every(token => gone.has(outpoint(token)))
+  if (done) forgetRememberedApprovals(manager, domain)
+  return { domain, found: tokens.length, revoked, done }
 }
 
 /** One app after another (each revocation is a wallet transaction), reporting progress. */
@@ -105,6 +105,7 @@ export async function disconnectApps(manager: PermissionsRevoker, domains: strin
   for (const domain of domains) {
     results.push(await disconnectApp(manager, domain))
     onProgress?.(results.length, domains.length)
+    if (!results[results.length - 1].done) break
   }
   return results
 }

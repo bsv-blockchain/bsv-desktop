@@ -1,3 +1,4 @@
+import { reviewRevocations } from './reviewedDebit'
 /**
  * PermissionQueueManager — plain TypeScript class owning all permission queue logic.
  *
@@ -1341,6 +1342,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       }
 
       pm = new WalletPermissionsManager(wallet, this.adminOriginator, configWithModules as any)
+      reviewRevocations(pm, manager => manager === this._permissionsManager)
       managed = bindOriginator(pm as unknown as WalletInterface, this.adminOriginator)
     } catch (error) {
       // Nothing half-built keeps running without a manager.

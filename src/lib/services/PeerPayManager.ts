@@ -9,7 +9,22 @@
  */
 
 import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
+import { bindPaymentInbox } from './peerPayNotice'
 import { EventEmittable } from './EventEmittable'
+
+/**
+ * Relaying a receipt must never buy a second service. MessageBoxClient owns
+ * this AuthFetch and omits its HTTP 402 policy. Restrict just this instance,
+ * including authenticated retries and WebSocket fallback to HTTP. Explicit
+ * wallet actions (e.g. anointing a host) keep their own approval flow.
+ */
+export function requireUnpaidRelayTransport(client: Pick<PeerPayClient, 'authFetch'>): void {
+  const transport = client.authFetch
+  const fetch = transport.fetch.bind(transport)
+  transport.fetch = (url, options) => fetch(url, {
+    ...options, allowPayments: false, requireMutualAuth: true
+  })
+}
 
 export type PeerPaySnapshot = {
   peerPayClient: PeerPayClient | null
@@ -31,6 +46,9 @@ type PeerPayEvents = {
 
 export class PeerPayManager extends EventEmittable<PeerPayEvents> {
   private _client: PeerPayClient | null = null
+  private _host = ''
+  private _lookup = 0
+  private _submitted = false
   private _isHostAnointed = false
   private _anointedHosts: AdvertisementToken[] = []
   private _anointmentLoading = false
@@ -68,6 +86,10 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
         originator: adminOriginator,
       })
 
+      requireUnpaidRelayTransport(client)
+      bindPaymentInbox(client, messageBoxUrl)
+      this._host = messageBoxUrl.replace(/\/+$/, '')
+
       // Don't anoint here: it creates a transaction and needs spending
       // authorization. The user anoints explicitly via anointCurrentHost().
       this._client = client
@@ -90,27 +112,36 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
     adminOriginator: string
   ): Promise<void> {
     disconnect(this._client) // its live rooms and handlers would otherwise stay open (review minor 11)
-    this._client = null // Clear guard so createClient proceeds
+    this.reset()
     await this.createClient(walletForPeerPay, messageBoxUrl, adminOriginator)
   }
 
   /** Explicitly anoint the current host (requires user authorization via spending permission). */
   async anointCurrentHost(messageBoxUrl: string): Promise<void> {
-    if (!this._client || !messageBoxUrl) {
-      throw new Error('Message Box URL not configured')
-    }
-
+    const client = this._client
+    const host = messageBoxUrl.replace(/\/+$/, '')
+    if (!client || host !== this._host) throw new Error('The receiving service changed. Refresh before continuing.')
+    if (this._anointmentLoading) throw new Error('Already checking your receiving service.')
     this._anointmentLoading = true
     this._emitChanged()
     try {
-      // Since message-box-client 2.x, init() only selects the host; the
-      // overlay advertisement is a separate, explicit anointHost() call.
-      await this._client.init(messageBoxUrl)
-      await this._client.anointHost(messageBoxUrl)
-      await this._checkAnointmentStatus(messageBoxUrl)
+      // Recheck an earlier submission without buying another advertisement.
+      if (!this._submitted && !this._isHostAnointed) {
+        await client.init(host)
+        if (client !== this._client) throw new Error('The active wallet changed.')
+        await client.anointHost(host)
+        if (client !== this._client) throw new Error('The active wallet changed.')
+        this._submitted = true
+      }
+      await this._checkAnointmentStatus(host)
+      if (client !== this._client || !this._isHostAnointed) {
+        throw new Error('We couldn’t verify your receiving service yet. Share your payment link for now.')
+      }
     } finally {
-      this._anointmentLoading = false
-      this._emitChanged()
+      if (client === this._client) {
+        this._anointmentLoading = false
+        this._emitChanged()
+      }
     }
   }
 
@@ -122,6 +153,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
     this._emitChanged()
     try {
       await this._client.revokeHostAdvertisement(token)
+      this._submitted = false
       await this._checkAnointmentStatus(messageBoxUrl)
     } finally {
       this._anointmentLoading = false
@@ -152,10 +184,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
       }
     }
     disconnect(this._client)
-    this._client = null
-    this._isHostAnointed = false
-    this._anointedHosts = []
-    this._emitChanged()
+    this.reset()
   }
 
   /** Reset all state without revoking (used on logout). */
@@ -166,6 +195,9 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
 
   /** Reset all state without revoking (used on logout). */
   reset() {
+    this._host = ''
+    this._submitted = false
+    this._lookup++
     this._client = null
     this._isHostAnointed = false
     this._anointedHosts = []
@@ -178,13 +210,23 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
   // ------------------------------------------------------------------
 
   private async _checkAnointmentStatus(messageBoxUrl: string): Promise<void> {
-    if (!this._client) return
+    const client = this._client
+    if (!client || messageBoxUrl.replace(/\/+$/, '') !== this._host) return
+    const lookup = ++this._lookup
     try {
-      const identityKey = await this._client.getIdentityKey()
-      const ads = await this._client.queryAdvertisements(identityKey, messageBoxUrl)
-      this._isHostAnointed = ads.length > 0 && ads.some(ad => ad.host === messageBoxUrl)
-      this._anointedHosts = ads
+      const identityKey = await client.getIdentityKey()
+      if (lookup !== this._lookup) return
+      const ads = await client.queryAdvertisements(identityKey)
+      if (lookup !== this._lookup) return
+      // A sender resolving an identity needs a single unambiguous service.
+      const hosts = new Set(ads.map(ad => ad.host.replace(/\/+$/, '')))
+      this._isHostAnointed = hosts.size === 1 && hosts.has(this._host)
+      this._anointedHosts = ads.filter(ad => ad.host.replace(/\/+$/, '') === this._host)
+      // A duplicate route or a later lookup outage does not justify paying
+      // for the same advertisement again. Only an explicit revocation resets it.
+      if (this._anointedHosts.length) this._submitted = true
     } catch (checkError) {
+      if (lookup !== this._lookup) return
       console.warn('[PeerPayManager] Could not check anointment status:', checkError)
       this._isHostAnointed = false
       this._anointedHosts = []

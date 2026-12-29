@@ -20,6 +20,28 @@ describe('private packaged TTN wallet', () => {
       }
     }
   });
+  it('limits the one-time test prompt to the native TTN transfer in a private build', async () => {
+    const spend = {originator:'transfer.color.local', description:'Send TTN 1Color units'};
+    vi.stubEnv('VITE_COLOR_TTN', '1');
+    try {
+      for (const origin of ['https://studio.example.org', null]) {
+        vi.resetModules();
+        vi.doMock('../electron/ttnPackage', () => ({ttnStudioOrigin:origin}));
+        const {isNativeTtnSpend} = await import('../integrations/color-ttn/bridge');
+        expect(isNativeTtnSpend('ttn', spend)).toBe(!!origin);
+        expect(isNativeTtnSpend('main', spend)).toBe(false);
+        expect(isNativeTtnSpend('test', spend)).toBe(false);
+        expect(isNativeTtnSpend('ttn', {...spend,originator:'transfer.color.local.example'})).toBe(false);
+        expect(isNativeTtnSpend('ttn', {...spend,description:'Increase spending limit'})).toBe(false);
+        expect(isNativeTtnSpend('ttn', {...spend,description:'Issue TTN 1Color units'})).toBe(false);
+        vi.doUnmock('../electron/ttnPackage');
+      }
+    } finally {
+      vi.doUnmock('../electron/ttnPackage');
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
   it('bounds receipt requests and rejects missing time, cached and oversized answers', async () => {
     const coin = {txid:'ab'.repeat(32), script:'76a914'+'aa'.repeat(20)+'88ac',
       amount:25, height:200, index:0, tip:250, hash:'cd'.repeat(32)};

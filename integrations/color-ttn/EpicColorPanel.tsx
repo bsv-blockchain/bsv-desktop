@@ -21,6 +21,7 @@ const action: Record<string, [Command, string]> = {
   issuing: ['issue', 'Resume issuance'],
   issued: ['collect', 'Check payment'],
   authorized: ['collect', 'Check payment'],
+  collecting: ['collect', 'Check receipt'],
   review: ['pay', 'Prepare payment'],
   proposed: ['finish', 'Pay 29 units'],
   signed: ['deliver', 'Deliver signed receipt'],
@@ -32,11 +33,12 @@ const copy: Record<string, string> = {
   issued:
     'Invoice issued. Once the payer prepares payment, check it to authorize the exact transfer.',
   authorized: 'Payment authorized. The payer can now sign the transfer.',
+  collecting: 'Check the original receipt to finish. No second payment is needed.',
   review: 'Signature and terms verified. Review your TTN fees before signing.',
   proposed: 'Ask BSV Desktop to check the payment. Continue once it shows Payment authorized.',
   signing: 'Signing started. Reconcile this action in Activity before doing anything else.',
   signed: 'Your wallet signed this payment. Deliver the same receipt when the network sees it.',
-  credited: 'Payment received. The 29 units are in your wallet.',
+  credited: 'Payment received. Your wallet recorded 29 units.',
   paid: 'Payment sent. BSV Desktop can collect the 29 units now.',
 };
 export default function EpicColorPanel(host: Host) {
@@ -62,7 +64,9 @@ export default function EpicColorPanel(host: Host) {
     try {
       stop = host.beginOperation?.();
       if (!session.current) {
-        const snapshot = inventory ?? (await invoiceInventory(host.colorWallet));
+        const snapshot =
+          inventory ??
+          (await invoiceInventory(host.colorWallet, issuer ? localStorage : undefined));
         const asset = invoiceAsset(snapshot.assets, selected);
         if (!asset) {
           setInventory(snapshot);
@@ -73,6 +77,8 @@ export default function EpicColorPanel(host: Host) {
         // connectInvoice independently checks the current TTN chain and profile.
         const connected = await connectInvoice(host, provider, asset);
         if (snapshot.identity !== connected.summary().id) throw Error('Wallet profile mismatch.');
+        if (snapshot.recoveries.has(asset) && connected.summary().stage !== 'collecting')
+          throw Error('This receipt changed. Connect again to review it.');
         session.current = connected;
         setInventory(undefined);
       } else {
@@ -119,7 +125,8 @@ export default function EpicColorPanel(host: Host) {
             <option value="">Select the shared asset</option>
             {choices.map(({ id, units }) => (
               <option key={id} value={id}>
-                {formatUnits(units)} · {id.slice(0, 10)}…{id.slice(-8)}
+                {inventory?.recoveries.has(id) ? 'Check receipt' : formatUnits(units)} ·{' '}
+                {id.slice(0, 10)}…{id.slice(-8)}
               </option>
             ))}
           </select>
@@ -212,5 +219,5 @@ const styles = `
 .epic-color-test code{display:block;margin-top:8px;font-size:13px}
 .epic-color-test :is(input,select){display:block;width:100%;box-sizing:border-box;margin-top:6px;color:inherit;background:transparent;border:1px solid #8298bd88}
 .epic-color-test summary{cursor:pointer;font-size:14px}
-.epic-color-test [role=alert]{color:#ffb895}
+.epic-color-test [role=alert]{color:inherit;opacity:1;font-weight:600;border-inline-start:3px solid currentColor;padding-inline-start:10px}
 `;

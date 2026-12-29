@@ -660,3 +660,28 @@ it('confirms a chosen invoice asset from one wallet read and current spendabilit
   expect(listOutputs).toHaveBeenCalledTimes(1);
   expect(getPublicKey).toHaveBeenCalledTimes(1);
 });
+
+it('offers only this issuer’s pending receipt after spending the last unit', async () => {
+  const listOutputs = async () => ({ totalOutputs: 0, outputs: [] });
+  const issuer = wallet(sender, { listOutputs });
+  const other = wallet(recipient, { listOutputs });
+  const payee = await checkedIdentity(issuer);
+  const pending = {
+    stage: 'authorized', order: { payee, asset: id }, creditStarted: true, txid: 'ab'.repeat(32),
+  };
+  const prefix = 'epic-ttn-1color-v1/issuer/' + payee + '/';
+  const store = {
+    length: 2,
+    key: (i: number) => prefix + (i === 0 ? '19'.repeat(32) + '_0' : id),
+    getItem: (key: string) => (key === prefix + id ? JSON.stringify(pending) : '{'),
+  } as unknown as Storage;
+  const session = await invoiceInventory(issuer, store);
+  expect(invoiceAsset(session.assets, '')).toBe(id);
+  expect(session.recoveries.has(id)).toBe(true);
+  const spendability = vi.fn();
+  await confirmInvoiceAsset(session, issuer, id, { spendability });
+  expect(spendability).not.toHaveBeenCalled();
+  await expect(invoiceInventory(other, store)).rejects.toThrow(/Receive/);
+  pending.stage = 'credited';
+  await expect(invoiceInventory(issuer, store)).rejects.toThrow(/Receive/);
+});

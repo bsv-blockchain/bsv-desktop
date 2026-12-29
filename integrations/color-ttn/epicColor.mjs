@@ -11,7 +11,6 @@ import {
   Utils,
 } from '@bsv/sdk';
 import {
-  ASSETS_SELECTOR,
   COLOR_KEY_ID,
   ColorPlan,
   assetBasket,
@@ -331,6 +330,60 @@ export async function publishInvoice(client, state) {
   return { indexPending: !saved };
 }
 
+// The panel holds a cross-window Web Lock. Also fence concurrent sessions in
+// this renderer, including direct callers that do not go through the panel.
+const collecting = new Set();
+const reviewCredit = 'Check this receipt in the original TTN wallet. Do not pay again.';
+
+function activeStore(storage) {
+  const active = storage?.getStores?.().filter((s) => s.isActive);
+  const store = active?.[0];
+  yes(
+    active?.length === 1 && store.isEnabled && !store.endpointURL && store.storageIdentityKey,
+    reviewCredit
+  );
+  return store.storageIdentityKey;
+}
+
+// Query the authenticated profile by exact outpoint. The spendable list can
+// omit a prior credit (spent, reserved or on another page). Only an entirely
+// absent row permits importing the same verified, still-unspent receipt.
+async function hasCredit(storage, txid, basket) {
+  const query = () => ({ partial: { txid, vout: 0 }, noScript: true, paged: { limit: 2 } });
+  const rows = await storage.findOutputs(query());
+  yes(Array.isArray(rows), reviewCredit);
+  if (!rows.length) return false;
+  const [row] = rows;
+  yes(
+    rows.length === 1 &&
+      row.txid === txid &&
+      row.vout === 0 &&
+      row.satoshis === 1 &&
+      Number.isSafeInteger(row.outputId) &&
+      row.outputId > 0 &&
+      Number.isSafeInteger(row.basketId) &&
+      row.basketId > 0,
+    reviewCredit
+  );
+  const live = await storage.findOutputs({ ...query(), txStatus: ['completed', 'unproven'] });
+  const baskets = await storage.findOutputBaskets({
+    partial: { basketId: row.basketId },
+    paged: { limit: 2 },
+  });
+  yes(
+    live.length === 1 &&
+      live[0].outputId === row.outputId &&
+      live[0].txid === txid &&
+      live[0].vout === 0 &&
+      live[0].basketId === row.basketId &&
+      baskets.length === 1 &&
+      baskets[0].basketId === row.basketId &&
+      baskets[0].name === basket,
+    reviewCredit
+  );
+  return true;
+}
+
 export async function connectInvoice(host, provider, asset) {
   const { wallet, originator: admin, colorWallet, epicFetch } = host;
   const issuer = host.role === 'issuer';
@@ -449,7 +502,8 @@ export async function connectInvoice(host, provider, asset) {
     asset,
     id,
     peer: issuer ? state.order?.payer : state.order?.payee,
-    stage: state.stage || 'start',
+    stage:
+      state.creditStarted && state.stage !== 'credited' ? 'collecting' : state.stage || 'start',
     code: state.code,
     marker: state.marker,
     indexPending: state.indexPending,
@@ -628,47 +682,67 @@ export async function connectInvoice(host, provider, asset) {
     save({ stage: 'authorized' });
   }
   async function collect() {
+    yes(!collecting.has(key), 'Finish checking this payment in the other window.');
+    collecting.add(key);
+    try {
+      await collectOnce();
+    } finally {
+      collecting.delete(key);
+    }
+  }
+  async function collectOnce() {
     await current();
     yes(issuer && state.marker, 'Issue an invoice first.');
     if (state.stage === 'credited') return;
     const latest = await poll();
     yes(latest.marker === state.marker, 'Invoice mismatch.');
-    if (!latest.payment) {
+    let payment = latest.payment;
+    if (!payment && state.creditStarted) {
+      yes(state.beef && state.txid, reviewCredit);
+      payment = { beef: state.beef, receipt: state.receipt, txid: state.txid };
+    }
+    if (!payment) {
       if (latest.proposal && !latest.authorization) await authorize(latest.proposal);
       else if (latest.authorization && state.authorization) save({ stage: 'authorized' });
       return;
     }
-    const { beef, txid, receipt } = latest.payment,
+    const { beef, txid, receipt } = payment,
       tx = unpack(beef);
     yes(
       state.template &&
+        (!state.creditStarted || state.txid === txid) &&
         same(blank(tx), raw(state.template)) &&
         hash(tx) === txid &&
         same(encodeCanonical(receipt), encodeCanonical(state.receipt)),
       'Payment differs from the signed authorization.'
     );
+    checkOrder(state.order, id, asset, true);
     await inspect(tx, receipt, true);
-    const point = txid + '.0';
-    await verifyPoints([point]);
-    if (state.creditStarted) {
-      const page = await colorWallet.listOutputs(
-        { basket: ASSETS_SELECTOR, include: 'locking scripts', limit: 1000 },
-        origin
-      );
-      yes(
-        page.outputs.some((o) => o.outpoint === point && o.spendable),
-        'Reconcile the existing receipt in Activity.'
-      );
-    } else {
-      save({ creditStarted: true, txid });
+    const { storage } = wallet;
+    const store = activeStore(storage);
+    yes(!state.creditStore || state.creditStore === store, reviewCredit);
+    const checkWallet = async () => {
+      await current();
+      unchanged();
+      yes(wallet.storage === storage && activeStore(storage) === store, reviewCredit);
+    };
+    const credited = () => hasCredit(storage, txid, receipt.insertionRemittance.basket);
+    const recorded = await credited();
+    if (!recorded) await verifyPoints([txid + '.0']);
+    // A previous IPC request may have committed during the overlay check.
+    if (!recorded && !(await credited())) {
+      await checkWallet();
+      save({ creditStarted: true, creditStore: store, txid, beef });
       const accepted = await colorWallet.internalizeAction(
         { tx: tx.toAtomicBEEF(), description: 'Receive EPIC 1Color invoice', outputs: [receipt] },
         origin
       );
-      yes(accepted.accepted, 'Payment needs wallet review.');
+      yes(accepted.accepted && (await credited()), reviewCredit);
     }
+    await checkWallet();
     await host.settlePayment?.(id, asset, tx);
-    save({ stage: 'credited', txid });
+    await checkWallet();
+    save({ stage: 'credited', txid, beef: undefined });
   }
   // Signable transactions can omit ancestry. Reattach only evidence matching
   // the selected input IDs from the wallet's own pending action and the marker.

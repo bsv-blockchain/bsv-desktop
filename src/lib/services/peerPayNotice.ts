@@ -1,28 +1,17 @@
-import type { IncomingPayment, PeerMessage, PeerPayClient } from '@bsv/message-box-client'
-import { Transaction, Utils } from '@bsv/sdk'
+import { decodePeerPayBody, type IncomingPayment, type PeerMessage, type PeerPayClient } from '@bsv/message-box-client'
+import { Transaction } from '@bsv/sdk'
 
-// Bridge the pinned 2.8 client until both ends understand either PeerPay layout.
-// Only normalize the *decrypted* body. The SDK still validates the envelope,
-// canonical sender, amount, outpoint and key derivation before settlement.
+// Bind the decrypted notice to its envelope before the shared decoder drops
+// extra fields. Keep the desktop limit for base64 transfers before allocating.
 export function paymentBody(body: PeerMessage['body'], sender: string) {
   const token = typeof body === 'string' ? JSON.parse(body) : body
-  if (!token || typeof token !== 'object' || Array.isArray(token) ||
-      (token.sender != null && token.sender !== sender)) throw new Error('Invalid payment notice.')
-  const nested = Object.prototype.hasOwnProperty.call(token, 'customInstructions')
-  const { derivationPrefix, derivationSuffix } = (nested ? token.customInstructions : token) ?? {}
-  if (typeof derivationPrefix !== 'string' || !derivationPrefix || typeof derivationSuffix !== 'string' || !derivationSuffix ||
-      (nested && ('derivationPrefix' in token || 'derivationSuffix' in token) &&
-        (token.derivationPrefix !== derivationPrefix || token.derivationSuffix !== derivationSuffix))) {
-    throw new Error('Conflicting or incomplete payment details.')
+  if (token?.sender != null && token.sender !== sender) throw new Error('Invalid payment sender.')
+  const encoded = token?.transaction
+  if (typeof encoded === 'string') {
+    const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+    if (encoded.length / 4 * 3 - padding > 4 * 1024 * 1024) throw new Error('Invalid payment data.')
   }
-  let transaction = token.transaction
-  if (typeof transaction === 'string') {
-    if (!transaction.length || transaction.length > 5592408 || transaction.length % 4) throw new Error('Invalid payment data.')
-    const bytes = Utils.toArray(transaction, 'base64')
-    if (bytes.length > 4194304 || Utils.toBase64(bytes) !== transaction) throw new Error('Invalid payment data.')
-    transaction = bytes
-  }
-  return { ...token, transaction, customInstructions: { derivationPrefix, derivationSuffix } }
+  return decodePeerPayBody(token)
 }
 
 function normalize(message: PeerMessage): PeerMessage {

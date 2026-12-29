@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { PeerPayClient } from '@bsv/message-box-client'
+import { paymentBody } from '../src/lib/services/peerPayNotice'
 import { AuthFetch } from '@bsv/sdk/auth/clients/AuthFetch'
 import { PeerPayManager } from '../src/lib/services/PeerPayManager'
 import { P2PKH, PrivateKey, Transaction, Utils } from '@bsv/sdk'
@@ -290,4 +291,20 @@ it('reads flat receipts in both the authenticated list and the fresh indexed loo
     transport.mockRestore()
     ads.mockRestore()
   }
+})
+
+it('validates notices before showing a payment and binds any embedded sender to the envelope', () => {
+  const payment = { amount: 25, transaction: 'AQID', derivationPrefix: 'AQ==', derivationSuffix: 'Ag==', sender: key }
+  expect(paymentBody(JSON.stringify(payment), key)).toEqual({
+    amount: 25, outputIndex: 0, transaction: [1, 2, 3],
+    customInstructions: { derivationPrefix: 'AQ==', derivationSuffix: 'Ag==' }
+  })
+  for (const invalid of [
+    { sender: 'different sender' }, { amount: 0 }, { amount: 0.5 }, { outputIndex: -1 },
+    { derivationSuffix: '!' }, { transaction: 'AQJ=' }, { transaction: [256] }
+  ]) expect(() => paymentBody({ ...payment, ...invalid }, key)).toThrow()
+
+  // One byte above the local 4 MiB limit has the same base64 length as an allowed payment.
+  const oversized = 'A'.repeat(5592407) + '='
+  expect(() => paymentBody({ ...payment, transaction: oversized }, key)).toThrow('Invalid payment data.')
 })

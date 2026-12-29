@@ -41,7 +41,7 @@ export interface ColorConsentView {
   title: string
   originatorNote?: string
   handoff: boolean
-  studioTransfer?: { recipient: string, units: string }
+  studioTransfer?: { recipient: string, units: string, debit: number, storage: number, carrier: number }
   assets: Array<{
     assetId: string
     name: string
@@ -362,7 +362,13 @@ export function buildColorConsentView (message: string): ColorConsentView {
         if (view.destinations.length !== 1 || obj(output, 'destination').amount !== units ||
           view.destinations[0].outputIndex !== 0 || view.destinations[0].token?.role !== 'value' ||
           units === '0' || view.handoff || view.deploy) fail('studioTransfer', 'does not match the transfer')
-        view.studioTransfer = { recipient, units }
+        const storage = uint(trial.storage, 'studioTransfer.storage', 500)
+        const debit = trial.debit as number
+        const carrier = trial.carrier as number
+        const fees = storage + view.satoshis.fee
+        if (!Number.isSafeInteger(debit) || !Number.isSafeInteger(carrier) || debit !== fees + carrier ||
+          fees > 500 || debit > 500) fail('studioTransfer', 'could not reconcile the debit')
+        view.studioTransfer = { recipient, units, debit, storage, carrier }
         view.title = 'Send ' + units + ' units on TTN?'
       }
       view.signatures = readSignatures(m.signatures)

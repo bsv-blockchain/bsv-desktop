@@ -95,7 +95,7 @@ async function fixture(origin = host) {
   for (const input of unsigned.inputs) input.unlockingScript = new UnlockingScript();
   const wallet = Object.assign(Object.create(proto), {
     storage: { getStores: () => [{ isActive: true }] },
-    pendingSignActions: { [reference]: { tx: unsigned, dcr: { reference, inputBeef } } },
+    pendingSignActions: { [reference]: { reference, tx: unsigned, amount: 100, dcr: { reference, inputBeef, outputs: [] } } },
     createAction: vi.fn(),
     signAction: vi.fn(),
   }) as WalletInterface;
@@ -168,7 +168,11 @@ async function fixture(origin = host) {
     transaction: unsigned,
     reference,
     noSend: false,
-    createArgs: { labels, description: 'send tokens' },
+    createArgs: {
+      labels, description: 'send tokens',
+      inputs: [{ outpoint: source.id('hex') + '.0' }],
+      outputs: [{ satoshis: 1 }, { satoshis: 1 }],
+    },
   };
   const context = { method: 'signAction', originator: origin, action };
   const observe = (app = origin) =>
@@ -229,6 +233,17 @@ async function fixture(origin = host) {
 }
 
 describe('Token Studio TTN recovery', () => {
+  it.each(['changed', 'unpriced'])('refuses a %s debit before storing a receipt or signing', async reason => {
+    const f = await fixture();
+    const plan = (f.wallet as any).pendingSignActions[reference];
+    if (reason === 'unpriced') delete plan.amount;
+    else f.prompt.mockImplementationOnce(async () => { plan.amount++; return true; });
+    await f.observe();
+    await expect(f.approve()).rejects.toThrow();
+    expect(f.store.set).not.toHaveBeenCalled();
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
   it.each(['signed', 'lost before response', 'overlay failure'])(
     'exports the exact original private file without signing again · %s',
     async (scenario) => {
@@ -236,7 +251,7 @@ describe('Token Studio TTN recovery', () => {
       await f.observe();
       await f.approve();
       const approved = buildColorConsentView(f.prompt.mock.calls[0][1]);
-      expect(approved.studioTransfer).toEqual({ recipient, units: '29' });
+      expect(approved.studioTransfer).toEqual({ recipient, units: '29', debit: 100, carrier: 1, storage: 0 });
       expect(approved.satoshis?.fee).toBe(99);
       expect(f.store.set.mock.invocationCallOrder[0]).toBeLessThan(
         f.sign.mock.invocationCallOrder[0]
@@ -452,7 +467,7 @@ describe('Token Studio TTN recovery', () => {
           });
         tx.addOutput({ satoshis: 900, lockingScript: coin.lock(key.toAddress()) });
         Object.assign(pendingSignActions, {
-          [reference]: { tx, dcr: { reference, inputBeef: source.toBEEF() } },
+          [reference]: { reference, tx, amount: 100, dcr: { reference, inputBeef: source.toBEEF(), outputs: [] } },
         });
         return { signableTransaction: { reference, tx: tx.toAtomicBEEF() } };
       }),
@@ -492,7 +507,7 @@ describe('Token Studio TTN recovery', () => {
         holding: { id, units: 100n },
       });
       expect(reviews).toHaveLength(1);
-      expect(buildColorConsentView(reviews[0]).studioTransfer).toEqual({ recipient, units: '29' });
+      expect(buildColorConsentView(reviews[0]).studioTransfer).toEqual({ recipient, units: '29', debit: 100, carrier: 1, storage: 0 });
       const signed = vi.mocked(wallet.signAction).mock.results[0];
       const signedBytes = (await signed.value).tx;
       expect(submit).toHaveBeenCalledWith(['tm_color_' + id], signedBytes);

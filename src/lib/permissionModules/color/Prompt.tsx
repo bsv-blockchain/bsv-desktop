@@ -74,6 +74,7 @@ const HANDOFF_NOTE = "Your wallet signs the transaction and hands it to the reci
 const boxSx = { p: 2, bgcolor: 'action.hover', borderRadius: 3 } as const
 // fontMono directly (not theme.fonts): ColorConsentDetails also renders outside the app theme.
 const monoSx = { fontFamily: fontMono, overflowWrap: 'anywhere' } as const
+const testSats = (value: number) => Math.abs(value).toLocaleString() + (Math.abs(value) === 1 ? ' TTN sat' : ' TTN sats')
 const sats = (value: number) => `${value} ${value === 1 ? 'sat' : 'sats'}`
 
 const Row: React.FC<{ label: string; value: React.ReactNode; mono?: boolean; strong?: boolean }> = ({ label, value, mono, strong }) => (
@@ -102,7 +103,13 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
       {studioHost && view.studioTransfer && <Section title="Recipient · TTN test network">
         <Typography variant="body2" sx={monoSx}>{view.studioTransfer.recipient}</Typography>
         <Row label="Sending" value={view.studioTransfer.units + ' units'} strong />
-        <Row label="Network fee" value={sats(satoshis!.fee)} />
+        <Typography variant="caption" sx={monoSx}>Asset ID · {view.assets[0].assetId}</Typography>
+        <Row label={view.studioTransfer.debit < 0 ? 'Wallet credit' : 'Wallet debit'} value={testSats(view.studioTransfer.debit)} strong />
+        <Row label="Network fee" value={testSats(satoshis!.fee)} />
+        <Row label="Storage fee" value={testSats(view.studioTransfer.storage)} />
+        {view.studioTransfer.carrier !== 0 && (
+          <Row label={view.studioTransfer.carrier < 0 ? 'Released from tokens' : 'Held with tokens'} value={testSats(view.studioTransfer.carrier)} />
+        )}
         <Typography variant="caption" color="text.secondary">
           The wallet verified this key against the funded output. This approval applies once.
           Auto-pay cannot approve token transfers.

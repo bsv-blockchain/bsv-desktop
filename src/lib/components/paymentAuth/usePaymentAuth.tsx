@@ -17,6 +17,7 @@ import { WalletContext } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
 import { moveApprovalsToApp } from '../permissions/approvalSurface'
 import ReauthSheet from '../ReauthSheet'
+import { studioHost, nativeTransferHost } from '../../../../integrations/color-ttn/bridge'
 import { useAmountFormat } from '../permissions/hooks'
 import { siteLabel } from '../permissions/site'
 import { paymentAuthPlan, readPaymentAuth, requiresPaymentAuth } from '../../services/paymentAuth/paymentAuth'
@@ -64,9 +65,13 @@ export function usePaymentAuth() {
   }, [onFocusRequested])
 
   /** Asks when Touch ID for payments covers `satoshis`; true right away otherwise. */
-  const confirm = useCallback(async ({ satoshis, originator }: { satoshis: number; originator?: string }): Promise<boolean> => {
+  const confirm = useCallback(async ({ satoshis, originator, ttnTransfer }: { satoshis: number; originator?: string; ttnTransfer?: boolean }): Promise<boolean> => {
     const settings = readPaymentAuth(localStore(), activeProfile?.identityKey)
     if (!requiresPaymentAuth({ ...settings, satoshis })) return true
+    if (studioHost && originator === nativeTransferHost && ttnTransfer) {
+      const units = satoshis === 1 ? 'TTN sat' : 'TTN sats'
+      return verify({ title: 'Allow ' + satoshis.toLocaleString() + ' ' + units + ' for this test transfer?' })
+    }
     const amount = amounts.text(satoshis)
     return verify({
       title: originator ? t('payauth_prompt_site', { amount, site: siteLabel(originator) }) : t('payauth_prompt', { amount }),

@@ -12,9 +12,9 @@
 import { createDepositReader } from '../qa/ttn/transport'
 import { reviewDeposit } from '../integrations/color-ttn/receiptImport'
 import { bindIssuances, issuanceProvider, issuanceRecovery } from '../integrations/color-ttn/deployments'
-import { issueOrSend, holdings } from '../integrations/color-ttn/actions'
+import { issueOrSend, holdings, receive } from '../integrations/color-ttn/actions'
 import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client'
-import { createColorModule } from '@bsv/color-permission-module'
+import { assetBasket, COLOR_KEY_ID, colorProtocolID, createColorModule } from '@bsv/color-permission-module'
 import { createIpcColorModuleStore } from '../src/lib/permissionModules/color/store'
 import { ColorStoreService } from '../electron/colorStore'
 import { createHash } from 'node:crypto'
@@ -23,7 +23,7 @@ import os from 'os'
 import path from 'path'
 import knex from 'knex'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { Beef, CachedKeyDeriver, MerklePath, P2PKH, PrivateKey, PublicKey, Transaction, UnlockingScript } from '@bsv/sdk'
+import { Beef, CachedKeyDeriver, Hash, Utils, MerklePath, P2PKH, PrivateKey, PublicKey, Transaction, UnlockingScript } from '@bsv/sdk'
 import { OneColor } from '@bsv/templates'
 import {
   ColorGuardJournal,
@@ -396,6 +396,74 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(signed).toHaveBeenCalledOnce()
     expect(submit).toHaveBeenCalledTimes(2)
     fresh.close()
+  })
+
+  test.each([false, true])('TTN receive credits once across restart (interrupted release %s)', async (interrupted) => {
+    await prepare('ttn', header)
+    const sender = PrivateKey.fromRandom().toPublicKey().toString()
+    const prefix = '12'.repeat(16), suffix = '34'.repeat(16)
+    const { T: deploy, t: deployment } = receipt([new OneColor().lock(null, 100n, Array(20).fill(8))])
+    const id = deployment + '_0'
+    const {publicKey} = await wallet.getPublicKey({
+      protocolID: colorProtocolID(id, prefix, suffix), keyID: COLOR_KEY_ID, counterparty: sender, forSelf: true
+    })
+    const { T, t: txid } = receipt([new OneColor().lock(id, 5n, Hash.hash160(Utils.toArray(publicKey, 'hex')))])
+    const code = ['1color-ttn', '1', id, txid, sender, prefix, suffix, '5'].join(':')
+    const admission = async (_id: string, points: string[]) => ({
+      type:'output-list' as const,
+      outputs: [{outputIndex:0, beef:(points[0] === deployment + '.0' ? deploy : T).toBEEF()}]
+    })
+    const provider = {admission, spendability: vi.fn(admission), submit: vi.fn()}
+    const ipc = { journal, withStorage: async (_id, _chain, fn) => fn(storage) }
+    const release = vi.fn(async (who, chain, t) => releaseColorTx(ipc, who, chain, t))
+    if (interrupted) release.mockRejectedValueOnce(Error('Lost reply'))
+    vi.stubGlobal('window', {electronAPI: { colorGuard: {
+      held: (who, chain) => journal.held(who, chain), release
+    }}})
+    const credit = vi.spyOn(wallet, 'internalizeAction')
+    const add = (value = code) => receive(wallet, identityKey, provider, value, true, wallet)
+    await expect(add(code.slice(0,-1) + '6')).rejects.toThrow(/do not match/)
+    expect(credit).not.toHaveBeenCalled()
+    provider.spendability.mockClear()
+    const adding = add()
+    const overlapping = add()
+    await expect(overlapping).rejects.toThrow(/checking the transfer/)
+    if (interrupted) {
+      await expect(adding).rejects.toThrow(/Activity/)
+      expect(await journal.held(identityKey, 'ttn')).toContain(txid)
+    } else {
+      await expect(adding).resolves.toEqual({txid, id, units:5n})
+    }
+    expect(credit).toHaveBeenCalledOnce()
+    expect((await wallet.listOutputs({basket:assetBasket(id,'value')})).outputs.map(o=>o.outpoint)).toEqual([txid+'.0'])
+    const reboot = async () => {
+      const {WalletStorageManager, Wallet} = await import('@bsv/wallet-toolbox')
+      const local = new WalletStorageManager(identityKey, storage)
+      await local.makeAvailable()
+      wallet = new Wallet({chain:'ttn', storage:local, keyDeriver:wallet.keyDeriver, services:storage.getServices()})
+      return vi.spyOn(wallet, 'internalizeAction')
+    }
+    const after = await reboot()
+    await expect(add()).resolves.toMatchObject({txid, units:5n, alreadyReceived:true})
+    expect(after).not.toHaveBeenCalled()
+    expect(await journal.held(identityKey, 'ttn')).not.toContain(txid)
+    expect(release).toHaveBeenCalledTimes(interrupted ? 2 : 1)
+    expect((await wallet.listOutputs({basket:assetBasket(id,'value')})).outputs.map(o=>o.outpoint)).toEqual([txid+'.0'])
+    const reopened = await reboot()
+    provider.spendability.mockRejectedValue(Error('Overlay unavailable'))
+    await expect(add()).resolves.toMatchObject({txid, alreadyReceived:true})
+    await expect(add(code.replace(prefix + ':' + suffix, suffix + ':' + prefix))).rejects.toThrow()
+    await expect(add(code.slice(0,-1) + '6')).rejects.toThrow()
+    const [row] = await storage.findOutputs({partial:{txid, vout:0}})
+    await storage.updateOutput(row.outputId, {spendable:false})
+    await expect(add()).resolves.toMatchObject({txid, alreadyReceived:true})
+    expect(await wallet.listOutputs({basket: 'default'})).toMatchObject({totalOutputs:0})
+    expect((await storage.findOutputs({partial:{txid, vout:0}}))[0].spendable).toBe(false)
+    expect(reopened).not.toHaveBeenCalled()
+    expect(provider.spendability).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledTimes(interrupted ? 2 : 1)
+    expect(provider.submit).not.toHaveBeenCalled()
+    expect(arc.posts.filter((p) => p.txids.includes(txid))).toHaveLength(1)
   })
 
   test('TTN Get paid imports only a proven local receipt, once, without a broadcast', async () => {

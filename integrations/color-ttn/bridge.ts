@@ -7,6 +7,11 @@ export const studioHost = ttnStudioOrigin ? new URL(ttnStudioOrigin).host : unde
 // Native transfers have a separate permission scope. EPIC invoices, issuance
 // and inventory keep color.local. This is never added to HTTP bridge origins.
 export const nativeTransferHost = 'transfer.color.local';
+export function isNativeTtnSpend(chain: WalletNetwork, request?: {originator?: string; description?: string}) {
+  return !!studioHost && isTtnColorBridgeEnabled(chain) &&
+    request?.originator === nativeTransferHost && request.description === 'Send TTN 1Color units';
+}
+
 export function isTrialTransferHost(app?: string): boolean {
   return !!studioHost && (app === studioHost || app === nativeTransferHost);
 }

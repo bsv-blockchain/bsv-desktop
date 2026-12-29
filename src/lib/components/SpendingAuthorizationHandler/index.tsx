@@ -11,6 +11,7 @@ import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, PaymentOutcome, useSiteHistory } from '../permissions/ApprovalInsights'
 import WhereItGoes from './WhereItGoes'
 import { hasReservedInputs } from './spendingBreakdown'
+import { isNativeTtnSpend } from '../../../../integrations/color-ttn/bridge'
 import { usePaymentAuth } from '../paymentAuth/usePaymentAuth'
 
 type Scope = 'once' | 'monthly'
@@ -30,7 +31,7 @@ type Scope = 'once' | 'monthly'
 const SpendingAuthorizationHandler: React.FC = () => {
   const { t } = useTranslation()
   const {
-    managers, spendingRequests, advanceSpendingQueue
+    managers, spendingRequests, advanceSpendingQueue, chain
   } = useContext(WalletContext)
 
   const { spendingAuthorizationModalOpen } = useContext(UserContext)
@@ -48,6 +49,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const isSpendingLimitIncrease = currentPerm?.description === 'Increase spending limit'
   const isCreateSpendingLimit = currentPerm?.description === 'Create a spending limit'
   const isPayment = !!currentPerm && !isSpendingLimitIncrease && !isCreateSpendingLimit
+  const trial = isNativeTtnSpend(chain, currentPerm)
 
   // Each request starts on "Just this payment", today's answer. The choice is kept with the
   // request it was made for, so a "monthly" picked for one payment never carries over to the
@@ -57,10 +59,10 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const setScope = (next: Scope) => setChosen({ requestID: currentPerm?.requestID, scope: next })
 
   // Funded actions have already reserved inputs before this prompt appears.
-  const estimateBalance = isPayment && !hasReservedInputs(currentPerm?.lineItems)
+  const estimateBalance = !trial && isPayment && !hasReservedInputs(currentPerm?.lineItems)
   const spendContext = useSpendContext(currentPerm?.originator, currentPerm?.requestID, {
     balance: estimateBalance,
-    allowance: isPayment || isSpendingLimitIncrease,
+    allowance: !trial && (isPayment || isSpendingLimitIncrease),
   })
 
   // Whether this site has asked or been approved before, and how its payments compare.
@@ -97,23 +99,24 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const insecure = isInsecureOrigin(currentPerm.originator)
   const amount: number = currentPerm.authorizationAmount
   const limitRequest = isSpendingLimitIncrease || isCreateSpendingLimit
-  const amountText = amounts.text(amount, { fiatInteger: limitRequest })
-  const formatSats = (sats: number) => amounts.text(sats)
+  const unit = (n: number) => n === 1 ? 'TTN sat' : 'TTN sats'
+  const formatSats = (n: number) => trial ? n.toLocaleString() + ' ' + unit(n) : amounts.text(n)
+  const amountText = trial ? formatSats(amount) : amounts.text(amount, { fiatInteger: limitRequest })
 
-  const question = isSpendingLimitIncrease ? t('spending_limit_increase_title')
+  const question = trial ? 'Allow this test transfer cost?' : isSpendingLimitIncrease ? t('spending_limit_increase_title')
     : isCreateSpendingLimit ? t('spending_limit_set_title')
       : t('perm_q_pay', { site })
 
-  const primaryLabel = isSpendingLimitIncrease ? t('spending_approve_increase_button')
+  const primaryLabel = trial ? (lookalikeOf ? t('perm_allow_anyway') : 'Allow once') : isSpendingLimitIncrease ? t('spending_approve_increase_button')
     : isCreateSpendingLimit ? t('spending_set_limit_button')
       : insecure || lookalikeOf ? t('perm_pay_anyway', { amount: amountText }) : t('perm_pay', { amount: amountText })
 
-  const grant = limitRequest || scope === 'monthly'
+  const grant = !trial && (limitRequest || scope === 'monthly')
     ? () => handleGrant({ singular: false, amount: currentPerm.authorizationAmount })
     : () => handleGrant({ singular: true })
   const onPrimary = async () => {
     const requestID = currentPerm.requestID
-    if (!(await payAuth.confirm({ satoshis: currentPerm.authorizationAmount, originator: currentPerm.originator }))) return
+    if (!(await payAuth.confirm({ satoshis: currentPerm.authorizationAmount, originator: currentPerm.originator, ...(trial ? { ttnTransfer: true } : {}) }))) return
     // Answered (or replaced) while the check was open: nothing more to do.
     if (queue.current[0]?.requestID !== requestID) return
     await grant()
@@ -130,7 +133,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
       question={question}
       // Announce who is asking and how much when the prompt opens (WCAG 1.3.1, 4.1.2).
       summaryId="spending-request-summary"
-      scope={isPayment ? {
+      scope={isPayment && !trial ? {
         value: scope,
         onChange: setScope,
         options: [
@@ -147,10 +150,11 @@ const SpendingAuthorizationHandler: React.FC = () => {
       ) : null}
       actions={
         <PermissionActions
-          denyLabel={t('dont_allow')}
+          denyLabel={trial ? t('spending_cancel_button') : t('dont_allow')}
+          hideKeyHints={trial}
           onDeny={handleCancel}
           primaryLabel={primaryLabel}
-          compactPrimaryLabel={limitRequest ? undefined : insecure || lookalikeOf ? t('perm_pay_anyway_short') : t('perm_pay_short')}
+          compactPrimaryLabel={trial || limitRequest ? undefined : insecure || lookalikeOf ? t('perm_pay_anyway_short') : t('perm_pay_short')}
           onPrimary={onPrimary}
           requestKey={currentPerm.requestID}
           denyAutoFocus
@@ -163,17 +167,18 @@ const SpendingAuthorizationHandler: React.FC = () => {
       {isSpendingLimitIncrease && <PermissionNote>{t('spending_limit_increase_text')}</PermissionNote>}
       {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_text')}</PermissionNote>}
       <AmountBlock
-        parts={amounts.parts(amount, { fiatInteger: limitRequest })}
+        parts={trial ? { value: amount.toLocaleString(), unit: unit(amount) } : amounts.parts(amount, { fiatInteger: limitRequest })}
         suffix={limitRequest ? t('spending_limit_monthly_suffix') : undefined}
-        secondary={amounts.secondary(amount) || undefined}
+        secondary={trial ? undefined : amounts.secondary(amount) || undefined}
       />
       {/* What will happen: the amount paid and the balance it leaves (the balance line only once it loads). */}
-      {isPayment && <PaymentOutcome amount={amount} balance={estimateBalance ? spendContext?.balance : null} />}
+      {trial && <PermissionNote>Test funds only. Next, review the units and recipient before sending.</PermissionNote>}
+      {!trial && isPayment && <PaymentOutcome amount={amount} balance={estimateBalance ? spendContext?.balance : null} />}
       {/* The site's monthly limit, when it has one; the balance is in the outcome above. */}
-      <SpendContextBlock context={spendContext} format={formatSats} />
-      <ApprovalNotes history={history} spend={isPayment ? amount : undefined} />
+      {!trial && <SpendContextBlock context={spendContext} format={formatSats} />}
+      {!trial && <ApprovalNotes history={history} spend={isPayment ? amount : undefined} />}
       {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_note')}</PermissionNote>}
-      {isPayment && currentPerm.description && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
+      {!trial && isPayment && currentPerm.description && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
       {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
       {payAuth.sheet}
     </PermissionSheet>

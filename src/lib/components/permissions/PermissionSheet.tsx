@@ -516,6 +516,8 @@ export interface PermissionActionsProps {
   primaryLabel: string
   /** a shorter approve label for the popup by the tray icon, where both buttons share 340px (e.g. "Pay" under the amount) */
   compactPrimaryLabel?: string
+  /** Keep the full labels visible when shortcuts would crowd them. */
+  hideKeyHints?: boolean
   onPrimary: () => void
   /** both buttons, while an answer is in flight */
   disabled?: boolean
@@ -548,7 +550,7 @@ export interface PermissionActionsProps {
 }
 
 export function PermissionActions ({
-  denyLabel, onDeny, primaryLabel: fullPrimaryLabel, compactPrimaryLabel, onPrimary, disabled = false, primaryBusy = false, busyLabel,
+  denyLabel, onDeny, primaryLabel: fullPrimaryLabel, compactPrimaryLabel, hideKeyHints = false, onPrimary, disabled = false, primaryBusy = false, busyLabel,
   blockedReason, allowAll, denyAutoFocus: denyFocus = false, primaryAutoFocus: primaryFocus = false, onBlock, site, requestKey, deliberate = false,
 }: PermissionActionsProps) {
   const denyAutoFocus = denyFocus || deliberate
@@ -624,7 +626,7 @@ export function PermissionActions ({
           }}
         >
           <Box component="span" sx={oneLine}>{denyLabel}</Box>
-          {!compact && <KeyCap>esc</KeyCap>}
+          {!compact && !hideKeyHints && <KeyCap>esc</KeyCap>}
         </Button>
         {/* Accent-filled and the only shadowed element in the sheet, so the confirming action is
             unmistakable without being green: colour there would read as "safe" before it is read. */}
@@ -650,7 +652,7 @@ export function PermissionActions ({
             ...(guarded ? { ...disabledLook, cursor: 'default', '&:hover': disabledLook } : {}),
           }}
         >
-          {primaryBusy && busyLabel ? <Box component="span" sx={oneLine}>{busyLabel}</Box> : <><Box component="span" sx={oneLine}>{primaryLabel}</Box>{!deliberate && !compact && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
+          {primaryBusy && busyLabel ? <Box component="span" sx={oneLine}>{busyLabel}</Box> : <><Box component="span" sx={oneLine}>{primaryLabel}</Box>{!deliberate && !compact && !hideKeyHints && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
         </Button>
       </Box>
       {guarded && <Box component="span" id={guardId} sx={visuallyHidden}>{t('perm_primary_guard_reason')}</Box>}

@@ -6,7 +6,7 @@
  * says when each was made only when asked through a BRC-114 time label (`actionTimeOf`, read
  * by activity/useActionTimes.ts): then the list is grouped by day. Without one it stays a single
  * run. Either way it keeps the wallet's own order, newest first, and is sorted into what people
- * ask of it most: what came in, what went out, and what is still waiting to confirm.
+ * ask of it most: what came in, what went out, and what still needs attention.
  */
 import type { ActionStatus, WalletAction } from '@bsv/sdk'
 
@@ -23,12 +23,9 @@ export function activityDirection(action: Pick<WalletAction, 'satoshis'>): Activ
   return action.satoshis > 0 ? 'in' : action.satoshis < 0 ? 'out' : 'neutral'
 }
 
-/**
- * Confirmed once mined, failed when it didn't go through; everything else (accepted and
- * waiting for a block, being sent, waiting for a signature, held back, not final) is pending.
- */
+/** The saved filter key 'confirmed' means recorded here. It implies no recipient receipt. */
 export function activityState(status: ActionStatus | string): ActivityState {
-  if (status === 'completed') return 'confirmed'
+  if (status === 'completed' || status === 'unproven') return 'confirmed'
   if (status === 'failed') return 'failed'
   return 'pending'
 }
@@ -36,7 +33,7 @@ export function activityState(status: ActionStatus | string): ActivityState {
 /** Translation keys for each status: the short label on the row and the line in the details. */
 export const STATUS_KEYS: Record<ActionStatus, { label: string; explain: string }> = {
   completed: { label: 'activity_v2_status_completed', explain: 'activity_v2_status_completed_explain' },
-  unproven: { label: 'activity_v2_status_unproven', explain: 'activity_v2_status_unproven_explain' },
+  unproven: { label: 'activity_v2_status_completed', explain: 'activity_v2_status_completed_explain' },
   sending: { label: 'activity_v2_status_sending', explain: 'activity_v2_status_sending_explain' },
   unsigned: { label: 'activity_v2_status_unsigned', explain: 'activity_v2_status_unsigned_explain' },
   unprocessed: { label: 'activity_v2_status_unprocessed', explain: 'activity_v2_status_unprocessed_explain' },
@@ -46,8 +43,21 @@ export const STATUS_KEYS: Record<ActionStatus, { label: string; explain: string 
 }
 
 /** The keys for a status, or null for one this version doesn't know (shown as it comes). */
-export function statusKeys(status: string): { label: string; explain: string } | null {
+export function statusKeys(status: string, action?: Pick<WalletAction, 'satoshis' | 'labels'>): { label: string; explain: string } | null {
+  if (action && activityState(status) === 'confirmed') {
+    if (action.satoshis > 0) return { label: 'activity_v2_direction_in', explain: 'activity_v2_status_received_explain' }
+    if (action.satoshis < 0 && activityKind(action) === 'identity') return { label: 'activity_v2_status_submitted', explain: 'activity_v2_status_submitted_explain' }
+  }
   return Object.prototype.hasOwnProperty.call(STATUS_KEYS, status) ? STATUS_KEYS[status as ActionStatus] : null
+}
+
+// Follow the same transaction through a refresh, even when it moves out of a filter.
+// An unsigned row without an ID can only be identified within its original snapshot.
+export function selectedActivity(selected: WalletAction | null, actions: readonly WalletAction[]): WalletAction | null {
+  if (!selected || actions.includes(selected)) return selected
+  if (!selected.txid) return null
+  const matches = actions.filter(action => action.txid === selected.txid)
+  return matches.length === 1 ? matches[0] : null
 }
 
 export function matchesFilter(action: Pick<WalletAction, 'satoshis' | 'status'>, filter: ActivityFilter): boolean {
@@ -103,9 +113,9 @@ export function countByFilter(actions: Pick<WalletAction, 'satoshis' | 'status'>
  * Filter, then search: what the list shows. `searchText`: more words each action answers to.
  * `dates`: when each action was made and what "now" is, for the When filter (see ActivityDates).
  */
-export function visibleActivity<T extends Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>>(actions: T[], filter: ActivityFilter, query: string, statusLabel: (status: string) => string = () => '', advanced?: AdvancedFilter, searchText?: (action: T) => (string | null | undefined)[], dates?: ActivityDates<T>): T[] {
+export function visibleActivity<T extends Pick<WalletAction, 'description' | 'txid' | 'status' | 'satoshis' | 'labels'>>(actions: T[], filter: ActivityFilter, query: string, statusLabel: (status: string, action: T) => string = () => '', advanced?: AdvancedFilter, searchText?: (action: T) => (string | null | undefined)[], dates?: ActivityDates<T>): T[] {
   const searching = !!query.trim()
-  return actions.filter(action => matchesFilter(action, filter) && (!advanced || matchesAdvanced(action, advanced, dates)) && matchesSearch(action, query, statusLabel(action.status), searching && searchText ? searchText(action) : []))
+  return actions.filter(action => matchesFilter(action, filter) && (!advanced || matchesAdvanced(action, advanced, dates)) && matchesSearch(action, query, statusLabel(action.status, action), searching && searchText ? searchText(action) : []))
 }
 
 /** A filter remembered for the session, when it is one this version knows. */
@@ -114,7 +124,8 @@ export function parseFilter(value: string | null | undefined): ActivityFilter {
 }
 
 /** What a row is called when the action has no description of its own (a translation key). */
-export function fallbackTitleKey(action: Pick<WalletAction, 'satoshis'>): string {
+export function fallbackTitleKey(action: Pick<WalletAction, 'satoshis' | 'status'>): string {
+  if (activityState(action.status) !== 'confirmed') return 'activity_v2_title_neutral'
   const direction = activityDirection(action)
   return direction === 'in' ? 'activity_v2_title_received' : direction === 'out' ? 'activity_v2_title_sent' : 'activity_v2_title_neutral'
 }

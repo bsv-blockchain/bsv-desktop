@@ -991,9 +991,10 @@ export default function Payments() {
           {/* Everything that came into this wallet (address, direct and message box payments), from the wallet itself,
               with its real status; message box payments that couldn't be added sit on top, with Retry. */}
           {failedRecords.length > 0 && <Box>{failedRecords.map(record => <Box key={record.messageId} sx={groupRow}><Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}><Typography variant="subtitle1" sx={{ fontVariantNumeric: 'tabular-nums' }}><AmountDisplay>{record.amount}</AmountDisplay></Typography><Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{new Date(record.at).toLocaleString()}</Typography></Stack><Typography variant="caption" color="text.secondary" title={record.sender} sx={{ display: 'block', mt: 0.25 }}>{t(record.status === 'received' ? 'payy_arrival_added' : 'payy_arrival_not_added', { who: short(record.sender) })}</Typography>{record.status === 'failed' && <><Typography variant="body2" color="warning.main" sx={{ mt: .5 }}>{record.error || t('payy_arrival_failed')}</Typography><Button size="small" sx={[{ mt: 1 }, tonal]} disabled={!!retrying || switchingNetwork} onClick={() => void retryReceived(record.messageId)}>{retrying === record.messageId ? t('payy_retrying') : t('payy_retry')}</Button></>}</Box>)}</Box>}
+          {overview.error && <Alert severity="warning" action={<Button disabled={overview.refreshing} onClick={() => void overview.refresh()}>{t('try_again')}</Button>}>{t(overview.stale ? 'collect_refresh_failed' : 'activity_load_failed')}</Alert>}
           {incoming.length > 0
-            ? <ActivityList actions={incoming} loading={overview.loading} masked={hideAmounts} skeletonRows={3} />
-            : failedRecords.length === 0 && (overview.loading && !overview.actions.length
+            ? <ActivityList actions={incoming} overview={overview} loading={overview.loading} masked={hideAmounts} skeletonRows={3} />
+            : !overview.error && failedRecords.length === 0 && (overview.loading && !overview.actions.length
               ? <ActivityList actions={[]} loading skeletonRows={3} />
               : <Box sx={{ p: GROUP_PX }}><EmptyState compact headingComponent="h3" art={<InboxArt scale={0.75} />} title={t('payments_v2_arrived_empty_title')} body={t('payments_v2_arrived_empty_body')} /></Box>)}
           {/* The card's foot: one full-width link, centred, its hover filling the whole row. */}

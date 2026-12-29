@@ -4,6 +4,7 @@
  * and the actions the menu sends back (`tray:action`). Amounts are formatted here and left out
  * while the balance is hidden; nothing secret ever goes to the menu.
  */
+import { activityState } from '../../pages/Dashboard/activity/activityModel'
 import { appLabel, senderLabel, type ApprovalKind } from '../../utils/osNotifications'
 import type { TrayActionRequest, TrayWalletState } from '../../../global'
 
@@ -70,7 +71,7 @@ export function recentItems(actions: readonly { txid?: string; satoshis: number;
       ...(amount ? { amount } : {}),
       ...(who(action) ? { who: who(action) } : {}),
       ...(at ? { at } : {}),
-      pending: action.status !== 'completed' && action.status !== 'failed',
+      pending: activityState(action.status) === 'pending',
     }
   })
 }

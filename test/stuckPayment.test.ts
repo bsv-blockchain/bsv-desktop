@@ -21,20 +21,21 @@ describe('which payments get which button', () => {
     for (const status of ['sending', 'unproven', 'completed', 'failed', 'nonfinal', 'unknown']) expect(stuckPaymentActions(mine(status, 0), now).cancel).toBe(false)
   })
 
-  it('offers Send again for signed payments not yet in a block, once they have waited', () => {
+  it('offers Send again for delayed submission only', () => {
     expect(stuckPaymentActions(mine('sending', 30_000), now).resend).toBe(false)
     expect(stuckPaymentActions(mine('sending', RESEND_AFTER_MS.sending), now).resend).toBe(true)
     expect(stuckPaymentActions(mine('unprocessed', 5 * 60_000), now)).toEqual({ resend: true, cancel: true })
     expect(stuckPaymentActions(mine('unproven', 10 * 60_000), now).resend).toBe(false)
-    expect(stuckPaymentActions(mine('unproven', 45 * 60_000), now)).toEqual({ resend: true, cancel: false })
+    expect(stuckPaymentActions(mine('unproven', 45 * 60_000), now)).toEqual({ resend: false, cancel: false })
   })
 
   it('never offers Send again for unsigned, kept-back, failed or confirmed payments', () => {
-    for (const status of ['unsigned', 'nosend', 'failed', 'completed']) expect(stuckPaymentActions(mine(status, 24 * 3_600_000), now).resend).toBe(false)
+    for (const status of ['unsigned', 'nosend', 'failed', 'completed', 'unproven']) expect(stuckPaymentActions(mine(status, 24 * 3_600_000), now).resend).toBe(false)
     expect(stuckPaymentActions(mine('completed', 24 * 3_600_000), now)).toEqual({ resend: false, cancel: false })
   })
 
   it('counts an unknown age as old enough', () => {
+    expect(stuckPaymentActions(mine('unproven'), now).resend).toBe(false)
     expect(stuckPaymentActions(mine('sending'), now).resend).toBe(true)
     expect(stuckPaymentActions({ ...mine('sending'), time: Number.NaN }, now).resend).toBe(true)
   })

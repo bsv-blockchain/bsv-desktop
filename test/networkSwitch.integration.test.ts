@@ -36,7 +36,10 @@ function withColorModule(service: WalletService): WalletService {
 
 async function colorCapability(service: WalletService): Promise<boolean> {
   const { version } = await service.managers.permissionsManager!.getVersion({}, 'app.example.com')
-  return version.includes('brc207-color')
+  // BRC-263 flag zero advertises BRC-207. Other modules may set additional flags.
+  const flags = version.split('~')[1]
+  const first = flags ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.indexOf(flags[0]) : -1
+  return first >= 0 && (first & 1) === 1
 }
 
 /** A p color read reaches the module (its own refusal), not the remote-storage refusal. */

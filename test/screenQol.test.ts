@@ -36,8 +36,8 @@ describe('the first payment sent', () => {
 
   it('is shown in the success state, after a payment was sent', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
-    // Pay's Sent step: BSV Browser's moment (the drawn 88px check) for every payment; the first one ever says so in its title.
-    expect(payments).toMatch(/setPayStep\('sent'\)[^\n]*\n\s*setCelebrate\(noteFirstWalletPayment\(\{ identityKey: identity, earlierOutgoing: priorOutgoing \}\)\)/)
+    // Pay's Sent step: BSV Browser's moment (the drawn 88px check) for completed payments; the first one ever says so in its title.
+    expect(payments).toMatch(/setPayStep\('sent'\)[^\n]*\n\s*setCelebrate\(!pendingTitle && noteFirstWalletPayment\(\{ identityKey: identity, earlierOutgoing: priorOutgoing \}\)\)/)
     expect(payments).toMatch(/<PaySent [^\n]*first=\{celebrate\}/)
     const sentStep = read('pages/Dashboard/Payments/steps/PaySent.tsx')
     expect(sentStep).toMatch(/<Celebration size=\{88\} \/>/)

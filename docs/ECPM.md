@@ -8,7 +8,7 @@ Individual requests distinguish Allow once, a memory-only wallet session of up t
 
 Action Labels are DPACP scopes. Approval and grant-management consumers identify the exact label, applying versus reading matching history, and originator. Existing `action label <label>` records retain broad apply-and-read access. Opt-in wallet-internal operation scopes separate those rights, and cannot be called as ordinary key protocols. History access can reveal matching activity from other applications. Distinct grant outpoints are retained in inventories and revocation.
 
-The wallet uses registry ECPM 0.3.1 and Wallet Toolbox 3.0.2, with matching
+The wallet uses registry ECPM 0.3.1 and Wallet Toolbox 3.1.0, with matching
 Toolbox Client and SDK 4.4.0. Permission sessions come from Toolbox. The
 lockfile records package integrity and a clean install needs no vendored
 archive. Restart sessions created with incompatible 0.1.x masks before

@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { PermissionPromptHandler, PermissionPromptProps } from '../types'
 import { buildColorConsentView, type ColorConsentView } from './consentView'
-import { studioHost } from '../../../../integrations/color-ttn/bridge'
+import { colorTrial, studioHost } from '../../../../integrations/color-ttn/bridge'
 import { colorTokens } from '../../components/themeTokens'
 import { createAppTheme } from '../../components/Theme'
 import { fontMono } from '../../components/themeTypography'
@@ -99,8 +99,8 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
   const { satoshis, access, relinquish, deploy } = view
   return (
     <Stack spacing={2.5}>
-      <Typography id="color-permission-description" variant="body2" color="text.secondary">{view.issuanceCost ? 'These test tokens stay in this wallet.' : descriptions[view.type]}</Typography>
-      {view.issuanceCost && deploy && <Section title="Fixed supply · TTN">
+      <Typography id="color-permission-description" variant="body2" color="text.secondary">{colorTrial && view.issuanceCost ? 'These test tokens stay in this wallet.' : descriptions[view.type]}</Typography>
+      {colorTrial && view.issuanceCost && deploy && <Section title="Fixed supply · TTN">
         <Row label="Added to this wallet" value={deploy.amount.replace(/ base units$/, ' units')} strong />
         <Row label="Wallet debit" value={testSats(view.issuanceCost.debit)} strong />
         <Row label="Network fee" value={testSats(satoshis!.fee)} />

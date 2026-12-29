@@ -21,6 +21,8 @@
  * not read (`seekPermission`, `lockingScript`, future additions) are ignored.
  */
 
+import { colorTrial } from '../../../../integrations/color-ttn/bridge'
+
 /** Host-resolved display metadata for one asset (Task 11). Untrusted. */
 export interface AssetDisplay {
   assetId: string
@@ -355,7 +357,7 @@ export function buildColorConsentView (message: string): ColorConsentView {
       if (has(m, 'deploy')) view.deploy = readDeploy(m.deploy)
       view.destinations = readDestinations(m.destinations, displays)
       view.satoshis = readSatoshis(m.satoshis)
-      if (kind === 'color_send' && has(m, 'issuanceCost')) {
+      if (colorTrial && kind === 'color_send' && has(m, 'issuanceCost')) {
         const detail = obj(m.issuanceCost, 'issuanceCost')
         const storage = uint(detail.storage, 'issuanceCost.storage', 500)
         const debit = uint(detail.debit, 'issuanceCost.debit', 500)

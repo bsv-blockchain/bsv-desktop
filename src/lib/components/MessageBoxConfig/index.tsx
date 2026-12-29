@@ -22,6 +22,7 @@ import {
 
 import { WalletContext } from '../../WalletContext'
 import { beginUserWalletOperation } from '../../services/httpBridgeSession'
+import { isTtnMessageBox } from '../../networkConfig'
 import { MESSAGEBOX_HOST } from '../../config'
 import BottomSheet from '../BottomSheet'
 import { useSubmitShortcut } from '../shell/useSubmitShortcut'
@@ -42,6 +43,7 @@ const STATUS_WAIT_MS = 10_000
 export default function MessageBoxConfig({ showTitle = true, embedded = false, reloadKey = 0 }: MessageBoxConfigProps) {
   const { t } = useTranslation()
   const {
+    chain,
     useMessageBox,
     messageBoxUrl,
     updateMessageBoxUrl,
@@ -98,7 +100,9 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
     }
   }
 
+  const ttnHostMissing = chain === 'ttn' && !isTtnMessageBox(newMessageBoxUrl)
   const handleSetupMessageBox = async () => {
+    if (ttnHostMissing) return
     await mutate(async () => {
       await updateMessageBoxUrl(newMessageBoxUrl.trim())
       setShowMessageBoxDialog(false)
@@ -279,7 +283,7 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
             sx={{ flex: 1 }}
             onClick={handleSetupMessageBox}
             variant="contained"
-            disabled={mutationBusy}
+            disabled={mutationBusy || ttnHostMissing}
             aria-keyshortcuts={submitKeyShortcuts()}
           >
             {messageBoxLoading ? t('msgbox_saving') : t('msgbox_save')}
@@ -296,8 +300,9 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
           <TextField
             fullWidth
             label={t('msgbox_url_field_label')}
-            placeholder={MESSAGEBOX_HOST}
-            helperText={`Leave empty to use ${MESSAGEBOX_HOST}`}
+            placeholder={chain === 'ttn' ? 'https://' : MESSAGEBOX_HOST}
+            error={ttnHostMissing && !!newMessageBoxUrl}
+            helperText={chain === 'ttn' ? t('msgbox_ttn_address') : `Leave empty to use ${MESSAGEBOX_HOST}`}
             value={newMessageBoxUrl}
             onChange={(e) => setNewMessageBoxUrl(e.target.value)}
             disabled={mutationBusy}

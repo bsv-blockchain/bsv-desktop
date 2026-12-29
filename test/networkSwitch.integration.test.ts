@@ -204,13 +204,16 @@ describe.skipIf(!sqliteAvailable)('runtime network changes with real wallet-tool
     expect((await service.wallet!.getPublicKey({ identityKey: true })).publicKey).toBe(identity)
     expect(isHttpBridgePaused()).toBe(false)
 
+    vi.mocked(PeerPayManager.prototype.createClient).mockClear()
     await service.applyNetworkSettings('ttn', defaultNetworkSettings('ttn'))
+    expect(PeerPayManager.prototype.createClient).not.toHaveBeenCalled()
     expect(service.lifecycle, service.startupError).toBe('ready')
     expect(service.selectedNetwork).toBe('ttn')
     expect((await service.wallet!.getPublicKey({ identityKey: true })).publicKey).toBe(identity)
 
-    const custom = { ...defaultNetworkSettings('ttn'), arcadeUrl: 'https://arcade.example.com', chaintracksUrl: 'https://chaintracks.example.com', messageBoxUrl: 'https://messagebox.example.com' }
+    const custom = { ...defaultNetworkSettings('ttn'), useMessageBox: true, arcadeUrl: 'https://arcade.example.com', chaintracksUrl: 'https://chaintracks.example.com', messageBoxUrl: 'https://messagebox.example.com' }
     await service.applyNetworkSettings('ttn', custom)
+    expect(PeerPayManager.prototype.createClient).toHaveBeenCalledWith(expect.anything(), custom.messageBoxUrl, expect.any(String))
     expect(started.at(-1)).toEqual({ chain: 'ttn', settings: custom })
     await service.walletData!.close()
     service.managers.walletManager.destroy()

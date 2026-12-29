@@ -1,3 +1,4 @@
+import { isTtnMessageBox } from '../../../networkConfig'
 import { approvePayment, type FinalReview } from './paymentCost'
 import { PeerPayClient } from '@bsv/message-box-client'
 import { P2PKH, PublicKey, Random, Transaction, Utils, WalletInterface } from '@bsv/sdk'
@@ -79,7 +80,10 @@ function receivingHost(value: string): string {
  */
 export async function resolvePaymentHost(client: ReceiverLookup, recipient: string, host?: string, chain = 'main'): Promise<string> {
   const key = identityKey(recipient)
-  if (host !== undefined) return receivingHost(host)
+  if (host !== undefined) {
+    if (chain === 'ttn' && !isTtnMessageBox(host)) throw unavailable()
+    return receivingHost(host)
+  }
   if (chain !== 'main') throw unavailable()
   const routes = await client.queryAdvertisements(key).catch(() => [])
   const hosts = new Set(routes.map(route => receivingHost(route.host)))
@@ -128,6 +132,7 @@ export function receiptHost(payment: OutgoingPayment, link: string, chain: strin
       (target.amount !== undefined && target.amount !== payment.amount)) {
     throw new Error(say('pay_inbox_mismatch', 'Use a payment link from the same wallet for this payment.'))
   }
+  if (chain === 'ttn' && !isTtnMessageBox(target.host)) throw unavailable()
   return receivingHost(target.host)
 }
 

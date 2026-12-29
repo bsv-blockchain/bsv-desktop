@@ -1,6 +1,7 @@
 import { Hash, Transaction, Utils, type WalletInterface } from '@bsv/sdk'
 import { PeerPayClient, type IncomingPayment, type PeerPayReceiptJournal } from '@bsv/message-box-client'
 import type { WalletStorageManager } from '@bsv/wallet-toolbox-client'
+import { isTtnMessageBox, overlayPreset } from '../networkConfig'
 import { paymentBytes } from './peerPayNotice'
 
 /** Only a standard PeerPay intent requests a signed v1 credit receipt. */
@@ -98,13 +99,14 @@ export async function acceptRequestedPayment(
   const { txid, outputIndex } = output
   const amount = token.amount
   if (!requestsCreditReceipt(messageId) || (chain !== 'main' && chain !== 'test' && chain !== 'ttn') ||
-      !host.startsWith('https://') || outputIndex !== (token.outputIndex ?? 0)) throw Error(mismatch)
+      (chain === 'ttn' && !isTtnMessageBox(host)) || !host.startsWith('https://') || outputIndex !== (token.outputIndex ?? 0)) throw Error(mismatch)
   const check = () => {
     if (!current() || session.currentChain() !== chain) throw Error(mismatch)
   }
   check()
   const receiver = new PeerPayClient({
     walletClient: session.wallet, originator: session.originator, messageBoxHost: host,
+    networkPreset: overlayPreset(chain, 'mainnet'),
     currentNetwork: async () => { check(); return chain }
   })
   const evidence = deliveryEvidence(session, check)

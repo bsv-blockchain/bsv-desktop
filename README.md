@@ -311,6 +311,12 @@ Activity. Do not start a replacement payment. The session allows one invoice
 per pair and asset. Quit both apps, stop both services and unset the flags
 after the trial. Disable `VITE_COLOR_TTN` to return to fixed-key invoices.
 
+### Receiving payments on TeraTestNet
+
+Open **Network & services**, select **TeraTestNet**, then open **Advanced**. To use identity payments, enable **Use Message Box for identity payments** and enter the HTTPS address of a Message Box that serves TeraTestNet. Check the network with the operator first. Saving the address does not register it publicly. Leave Message Box off if you do not have a test server.
+
+Older profiles keep their saved addresses and explicit opt-outs. An inherited mainnet address stays inactive on TeraTestNet. An existing, separately configured HTTPS relay remains available. Check it before sharing a payment link. If registration is pending, use **Refresh** to check the original without another charge.
+
 ### Local EPIC development
 
 For test funds, follow the [private TTN instructions](integrations/epic-fixed-invoice/README.md). Keep the mainnet development flag off during TTN testing.

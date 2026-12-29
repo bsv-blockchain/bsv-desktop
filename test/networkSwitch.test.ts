@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Utils } from '@bsv/sdk'
+import { DEFAULT_SLAP_TRACKERS, DEFAULT_TESTNET_SLAP_TRACKERS, DEFAULT_TTN_SLAP_TRACKERS, HTTPSOverlayLookupFacilitator, Utils } from '@bsv/sdk'
 
 const stored = vi.hoisted(() => ({ snapshot: null as string | null, writes: 0, failWrites: [] as number[] }))
 vi.mock('../src/lib/services/secrets', () => ({
@@ -46,6 +46,52 @@ beforeEach(() => {
 })
 
 describe('runtime network changes', () => {
+  it.each([['main', 'mainnet'], ['test', 'testnet'], ['ttn', 'teratestnet']] as const)(
+    'keeps credential lookup and publication discovery on %s', async (network, networkPreset) => {
+      const probe = vi.spyOn(HTTPSOverlayLookupFacilitator.prototype, 'lookup').mockResolvedValue({ type: 'output-list', outputs: [] })
+      const service = new WalletService()
+      try {
+        service.configure({ network, loginType: 'mnemonic-advanced', useWab: false } as any)
+        service.setPasswordRetriever(async () => '')
+        service.setRecoveryKeySaver(async () => true)
+        await service.initialize()
+        const ump = service.managers.walletManager.UMPTokenInteractor
+        const expected = new Set({ mainnet: DEFAULT_SLAP_TRACKERS, testnet: DEFAULT_TESTNET_SLAP_TRACKERS, teratestnet: DEFAULT_TTN_SLAP_TRACKERS }[networkPreset])
+        for (const action of [
+          () => ump.findByPresentationKeyHash(Array(32).fill(0)),
+          () => ump.broadcaster.findInterestedHosts()
+        ]) {
+          probe.mockClear()
+          // No providers are advertised. Stop at discovery, before any submission.
+          await action().catch(() => {})
+          const hosts = probe.mock.calls.map(([host]) => host)
+          expect(hosts.length).toBeGreaterThan(0)
+          expect(new Set(hosts)).toEqual(expected)
+        }
+      } finally {
+        service.managers.walletManager?.destroy()
+        probe.mockRestore()
+      }
+    }
+  )
+
+  it('leaves a legacy TTN wallet available without contacting the inherited relay', async () => {
+    for (const [messageBoxUrl, useMessageBox, expected] of [
+      ['https://messagebox.bsvblockchain.tech', true, false], ['https://ttn.example.org', true, true],
+      ['https://ttn.example.org', false, false]
+    ] as const) {
+      const bytes = Array.from(new TextEncoder().encode(JSON.stringify({ network: 'ttn', messageBoxUrl, useMessageBox })))
+      expect(bytes.length).toBeLessThan(128)
+      stored.snapshot = Utils.toBase64([3, bytes.length, ...bytes, 7, 8, 9])
+      const service = new WalletService()
+      service.restoreConfigFromSnapshot()
+      expect(service.useMessageBox).toBe(expected)
+      expect(service.getSnapshot().networkSettings.ttn).toMatchObject({ messageBoxUrl, useMessageBox: expected })
+      await expect(service.updateMessageBoxUrl('')).rejects.toThrow('TeraTestNet')
+      expect(service.messageBoxUrl).toBe(messageBoxUrl)
+    }
+  })
+
   it('restores unset saved Message Box URLs with the default and honors explicit disable', () => {
     for (const messageBoxUrl of [undefined, null, '', ' \t ']) {
       for (const useMessageBox of [undefined, false]) {

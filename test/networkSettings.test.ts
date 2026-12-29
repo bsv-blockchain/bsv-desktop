@@ -18,6 +18,22 @@ describe('network service preferences', () => {
     expect(frontend.defaultNetworkSettings('ttn').arcadeUrl).toBe('https://arcade-v2-ttn-us-1.bsvblockchain.tech')
   })
 
+  it('keeps TTN messaging off without a separate service and never replaces a saved server', () => {
+    for (const config of [frontend, backend]) {
+      expect(config.defaultNetworkSettings('ttn').useMessageBox).toBe(false)
+      for (const messageBoxUrl of ['', config.DEFAULT_MESSAGE_BOX_URL, 'https://MESSAGEBOX.BSVBLOCKCHAIN.TECH.:443/path', 'http://other.example']) {
+        const restored = config.restoreNetworkSettings({ ttn: { messageBoxUrl, useMessageBox: true } })
+        expect(restored.ttn.useMessageBox).toBe(false)
+        expect(restored.main.useMessageBox).toBe(true)
+      }
+      const messageBoxUrl = 'https://ttn.example.org'
+      for (const useMessageBox of [false, true]) {
+        const settings = config.restoreNetworkSettings({ ttn: { messageBoxUrl, useMessageBox } })
+        expect(settings.ttn).toMatchObject({ messageBoxUrl, useMessageBox })
+      }
+    }
+  })
+
   it('requires explicit TSTN services rather than using another test network', () => {
     expect(frontend.defaultNetworkSettings('tstn').arcadeUrl).toBe('')
     expect(() => frontend.normalizeNetworkSettings('tstn', {})).toThrow('Arcade URL is required')

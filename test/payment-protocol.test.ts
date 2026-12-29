@@ -3,7 +3,7 @@ import { PeerPayClient } from '@bsv/message-box-client'
 import { acceptVerifiedPayment, paymentBody } from '../src/lib/services/peerPayNotice'
 import { AuthFetch } from '@bsv/sdk/auth/clients/AuthFetch'
 import { PeerPayManager } from '../src/lib/services/PeerPayManager'
-import { Beef, P2PKH, PrivateKey, Transaction, UnlockingScript, Utils } from '@bsv/sdk'
+import { Beef, DEFAULT_SLAP_TRACKERS, DEFAULT_TESTNET_SLAP_TRACKERS, DEFAULT_TTN_SLAP_TRACKERS, HTTPSOverlayLookupFacilitator, P2PKH, PrivateKey, Transaction, UnlockingScript, Utils } from '@bsv/sdk'
 import { encodeAnswerCode, encodeOfferCode } from '@bsv/webrtpay'
 import { identityKey, parsePaymentTarget, peerPayLink, validAmount } from '../src/lib/pages/Dashboard/Payments/paymentProtocol'
 import { deliverMessageBoxPayment, prepareMessageBoxPayment, prepareRoutedPayment, redeliverReceipt, relayed, resolvePaymentHost, canShareReceipt } from '../src/lib/pages/Dashboard/Payments/messageBoxPayments'
@@ -129,6 +129,7 @@ describe('delivery to the recipient’s inbox', () => {
   it('uses an explicit recipient route without a mainnet lookup, including on test networks', async () => {
     const client = lookup(host)
     await expect(resolvePaymentHost(client, key, undefined, 'ttn')).rejects.toThrow()
+    await expect(resolvePaymentHost(client, key, host, 'ttn')).rejects.toThrow()
     await expect(resolvePaymentHost(client, key, remote, 'ttn')).resolves.toBe(remote)
     expect(client.queryAdvertisements).not.toHaveBeenCalled()
     for (const bad of ['http://127.0.0.1', 'https://10.1.0.2', 'https://localhost', 'https://[::1]', 'https://inbox.lan', remote + '/?x=y']) {
@@ -215,6 +216,50 @@ describe('relay retry after the first send', () => {
 })
 
 describe('PeerPay transport policy', () => {
+  it.each([['main', 'mainnet'], ['test', 'testnet'], ['ttn', 'teratestnet']] as const)(
+    'uses only the selected directory on %s, including after changing servers', async (chain, preset) => {
+      const lookup = vi.spyOn(HTTPSOverlayLookupFacilitator.prototype, 'lookup').mockResolvedValue({ type: 'output-list', outputs: [] })
+      try {
+        const manager = new PeerPayManager(() => chain)
+        const wallet = walletMock()
+        const trackers = { main: DEFAULT_SLAP_TRACKERS, test: DEFAULT_TESTNET_SLAP_TRACKERS, ttn: DEFAULT_TTN_SLAP_TRACKERS }
+        for (const url of ['https://inbox.example.org', 'https://other.example.org']) {
+          lookup.mockClear()
+          if (manager.getSnapshot().peerPayClient) await manager.replaceClient(wallet, url, 'wallet')
+          else await manager.createClient(wallet, url, 'wallet')
+          const hosts = lookup.mock.calls.map(([host]) => host)
+          expect(hosts.length).toBeGreaterThan(0)
+          expect(new Set(hosts)).toEqual(new Set(trackers[chain]))
+          expect(manager.getSnapshot().peerPayClient).toMatchObject({ networkPreset: preset })
+        }
+        expect(wallet.createAction).not.toHaveBeenCalled()
+      } finally { lookup.mockRestore() }
+    }
+  )
+
+  it('cannot start TTN registration through an inherited default or authorize a stale client', async () => {
+    let active: 'ttn' | 'main' = 'ttn'
+    const manager = new PeerPayManager(() => active)
+    const wallet = walletMock()
+    const lookups = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+    try {
+      await manager.createClient(wallet, host, 'wallet')
+      expect(lookups).not.toHaveBeenCalled()
+      expect(manager.getSnapshot().peerPayClient).toBeNull()
+      const explicit = 'https://ttn.example.org'
+      await manager.replaceClient(wallet, explicit, 'wallet')
+      const relay = manager.getSnapshot().peerPayClient!
+      expect(await relay['chainReader']!()).toBe('ttn')
+      active = 'main'
+      await expect(relay['chainReader']!()).rejects.toThrow()
+      await expect(manager.anointCurrentHost(explicit)).rejects.toThrow()
+      expect(lookups).toHaveBeenCalledOnce()
+      await manager.createClient(wallet, host, 'wallet')
+      expect(manager.getSnapshot().peerPayClient).toMatchObject({ networkPreset: 'mainnet' })
+      expect(wallet.createAction).not.toHaveBeenCalled()
+    } finally { lookups.mockRestore() }
+  })
+
   it('refuses HTTP payment on the real client through send, recovery, acknowledgment and host changes', async () => {
     const relay = 'https://receive.example.org'
     const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])

@@ -70,7 +70,7 @@ import { ALL_DIRECT_PAY_SETTINGS_KEYS, loadDirectPaySettings } from '../utils/di
 import { KEPT_DIRECT_PAYMENTS_PREFIX } from '../pages/Dashboard/Payments/directPayments'
 import type { LoginType, WABConfig } from '../WalletContext'
 import type { WalletProfile } from '../types/WalletProfile'
-import { defaultNetworkSettingsMap, isWalletNetwork, normalizeMessageBoxUrl, normalizeNetworkSettings, restoreNetworkSettings, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from '../networkConfig'
+import { defaultNetworkSettingsMap, isTtnMessageBox, isWalletNetwork, overlayPreset, normalizeMessageBoxUrl, normalizeNetworkSettings, restoreNetworkSettings, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from '../networkConfig'
 import { setWocEndpoints } from '../utils/woc'
 import { isHttpBridgePaused, setHttpBridgePaused, walletChangeBlocker } from './httpBridgeSession'
 import { clearWalletForHttpRoute } from '../../onWalletReady'
@@ -205,7 +205,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
   private _selectedStorageUrl = ''
   private _messageBoxUrl = MESSAGEBOX_HOST
   private _useRemoteStorage = false
-  private _useMessageBox = true
+  private _useMessageBox = DEFAULT_CHAIN !== 'ttn'
   private _backupStorageUrls: string[] = []
   private _adminOriginator = ADMIN_ORIGINATOR
   /** Profiles of a modern recovery-phrase wallet (m/0'/n'). Saved in the snapshot config. */
@@ -237,7 +237,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
   constructor() {
     super()
     this.permissionQueue = new PermissionQueueManager()
-    this.peerPay = new PeerPayManager()
+    this.peerPay = new PeerPayManager(() => this._selectedNetwork)
     this.directPay = new DirectPayManager()
     this.messageBoxReceiver = new MessageBoxAutoReceiver()
 
@@ -376,7 +376,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._selectedStorageUrl = trimmedStorageUrl
       this._messageBoxUrl = trimmedMessageBoxUrl
       this._useRemoteStorage = useRemoteStorage || false
-      this._useMessageBox = useMessageBox ?? true
+      this._useMessageBox = useMessageBox !== false && (network !== 'ttn' || isTtnMessageBox(trimmedMessageBoxUrl))
       this._captureSelectedNetworkSettings()
       setWocEndpoints(this._networkSettings)
 
@@ -426,7 +426,8 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       this._useRemoteStorage = config.useRemoteStorage !== undefined
         ? config.useRemoteStorage
         : !!config.storageUrl
-      this._useMessageBox = config.useMessageBox ?? this._networkSettings[this._selectedNetwork].useMessageBox ?? true
+      const enabled = config.useMessageBox ?? config.networkSettings?.[this._selectedNetwork]?.useMessageBox ?? true
+      this._useMessageBox = enabled && (this._selectedNetwork !== 'ttn' || isTtnMessageBox(this._messageBoxUrl))
       this._backupStorageUrls = config.backupStorageUrls || []
       // Profiles saved before each had its own network run on the wallet's network. The open
       // profile always runs on the network the snapshot opens (config.network), as older versions expect.
@@ -497,6 +498,9 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
    */
   async applyNetworkSettings(network: WalletNetwork, settings: NetworkSettings): Promise<void> {
     const resolved = normalizeNetworkSettings(network, settings)
+    if (network === 'ttn' && settings.useMessageBox && !resolved.useMessageBox) {
+      throw new Error('Enter the HTTPS address of your TeraTestNet Message Box or turn it off.')
+    }
     if (isHttpBridgePaused() || this._switchingNetwork || this._initInFlight || this._lifecycle !== 'ready' || !this._wallet) {
       throw new Error('Wait for the wallet to finish opening before changing networks.')
     }
@@ -707,7 +711,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     this._emitState()
 
     try {
-      const networkPreset = this._selectedNetwork === 'main' ? 'mainnet' : 'testnet'
+      const networkPreset = overlayPreset(this._selectedNetwork, 'testnet')
       const resolver = new LookupResolver({ networkPreset })
       const broadcaster = new SHIPBroadcaster(['tm_users'], { networkPreset })
 
@@ -1433,6 +1437,9 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
   async updateMessageBoxUrl(url: string): Promise<void> {
     const trimmedUrl = normalizeMessageBoxUrl(url)
+    if (this._selectedNetwork === 'ttn' && !isTtnMessageBox(trimmedUrl)) {
+      throw new Error('Enter the HTTPS address of your TeraTestNet Message Box.')
+    }
 
     this._messageBoxUrl = trimmedUrl
     this._useMessageBox = true

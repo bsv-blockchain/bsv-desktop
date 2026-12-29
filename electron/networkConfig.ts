@@ -42,7 +42,7 @@ export function defaultNetworkSettings(chain: WalletNetwork): NetworkSettings {
       ? `https://api.whatsonchain.com/v1/bsv/${chain}`
       : chain === 'ttn' ? 'https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test' : '',
     messageBoxUrl: DEFAULT_MESSAGE_BOX_URL,
-    useMessageBox: true,
+    useMessageBox: chain !== 'ttn',
     storageUrl: '',
     backupStorageUrls: [],
     mandalaOverlays: [],
@@ -67,6 +67,15 @@ function serviceUrl(value: unknown, label: string, required: boolean): string {
 }
 export function normalizeMessageBoxUrl(value?: string | null): string {
   return serviceUrl(value ?? '', 'Message Box URL', false) || DEFAULT_MESSAGE_BOX_URL
+}
+// Older profiles inherited the association's main relay on every chain.
+// Keep the saved address, but don't start a TTN client until one is chosen.
+export function isTtnMessageBox(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
+      url.hostname.replace(/\.+$/, '') !== new URL(DEFAULT_MESSAGE_BOX_URL).hostname
+  } catch { return false }
 }
 export const MAX_MANDALA_OVERLAYS = 4
 const IDENTITY_KEY = /^0[23][0-9a-f]{64}$/
@@ -108,13 +117,14 @@ export function normalizeMandalaOverlays(value: unknown, strict: boolean): Manda
 export function normalizeNetworkSettings(chain: WalletNetwork, settings: Partial<NetworkSettings>, requireServices = true): NetworkSettings {
   if (!isWalletNetwork(chain)) throw new Error('Choose a supported BSV network')
   const merged = { ...defaultNetworkSettings(chain), ...settings }
+  const messageBoxUrl = normalizeMessageBoxUrl(merged.messageBoxUrl)
   if (!Array.isArray(merged.backupStorageUrls)) throw new Error('Backup storage settings are invalid')
   return {
     arcadeUrl: serviceUrl(merged.arcadeUrl, 'Arcade URL', requireServices),
     chaintracksUrl: serviceUrl(merged.chaintracksUrl, 'ChainTracks URL', requireServices),
     whatsOnChainUrl: serviceUrl(merged.whatsOnChainUrl, 'Address explorer API URL', false),
-    messageBoxUrl: normalizeMessageBoxUrl(merged.messageBoxUrl),
-    useMessageBox: merged.useMessageBox !== false,
+    messageBoxUrl,
+    useMessageBox: settings.useMessageBox !== false && (chain !== 'ttn' || isTtnMessageBox(messageBoxUrl)),
     storageUrl: serviceUrl(merged.storageUrl, 'Wallet storage URL', false),
     backupStorageUrls: merged.backupStorageUrls.map(url => url === 'LOCAL_STORAGE' ? url : serviceUrl(url, 'Backup storage URL', true)),
     mandalaOverlays: normalizeMandalaOverlays(merged.mandalaOverlays, requireServices),

@@ -10,6 +10,7 @@
 
 import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
 import type { CreateActionArgs, WalletInterface } from '@bsv/sdk'
+import { isTtnMessageBox, overlayPreset, type WalletNetwork } from '../networkConfig'
 import { bindPaymentInbox } from './peerPayNotice'
 import { EventEmittable } from './EventEmittable'
 
@@ -84,7 +85,10 @@ type PeerPayEvents = {
 }
 
 export class PeerPayManager extends EventEmittable<PeerPayEvents> {
+  constructor(private readonly currentChain: () => WalletNetwork = () => 'main') { super() }
+
   private _client: PeerPayClient | null = null
+  private _chain?: WalletNetwork
   private _host = ''
   private _lookup = 0
   private _submitted = false
@@ -115,14 +119,23 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
     adminOriginator: string
   ): Promise<void> {
     if (!walletForPeerPay || !messageBoxUrl) return
+    const chain = this.currentChain()
+    if (this._client && this._chain !== chain) await this.suspendClient()
+    if (chain !== this.currentChain() || (chain === 'ttn' && !isTtnMessageBox(messageBoxUrl))) return
 
     // Idempotency guard — eliminates the duplicate creation race
     if (this._client) return
 
     try {
       console.log('[PeerPayManager] Creating PeerPayClient...')
+      const current = (): boolean => client === this._client && chain === this.currentChain()
       const client: PeerPayClient = new PeerPayClient({
-        walletClient: guardRegistration(walletForPeerPay, adminOriginator, () => client === this._client),
+        walletClient: guardRegistration(walletForPeerPay, adminOriginator, current),
+        networkPreset: overlayPreset(chain, 'mainnet'),
+        currentNetwork: async () => {
+          if (!current() || chain === 'tstn') throw new Error('Check the active wallet network.')
+          return chain
+        },
         messageBoxHost: messageBoxUrl,
         enableLogging: true,
         originator: adminOriginator,
@@ -135,6 +148,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
 
       // Don't anoint here: it creates a transaction and needs spending
       // authorization. The user anoints explicitly via anointCurrentHost().
+      this._chain = chain
       this._client = client
       this._emitChanged()
 
@@ -163,7 +177,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
   async anointCurrentHost(messageBoxUrl: string): Promise<void> {
     const client = this._client
     const host = messageBoxUrl.replace(/\/+$/, '')
-    if (!client || host !== this._host) throw new Error('The receiving service changed. Refresh before continuing.')
+    if (!client || this._chain !== this.currentChain() || host !== this._host) throw new Error('The receiving service changed. Refresh before continuing.')
     if (this._anointmentLoading) throw new Error('Already checking your receiving service.')
     this._anointmentLoading = true
     this._emitChanged()
@@ -246,6 +260,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
 
   /** Reset all state without revoking (used on logout). */
   reset() {
+    this._chain = undefined
     this._host = ''
     this._submitted = false
     this._unresolved = false
@@ -265,7 +280,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
   private async _checkAnointmentStatus(messageBoxUrl: string): Promise<void> {
     const client = this._client
     const registrations = this._registrations
-    if (!client || !registrations || messageBoxUrl.replace(/\/+$/, '') !== this._host) return
+    if (!client || this._chain !== this.currentChain() || !registrations || messageBoxUrl.replace(/\/+$/, '') !== this._host) return
     const lookup = ++this._lookup
     try {
       const identityKey = await client.getIdentityKey()

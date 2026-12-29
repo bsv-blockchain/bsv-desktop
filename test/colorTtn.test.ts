@@ -262,19 +262,36 @@ describe('TTN 1Color panel', () => {
       issueOrSend(wallet(sender, {createAction: async () => { throw error; }}),
         key, '5', send ? { holding, recipient: target } : undefined);
     await expect(request(Error(message))).rejects.toThrow(
-      'Nothing was charged. Add at least 76 TTN sats to this profile for fees, then try again.'
+      'Nothing was charged. This profile needed at least 76 TTN sats more for fees. Top up only if needed. Quit and reopen the wallet before reviewing this transfer.'
     );
     await expect(request(Object.assign(Error('Not enough'), {
       code: 'WERR_INSUFFICIENT_FUNDS', moreSatoshisNeeded: 1,
-    }), false)).rejects.toThrow('Add at least 1 TTN sat to this profile for fees');
+    }), false)).rejects.toThrow('This profile needed at least 1 TTN sat more for fees');
     for (const error of [
       Error('Insufficient funds reported after submission'),
       Object.assign(Error(message), { txid: '12'.repeat(32) }),
       Object.assign(Error(message), { code: 'WERR_BROADCAST_UNAVAILABLE' }),
       Error('Lost reply while sending'),
+      Object.assign(Error('BRC-207: insufficient spendable balance of ' + id), {
+        code: 'WERR_BROADCAST_UNAVAILABLE', txid: '12'.repeat(32),
+      }),
     ]) {
       await expect(request(error)).rejects.toBe(error);
     }
+  });
+
+  it('gives inventory guidance when a visible token cannot be selected, without replaying the request', async () => {
+    const key = await checkedIdentity(wallet(sender));
+    const target = await checkedIdentity(wallet(recipient));
+    const failed = vi.fn(async () => {
+      throw Error('BRC-207: insufficient spendable balance of ' + id);
+    });
+    const request = issueOrSend(wallet(sender, {createAction: failed}), key, '5', {
+      holding: { id, units: 17n }, recipient: target,
+    });
+    await expect(request).rejects.toThrow(/17 units.*reserved.*Activity.*refresh/);
+    await expect(request).rejects.not.toThrow(/BRC-207|Nothing was charged|try again|[a-f0-9]{64}/);
+    expect(failed).toHaveBeenCalledOnce();
   });
 
   it('rejects invalid amounts, self-payment, and insufficient balance before funding', async () => {

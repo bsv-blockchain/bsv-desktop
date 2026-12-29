@@ -38,3 +38,7 @@ export function connectInvoice(
   provider: ColorOverlayProvider,
   asset: string
 ): Promise<Session>;
+
+export function receiptHistory(
+  wallet: WalletInterface, identity: string, txid: string, basket: string, script: number[]
+): Promise<() => Promise<boolean>>;

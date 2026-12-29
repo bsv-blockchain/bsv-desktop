@@ -614,6 +614,26 @@ async function hasCredit(storage, txid, basket, userId, script) {
   return true;
 }
 
+// Native transfer codes and invoice credits must agree on a previously
+// recorded outpoint, even when reserved or spent since the original credit.
+export async function receiptHistory(wallet, id, txid, basket, script) {
+  const { storage } = wallet;
+  const store = activeStore(storage);
+  const auth = await storage.getAuth(true);
+  const check = async () => {
+    const current = await storage.getAuth(true);
+    yes(wallet.chain === 'ttn' && wallet.storage === storage && activeStore(storage) === store &&
+      Number.isSafeInteger(auth.userId) && auth.userId > 0 && current.userId === auth.userId &&
+      auth.identityKey === id && current.identityKey === id, reviewCredit);
+  };
+  return async () => {
+    await check();
+    const exists = await hasCredit(storage, txid, basket, auth.userId, script);
+    await check();
+    return exists;
+  };
+}
+
 // The signed template, destination and inputs were verified by collectOnce.
 // Bind recovery to the same authenticated local wallet and its complete history,
 // including a payment no longer present on the first page of spendable assets.

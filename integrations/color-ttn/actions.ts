@@ -46,6 +46,7 @@ export type Transfer = {
   code?: string;
   pending?: PendingAdmission;
   review?: true;
+  alreadyReceived?: true;
 };
 
 // Once a signer returns a review result, a second action could pay twice.
@@ -306,15 +307,78 @@ export function parseTransfer(text: string) {
   return { id, txid, sender, prefix, suffix, units: unitsFrom(amount) };
 }
 
+const receiving = new Set<string>();
+const checkReceipt = 'Check this transfer in Activity. You can reopen the same code without requesting another payment.';
+
 export async function receive(
   wallet: WalletInterface,
   key: string,
   provider: ColorOverlayProvider,
   code: string,
-  settle = false
+  settle = false,
+  local?: WalletInterface
 ): Promise<Transfer> {
-  const { id, txid, sender, prefix, suffix, units } = parseTransfer(code);
-  await checkProfile(wallet, key);
+  const transfer = parseTransfer(code);
+  const { id, txid, sender, prefix, suffix, units } = transfer;
+  if (!settle) {
+    await checkProfile(wallet, key);
+    return acceptTransfer(wallet, provider, transfer);
+  }
+
+  // The raw wallet supplies authenticated, durable history and the receiving
+  // key. Only the permission manager may actually credit a new payment.
+  if (!local || sender === key) throw Error('Open the original local TTN receiving wallet.');
+  const process = async (): Promise<Transfer> => {
+    await checkProfile(wallet, key);
+    await checkProfile(local, key);
+    const { publicKey } = await local.getPublicKey({
+      protocolID: colorProtocolID(id, prefix, suffix), keyID: COLOR_KEY_ID,
+      counterparty: sender, forSelf: true,
+    });
+    const script = new OneColor().lock(id, units, Hash.hash160(Utils.toArray(publicKey, 'hex')));
+    const { receiptHistory } = await import('./epicColor.mjs');
+    const recorded = await receiptHistory(local, key, txid, assetBasket(id, 'value'), script.toBinary());
+    const prior = async (): Promise<Transfer> => {
+      // The credit may have committed just before an interrupted release.
+      // Finish only the original guard, without another internalization.
+      if ((await window.electronAPI.colorGuard.held(key, 'ttn')).includes(txid)) {
+        const history = await provider.admission(id, [txid + '.0']);
+        if (history.outputs.length !== 1 || history.outputs[0].outputIndex !== 0) {
+          throw Error('Already received. Check Activity for the original transfer.');
+        }
+        const tx = Transaction.fromBEEF(history.outputs[0].beef, txid);
+        if (tx.id('hex') !== txid || tx.outputs[0]?.lockingScript.toHex() !== script.toHex()) {
+          throw Error('Check the original transfer in Activity.');
+        }
+        await settleTtn(key, provider, id, tx).catch(() => { throw Error(checkReceipt); });
+      }
+      return { id, txid, units, alreadyReceived: true };
+    };
+    if (await recorded()) return prior();
+    return acceptTransfer(wallet, provider, transfer, {
+      key, script: script.toHex(), recorded, prior,
+    });
+  };
+  // Separate windows can paste the same transfer. Re-read history inside
+  // the lock so only one caller reaches internalizeAction.
+  const lock = 'ttn-receive:' + key + ':' + txid;
+  if (receiving.has(lock)) throw Error('This wallet is checking the transfer.');
+  receiving.add(lock);
+  try {
+    return await (typeof navigator !== 'undefined' && navigator.locks
+      ? navigator.locks.request(lock, process)
+      : process());
+  } finally {
+    receiving.delete(lock);
+  }
+}
+
+async function acceptTransfer(
+  wallet: WalletInterface,
+  provider: ColorOverlayProvider,
+  { id, txid, sender, prefix, suffix, units }: ReturnType<typeof parseTransfer>,
+  local?: { key: string; script: string; recorded(): Promise<boolean>; prior(): Promise<Transfer> }
+): Promise<Transfer> {
   const found = await provider.spendability(id, [txid + '.0']);
   if (found.outputs.length !== 1 || found.outputs[0].outputIndex !== 0) {
     throw Error('The transfer is spent or unavailable on the TTN overlay.');
@@ -323,6 +387,7 @@ export async function receive(
   const token = readValue(tx.outputs[0].lockingScript, txid, 0);
   if (
     tx.id('hex') !== txid ||
+    (local && tx.outputs[0]?.lockingScript.toHex() !== local.script) ||
     token?.assetId !== id ||
     token.deploy ||
     token.role !== 'value' ||
@@ -336,6 +401,10 @@ export async function receive(
     derivationSuffix: suffix,
     senderIdentityKey: sender,
   });
+  if (local) {
+    await checkProfile(wallet, local.key);
+    if (await local.recorded()) return local.prior();
+  }
   const result = await wallet.internalizeAction(
     {
       tx: tx.toAtomicBEEF(),
@@ -351,7 +420,10 @@ export async function receive(
     originator
   );
   if (!result.accepted) throw Error('The wallet did not accept this transfer.');
-  if (settle) await settleTtn(key, provider, id, tx);
+  if (local) {
+    if (!(await local.recorded())) throw Error('Check the original transfer in Activity.');
+    await settleTtn(local.key, provider, id, tx).catch(() => { throw Error(checkReceipt); });
+  }
   return { id, txid, units };
 }
 

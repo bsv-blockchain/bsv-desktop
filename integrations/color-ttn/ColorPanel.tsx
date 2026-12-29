@@ -204,7 +204,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     const operator = createColorProvider(overlayUrl, fetcher);
     let result: Transfer;
     if (mode === 'Receive') {
-      result = await receive(wallet, key, operator, code, true);
+      result = await receive(wallet, key, operator, code, true, account?.wallet);
       setCode('');
     } else if (mode === 'Send') {
       if (!holding) throw Error('Select an asset.');
@@ -223,7 +223,8 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
         return;
       }
     }
-    const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Sent' : 'Accepted';
+    const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Sent'
+      : result.alreadyReceived ? 'Already received' : 'Accepted';
     await showReceipt({ ...result, title });
   }
 
@@ -232,7 +233,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     if (result.pending || result.review) return;
     setSelected(result.id);
     setAssets([]);
-    setMode('Send');
+    if (!result.alreadyReceived) setMode('Send');
     try {
       setAssets(await holdings(wallet));
     } catch {
@@ -533,6 +534,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
             {receipt.review ? 'Review required for' : receipt.pending ? 'Signed' : receipt.title}{' '}
             {quantity(receipt.units)} · {short(receipt.id)}
           </strong>
+          {receipt.alreadyReceived && <small>No units were added this time.</small>}
           {receipt.review && (
             <small role="alert">
               The wallet signed this transaction but could not verify broadcast. Do not send again.

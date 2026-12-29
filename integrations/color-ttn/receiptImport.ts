@@ -1,5 +1,6 @@
 import {
   Beef,
+  Hash,
   P2PKH,
   PrivateKey,
   PublicKey,
@@ -9,6 +10,7 @@ import {
 } from '@bsv/sdk';
 import type { Wallet } from '@bsv/wallet-toolbox-client';
 import { isLocalStoreActive } from '../../src/lib/services/localStoreActive';
+import { defaultNetworkSettings } from '../../src/lib/networkConfig';
 import { checkedIdentity } from './actions';
 import { isTtnColorBridgeEnabled } from './bridge';
 
@@ -21,6 +23,71 @@ const anyone = new PrivateKey(1).toPublicKey().toString();
 const maximum = 2 * 1024 * 1024;
 function check(value: unknown): asserts value {
   if (!value) throw Error(badReceipt);
+}
+
+// Toolbox's normalized UTXO response does not distinguish an omitted pending
+// spend flag from an explicit negative. Read the same /unspent/all service
+// directly, pinned to the TTN default, without accepting that ambiguity.
+const unavailable =
+  'TTN couldn’t confirm this deposit is still available. Nothing was added. Check Activity or reopen the receipt later.';
+async function currentOutput(
+  wallet: WalletInterface,
+  coin: { txid: string; index: number; amount: number; script: string; height: number },
+) {
+  const start = Date.now();
+  const signal = AbortSignal.timeout(15_000);
+  const read = async (path: string) => {
+    const sent = Date.now();
+    const response = await fetch(defaultNetworkSettings('ttn').whatsOnChainUrl + path, {
+      signal,
+      cache: 'no-store',
+      redirect: 'error',
+      credentials: 'omit',
+    });
+    const time = Date.parse(response.headers.get('date') ?? '');
+    check(
+      response.status === 200 &&
+        !response.redirected &&
+        time >= sent - 1000 &&
+        time <= Date.now() + 1000 &&
+        (response.headers.get('age') ?? '0') === '0',
+    );
+    return response.json();
+  };
+  const { height } = await wallet.getHeight({});
+  check(Number.isSafeInteger(height) && height >= coin.height);
+  const { header } = await wallet.getHeaderForHeight({ height });
+  check(/^[a-fA-F0-9]{160}$/.test(header));
+  const raw = Utils.toArray(header, 'hex');
+  const seconds = new DataView(new Uint8Array(raw).buffer).getUint32(68, true);
+  check(Math.abs(Date.now() / 1000 - seconds) < 7200);
+  const hash = Utils.toHex(Hash.hash256(raw).reverse());
+  const tip = async () => {
+    const info = await read('/chain/info');
+    check(info.chain === 'teratestnet' && info.blocks === height && info.bestblockhash === hash);
+  };
+  await tip();
+  const script = Utils.toHex(Hash.sha256(Utils.toArray(coin.script, 'hex')).reverse());
+  const data = await read('/script/' + script + '/unspent/all');
+  check(data.script === script && Array.isArray(data.result));
+  const rows = data.result.filter(
+    (r: { tx_hash: string; tx_pos: number }) =>
+      r.tx_hash.toLowerCase() === coin.txid && Number(r.tx_pos) === coin.index,
+  );
+  const [out] = rows;
+  check(
+    rows.length === 1 &&
+      out.tx_hash === coin.txid &&
+      out.tx_pos === coin.index &&
+      out.status === 'confirmed' &&
+      out.height === coin.height &&
+      out.value === coin.amount &&
+      (out.hex === undefined || out.hex === coin.script) &&
+      out.isSpentInMempoolTx === false,
+  );
+  await tip();
+  check(!signal.aborted && Date.now() >= start && Date.now() - start <= 15_000);
+  return { hash, start };
 }
 
 async function decode(wallet: WalletInterface, identity: string, text: string) {
@@ -117,34 +184,57 @@ async function decode(wallet: WalletInterface, identity: string, text: string) {
       outputIndex: outputIndex as number,
     },
     output,
-    async record() {
+    async available() {
+      return currentOutput(wallet, { txid, index: outputIndex, amount, script, height }).catch(
+        () => {
+          throw Error(unavailable);
+        },
+      );
+    },
+    async record(reviewed: { hash: string; start: number }) {
+      const current = await this.available();
       check(
         raw.chain === 'ttn' &&
           isTtnColorBridgeEnabled('ttn') &&
           isLocalStoreActive(raw.storage) &&
           (await checkedIdentity(wallet)) === identity,
       );
-      const result = await wallet.internalizeAction({
-        tx: proof,
-        description: 'Received BSV at address',
-        labels: ['legacy', 'inbound', address, 'ts:' + Date.now()],
-        outputs: [
-          {
-            outputIndex,
-            protocol: 'wallet payment',
-            paymentRemittance: { senderIdentityKey, derivationPrefix, derivationSuffix },
-          },
-        ],
-      });
-      const filed = await output();
-      check(
-        result.accepted &&
-          filed?.spendable &&
-          !filed.spentBy &&
-          filed.txid === txid &&
-          filed.satoshis === amount &&
-          filed.vout === outputIndex,
-      );
+      if (await output()) throw Error(checkActivity);
+      const now = Date.now();
+      if (
+        current.hash !== reviewed.hash ||
+        current.start < reviewed.start ||
+        now < current.start ||
+        now - current.start > 15_000 ||
+        now - reviewed.start > 60_000
+      ) {
+        throw Error(unavailable);
+      }
+      try {
+        const result = await wallet.internalizeAction({
+          tx: proof,
+          description: 'Received BSV at address',
+          labels: ['legacy', 'inbound', address, 'ts:' + Date.now()],
+          outputs: [
+            {
+              outputIndex,
+              protocol: 'wallet payment',
+              paymentRemittance: { senderIdentityKey, derivationPrefix, derivationSuffix },
+            },
+          ],
+        });
+        const filed = await output();
+        check(
+          result.accepted &&
+            filed?.spendable &&
+            !filed.spentBy &&
+            filed.txid === txid &&
+            filed.satoshis === amount &&
+            filed.vout === outputIndex,
+        );
+      } catch {
+        throw Error(checkActivity);
+      }
     },
   };
 }
@@ -157,7 +247,9 @@ export async function reviewDeposit(wallet: WalletInterface, identity: string, t
     if (await claim.output()) throw Error(checkActivity);
     return claim;
   };
-  const { view } = await inspect();
+  const initial = await inspect();
+  const { view } = initial;
+  const reviewed = await initial.available();
   let used = false;
   return {
     ...view,
@@ -168,9 +260,7 @@ export async function reviewDeposit(wallet: WalletInterface, identity: string, t
       try {
         const claim = await inspect();
         check(claim.view.address === view.address);
-        await claim.record().catch(() => {
-          throw Error(checkActivity);
-        });
+        await claim.record(reviewed);
       } finally {
         pending.delete(wallet);
       }

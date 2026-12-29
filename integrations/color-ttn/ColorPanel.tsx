@@ -277,6 +277,8 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
             <input type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
+              // Let the same receipt be chosen again after a missing or stale answer.
+              event.target.value = '';
               setDeposit(undefined);
               setImported('');
               void run(async () => {

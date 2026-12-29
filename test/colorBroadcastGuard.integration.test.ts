@@ -16,6 +16,7 @@ import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client'
 import { createColorModule } from '@bsv/color-permission-module'
 import { createIpcColorModuleStore } from '../src/lib/permissionModules/color/store'
 import { ColorStoreService } from '../electron/colorStore'
+import { createHash } from 'node:crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -395,8 +396,33 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     const deposit = { network: 'ttn', txid, atomicBEEF, senderIdentityKey, derivationPrefix, derivationSuffix, amount, outputIndex }
     const originalHeader = Array.from(Buffer.from(header, 'hex'))
     const subjectHeader = [...originalHeader.slice(0, 36), ...Buffer.from(txid, 'hex').reverse(), ...originalHeader.slice(68)]
+    const tipHeader = Buffer.from(header, 'hex')
+    tipHeader.writeUInt32LE(Math.floor(Date.now() / 1000), 68)
     vi.spyOn(storage.getServices(), 'getHeaderForHeight').mockImplementation(async (height) =>
-      height === 900 ? subjectHeader : originalHeader)
+      height === 900 ? subjectHeader : height === 1000 ? Array.from(tipHeader) : originalHeader)
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest()
+    const script = sha(Buffer.from(tx.outputs[0].lockingScript.toHex(), 'hex')).reverse().toString('hex')
+    const bestblockhash = sha(sha(tipHeader)).reverse().toString('hex')
+    const tip = {chain: 'teratestnet', blocks: 1000, bestblockhash}
+    const row = {tx_hash: txid, tx_pos: 0, height: 900, value: amount, status: 'confirmed', isSpentInMempoolTx: false}
+    const unspent = {script, result: [row]}
+    let answer: any = unspent, tipReads = 0, scriptReads = 0
+    let liveTip = tip, age = 0, status = 200, changeDuringRead = false
+    const base = 'https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test/'
+    const requests = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init).toMatchObject({cache:'no-store', redirect:'error', credentials:'omit'})
+      expect(init.method ?? 'GET').toBe('GET')
+      const isTip = url === base + 'chain/info'
+      if (isTip) tipReads++
+      else {
+        expect(url).toBe(base + 'script/' + script + '/unspent/all')
+        scriptReads++
+        if (changeDuringRead) liveTip = {...tip, blocks: tip.blocks + 1}
+      }
+      return new Response(JSON.stringify(isTip ? liveTip : answer), {status: isTip ? 200 : status,
+        headers:{ Date: new Date(Date.now() - age).toUTCString() }})
+    })
+    vi.stubGlobal('fetch', requests)
     const signed = vi.spyOn(wallet, 'signAction')
     const credit = vi.spyOn(wallet, 'internalizeAction')
     const shown = vi.fn(key => key === 'payment-address-dates-v1:' + identityKey + ':ttn' ? JSON.stringify([date]) : null)
@@ -435,12 +461,58 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     vi.stubEnv('VITE_COLOR_TTN', '0')
     await expect(review()).rejects.toThrow()
     vi.stubEnv('VITE_COLOR_TTN', '1')
+    // A confirmed receipt can still be spent remotely after review. A local
+    // absence and the internalizer's default spendable flag prove nothing.
+    for (const changed of [
+      { script, result: [] }, { script, result: [{...row, isSpentInMempoolTx: true}] },
+      { script, result: [{...row, isSpentInMempoolTx: undefined}] },
+      { script, result: [{...row, isSpentInMempoolTx: 'false'}] },
+      { script, result: [row, {...row, isSpentInMempoolTx: true}] },
+      { script: 'ab'.repeat(32), result: [row] }, { script, result: null },
+      ...[{tx_hash:'11'.repeat(32)}, {tx_pos:1}, {height:901}, {value:amount+1}, {status:'unconfirmed'},
+        {hex:'51'}].map(diff => ({script, result:[{...row, ...diff}]}))
+    ]) {
+      const approved = await review()
+      answer = changed
+      await expect(approved.importOnce()).rejects.toThrow(/Nothing was added/)
+      await expect(review()).rejects.toThrow(/Nothing was added/)
+      answer = unspent
+    }
+    const stale = await review()
+    age = 90_000
+    await expect(stale.importOnce()).rejects.toThrow(/Nothing was added/)
+    age = 0
+    const changedTip = await review()
+    liveTip = {...tip, bestblockhash: 'aa'.repeat(32)}
+    await expect(changedTip.importOnce()).rejects.toThrow(/Nothing was added/)
+    liveTip = tip
+    const movingTip = await review()
+    changeDuringRead = true
+    await expect(movingTip.importOnce()).rejects.toThrow(/Nothing was added/)
+    changeDuringRead = false
+    liveTip = tip
+    const expired = await review()
+    const later = Date.now() + 61_000
+    vi.useFakeTimers({toFake:['Date']})
+    try {
+      vi.setSystemTime(later)
+      await expect(expired.importOnce()).rejects.toThrow(/Nothing was added/)
+    } finally {
+      vi.useRealTimers()
+    }
+    status = 500
+    await expect(review()).rejects.toThrow(/Nothing was added/)
+    status = 200
+    expect(credit).not.toHaveBeenCalled()
+    expect((await wallet.listOutputs({basket: 'default'})).outputs).toEqual([])
+    scriptReads = tipReads = 0
     const first = await review(), simultaneous = await review()
     expect(first).toMatchObject({ amount, date, outputIndex, txid })
     expect(credit).not.toHaveBeenCalled()
     const imported = first.importOnce()
     await expect(simultaneous.importOnce()).rejects.toThrow()
     await imported
+    expect([scriptReads, tipReads]).toEqual([3, 6])
     await expect(review()).rejects.toThrow(/already/)
     await expect(first.importOnce()).rejects.toThrow()
     const outputs = await wallet.listOutputs({basket: 'default'})

@@ -79,6 +79,7 @@ import type { MandalaOverlaySetting } from '../networkConfig'
 import { createIpcColorModuleStore } from './color/store'
 import { createColorConsentGate } from './color/consentGate'
 import { createAssetDisplayResolver, enrichConsentMessage } from './color/assetDisplay'
+import { bindIssuances, issuanceProvider } from '../../../integrations/color-ttn/deployments'
 import { studioTransfers } from '../../../integrations/color-ttn/studioTransfer'
 import { studioHost, nativeTransferHost, COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../../integrations/color-ttn/provider'
@@ -273,8 +274,9 @@ export function createHostColorModule (
   const store = d.createStore(context.identityKey, context.chain)
   const mandalaStorage = d.createMandalaStorage(context.identityKey, context.chain)
   const ledger: HostLedger = d.createHostLedger(mandalaStorage)
-  const provider = colorTrial && isTtnColorBridgeEnabled(context.chain)
-    ? createColorProvider(COLOR_TTN_BRIDGE)
+  const trial = colorTrial && isTtnColorBridgeEnabled(context.chain)
+  const provider = trial
+    ? issuanceProvider(context.identityKey, createColorProvider(COLOR_TTN_BRIDGE), storage.check)
     : d.createDefaultProvider({ chain: context.chain })
 
   // The lib is single-overlay: its journals, submit URL and K are module
@@ -307,11 +309,13 @@ export function createHostColorModule (
   })
 
   let module: ColorPermissionModule
+  let issuance: ReturnType<typeof bindIssuances> | undefined
+  const confirm = (app: string, message: string) => transfers.get(app)?.confirm(app, message, gate) ?? gate(app, message)
   try {
     module = d.createColorModule({
       wallet,
       provider,
-      requestTokenAccess: (app, message) => transfers.get(app)?.confirm(app, message, gate) ?? gate(app, message),
+      requestTokenAccess: (app, message) => issuance?.confirm(app, message, confirm) ?? confirm(app, message),
       store,
       profiles: {
         [MANDALA_PROFILE_ID]: d.createMandalaProfile({ overlays, ledger })
@@ -378,6 +382,10 @@ export function createHostColorModule (
 
   let hooks: PermissionsModule = module
   for (const scope of transfers.values()) hooks = scope.decorate(hooks)
+  issuance = trial
+    ? bindIssuances(wallet, context.identityKey, module, provider, storage.check, guard)
+    : undefined
+  if (issuance) hooks = issuance.decorate(hooks)
   const guarded = storageGuardedModule(module, storage, hooks)
   const forget = (event: Event) => {
     const origin = (event as CustomEvent<string>).detail
@@ -390,6 +398,7 @@ export function createHostColorModule (
   setColorLinkageOverlayKeys(guarded, () => (storage.last() ? overlayKeys : []))
   cleanups.set(guarded, () => {
     if (transfers.size) window.removeEventListener('studio-disconnect', forget)
+    issuance?.dispose()
     for (const scope of transfers.values()) scope.dispose()
     setColorLinkageOverlayKeys(guarded, undefined)
     try { unsubscribeHeld() } catch (e) { console.error('[color] held listener removal failed', e) }

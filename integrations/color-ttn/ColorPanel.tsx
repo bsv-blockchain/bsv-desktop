@@ -11,6 +11,7 @@ import {
   type Holding,
   type Transfer,
 } from './actions';
+import { issuanceRecovery } from './deployments';
 import RecoverTransfer from './RecoverTransfer';
 import { studioHost } from './bridge';
 import { createColorProvider } from './provider';
@@ -70,6 +71,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 
 export default function ColorPanel({ wallet, account, overlayUrl, fetcher, beginOperation }: Props) {
   const [key, setKey] = useState('');
+  const [pending, setPending] = useState<string[]>([]);
   const [assets, setAssets] = useState<Holding[]>([]);
   const [selected, setSelected] = useState('');
   const [mode, setMode] = useState<Mode>('Issue');
@@ -120,6 +122,30 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     }
   }
 
+  function recovery(current: string) {
+    if (!account) return;
+    const host = issuanceRecovery(account.wallet);
+    if (!host || current !== account.identity) {
+      throw Error('Reopen the issuing TTN profile and connect again.');
+    }
+    return host;
+  }
+
+  async function finish(txid: string) {
+    const current = await checkedIdentity(wallet);
+    const host = recovery(current);
+    if (!host || current !== key) throw Error('Return to the issuing TTN profile.');
+    let result: Transfer;
+    try {
+      result = await host.finish(txid);
+    } catch (cause) {
+      if (cause instanceof Error && cause.message.includes('Check Activity')) throw cause;
+      throw Error('Still waiting for confirmation. Refresh the balance and try finishing again.');
+    }
+    setPending((list) => list.filter((id) => id !== txid));
+    await showReceipt({ ...result, title: 'Issued' });
+  }
+
   async function connect() {
     const current = await checkedIdentity(wallet);
     if (key && key !== current) {
@@ -130,10 +156,18 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       setSelected('');
       setAssets([]);
     }
-    const list = await holdings(wallet);
+    setPending([]);
+    const host = recovery(current);
+    const saved = await host?.pending() ?? [];
+    setPending(saved);
     setKey(current);
-    setAssets(list);
-    if (!key && list.length) setMode('Send');
+    setAssets([]);
+    const list = await holdings(wallet);
+    const ids = await host?.pending(list) ?? saved;
+    setPending(ids);
+    const available = list.filter(({ id }) => !ids.includes(id.slice(0, 64)));
+    setAssets(available);
+    if (!key && available.length) setMode('Send');
   }
 
   async function submit() {
@@ -148,7 +182,17 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       result = await issueOrSend(wallet, key, amount, { holding, recipient: to }, operator);
       setTo('');
     } else {
-      result = await issueOrSend(wallet, key, supply, undefined, operator);
+      try {
+        result = await issueOrSend(wallet, key, supply, undefined, operator);
+      } catch (cause) {
+        const ids = await recovery(key)?.pending();
+        if (!ids?.length) throw cause;
+        setPending(ids);
+        if (cause instanceof Error && cause.message.includes('session')) {
+          throw Error('Keep this window open. The wallet could not save the signed issuance.');
+        }
+        return;
+      }
     }
     const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Sent' : 'Accepted';
     await showReceipt({ ...result, title });
@@ -219,9 +263,25 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
           overlay.
         </small>
       )}
+      {key && pending.length > 0 && (
+        <div className="ctresult" role="status">
+          <strong>Issuance pending</strong>
+          <span>The wallet already signed. Finish the original issuance without paying again.</span>
+          {pending.map((txid) => (
+            <div className="ctr" key={txid}>
+              <small title={txid}>{short(txid)}</small>
+              <button type="button" className="cta" disabled={busy}
+                aria-label={pending.length > 1 ? 'Finish issuance ' + short(txid) : undefined}
+                onClick={() => void run(() => finish(txid))}>
+                Finish issuance
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {key && !blocked && !receipt?.review && !receipt?.pending && (
         <>
-          <div className="ctr">
+          {(holding || !pending.length) && <div className="ctr">
             <strong>{holding ? quantity(holding.units) : 'No available units'}</strong>
             {assets.length > 1 && (
               <select
@@ -237,7 +297,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                 ))}
               </select>
             )}
-          </div>
+          </div>}
           {holding && <CopyField label="Asset ID" value={holding.id} />}
           <div className="ctr" role="group" aria-label="Token actions">
             {modes.map((item) => (
@@ -245,7 +305,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                 key={item}
                 type="button"
                 aria-pressed={mode === item}
-                disabled={busy || (item === 'Send' && !holding)}
+                disabled={busy || (item === 'Send' && !holding) || (item === 'Issue' && !!pending.length)}
                 onClick={() => {
                   setMode(item);
                   setError('');
@@ -273,7 +333,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
               </label>
               {preview()}
             </>
-          ) : mode === 'Issue' ? (
+          ) : mode === 'Issue' ? pending.length ? null : (
             <>
               <label>
                 Fixed supply
@@ -286,8 +346,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                 />
               </label>
               <small>
-                Creates a new test asset. Its supply cannot be increased. Pays a TTN network fee and
-                one carrier sat.
+                You can’t increase this supply later. Review fees and the full wallet debit before approving.
               </small>
             </>
           ) : (
@@ -301,7 +360,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                     value={to}
                     disabled={busy}
                     maxLength={66}
-                    placeholder="Paste the other wallet’s receiving key"
+                    placeholder="Paste receiving key"
                     onChange={(e) => setTo(e.target.value)}
                   />
                 </label>
@@ -322,7 +381,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
               </>
             )
           )}
-          {(mode !== 'Send' || holding) && (
+          {(mode !== 'Send' || holding) && (mode !== 'Issue' || !pending.length) && (
             <button
               className="cta"
               type="button"
@@ -342,7 +401,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       )}
       {key && !receipt?.pending && (
         <details>
-          <summary>Retry with a transfer code and signed BEEF</summary>
+          <summary>Recover a transfer from a file</summary>
           <p>
             Use the original receipt and signed BEEF to submit a held transaction. This never signs
             a second payment.
@@ -465,8 +524,9 @@ const styles = `
 .cttn :is(input,textarea,select,button) { background:#8a97ad14; color:inherit; padding:10px 12px;
   border:1px solid #8a97ad66; border-radius:10px; font:inherit; min-width:0; box-sizing:border-box }
 .cttn :is(input,textarea) { width:100%; font-size:15px; font-weight:400 }
+.cttn :is(input,textarea)::placeholder { color:inherit; opacity:.75 }
 .cttn input[readonly] { flex:1; font:13px ui-monospace,monospace }
-.cttn button { cursor:pointer; font-size:14px; font-weight:600 }
+.cttn button { min-height:44px; cursor:pointer; font-size:14px; font-weight:600 }
 .cttn button[aria-pressed] { flex:1 }
 .cttn button[aria-pressed=true],.cttn .cta { background:#3160bd; color:white }
 .cttn button:disabled { opacity:.55; cursor:default }

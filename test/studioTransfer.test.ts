@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Beef,
+  MerklePath,
   UnlockingScript,
   Hash,
   LockingScript,
@@ -21,6 +22,7 @@ import {
   createColorModule,
 } from '@bsv/color-permission-module';
 import { OneColor } from '@bsv/templates';
+import { bindIssuances, issuanceProvider, issuanceRecovery } from '../integrations/color-ttn/deployments';
 import { studioTransfers } from '../integrations/color-ttn/studioTransfer';
 import { receiptStore, recoverTransfers } from '../integrations/color-ttn/receipt';
 import { buildColorConsentView } from '../src/lib/permissionModules/color/consentView';
@@ -589,5 +591,288 @@ describe('Token Studio TTN recovery', () => {
     await expect(f.recover().file(key)).rejects.toThrow();
     f.data.set(key, 'altered');
     expect(await f.recover().list()).toEqual({ receipts: [], unresolved: 1 });
+  });
+});
+
+describe('TTN original issuance', () => {
+  it.each([
+    'missing input proof',
+    'mined subject',
+    'Studio, interrupted release',
+    'changed charges',
+  ])('finishes a signed deployment after restart exactly once with %s', async (kind) => {
+    const root = await mkdtemp(join(tmpdir(), 'color-recover-issue-'));
+    const openStore = () =>
+      createIpcColorModuleStore(sender, 'ttn', new ColorStoreService({ root }));
+    const coin = new P2PKH();
+    const funding = new Transaction();
+    funding.addOutput({ satoshis: 12, lockingScript: coin.lock(key.toAddress()) });
+    const tx = new Transaction();
+    const studio = kind.startsWith('Studio');
+    const mined = kind === 'mined subject';
+    const proven = (subject: Transaction) => {
+      const txid = subject.id('hex');
+      const bump = MerklePath.fromCoinbaseTxidAndHeight(txid, 44100);
+      return {
+        txid,
+        rawTx: subject.toBinary(),
+        merklePath: bump.toBinary(),
+        height: bump.blockHeight,
+        merkleRoot: bump.computeRoot(txid),
+      };
+    };
+    let corrupt = false;
+    const history = vi.fn(
+      async (
+        identity,
+        chain,
+        method,
+        [
+          {
+            partial: { txid },
+          },
+        ],
+      ) => {
+        expect([identity, chain]).toEqual([sender, 'ttn']);
+        const subject = txid === tx.id('hex');
+        expect(subject || txid === funding.id('hex')).toBe(true);
+        const action = { txid, isOutgoing: true, status: mined ? 'completed' : 'nosend' };
+        const result =
+          method === 'findTransactions'
+            ? [action]
+            : method === 'findProvenTxs'
+              ? subject
+                ? mined
+                  ? [proven(tx)]
+                  : []
+                : [{ ...proven(funding), ...(corrupt && { merkleRoot: '00'.repeat(32) }) }]
+              : [{ ...action, rawTx: tx.toBinary(), inputBEEF: new Beef().toBinary() }];
+        return { success: true, result };
+      },
+    );
+    vi.stubGlobal('window', { electronAPI: { storage: { callMethod: history } } });
+    let accepted = false;
+    let available: number[] = [];
+    let filed = '';
+    let held = true;
+    let denyRelease = studio;
+    let local = true;
+    const localCheck = async () => local;
+    const guard = {
+      held: async () => (held ? [tx.id('hex')] : []),
+      release: vi.fn(async (who, network, id) => {
+        expect([who, network, id]).toEqual([sender, 'ttn', tx.id('hex')]);
+        if (denyRelease) throw Error('Interrupted before release');
+        held = false;
+      }),
+    };
+    const lookup = async () => ({
+      type: 'output-list' as const,
+      outputs: accepted ? [{ outputIndex: 0, beef: available }] : [],
+    });
+    const submit = vi.fn(async (topics, beef) => {
+      expect(topics).toEqual(['tm_color']);
+      const original = Transaction.fromAtomicBEEF(beef);
+      expect(original.toHex()).toBe(tx.toHex());
+      expect(original.merklePath).toBeUndefined();
+      expect(original.inputs[0].sourceTransaction?.merklePath?.blockHeight).toBe(44100);
+      expect(Beef.fromBinaryStrict(beef).isValid(false)).toBe(true);
+      if (!accepted && !available.length) {
+        available = beef;
+        throw Error('offline');
+      }
+      expect(beef).toEqual(available);
+      accepted = true;
+      return {};
+    });
+    const provider = issuanceProvider(
+      sender,
+      { admission: lookup, spendability: lookup, submit },
+      localCheck,
+    );
+    const pendingSignActions = {};
+    const wallet = Object.assign(Object.create(proto), {
+      pendingSignActions,
+      getNetwork: async () => ({ network: 'testnet' }),
+      getHeaderForHeight: async () => ({ header }),
+      listOutputs: async () => ({
+        totalOutputs: filed ? 1 : 0,
+        outputs: filed
+          ? [
+              {
+                outpoint: tx.id('hex') + '.0',
+                satoshis: 1,
+                spendable: true,
+                lockingScript: tx.outputs[0].lockingScript.toHex(),
+                customInstructions: filed,
+              },
+            ]
+          : [],
+      }),
+      internalizeAction: vi.fn(async (args) => {
+        filed = args.outputs[0].insertionRemittance.customInstructions;
+        return { accepted: true };
+      }),
+      createAction: vi.fn(async (args) => {
+        tx.addInput({
+          sourceTransaction: funding,
+          sourceOutputIndex: 0,
+          unlockingScript: new UnlockingScript(),
+          unlockingScriptTemplate: coin.unlock(key),
+        });
+        tx.addOutput({
+          satoshis: 1,
+          lockingScript: LockingScript.fromHex(args.outputs[0].lockingScript),
+        });
+        tx.addOutput({ satoshis: 10, lockingScript: coin.lock(key.toAddress()) });
+        Object.assign(pendingSignActions, {
+          [reference]: {
+            reference,
+            tx,
+            amount: 12,
+            dcr: {
+              reference,
+              inputBeef: funding.toBEEF(),
+              outputs: [
+                {
+                  providedBy: 'storage',
+                  purpose: 'storage-commission',
+                  satoshis: 10,
+                  vout: 1,
+                  lockingScript: tx.outputs[1].lockingScript.toHex(),
+                },
+              ],
+            },
+          },
+        });
+        return { signableTransaction: { reference, tx: tx.toAtomicBEEF() } };
+      }),
+      signAction: vi.fn(async () => {
+        tx.inputs[0].unlockingScript = await tx.inputs[0].unlockingScriptTemplate!.sign(tx, 0);
+        const signed = Transaction.fromBinary(tx.toBinary());
+        if (mined) signed.merklePath = MerklePath.fromBinary(proven(tx).merklePath);
+        return { txid: signed.id('hex'), tx: signed.toAtomicBEEF(true) };
+      }),
+    }) as WalletInterface;
+    const approvals: string[] = [];
+    function open() {
+      const mod = createColorModule({
+        wallet,
+        provider,
+        store: openStore(),
+        requestTokenAccess: (app, msg) =>
+          host.confirm(app, msg, async (_app, review) => {
+            expect(app).toBe(studio ? 'studio.example' : 'color.local');
+            approvals.push(review);
+            if (kind === 'changed charges') pendingSignActions[reference].amount++;
+            return true;
+          }),
+      });
+      const host = bindIssuances(wallet, sender, mod, provider, localCheck, guard);
+      const manager = new WalletPermissionsManager(wallet, 'admin.example', {
+        encryptWalletMetadata: false,
+        permissionModules: { color: host.decorate(mod) },
+      });
+      vi.spyOn(manager, 'ensureSpendingAuthorization').mockResolvedValue(true);
+      vi.spyOn(manager, 'ensureProtocolPermission').mockResolvedValue(true);
+      // The Studio adapter passes its pinned origin to the same permission manager.
+      const client = !studio
+        ? manager
+        : new Proxy(manager, {
+            get(target, property) {
+              if (property === 'getPublicKey' || property === 'createAction')
+                return (args: any) => target[property](args, 'studio.example');
+              const original = Reflect.get(target, property);
+              return typeof original === 'function' ? original.bind(target) : original;
+            },
+          });
+      return {
+        manager: client,
+        recovery: issuanceRecovery(wallet)!,
+        close() {
+          host.dispose();
+          mod.dispose();
+        },
+      };
+    }
+    const before = open();
+    try {
+      if (kind === 'changed charges') {
+        await expect(issueOrSend(before.manager, sender, '100')).rejects.toThrow();
+        expect(approvals).toHaveLength(1);
+        expect(wallet.signAction).not.toHaveBeenCalled();
+        expect(submit).not.toHaveBeenCalled();
+        return;
+      }
+      await expect(issueOrSend(before.manager, sender, '100')).rejects.toThrow('Issuance signed');
+      expect(submit).toHaveBeenCalledOnce();
+      expect(available.length).toBeGreaterThan(0);
+      const id = tx.id('hex');
+      expect(await before.recovery.pending()).toEqual([id]);
+      const sealed = await openStore().get('color.v1.issuance.' + sender + '.' + id);
+      expect(sealed).toBeTruthy();
+      expect(sealed).not.toContain(reference);
+      before.close();
+      const reopened = open();
+      try {
+        await expect(before.recovery.finish(id)).rejects.toThrow();
+        await expect(issueOrSend(reopened.manager, sender, '100')).rejects.toThrow(
+          'Issuance signed',
+        );
+        expect(await reopened.recovery.pending()).toEqual([id]);
+        await expect(reopened.recovery.finish('ac'.repeat(32))).rejects.toThrow();
+        local = false;
+        await expect(reopened.recovery.finish(id)).rejects.toThrow();
+        local = true;
+        corrupt = true;
+        await expect(reopened.recovery.finish(id)).rejects.toThrow();
+        corrupt = false;
+        expect(guard.release).not.toHaveBeenCalled();
+        expect(wallet.internalizeAction).not.toHaveBeenCalled();
+        const finish = reopened.recovery.finish(id);
+        await expect(reopened.recovery.finish(id)).rejects.toThrow();
+        if (studio) {
+          await expect(finish).rejects.toThrow('Interrupted before release');
+          expect(await reopened.recovery.pending()).toEqual([]);
+          reopened.close();
+          denyRelease = false;
+          const third = open();
+          try {
+            const inventory = [{ id: id + '_0', units: 100n, points: [id + '.0'] }];
+            expect(await third.recovery.pending(inventory)).toEqual([id]);
+            await expect(third.recovery.finish(id)).resolves.toMatchObject({
+              txid: id,
+              units: 100n,
+            });
+            expect(await third.recovery.pending(inventory)).toEqual([]);
+          } finally {
+            third.close();
+          }
+        } else {
+          await expect(finish).resolves.toMatchObject({ txid: id, units: 100n });
+          expect(await reopened.recovery.pending()).toEqual([]);
+        }
+        await expect(reopened.recovery.finish(id)).rejects.toThrow();
+        expect(approvals).toHaveLength(1);
+        expect(buildColorConsentView(approvals[0]).issuanceCost).toEqual({
+          storage: 10,
+          debit: 12,
+        });
+        const changed = JSON.parse(approvals[0]);
+        changed.issuanceCost.debit--;
+        expect(() => buildColorConsentView(JSON.stringify(changed))).toThrow();
+        expect(wallet.createAction).toHaveBeenCalledOnce();
+        expect(wallet.signAction).toHaveBeenCalledOnce();
+        expect(submit).toHaveBeenCalledTimes(2);
+        expect(wallet.internalizeAction).toHaveBeenCalledOnce();
+        expect(guard.release).toHaveBeenCalledTimes(studio ? 2 : 1);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      before.close();
+      vi.unstubAllGlobals();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

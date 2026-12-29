@@ -17,8 +17,10 @@ test -f "$WALLET_WORK/profile/vault.dat"
 mkdir "$WALLET_WORK/app"
 git archive HEAD | tar -x -C "$WALLET_WORK/app"
 cd "$WALLET_WORK/app"
-ln -s "$root/node_modules" node_modules
-trap 'unlink node_modules' EXIT
+# electron-builder resolves transitive dependencies relative to this project.
+# A symlink out to the source checkout silently drops required main-process
+# modules from the ASAR. APFS clones keep the native Electron ABI intact.
+cp -cR "$root/node_modules" node_modules
 mkdir -p "$WALLET_WORK/tmp"
 export TMPDIR="$WALLET_WORK/tmp" npm_config_offline=true npm_config_audit=false npm_config_fund=false
 export VITE_COLOR_TTN=1 VITE_EPIC_TTN=1 VITE_EPIC_LOCAL=0 CSC_IDENTITY_AUTO_DISCOVERY=false

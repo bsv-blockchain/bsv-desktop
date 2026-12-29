@@ -41,6 +41,17 @@ export interface SpendingBreakdown {
   unexplained: number
 }
 
+// The trial request lists amounts, not scripts. In particular, an extra
+// one-sat output is not proof of change or of a second recipient.
+export function ttnRowLabel (row: BreakdownRow): string | undefined {
+  if (row.kind === 'appInput') return row.description ? 'Input applied · ' + row.description : 'Input applied'
+  if (row.kind === 'other' && !row.description) return 'Unlabeled item'
+  if (row.kind !== 'output') return undefined
+  if (!row.description) return 'Unlabeled output'
+  if (row.description === 'TTN 1Color value' && row.satoshis === 1) return 'Test token output'
+  return undefined
+}
+
 /** Rows shown before "Show all". */
 export const COLLAPSED_ROW_COUNT = 3
 

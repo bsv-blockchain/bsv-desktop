@@ -375,10 +375,34 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(arc.posts.filter((p) => p.txids.includes(txid))).toHaveLength(1)
     expect(await reopened.recovery.pending()).toEqual([])
 
+    const send = {holding: list[0], recipient: PrivateKey.fromRandom().toPublicKey().toString()}
+
+    // Cancelling the initial cost review aborts before signing. Even a
+    // second explicit review must prompt again, with no new payment.
+    const cancelled = open()
+    const prompt = vi.mocked(cancelled.manager.ensureSpendingAuthorization)
+    prompt.mockRejectedValue(Object.assign(new Error('Permission denied.'), {code:'ERR_PERMISSION_DENIED'}))
+    const preview = () => issueOrSend(cancelled.manager, identityKey, '1', send)
+    await expect(preview()).rejects.toThrow('Permission denied.')
+    expect(prompt).toHaveBeenCalledOnce()
+    const { satoshis: debit, lineItems } = prompt.mock.calls[0][0]
+    expect(lineItems).toEqual([
+      { type: 'input', satoshis: 1, description: 'No input description provided' },
+      { type: 'output', satoshis: 1, description: 'TTN 1Color value' },
+      { type: 'output', satoshis: 1, description: 'No output description provided' },
+      { type: 'fee', satoshis: debit - 11, description: 'Network fee' },
+      { type: 'output', satoshis: 10, description: 'Storage service charge' },
+    ])
+    await expect(preview()).rejects.toThrow('Permission denied.')
+    expect(prompt).toHaveBeenCalledTimes(2)
+    expect((await holdings(cancelled.manager))[0].units).toBe(100n)
+    expect(signed).toHaveBeenCalledOnce()
+    expect(credit).toHaveBeenCalledOnce()
+    cancelled.close()
+
     // CPM 0.4.0 stages a selected input before storage prepares its fee.
     // A pre-sign funding rejection leaves it in inventory, but reserved in
     // this session. No release of other pending reservations is safe here.
-    const send = {holding: list[0], recipient: PrivateKey.fromRandom().toPublicKey().toString()}
     const shortfall = new Error('Storage method createAction failed: Insufficient funds in the available inputs to cover ' +
       'the cost of the required outputs and the transaction fee (36 more satoshis are needed, for a total of 37)')
     const prepareSpend = vi.spyOn(wallet, 'createAction').mockRejectedValueOnce(shortfall)

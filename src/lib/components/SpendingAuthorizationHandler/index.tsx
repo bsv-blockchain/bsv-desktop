@@ -146,7 +146,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
       // prompt doesn't read the whole list.
       showDetailsInPanel
       details={isPayment ? (
-        <WhereItGoes key={currentPerm.requestID} lineItems={currentPerm.lineItems} total={amount} format={formatSats} />
+        <WhereItGoes key={currentPerm.requestID} lineItems={currentPerm.lineItems} total={amount} format={formatSats} ttnTransfer={trial} />
       ) : null}
       actions={
         <PermissionActions

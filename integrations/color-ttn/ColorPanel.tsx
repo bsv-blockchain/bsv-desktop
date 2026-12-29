@@ -7,6 +7,8 @@ import {
   TransferFundingError,
   holdings,
   issueOrSend,
+  isTransferCancellation,
+  transferAmountError,
   parseTransfer,
   receive,
   type Holding,
@@ -81,10 +83,11 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   const [selected, setSelected] = useState('');
   const [mode, setMode] = useState<Mode>('Issue');
   const [supply, setSupply] = useState('100');
-  const [amount, setAmount] = useState('29');
+  const [amount, setAmount] = useState('');
   const [to, setTo] = useState('');
   const [code, setCode] = useState('');
   const [receipt, setReceipt] = useState<Transfer & { title: string }>();
+  const [cancelled, setCancelled] = useState(false);
   const [error, setError] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [receiver, setReceiver] = useState('');
@@ -94,12 +97,16 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const holding = assets.find((a) => a.id === selected) ?? assets[0];
+  const amountError = mode === 'Send' && holding && amount
+    ? transferAmountError(amount, holding.units)
+    : undefined;
   const transferPause = mode === 'Send' && holding ? paused[holding.id] : undefined;
 
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
+    setCancelled(false);
     setError('');
     let release: undefined | (() => void);
     try {
@@ -114,18 +121,11 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
         setBlocked(true);
         setReceipt(undefined);
       }
-      const cancelled =
-        cause instanceof Error &&
-        (cause.name === 'ColorConsentDeclinedError' ||
-          cause.message.includes('ColorConsentDeclinedError') ||
-          cause.message.includes('user has denied the request'));
-      setError(
-        cancelled
-          ? 'Request cancelled.'
-          : cause instanceof Error
-            ? cause.message
-            : 'Could not finish the TTN operation.'
-      );
+      if (action === submit && isTransferCancellation(cause)) {
+        setCancelled(true);
+        return;
+      }
+      setError(cause instanceof Error ? cause.message : 'Could not finish the TTN operation.');
     } finally {
       lock.current = false;
       setBusy(false);
@@ -179,6 +179,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       setKey('');
       setReceipt(undefined);
       setTo('');
+      setAmount('');
       setCode('');
       setSelected('');
       setPaused({});
@@ -195,6 +196,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     setPending(ids);
     const available = list.filter(({ id }) => !ids.includes(id.slice(0, 64)));
     setAssets(available);
+    if (holding?.id !== (available.find(a => a.id === selected) ?? available[0])?.id) setAmount('');
     if (!key && available.length) setMode('Send');
   }
 
@@ -210,6 +212,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       if (!holding) throw Error('Select an asset.');
       result = await issueOrSend(wallet, key, amount, { holding, recipient: to }, operator);
       setTo('');
+      setAmount('');
     } else {
       try {
         result = await issueOrSend(wallet, key, supply, undefined, operator);
@@ -349,7 +352,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                 aria-label="Choose asset"
                 value={holding.id}
                 disabled={busy}
-                onChange={(e) => setSelected(e.target.value)}
+                onChange={(e) => { setSelected(e.target.value); setAmount(''); setCancelled(false); }}
               >
                 {assets.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -368,6 +371,8 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                 aria-pressed={mode === item}
                 disabled={busy || (item === 'Send' && !holding) || (item === 'Issue' && !!pending.length)}
                 onClick={() => {
+                  if (item !== mode) setAmount('');
+                  setCancelled(false);
                   setMode(item);
                   setError('');
                 }}
@@ -389,7 +394,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                   value={code}
                   disabled={busy}
                   placeholder="Paste the sender’s TTN code"
-                  onChange={(e) => setCode(e.target.value)}
+                  onChange={(e) => { setCode(e.target.value); setCancelled(false); }}
                 />
               </label>
               {preview()}
@@ -403,7 +408,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                   value={supply}
                   disabled={busy}
                   maxLength={9}
-                  onChange={(e) => setSupply(e.target.value)}
+                  onChange={(e) => { setSupply(e.target.value); setCancelled(false); }}
                 />
               </label>
               <small>
@@ -422,7 +427,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                     disabled={busy}
                     maxLength={66}
                     placeholder="Paste receiving key"
-                    onChange={(e) => setTo(e.target.value)}
+                    onChange={(e) => { setTo(e.target.value); setCancelled(false); }}
                   />
                 </label>
                 <label>
@@ -431,10 +436,12 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
                     inputMode="numeric"
                     value={amount}
                     disabled={busy}
-                    maxLength={9}
-                    onChange={(e) => setAmount(e.target.value)}
+                    aria-invalid={!!amountError}
+                    aria-describedby={amountError ? 'ttn-units-error' : undefined}
+                    onChange={(e) => { setAmount(e.target.value); setCancelled(false); }}
                   />
                 </label>
+                {amountError && <small id="ttn-units-error" role="status">{amountError}</small>}
                 <small>
                   After approval, share the transfer code privately with the recipient. TTN fees
                   apply.
@@ -442,13 +449,14 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
               </>
             )
           )}
+          {cancelled && <div role="status">Request cancelled.</div>}
           {transferPause && <div role="alert">{transferPause}</div>}
           {(mode !== 'Send' || holding) && (mode !== 'Issue' || !pending.length) && (
             <button
               className="cta"
               type="button"
               disabled={
-                busy || !!transferPause || (mode === 'Receive' ? !code : mode === 'Send' ? !to || !amount : !supply)
+                busy || !!transferPause || (mode === 'Receive' ? !code : mode === 'Send' ? !to || !amount || !!amountError : !supply)
               }
               onClick={() => void run(submit)}
             >

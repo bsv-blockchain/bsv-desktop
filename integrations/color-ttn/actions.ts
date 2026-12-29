@@ -129,14 +129,33 @@ export function formatUnits(amount: bigint | string, test = false) {
   return units.toLocaleString() + (test ? ' test ' : ' ') + (units === 1n ? 'unit' : 'units');
 }
 
-export function unitsFrom(text: string) {
-  if (!/^[1-9][0-9]{0,8}$/.test(text)) throw Error('Enter 1 to 999,999,999 whole units.');
+export function transferAmountError(text: string, available?: bigint) {
+  if (!/^[1-9][0-9]{0,8}$/.test(text)) return 'Enter 1 to 999,999,999 whole units.';
+  if (available !== undefined && BigInt(text) > available) {
+    return 'You have ' + formatUnits(available) + ' available. Enter a smaller amount.';
+  }
+}
+
+export function unitsFrom(text: string, available?: bigint) {
+  const error = transferAmountError(text, available);
+  if (error) throw Error(error);
   return BigInt(text);
 }
 
 // CPM 0.4.0 can keep the chosen inputs staged after local fee preparation
 // fails. Do not clear reservations belonging to other pending payments.
 export class TransferFundingError extends Error {}
+
+// The bundled permission manager supplies a denial code. A bridge can retain
+// just the message. Never dismiss a review, signed result or transport error.
+export function isTransferCancellation(error: unknown): boolean {
+  if (!(error instanceof Error) || 'tx' in error || 'txid' in error || 'sendWithResults' in error) return false;
+  if ('code' in error && error.code !== 'ERR_PERMISSION_DENIED') return false;
+  return error.name === 'ColorConsentDeclinedError' ||
+    error.message.startsWith('[ColorConsentDeclinedError] ') ||
+    (error.name === 'Error' && (error.message === 'Permission denied.' ||
+      error.message === 'The user has denied the request for permission.'));
+}
 
 // Only the local createAction funding rejection proves nothing was signed.
 // Never infer it from a timeout, review, failed submission or lost receipt.
@@ -169,13 +188,12 @@ export async function issueOrSend(
   send?: { holding: Holding; recipient: string },
   operator?: ColorOverlayProvider
 ): Promise<Transfer> {
-  const units = unitsFrom(unitsText);
+  const units = unitsFrom(unitsText, send?.holding.units);
   const recipient = send ? send.recipient.trim() : key;
   if (!identity.test(recipient) || !PublicKey.fromString(recipient).validate()) {
     throw Error('Use the receiving wallet’s compressed identity key.');
   }
   if (send && recipient === key) throw Error('Use the other wallet’s receiving key.');
-  if (send && units > send.holding.units) throw Error('This amount exceeds the available balance.');
   const selector = send ? send.holding.id : ISSUE;
   const app = send && studioHost ? nativeTransferHost : originator;
   await checkProfile(wallet, key);

@@ -272,7 +272,7 @@ describe('MessageBoxAutoReceiver', () => {
     await receiver.stop()
   })
 
-  it('message box copy of a seen txid is acked without toast or record', async () => {
+  it('suppresses a seen output without deleting by ID, toast or record', async () => {
     const p = payment('m1')
     createSeenStore(IDENTITY, CHAIN).add(paymentKey(p.txid, 0, p.token.customInstructions.derivationPrefix, p.token.customInstructions.derivationSuffix))
     const client = fakeClient([p])
@@ -280,7 +280,7 @@ describe('MessageBoxAutoReceiver', () => {
 
     await start(receiver, client)
 
-    expect(client.acknowledgeMessage).toHaveBeenCalledWith({ messageIds: ['m1'], host: HOST })
+    expect(client.acknowledgeMessage).not.toHaveBeenCalled()
     expect(client.acceptPayment).not.toHaveBeenCalled()
     expect(receiver.records()).toEqual([])
     expect(events).toEqual([])
@@ -329,7 +329,7 @@ describe('MessageBoxAutoReceiver', () => {
     }
   })
 
-  it('remembers what it took, so a later live copy of the same output is acked silently', async () => {
+  it('suppresses a second copy of the same output across restart', async () => {
     const p = payment('m1')
     const client = fakeClient([p])
     const receiver = new MessageBoxAutoReceiver()
@@ -342,7 +342,7 @@ describe('MessageBoxAutoReceiver', () => {
     client.inbox = [again]
     await start(receiver, client)
     expect(client.acceptPayment).toHaveBeenCalledTimes(1)
-    expect(client.acknowledgeMessage).toHaveBeenCalledWith({ messageIds: ['m2'], host: HOST })
+    expect(client.acknowledgeMessage).not.toHaveBeenCalled()
     expect(receiver.records()).toEqual([])
     await receiver.stop()
   })
@@ -373,7 +373,7 @@ describe('MessageBoxAutoReceiver', () => {
   })
 
   describe('review minors', () => {
-    it('acknowledges quietly a payment it took whose acknowledgement was lost', async () => {
+    it('does not reimport or delete by ID if the original acknowledgement was lost', async () => {
       const p = payment('m1')
       const client = fakeClient([p])
       client.acceptPayment.mockImplementationOnce(async p => accepted(p)) // internalized, but the ack was lost: still listed
@@ -382,18 +382,19 @@ describe('MessageBoxAutoReceiver', () => {
       expect(client.inbox).toEqual([p])
 
       window.dispatchEvent(new Event('focus'))
-      await vi.waitFor(() => expect(client.acknowledgeMessage).toHaveBeenCalledWith({ messageIds: ['m1'], host: HOST }))
+      await vi.waitFor(() => expect(client.findIncomingPaymentsByMessageId).toHaveBeenCalledWith('m1', HOST))
+      expect(client.acknowledgeMessage).not.toHaveBeenCalled()
       expect(client.acceptPayment).toHaveBeenCalledTimes(1)
       expect(receiver.records()).toEqual([expect.objectContaining({ messageId: 'm1', status: 'received' })])
       expect(announced()).toHaveLength(1)
       await receiver.stop()
     })
 
-    it('shows no failure when acknowledging a copy of a payment it already has fails', async () => {
+    it('leaves a seen notice alone when the fresh read fails', async () => {
       const p = payment('m1')
       createSeenStore(IDENTITY, CHAIN).add(paymentKey(p.txid, 0, p.token.customInstructions.derivationPrefix, p.token.customInstructions.derivationSuffix))
       const client = fakeClient([p])
-      client.acknowledgeMessage.mockRejectedValueOnce(new Error('offline'))
+      client.findIncomingPaymentsByMessageId.mockRejectedValueOnce(new Error('offline'))
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const receiver = new MessageBoxAutoReceiver()
       await start(receiver, client)
@@ -750,7 +751,7 @@ describe('requested payment receipts', () => {
     f.listed.messageId = 'legacy'
     f.rows.push(f.row)
     await f.start()
-    expect(f.client.acknowledgeMessage).toHaveBeenCalledOnce()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
     await receiver.stop()
     receiver = new MessageBoxAutoReceiver()
     const replacement = { ...f.listed, token: { ...f.listed.token, transaction: beef(25).tx } }
@@ -762,9 +763,28 @@ describe('requested payment receipts', () => {
     f.rows.push(f.row)
     f.client.deliver(f.listed)
     await vi.waitFor(() => expect(f.client.findIncomingPaymentsByMessageId).toHaveBeenCalledTimes(2))
-    expect(f.client.acknowledgeMessage).toHaveBeenCalledOnce()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
     expect(f.client.inbox).toEqual([replacement])
     expect(receiver.records()).toMatchObject([{ status: 'failed' }])
+  })
+
+  it.each(['profile', 'storage', 'replacement'])('keeps a replay intact through a %s change after the indexed read', async mode => {
+    const f = await fixture()
+    f.listed.messageId = 'legacy'
+    f.rows.push(f.row)
+    const replacement = { ...f.listed, token: { ...f.listed.token, transaction: beef(25).tx } }
+    f.client.findIncomingPaymentsByMessageId.mockImplementationOnce(async () => {
+      if (mode === 'profile') f.currentChain.mockReturnValue('ttn')
+      if (mode === 'storage') f.rows.length = 0
+      if (mode === 'replacement') f.client.inbox = [replacement]
+      return [f.listed]
+    })
+    await f.start()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(f.client.inbox).toEqual([mode === 'replacement' ? replacement : f.listed])
+    expect(f.client.acceptPayment).not.toHaveBeenCalled()
+    if (mode === 'storage') expect(f.findOutputs).toHaveBeenCalledTimes(2)
+    expect(announced()).toEqual([])
   })
 
   it('rechecks the signed receipt original on restart after a lost acknowledgement', async () => {
@@ -805,7 +825,8 @@ describe('requested payment receipts', () => {
     f.rows.push(f.row)
     await f.start()
     expect(f.client.acceptPayment).not.toHaveBeenCalled()
-    expect(f.client.acknowledgeMessage).toHaveBeenCalledExactlyOnceWith({ messageIds: ['legacy'], host: HOST })
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(f.findOutputs).toHaveBeenCalledTimes(2)
     expect(announced()).toEqual([])
   })
 

@@ -9,7 +9,7 @@
  *
  * Each payment is accepted once (single flight per message id). A payment whose output this
  * wallet already took another way (a direct payment delivered live, see createSeenStore) is
- * acknowledged silently, with no record or announcement. A failed accept is recorded with its
+ * suppressed locally, with no record or announcement. A failed accept is recorded with its
  * error, left in the message box, and tried again on the next listing or on `retry`.
  *
  * Accepting is background work (beginBackgroundWalletOperation): it yields to Lock, a profile
@@ -247,7 +247,7 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
         const verify = session && (() => verifyPaymentCredit(session, payment, original, run.chain, current))
         if (verify ? await verify() : known) {
           report = false
-          matching = await this._ackQuietly(run, payment, current)
+          matching = await this._matchesReplay(run, payment, current, verify)
           return
         }
         // Never re-import or clear an already-seen payment on missing proof.
@@ -298,17 +298,16 @@ export class MessageBoxAutoReceiver extends EventEmittable<{ changed: ReceivedRe
     if (shown) this._setRecords(next)
   }
 
-  /** Acknowledges a message whose payment the wallet already has; a failure only waits for the next listing. */
-  private async _ackQuietly(run: Run, payment: IncomingPayment, current: () => boolean): Promise<boolean> {
+  // A relay can reuse an ID after the indexed read. Leave the row intact.
+  // Suppress an exact replay without clearing a later failed payment.
+  private async _matchesReplay(
+    run: Run, payment: IncomingPayment, current: () => boolean, verify?: () => Promise<boolean>
+  ): Promise<boolean> {
     try {
-      // A stale live event can carry the ID of another pending payment.
-      // Never clear the current inbox entry on the strength of that event.
       const rows = await withDeadline(run.client.findIncomingPaymentsByMessageId(payment.messageId, run.host), CALL_MS)
       if (!current() || rows.length !== 1 || !samePayment(payment, rows[0])) return false
-      await run.client.acknowledgeMessage({ messageIds: [payment.messageId], host: run.host })
-      return true
-    } catch (error) {
-      console.warn('[MessageBoxAutoReceiver] Could not acknowledge a payment already received:', error)
+      return verify ? await verify() : false
+    } catch {
       return false
     }
   }

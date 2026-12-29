@@ -11,7 +11,7 @@ import {
   type Holding,
   type Transfer,
 } from './actions';
-import { reviewDeposit } from './receiptImport';
+import { canImportDeposit, reviewDeposit } from './receiptImport';
 import { issuanceRecovery } from './deployments';
 import RecoverTransfer from './RecoverTransfer';
 import { studioHost } from './bridge';
@@ -74,6 +74,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   const [key, setKey] = useState('');
   const [deposit, setDeposit] = useState<Awaited<ReturnType<typeof reviewDeposit>>>();
   const [imported, setImported] = useState('');
+  const [depositError, setDepositError] = useState('');
   const [pending, setPending] = useState<string[]>([]);
   const [assets, setAssets] = useState<Holding[]>([]);
   const [selected, setSelected] = useState('');
@@ -125,6 +126,19 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     }
   }
 
+  async function checkDeposit(action: () => Promise<void>) {
+    setDepositError('');
+    setDeposit(undefined);
+    setImported('');
+    await run(async () => {
+      try {
+        await action();
+      } catch (cause) {
+        setDepositError(cause instanceof Error ? cause.message : 'Check Activity before continuing.');
+      }
+    });
+  }
+
   function recovery(current: string) {
     if (!account) return;
     const host = issuanceRecovery(account.wallet);
@@ -154,6 +168,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     if (key && key !== current) {
       setDeposit(undefined);
       setImported('');
+      setDepositError('');
       setKey('');
       setReceipt(undefined);
       setTo('');
@@ -268,7 +283,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
           overlay.
         </small>
       )}
-      {key && account && account.identity === key && (
+      {key && account && account.identity === key && canImportDeposit() && (
         <details>
           <summary>Import a TTN deposit receipt</summary>
           <p>Use a confirmed deposit to an address from Get paid. This won’t request more funds.</p>
@@ -279,9 +294,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
               if (!file) return;
               // Let the same receipt be chosen again after a missing or stale answer.
               event.target.value = '';
-              setDeposit(undefined);
-              setImported('');
-              void run(async () => {
+              void checkDeposit(async () => {
                 if (file.size > 2 * 1024 * 1024) throw Error('Choose a JSON receipt up to 2 MB.');
                 setDeposit(await reviewDeposit(account.wallet, key, await file.text()));
               });
@@ -292,12 +305,12 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
             <span>Get paid address · {deposit.date}</span>
             <small>{deposit.address}</small>
             <small>Transaction {deposit.txid} · output {deposit.outputIndex}</small>
-            <button type="button" className="cta" disabled={busy} onClick={() => void run(async () => {
-              setDeposit(undefined);
+            <button type="button" className="cta" disabled={busy} onClick={() => void checkDeposit(async () => {
               await deposit.importOnce();
               setImported('Added ' + deposit.amount.toLocaleString() + ' TTN sats to this wallet.');
             })}>Add to wallet</button>
           </div>}
+          {depositError && <div role="alert">{depositError}</div>}
           {imported && <p role="status">{imported}</p>}
         </details>
       )}

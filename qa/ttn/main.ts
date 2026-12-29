@@ -3,8 +3,9 @@ import { app, ipcMain } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { bridgeRequest } from './transport.js';
-import { ttnStudioOrigin } from './ttnPackage.js';
+import { WHATSONCHAIN_URLS } from './endpoints.js';
+import { bridgeRequest, createDepositReader } from './transport.js';
+import { ttnStudioOrigin, ttnReceipts } from './ttnPackage.js';
 
 if (!app.isPackaged || !ttnStudioOrigin || process.env.NODE_ENV === 'development')
   throw Error('Start the packaged TTN wallet.');
@@ -19,9 +20,19 @@ process.env.BSV_DESKTOP_USER_DATA = profile;
 const page = pathToFileURL(path.join(app.getAppPath(), 'dist', 'index.html')).href;
 // Capture Node's client before Wallet Toolbox switches to the app's proxy.
 const direct = globalThis.fetch;
-ipcMain.handle('ttn:post', async (event, route, data, topics) => {
+function checkCaller(event: Electron.IpcMainInvokeEvent) {
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
       event.senderFrame.url.split('#')[0] !== page) throw Error('Invalid TTN caller.');
+}
+if (ttnReceipts) {
+  const read = createDepositReader(direct, WHATSONCHAIN_URLS.ttn);
+  ipcMain.handle('ttn:deposit', (event, coin) => {
+    checkCaller(event);
+    return read(coin);
+  });
+}
+ipcMain.handle('ttn:post', async (event, route, data, topics) => {
+  checkCaller(event);
   const { url, body, headers } = bridgeRequest(route, data, topics);
   const response = await direct(url, {
     method: 'POST', headers, body, credentials: 'omit', redirect: 'error',

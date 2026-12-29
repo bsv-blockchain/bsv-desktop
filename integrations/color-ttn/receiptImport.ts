@@ -10,7 +10,6 @@ import {
 } from '@bsv/sdk';
 import type { Wallet } from '@bsv/wallet-toolbox-client';
 import { isLocalStoreActive } from '../../src/lib/services/localStoreActive';
-import { defaultNetworkSettings } from '../../src/lib/networkConfig';
 import { checkedIdentity } from './actions';
 import { isTtnColorBridgeEnabled } from './bridge';
 
@@ -25,35 +24,20 @@ function check(value: unknown): asserts value {
   if (!value) throw Error(badReceipt);
 }
 
-// Toolbox's normalized UTXO response does not distinguish an omitted pending
-// spend flag from an explicit negative. Read the same /unspent/all service
-// directly, pinned to the TTN default, without accepting that ambiguity.
+// Only an explicitly opted-in, privately packaged QA main process exposes
+// this check. Never fall back to local spendability or a renderer fetch.
+type Coin = { txid: string; index: number; amount: number; script: string; height: number };
+type CheckDeposit = (coin: Coin & { tip: number; hash: string }) => Promise<boolean>;
+function reader() {
+  return (window as Window & { ttnCheckDeposit?: CheckDeposit }).ttnCheckDeposit;
+}
+export function canImportDeposit() {
+  return typeof window !== 'undefined' && typeof reader() === 'function';
+}
 const unavailable =
   'TTN couldn’t confirm this deposit is still available. Nothing was added. Check Activity or reopen the receipt later.';
-async function currentOutput(
-  wallet: WalletInterface,
-  coin: { txid: string; index: number; amount: number; script: string; height: number },
-) {
+async function currentOutput(wallet: WalletInterface, coin: Coin) {
   const start = Date.now();
-  const signal = AbortSignal.timeout(15_000);
-  const read = async (path: string) => {
-    const sent = Date.now();
-    const response = await fetch(defaultNetworkSettings('ttn').whatsOnChainUrl + path, {
-      signal,
-      cache: 'no-store',
-      redirect: 'error',
-      credentials: 'omit',
-    });
-    const time = Date.parse(response.headers.get('date') ?? '');
-    check(
-      response.status === 200 &&
-        !response.redirected &&
-        time >= sent - 1000 &&
-        time <= Date.now() + 1000 &&
-        (response.headers.get('age') ?? '0') === '0',
-    );
-    return response.json();
-  };
   const { height } = await wallet.getHeight({});
   check(Number.isSafeInteger(height) && height >= coin.height);
   const { header } = await wallet.getHeaderForHeight({ height });
@@ -62,31 +46,8 @@ async function currentOutput(
   const seconds = new DataView(new Uint8Array(raw).buffer).getUint32(68, true);
   check(Math.abs(Date.now() / 1000 - seconds) < 7200);
   const hash = Utils.toHex(Hash.hash256(raw).reverse());
-  const tip = async () => {
-    const info = await read('/chain/info');
-    check(info.chain === 'teratestnet' && info.blocks === height && info.bestblockhash === hash);
-  };
-  await tip();
-  const script = Utils.toHex(Hash.sha256(Utils.toArray(coin.script, 'hex')).reverse());
-  const data = await read('/script/' + script + '/unspent/all');
-  check(data.script === script && Array.isArray(data.result));
-  const rows = data.result.filter(
-    (r: { tx_hash: string; tx_pos: number }) =>
-      r.tx_hash.toLowerCase() === coin.txid && Number(r.tx_pos) === coin.index,
-  );
-  const [out] = rows;
-  check(
-    rows.length === 1 &&
-      out.tx_hash === coin.txid &&
-      out.tx_pos === coin.index &&
-      out.status === 'confirmed' &&
-      out.height === coin.height &&
-      out.value === coin.amount &&
-      (out.hex === undefined || out.hex === coin.script) &&
-      out.isSpentInMempoolTx === false,
-  );
-  await tip();
-  check(!signal.aborted && Date.now() >= start && Date.now() - start <= 15_000);
+  check((await reader()?.({ ...coin, tip: height, hash })) === true);
+  check(Date.now() >= start && Date.now() - start <= 15_000);
   return { hash, start };
 }
 

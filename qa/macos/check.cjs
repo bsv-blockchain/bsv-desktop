@@ -8,7 +8,7 @@ const product = 'BSV Browser'
 const sqlite = 'node_modules/better-sqlite3/build/Release/better_sqlite3.node'
 const disabled = 'export const ttnStudioOrigin = null;'
 const trial =
-  /ttn:post|ttnPost|ttn-profile-ready|\.ttnqa\b|BSV Desktop TTN|invoice\.ttn\.invalid|epic-ttn-1color-v1|EPIC · TTN|127\.0\.0\.1:3328[12]/
+  /ttn:post|ttnPost|ttn:deposit|ttnCheckDeposit|ttn-profile-ready|\.ttnqa\b|BSV Desktop TTN|invoice\.ttn\.invalid|epic-ttn-1color-v1|EPIC · TTN|127\.0\.0\.1:3328[12]/
 const privatePath =
   /(^|\/)(?:\.env(?:\..*)?|.*\.(?:p12|pfx|pem|sqlite|db)|boot-config\.json|vault\.dat|ttn-profile-ready|qa\/ttn|dist-electron\/(?:qa|transport)\.js)($|\/)/i
 const read = (file) => readFileSync(file, 'utf8')

@@ -9,6 +9,7 @@
  *   --config vitest.config.electron.ts test/colorBroadcastGuard.integration.test.ts
  */
 
+import { createDepositReader } from '../qa/ttn/transport'
 import { reviewDeposit } from '../integrations/color-ttn/receiptImport'
 import { bindIssuances, issuanceProvider, issuanceRecovery } from '../integrations/color-ttn/deployments'
 import { issueOrSend, holdings } from '../integrations/color-ttn/actions'
@@ -410,7 +411,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     let liveTip = tip, age = 0, status = 200, changeDuringRead = false
     const base = 'https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test/'
     const requests = vi.fn(async (url: string, init: RequestInit) => {
-      expect(init).toMatchObject({cache:'no-store', redirect:'error', credentials:'omit'})
+      expect(init).toMatchObject({headers:{'Cache-Control':'no-cache, no-store'}, redirect:'error', credentials:'omit'})
       expect(init.method ?? 'GET').toBe('GET')
       const isTip = url === base + 'chain/info'
       if (isTip) tipReads++
@@ -422,12 +423,14 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
       return new Response(JSON.stringify(isTip ? liveTip : answer), {status: isTip ? 200 : status,
         headers:{ Date: new Date(Date.now() - age).toUTCString() }})
     })
-    vi.stubGlobal('fetch', requests)
     const signed = vi.spyOn(wallet, 'signAction')
     const credit = vi.spyOn(wallet, 'internalizeAction')
     const shown = vi.fn(key => key === 'payment-address-dates-v1:' + identityKey + ':ttn' ? JSON.stringify([date]) : null)
     vi.stubGlobal('localStorage', { getItem: shown })
-    vi.stubGlobal('window', { electronAPI: { storage: {
+    // Isolated main-process reader per case. Its rate limit has separate coverage.
+    const read = (coin: Parameters<ReturnType<typeof createDepositReader>>[0]) =>
+      createDepositReader(requests, base.slice(0, -1))(coin)
+    vi.stubGlobal('window', {ttnCheckDeposit: read, electronAPI: { storage: {
       callMethod: async (who, network, method, args) => {
         expect([who, network, method]).toEqual([identityKey, 'ttn', 'findOutputs'])
         return { success: true, result: await storage.findOutputs(...args) }
@@ -461,6 +464,10 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     vi.stubEnv('VITE_COLOR_TTN', '0')
     await expect(review()).rejects.toThrow()
     vi.stubEnv('VITE_COLOR_TTN', '1')
+    const preload = window as any
+    preload.ttnCheckDeposit = undefined
+    await expect(review()).rejects.toThrow(/Nothing was added/)
+    preload.ttnCheckDeposit = read
     // A confirmed receipt can still be spent remotely after review. A local
     // absence and the internalizer's default spendable flag prove nothing.
     for (const changed of [

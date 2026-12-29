@@ -28,6 +28,7 @@ node qa/ttn/prepare.mjs
 npm run build
 node_modules/.bin/electron-builder --mac dir --arm64 --publish never --config.electronDist="$ELECTRON_ZIP"
 bundle="release/mac-arm64/BSV Desktop TTN.app"
+node qa/ttn/check-archive.mjs "$bundle/Contents/Resources/app.asar"
 codesign --force --deep --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
 touch "$WALLET_WORK/ttn-profile-ready"

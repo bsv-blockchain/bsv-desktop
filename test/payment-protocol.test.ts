@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { PeerPayClient } from '@bsv/message-box-client'
-import { paymentBody } from '../src/lib/services/peerPayNotice'
+import { acceptVerifiedPayment, paymentBody } from '../src/lib/services/peerPayNotice'
 import { AuthFetch } from '@bsv/sdk/auth/clients/AuthFetch'
 import { PeerPayManager } from '../src/lib/services/PeerPayManager'
-import { P2PKH, PrivateKey, Transaction, Utils } from '@bsv/sdk'
+import { Beef, P2PKH, PrivateKey, Transaction, UnlockingScript, Utils } from '@bsv/sdk'
 import { encodeAnswerCode, encodeOfferCode } from '@bsv/webrtpay'
 import { identityKey, parsePaymentTarget, peerPayLink, validAmount } from '../src/lib/pages/Dashboard/Payments/paymentProtocol'
 import { deliverMessageBoxPayment, prepareMessageBoxPayment, prepareRoutedPayment, redeliverReceipt, relayed, resolvePaymentHost, canShareReceipt } from '../src/lib/pages/Dashboard/Payments/messageBoxPayments'
@@ -268,13 +268,15 @@ describe('PeerPay transport policy', () => {
 it('reads flat receipts in both the authenticated list and the fresh indexed lookup, rejecting contradictory instructions', async () => {
   const flat = { amount: 1200, derivationPrefix: prefix, derivationSuffix: suffix, transaction: Utils.toBase64(atomicPayment().bytes) }
   const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
-  const transport = vi.spyOn(AuthFetch.prototype, 'fetch').mockImplementation(async () => Response.json({
-    status: 'success',
-    messages: [
+  const transport = vi.spyOn(AuthFetch.prototype, 'fetch').mockImplementation(async (_url, options) => {
+    const { messageId } = JSON.parse(options?.body as string)
+    const rows = [
       { messageId: 'first', sender: key, body: JSON.stringify(flat) },
       { messageId: 'second', sender: key, body: { ...flat, customInstructions: { derivationPrefix: suffix, derivationSuffix: suffix } } }
     ]
-  }, { headers: { 'x-bsv-auth-identity-key': new PrivateKey(3).toPublicKey().toString() } }))
+    return Response.json({ status: 'success', messages: rows.filter(row => !messageId || row.messageId === messageId) },
+      { headers: { 'x-bsv-auth-identity-key': new PrivateKey(3).toPublicKey().toString() } })
+  })
   try {
     const manager = new PeerPayManager()
     await manager.createClient(walletMock() as any, host, 'wallet')
@@ -374,4 +376,90 @@ describe('PeerPay receiving service registration with the published client', () 
       ads.mockRestore()
     }
   })
+})
+
+it('upgrades a sole legacy original on both reads and rejects mixed or truncated plain envelopes', async () => {
+  const { tx, bytes } = atomicPayment()
+  const body = { amount: 1200, derivationPrefix: prefix, derivationSuffix: suffix, transaction: tx.toBEEF() }
+  expect(paymentBody(body, key).transaction).toEqual(bytes)
+  const graph = Beef.fromBinaryStrict(body.transaction)
+  graph.mergeTransaction(atomicPayment(1201).tx)
+  for (const transaction of [graph.toBinary(), body.transaction.slice(0, -1), [...body.transaction, 0]]) {
+    expect(() => paymentBody({ ...body, transaction }, key)).toThrow()
+  }
+})
+
+it('leaves a legacy payment with a missing parent unconverted', () => {
+  const { tx } = atomicPayment()
+  tx.addInput({ sourceTXID: '12'.repeat(32), sourceOutputIndex: 0, unlockingScript: UnlockingScript.fromHex('51') })
+  const body = { amount: 1200, derivationPrefix: prefix, derivationSuffix: suffix, transaction: tx.toBEEF(true) }
+  expect(() => paymentBody(body, key)).toThrow()
+})
+
+it('does not clear a new original inserted between credit and acknowledgement, or a conflicting sibling', async () => {
+  const notice = (amount: number) => ({ messageId: 'reused', sender: key,
+    body: { amount, derivationPrefix: prefix, derivationSuffix: suffix, transaction: atomicPayment(amount).bytes } })
+  let rows: any[] = [notice(1200)]
+  const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+  const transport = vi.spyOn(AuthFetch.prototype, 'fetch').mockImplementation(async () => Response.json({
+    status: 'success', messages: rows
+  }, { headers: { 'x-bsv-auth-identity-key': new PrivateKey(3).toPublicKey().toString() } }))
+  try {
+    const manager = new PeerPayManager()
+    await manager.createClient(walletMock() as any, host, 'wallet')
+    const client = manager.getSnapshot().peerPayClient!
+    const [first] = await client.listIncomingPayments(host)
+    const settle = vi.spyOn(client as any, 'internalizePayment').mockImplementation(async (payment: any) => {
+      rows = [notice(1201)]
+      return { payment, paymentResult: { accepted: true } }
+    })
+    await client.acceptPayment(first)
+    const acks = () => transport.mock.calls.filter(([url]) => String(url).includes('acknowledgeMessage'))
+    expect(acks()).toHaveLength(0)
+    const [second] = await client.listIncomingPayments(host)
+    rows.push({ ...rows[0], body: {} })
+    await expect(client.acceptPayment(second)).rejects.toThrow()
+    expect(settle).toHaveBeenCalledOnce()
+    rows.pop()
+    await client.acceptPayment(second)
+    expect(settle).toHaveBeenCalledTimes(2)
+    expect(acks()).toHaveLength(1)
+  } finally {
+    transport.mockRestore()
+    ads.mockRestore()
+  }
+})
+
+it.each([true, false])('cleans up only after durable legacy credit (confirmed=%s)', async credited => {
+  const row = { messageId: 'legacy', sender: key, body: {
+    amount: 1200, derivationPrefix: prefix, derivationSuffix: suffix, transaction: atomicPayment().tx.toBEEF()
+  } }
+  const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+  const order: string[] = []
+  const transport = vi.spyOn(AuthFetch.prototype, 'fetch').mockImplementation(async url => {
+    if (String(url).endsWith('/acknowledgeMessage')) order.push('ack')
+    return Response.json({ status: 'success', messages: [row] },
+      { headers: { 'x-bsv-auth-identity-key': new PrivateKey(3).toPublicKey().toString() } })
+  })
+  try {
+    const manager = new PeerPayManager()
+    await manager.createClient(walletMock() as any, host + '/', 'wallet')
+    const client = manager.getSnapshot().peerPayClient!
+    const [original] = await client.listIncomingPayments(host)
+    expect(original.token.transaction).toEqual(atomicPayment().bytes)
+    await expect(client.findIncomingPaymentsByMessageId(row.messageId, 'https://receive.example.org')).rejects.toThrow('inbox changed')
+    vi.spyOn(client as any, 'internalizePayment').mockImplementation(async (payment: any) => {
+      order.push('import')
+      expect(payment.token.transaction).toEqual(atomicPayment().bytes)
+      return { payment, paymentResult: { accepted: true } }
+    })
+    const accepting = acceptVerifiedPayment(client, original, async () => { order.push('check'); return credited })
+    if (credited) await expect(accepting).resolves.toMatchObject({ paymentResult: { accepted: true } })
+    else await expect(accepting).rejects.toThrow('not confirmed')
+    expect(order).toEqual(credited ? ['import', 'check', 'ack'] : ['import', 'check'])
+    expect(transport.mock.calls.every(([url]) => String(url).startsWith(host + '/'))).toBe(true)
+  } finally {
+    transport.mockRestore()
+    ads.mockRestore()
+  }
 })

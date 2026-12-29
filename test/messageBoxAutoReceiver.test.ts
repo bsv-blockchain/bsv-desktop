@@ -304,6 +304,31 @@ describe('MessageBoxAutoReceiver', () => {
     await receiver.stop()
   })
 
+  it('counts a new original with a recycled ID after restart without acknowledging a stale event', async () => {
+    const original = payment('same-server-id', 29)
+    const later = payment('same-server-id', 29)
+    const client = fakeClient([original])
+    const earlier = new MessageBoxAutoReceiver()
+    await start(earlier, client)
+    await earlier.stop()
+    const reopened = new MessageBoxAutoReceiver()
+    await start(reopened, client)
+    try {
+      client.inbox = [later]
+      client.deliver(original)
+      await vi.waitFor(() => expect(client.findIncomingPaymentsByMessageId).toHaveBeenCalledWith(original.messageId, HOST))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(client.acknowledgeMessage).not.toHaveBeenCalled()
+      expect(client.inbox).toEqual([later])
+      expect(await reopened.takeWaiting()).toEqual({ count: 1, sats: 29, failed: 0 })
+      expect(reopened.records().map(r => r.status)).toEqual(['received', 'received'])
+      expect(await reopened.takeWaiting()).toEqual({ count: 0, sats: 0, failed: 0 })
+      expect(client.acceptPayment.mock.calls.map(([p]) => p.txid)).toEqual([original.txid, later.txid])
+    } finally {
+      await reopened.stop()
+    }
+  })
+
   it('remembers what it took, so a later live copy of the same output is acked silently', async () => {
     const p = payment('m1')
     const client = fakeClient([p])
@@ -697,11 +722,113 @@ describe('requested payment receipts', () => {
     expect(f.internalizeAction).not.toHaveBeenCalled()
   })
 
+  it.each(['missing', 'wrong sender', 'ambiguous', 'different suffix', 'wrong amount', 'switched'])(
+    'keeps seen legacy messages pending when durable credit is %s after restart', async reason => {
+      const f = await fixture()
+      f.listed.messageId = 'legacy'
+      const seen = createSeenStore(f.recipient, f.scope.chain)
+      const { derivationPrefix, derivationSuffix } = f.listed.token.customInstructions
+      seen.add(paymentKey(f.txid, 0, derivationPrefix, derivationSuffix))
+      if (reason === 'wrong sender') f.rows.push({ ...f.row, senderIdentityKey: f.recipient })
+      if (reason === 'ambiguous') f.rows.push(f.row, f.row)
+      if (reason === 'different suffix') f.rows.push({ ...f.row, derivationSuffix: 'other' })
+      if (reason === 'wrong amount') f.rows.push({ ...f.row, satoshis: 24 })
+      if (reason === 'switched') {
+        f.rows.push(f.row)
+        f.currentChain.mockReturnValue('ttn')
+      }
+      await f.start()
+      expect(f.client.acceptPayment).not.toHaveBeenCalled()
+      expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+      expect(f.client.inbox).toEqual([f.listed])
+      expect(announced()).toEqual([])
+    }
+  )
+
+  it('retains the later failed original when a stale paid event arrives on the same ID', async () => {
+    const f = await fixture()
+    f.listed.messageId = 'legacy'
+    f.rows.push(f.row)
+    await f.start()
+    expect(f.client.acknowledgeMessage).toHaveBeenCalledOnce()
+    await receiver.stop()
+    receiver = new MessageBoxAutoReceiver()
+    const replacement = { ...f.listed, token: { ...f.listed.token, transaction: beef(25).tx } }
+    f.client.inbox = [replacement]
+    f.rows.length = 0
+    f.client.acceptPayment.mockRejectedValueOnce(Error('Try again'))
+    await f.start()
+    expect(receiver.records()).toMatchObject([{ status: 'failed' }])
+    f.rows.push(f.row)
+    f.client.deliver(f.listed)
+    await vi.waitFor(() => expect(f.client.findIncomingPaymentsByMessageId).toHaveBeenCalledTimes(2))
+    expect(f.client.acknowledgeMessage).toHaveBeenCalledOnce()
+    expect(f.client.inbox).toEqual([replacement])
+    expect(receiver.records()).toMatchObject([{ status: 'failed' }])
+  })
+
+  it('rechecks the signed receipt original on restart after a lost acknowledgement', async () => {
+    const f = await fixture()
+    f.ack.mockRejectedValueOnce(Error('retry cleanup'))
+    await f.start()
+    expect(f.send).toHaveBeenCalledOnce()
+    expect(f.ack).toHaveBeenCalledOnce()
+    await receiver.stop()
+    receiver = new MessageBoxAutoReceiver()
+    const replacement = new Transaction()
+    replacement.addInput({ sourceTransaction: Transaction.fromAtomicBEEF(beef(50).tx), sourceOutputIndex: 0, unlockingScript: new UnlockingScript() })
+    replacement.addOutput(Transaction.fromAtomicBEEF(f.listed.token.transaction).outputs[0])
+    const body = { ...f.envelope.body, transaction: replacement.toAtomicBEEF() }
+    f.read.mockResolvedValue([{ ...f.envelope, body }] as any)
+    await f.start()
+    expect(f.read).toHaveBeenCalledTimes(2)
+    expect(f.internalizeAction).toHaveBeenCalledOnce()
+    expect(f.ack).toHaveBeenCalledOnce()
+    expect(f.send).toHaveBeenCalledOnce()
+    expect(announced()).toHaveLength(1)
+  })
+
+  it('never falls back to a legacy import for an unsupported signed-receipt session', async () => {
+    const f = await fixture()
+    await receiver.start({ ...f.scope, creditSession: undefined })
+    await receiver.start({ ...f.scope, host: 'http://localhost' })
+    expect(f.client.acceptPayment).not.toHaveBeenCalled()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(f.internalizeAction).not.toHaveBeenCalled()
+    expect(f.ack).not.toHaveBeenCalled()
+    expect(f.send).not.toHaveBeenCalled()
+  })
+
+  it('confirms a spent legacy credit even when the local seen marker was lost', async () => {
+    const f = await fixture()
+    f.listed.messageId = 'legacy'
+    f.rows.push(f.row)
+    await f.start()
+    expect(f.client.acceptPayment).not.toHaveBeenCalled()
+    expect(f.client.acknowledgeMessage).toHaveBeenCalledExactlyOnceWith({ messageIds: ['legacy'], host: HOST })
+    expect(announced()).toEqual([])
+  })
+
+  it('does not announce or clear a legacy import missing durable evidence', async () => {
+    const f = await fixture()
+    f.listed.messageId = 'legacy'
+    f.client.acceptPayment.mockImplementationOnce(async p => accepted(p))
+    await f.start()
+    expect(f.client.acceptPayment).toHaveBeenCalledOnce()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(f.client.inbox).toEqual([f.listed])
+    expect(receiver.records()).toMatchObject([{ status: 'failed' }])
+    expect(announced()).toEqual([])
+  })
+
   it('keeps legacy delivery unchanged without sending a receipt', async () => {
     const f = await fixture()
     f.listed.messageId = 'legacy'
+    f.client.acceptPayment.mockImplementationOnce(async p => { f.rows.push(f.row); return accepted(p) })
     await f.start()
     expect(f.client.acceptPayment).toHaveBeenCalledOnce()
+    expect(f.findOutputs).toHaveBeenCalledTimes(2)
+    expect(announced()).toHaveLength(1)
     expect(f.read).not.toHaveBeenCalled()
     expect(f.send).not.toHaveBeenCalled()
   })

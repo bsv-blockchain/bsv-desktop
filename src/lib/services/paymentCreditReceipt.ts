@@ -1,6 +1,7 @@
 import { Hash, Transaction, Utils, type WalletInterface } from '@bsv/sdk'
 import { PeerPayClient, type IncomingPayment, type PeerPayReceiptJournal } from '@bsv/message-box-client'
 import type { WalletStorageManager } from '@bsv/wallet-toolbox-client'
+import { paymentBytes } from './peerPayNotice'
 
 /** Only a standard PeerPay intent requests a signed v1 credit receipt. */
 export const requestsCreditReceipt = (id: string) =>
@@ -47,6 +48,43 @@ function deliveryEvidence(session: CreditSession, check: () => void) {
   return { journal, clear() { if (slot) localStorage.removeItem(slot) } }
 }
 
+const mismatch = 'Could not verify this payment in the current wallet. Refresh Receive.'
+
+/** Use the signed output for both the seen key and the credit lookup. */
+export function paymentOutput(payment: IncomingPayment) {
+  const { token } = payment
+  const tx = Transaction.fromAtomicBEEF(paymentBytes(token.transaction))
+  const outputIndex = token.outputIndex ?? payment.outputIndex ?? 0
+  if (!Number.isSafeInteger(outputIndex) || outputIndex < 0 ||
+      (payment.outputIndex != null && payment.outputIndex !== outputIndex) ||
+      !Number.isSafeInteger(token.amount) || token.amount <= 0 ||
+      tx.outputs[outputIndex]?.satoshis !== token.amount) throw Error(mismatch)
+  return { txid: tx.id('hex'), outputIndex }
+}
+
+/** Include spent credits. Only an absent row allows a new import. */
+export async function verifyPaymentCredit(
+  session: CreditSession, payment: IncomingPayment, output: ReturnType<typeof paymentOutput>,
+  chain: string, current: () => boolean
+): Promise<boolean> {
+  const { txid, outputIndex } = output
+  const { derivationPrefix, derivationSuffix } = payment.token.customInstructions
+  const check = () => {
+    if (!current() || session.currentChain() !== chain) throw Error(mismatch)
+  }
+  check()
+  const rows = await session.storage.findOutputs({
+    partial: { txid, vout: outputIndex }, txStatus: ['completed', 'unproven'], noScript: true, paged: { limit: 2 }
+  })
+  check()
+  if (!rows.length) return false
+  const [row] = rows
+  if (rows.length !== 1 || row.txid !== txid || row.vout !== outputIndex || row.satoshis !== payment.token.amount ||
+      row.senderIdentityKey !== payment.sender || row.derivationPrefix !== derivationPrefix ||
+      row.derivationSuffix !== derivationSuffix || row.change !== true) throw Error(mismatch)
+  return true
+}
+
 /** One authenticated relay, no discovery or fallback. The published client
  * binds the payment key, validates a fresh envelope and refuses relay fees. */
 export async function acceptRequestedPayment(
@@ -56,13 +94,11 @@ export async function acceptRequestedPayment(
 ) {
   const { host, chain, identity } = scope
   const { messageId, sender, token } = payment
-  const { derivationPrefix, derivationSuffix } = token.customInstructions
-  const txid = Transaction.fromAtomicBEEF(token.transaction).id('hex')
-  const outputIndex = token.outputIndex ?? 0
+  const output = paymentOutput(payment)
+  const { txid, outputIndex } = output
   const amount = token.amount
-  const mismatch = 'Could not verify this payment in the current wallet. Refresh Receive.'
   if (!requestsCreditReceipt(messageId) || (chain !== 'main' && chain !== 'test' && chain !== 'ttn') ||
-      !host.startsWith('https://') || (payment.outputIndex != null && payment.outputIndex !== outputIndex)) throw Error(mismatch)
+      !host.startsWith('https://') || outputIndex !== (token.outputIndex ?? 0)) throw Error(mismatch)
   const check = () => {
     if (!current() || session.currentChain() !== chain) throw Error(mismatch)
   }
@@ -77,22 +113,10 @@ export async function acceptRequestedPayment(
     check()
     if (expected.network !== chain || expected.recipient !== identity || expected.sender !== sender ||
         expected.txid !== txid || expected.outputIndex !== outputIndex || expected.amount !== amount) throw Error(mismatch)
-    // Include spent credits. A seen flag, overall balance or relay response
-    // alone never proves payment. Do not internalize an ambiguous row again.
-    const rows = await session.storage.findOutputs({
-      partial: { txid, vout: outputIndex }, txStatus: ['completed', 'unproven'], noScript: true, paged: { limit: 2 }
-    })
-    check()
-    if (rows.length === 0 && !alreadySeen && !creditedHere) {
-      creditedHere = true
-      return []
-    }
-    const [row] = rows
-    if (rows.length !== 1 || row.txid !== txid || row.vout !== outputIndex || row.satoshis !== amount ||
-        row.senderIdentityKey !== sender || row.derivationPrefix !== derivationPrefix ||
-        row.derivationSuffix !== derivationSuffix || row.change !== true) throw Error(mismatch)
-    return [{ recipient: identity, sender: row.senderIdentityKey, network: chain, txid: row.txid,
-      outputIndex: row.vout, amount: row.satoshis }]
+    if (await verifyPaymentCredit(session, payment, output, chain, current)) return [expected]
+    if (alreadySeen || creditedHere) throw Error(mismatch)
+    creditedHere = true
+    return []
   }, evidence.journal)
   if (result.acknowledged) {
     try { evidence.clear() } catch { /* already acknowledged */ }

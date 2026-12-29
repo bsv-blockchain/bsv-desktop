@@ -129,3 +129,38 @@ test('historical TTN headers require the exact checkpoint and never override ina
   value = { ...block, nonce: block.nonce + 1 }
   await assert.rejects(getHeader(44000), /Header hash mismatch/)
 })
+
+test('archived headers above the checkpoint must connect to a matching active descendant', async t => {
+  const { createHash } = await import('node:crypto')
+  const hash = b => createHash('sha256').update(b).digest()
+  const start = 45098
+  const rows = []
+  let previous = Buffer.alloc(32)
+  for (let i = 0; i < 1024; i++) {
+    const bytes = Buffer.concat([le(1), previous, Buffer.alloc(32, 5), le(3), le(4), le(i)])
+    previous = hash(hash(bytes))
+    rows.push({ bytes, hash: Buffer.from(previous).reverse().toString('hex') })
+  }
+  const block = { height: start, hash: rows[0].hash, previousHash: '00'.repeat(32),
+    merkleRoot: '05'.repeat(32), time: 3, version: 1, bits: 4, nonce: 0 }
+  let fault
+  t.mock.method(globalThis,'fetch',async url => {
+    const path = new URL(url)
+    if(path.pathname.endsWith('/headers.bin')) {
+      const offset = Number(path.searchParams.get('height')) - start
+      assert.equal(path.searchParams.get('count'),'512')
+      const raw = Buffer.concat(rows.slice(offset,offset+512).map(r=>r.bytes))
+      if (fault==='link' && offset) raw[4]^=1
+      if (fault==='short') return new Response(raw.subarray(0,-1))
+      return new Response(raw)
+    }
+    const height = Number(path.pathname.split('/').at(-1))
+    if(height===start) return Response.json({ value: fault==='fields'?{...block,nonce:7}:block })
+    const value = {height,hash:rows[height-start].hash}
+    if (height===start+1023) value.isActive=fault!=='inactive'
+    if (fault==='anchor') value.hash='aa'.repeat(32)
+    return Response.json({value})
+  })
+  assert.deepEqual(await getHeader(start),{...block,isActive:true})
+  for (fault of ['link','short','inactive','anchor','fields']) await assert.rejects(getHeader(start))
+})

@@ -133,6 +133,28 @@ export function unitsFrom(text: string) {
   return BigInt(text);
 }
 
+// Only the local createAction funding rejection proves nothing was signed.
+// Never infer it from a timeout, review, failed submission or lost receipt.
+function fundingShortfall(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return;
+  const e = error as {
+    message?: unknown; code?: string; name?: string; tx?: unknown; txid?: unknown;
+    sendWithResults?: unknown; moreSatoshisNeeded?: unknown;
+  };
+  if (e.tx !== undefined || e.txid !== undefined || e.sendWithResults !== undefined) return;
+  const code = e.code ?? e.name;
+  if (code && code !== 'Error' && code !== 'WERR_INSUFFICIENT_FUNDS') return;
+  const match = typeof e.message === 'string' && e.message.match(
+    /^Storage method createAction failed: Insufficient funds in the available inputs to cover the cost of the required outputs and the transaction fee \(([1-9][0-9]*) more satoshis are needed, for a total of [1-9][0-9]*\)/
+  );
+  if (code !== 'WERR_INSUFFICIENT_FUNDS' && !match) return;
+  const short = match ? Number(match[1]) : e.moreSatoshisNeeded;
+  const amount = typeof short === 'number' && Number.isSafeInteger(short) && short > 0
+    ? 'at least ' + short.toLocaleString() + ' TTN ' + (short === 1 ? 'sat' : 'sats')
+    : 'TTN test funds';
+  return 'Nothing was charged. Add ' + amount + ' to this profile for fees, then try again.';
+}
+
 export async function issueOrSend(
   wallet: WalletInterface,
   key: string,
@@ -196,6 +218,8 @@ export async function issueOrSend(
     )
     .catch((error: unknown) => {
       if (!(error instanceof PendingAdmission)) {
+        const shortfall = fundingShortfall(error);
+        if (shortfall) throw Error(shortfall);
         review = true;
         return verifyReview(error, script);
       }

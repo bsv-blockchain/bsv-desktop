@@ -38,7 +38,7 @@ type Funding = {
 
 // The permission module reports miner fees. Bind the full debit to the
 // current local signer plan, including storage and sats held with tokens.
-function walletCost(wallet: WalletInterface, action: PermissionsModuleAction) {
+export function walletCost(wallet: WalletInterface, action: PermissionsModuleAction) {
   const plans = (wallet as unknown as Wallet).pendingSignActions;
   const plan = plans && Object.prototype.hasOwnProperty.call(plans, action.reference)
     ? plans[action.reference] : undefined;

@@ -253,6 +253,30 @@ describe('TTN 1Color panel', () => {
     expect(() => createColorProvider('https://example.org')).toThrow(/local/);
   });
 
+  it('explains a local fee shortfall without treating an uncertain send as free to repeat', async () => {
+    const key = await checkedIdentity(wallet(sender));
+    const target = await checkedIdentity(wallet(recipient));
+    const message = 'Storage method createAction failed: Insufficient funds in the available inputs to cover ' +
+      'the cost of the required outputs and the transaction fee (76 more satoshis are needed, for a total of 77), plus additional fees.';
+    const request = (error: Error, send = true) =>
+      issueOrSend(wallet(sender, {createAction: async () => { throw error; }}),
+        key, '5', send ? { holding, recipient: target } : undefined);
+    await expect(request(Error(message))).rejects.toThrow(
+      'Nothing was charged. Add at least 76 TTN sats to this profile for fees, then try again.'
+    );
+    await expect(request(Object.assign(Error('Not enough'), {
+      code: 'WERR_INSUFFICIENT_FUNDS', moreSatoshisNeeded: 1,
+    }), false)).rejects.toThrow('Add at least 1 TTN sat to this profile for fees');
+    for (const error of [
+      Error('Insufficient funds reported after submission'),
+      Object.assign(Error(message), { txid: '12'.repeat(32) }),
+      Object.assign(Error(message), { code: 'WERR_BROADCAST_UNAVAILABLE' }),
+      Error('Lost reply while sending'),
+    ]) {
+      await expect(request(error)).rejects.toBe(error);
+    }
+  });
+
   it('rejects invalid amounts, self-payment, and insufficient balance before funding', async () => {
     for (const invalid of ['0', '-5', '03', '1.2', '1e3', '1000000000']) {
       expect(() => unitsFrom(invalid)).toThrow();

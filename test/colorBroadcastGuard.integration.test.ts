@@ -9,11 +9,17 @@
  *   --config vitest.config.electron.ts test/colorBroadcastGuard.integration.test.ts
  */
 
+import { bindIssuances, issuanceProvider, issuanceRecovery } from '../integrations/color-ttn/deployments'
+import { issueOrSend, holdings } from '../integrations/color-ttn/actions'
+import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client'
+import { createColorModule } from '@bsv/color-permission-module'
+import { createIpcColorModuleStore } from '../src/lib/permissionModules/color/store'
+import { ColorStoreService } from '../electron/colorStore'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import knex from 'knex'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Beef, CachedKeyDeriver, MerklePath, P2PKH, PrivateKey, Transaction, UnlockingScript } from '@bsv/sdk'
 import { OneColor } from '@bsv/templates'
 import {
@@ -48,7 +54,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
   let journal: ColorGuardJournal
   let arc: { posts: Array<{ txids: string[], beefTxids: string[] }>, postBeef: ReturnType<typeof vi.fn> }
 
-  beforeEach(async () => {
+  async function prepare (chain: 'test' | 'ttn', header?: string) {
     const { StorageKnex, KnexMigrations, Wallet, WalletStorageManager } = await import('@bsv/wallet-toolbox') as any
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsv-desktop-color-guard-it-'))
     journal = new ColorGuardJournal({ root: path.join(dir, 'color-guard') })
@@ -56,8 +62,13 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     const keyDeriver = new CachedKeyDeriver(rootKey)
     identityKey = keyDeriver.identityKey
     db = knex({ client: 'better-sqlite3', connection: { filename: path.join(dir, 'wallet.db') }, useNullAsDefault: true })
-    await db.migrate.latest({ migrationSource: new KnexMigrations('test', 'color guard test', identityKey, 10000) })
-    storage = new StorageKnex({ knex: db, chain: 'test', feeModel: { model: 'sat/kb', value: 100 }, commissionSatoshis: 0 })
+    await db.migrate.latest({ migrationSource: new KnexMigrations(chain, 'color guard test', identityKey, 10000) })
+    storage = new StorageKnex({
+      knex: db, chain, feeModel: { model: 'sat/kb', value: 100 },
+      ...(chain === 'test'
+        ? { commissionSatoshis: 0 }
+        : { commissionSatoshis: 10, commissionPubKeyHex: PrivateKey.fromRandom().toPublicKey().toString() })
+    })
     await storage.makeAvailable()
 
     // Fake ARC: "already known" counts as success, as the toolbox's providers report it.
@@ -69,23 +80,26 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
       })
     }
     const services: any = {
-      chain: 'test',
+      chain,
+      nLockTimeIsFinal: (await import('@bsv/wallet-toolbox')).Services.prototype.nLockTimeIsFinal,
+      ...(header && { getHeaderForHeight: async () => Array.from(Buffer.from(header, 'hex')) }),
       postBeef: arc.postBeef,
       getChainTracker: async () => ({ isValidRootForHeight: async () => true, currentHeight: async () => 1000 }),
       getHeight: async () => 1000,
       hashOutputScript: (s: string) => s,
       getStatusForTxids: async (txids: string[]) => ({ status: 'success', results: txids.map(txid => ({ txid, status: 'unknown' })) })
     }
-    const o = { identityKey, chain: 'test', journal, classify: loadColorClassifier }
+    const o = { identityKey, chain, journal, classify: loadColorClassifier }
     guardPostBeef(services, { ...o, storage })
     installColorBroadcastGuard(storage, o)
     storage.setServices(services)
     const manager = new WalletStorageManager(identityKey, storage)
     await manager.makeAvailable()
-    wallet = new Wallet({ chain: 'test', keyDeriver, storage: manager, services })
-  })
+    wallet = new Wallet({ chain, keyDeriver, storage: manager, services })
+  }
 
   afterEach(async () => {
+    vi.unstubAllGlobals()
     await db?.destroy()
     fs.rmSync(dir, { recursive: true, force: true })
   })
@@ -107,6 +121,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
   const reqOf = async (txid: string) => (await storage.findProvenTxReqs({ partial: { txid } }))[0]
 
   test('fake ARC never sees the receipt before release', async () => {
+    await prepare('test')
     const pkh = new Array(20).fill(4)
     const { t, atomic } = receipt([new OneColor().lock(`${'ab'.repeat(32)}_0`, 1500n, pkh)])
 
@@ -153,6 +168,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
   })
 
   test('a withheld req is re-parked by the sweep, and a held receipt child is credited and parked until the receipt is released', async () => {
+    await prepare('test')
     const pkh = new Array(20).fill(4)
     const { T, t, atomic } = receipt([new OneColor().lock(`${'ab'.repeat(32)}_0`, 1500n, pkh), new P2PKH().lock(pkh)])
     await wallet.internalizeAction({
@@ -215,6 +231,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
   })
 
   test('a plain BSV internalize is unaffected', async () => {
+    await prepare('test')
     const { t, atomic } = receipt([new P2PKH().lock(new Array(20).fill(5))])
     const r = await wallet.internalizeAction({
       tx: atomic,
@@ -225,5 +242,134 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(arc.posts.filter(p => p.txids.includes(t))).toHaveLength(1)
     expect((await reqOf(t)).status).toBe('unmined')
     expect(await journal.held(identityKey, 'test')).toEqual([])
+  })
+
+  test('one local TTN debit, credit and guard release after reopening an interrupted issuance', async () => {
+    const header = Buffer.concat([
+      Buffer.from('00000020', 'hex'),
+      Buffer.from('00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722', 'hex').reverse(),
+      Buffer.from('37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010', 'hex').reverse(),
+      ...[1796494210, 486604799, 84727686].map((n) => {
+        const buf = Buffer.alloc(4)
+        buf.writeUInt32LE(n)
+        return buf
+      }),
+    ]).toString('hex')
+
+    await prepare('ttn', header)
+    const signed = vi.spyOn(wallet, 'signAction')
+    const credit = vi.spyOn(wallet, 'internalizeAction')
+
+    const payer = PrivateKey.fromRandom()
+    const rem = {
+      derivationPrefix: 'AAE=',
+      derivationSuffix: 'AgM=',
+      senderIdentityKey: payer.toPublicKey().toString(),
+    }
+    const child = new CachedKeyDeriver(payer).derivePublicKey(
+      [2, '3241645161d8'],
+      rem.derivationPrefix + ' ' + rem.derivationSuffix,
+      identityKey,
+    )
+    const funding = new Transaction()
+    funding.addOutput({ satoshis: 6000, lockingScript: new P2PKH().lock(child.toAddress()) })
+    funding.merklePath = MerklePath.fromCoinbaseTxidAndHeight(funding.id('hex'), 900)
+    await wallet.internalizeAction({
+      tx: funding.toAtomicBEEF(),
+      description: 'Controlled local credit',
+      outputs: [{ outputIndex: 0, protocol: 'wallet payment', paymentRemittance: rem }],
+    })
+    credit.mockClear()
+    vi.stubGlobal('window', {
+      electronAPI: {
+        storage: {
+          callMethod: async (who, network, method, args) => {
+            expect([who, network]).toEqual([identityKey, 'ttn'])
+            const result = await storage[method](...args)
+            return { success: true, result }
+          },
+        },
+      },
+    })
+    const ipc = { journal, withStorage: async (id, chain, f) => f(storage) }
+    const guard = {
+      held: async () => journal.held(identityKey, 'ttn'),
+      release: async (who, chain, id) => releaseColorTx(ipc, who, chain, id),
+    }
+    let accepted = false,
+      available: number[] | undefined,
+      txid = ''
+    const approve = vi.fn(async (app, msg) => true)
+    const lookup = async () => ({
+      type: 'output-list' as const,
+      outputs: accepted && available ? [{ outputIndex: 0, beef: available }] : [],
+    })
+    const submit = vi.fn(async (_topics, beef) => {
+      txid = Transaction.fromAtomicBEEF(beef).id('hex')
+      if (!available) {
+        available = beef
+        throw Error('local intentional interruption')
+      }
+      expect(beef).toEqual(available)
+      accepted = true
+      return {}
+    })
+    const provider = issuanceProvider(
+      identityKey,
+      { admission: lookup, spendability: lookup, submit },
+      async () => true,
+    )
+    function open() {
+      const mod = createColorModule({
+        wallet,
+        provider,
+        store: createIpcColorModuleStore(identityKey, 'ttn', new ColorStoreService({ root: dir + '/cpm' })),
+        requestTokenAccess: (app, msg) => host.confirm(app, msg, approve),
+      })
+      const host = bindIssuances(wallet, identityKey, mod, provider, async () => true, guard)
+      const manager = new WalletPermissionsManager(wallet, 'admin.example', {
+        encryptWalletMetadata: false,
+        permissionModules: { color: host.decorate(mod) },
+      })
+      vi.spyOn(manager, 'ensureSpendingAuthorization').mockResolvedValue(true)
+      vi.spyOn(manager, 'ensureProtocolPermission').mockResolvedValue(true)
+      return {
+        manager,
+        recovery: issuanceRecovery(wallet),
+        close: () => {
+          host.dispose()
+          mod.dispose()
+        },
+      }
+    }
+    const before = open()
+    await expect(issueOrSend(before.manager, identityKey, '100')).rejects.toThrow('Issuance signed')
+    expect(approve).toHaveBeenCalledOnce()
+    const { issuanceCost, satoshis } = JSON.parse(approve.mock.calls[0][1])
+    expect(issuanceCost).toEqual({ storage: 10, debit: 11 + satoshis.fee })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(await before.recovery.pending()).toEqual([txid])
+    before.close()
+    const reopened = open()
+    expect(await reopened.recovery.pending()).toEqual([txid])
+    const req = await reqOf(txid)
+    // Known inputs may leave storage with a six-byte, empty input BEEF.
+    // Recovery loads the original funding proof, never a fresh payment.
+    expect(Beef.fromBinary(req.inputBEEF).txs).toHaveLength(0)
+    if (!(await guard.held()).includes(txid))
+      await storage.attemptToPostReqsToNetwork([
+        new (await import('@bsv/wallet-toolbox')).EntityProvenTxReq(req),
+      ])
+    expect(await guard.held()).toContain(txid)
+    await reopened.recovery.finish(txid)
+    expect(signed).toHaveBeenCalledOnce()
+    expect(credit).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledTimes(2)
+    const list = await holdings(reopened.manager)
+    expect(list[0]?.units).toBe(100n)
+    expect(await guard.held()).not.toContain(txid)
+    expect(arc.posts.filter((p) => p.txids.includes(txid))).toHaveLength(1)
+    expect(await reopened.recovery.pending()).toEqual([])
+    reopened.close()
   })
 })

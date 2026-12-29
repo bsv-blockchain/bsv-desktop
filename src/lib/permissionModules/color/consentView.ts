@@ -21,6 +21,8 @@
  * not read (`seekPermission`, `lockingScript`, future additions) are ignored.
  */
 
+import { colorTrial } from '../../../../integrations/color-ttn/bridge'
+
 /** Host-resolved display metadata for one asset (Task 11). Untrusted. */
 export interface AssetDisplay {
   assetId: string
@@ -41,6 +43,7 @@ export interface ColorConsentView {
   title: string
   originatorNote?: string
   handoff: boolean
+  issuanceCost?: { debit: number, storage: number }
   studioTransfer?: { recipient: string, units: string, debit: number, storage: number, carrier: number }
   assets: Array<{
     assetId: string
@@ -354,6 +357,17 @@ export function buildColorConsentView (message: string): ColorConsentView {
       if (has(m, 'deploy')) view.deploy = readDeploy(m.deploy)
       view.destinations = readDestinations(m.destinations, displays)
       view.satoshis = readSatoshis(m.satoshis)
+      if (colorTrial && kind === 'color_send' && has(m, 'issuanceCost')) {
+        const detail = obj(m.issuanceCost, 'issuanceCost')
+        const storage = uint(detail.storage, 'issuanceCost.storage', 500)
+        const debit = uint(detail.debit, 'issuanceCost.debit', 500)
+        if (debit !== storage + view.satoshis.fee + 1 || !view.deploy?.owned ||
+          view.deploy.operation !== 'deploy-fixed' || view.handoff || view.destinations.length || view.assets.length) {
+          fail('issuanceCost', 'does not match the issuance')
+        }
+        view.issuanceCost = { debit, storage }
+        view.title = 'Issue new test tokens?'
+      }
       if (kind === 'color_send' && has(m, 'studioTransfer')) {
         const trial = obj(m.studioTransfer, 'studioTransfer')
         const recipient = identityKey(trial.recipient, 'studioTransfer.recipient')

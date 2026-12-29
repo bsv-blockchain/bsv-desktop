@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { PermissionPromptHandler, PermissionPromptProps } from '../types'
 import { buildColorConsentView, type ColorConsentView } from './consentView'
-import { studioHost } from '../../../../integrations/color-ttn/bridge'
+import { colorTrial, studioHost } from '../../../../integrations/color-ttn/bridge'
 import { colorTokens } from '../../components/themeTokens'
 import { createAppTheme } from '../../components/Theme'
 import { fontMono } from '../../components/themeTypography'
@@ -78,7 +78,7 @@ const testSats = (value: number) => Math.abs(value).toLocaleString() + (Math.abs
 const sats = (value: number) => `${value} ${value === 1 ? 'sat' : 'sats'}`
 
 const Row: React.FC<{ label: string; value: React.ReactNode; mono?: boolean; strong?: boolean }> = ({ label, value, mono, strong }) => (
-  <Stack direction="row" justifyContent="space-between" spacing={2}>
+  <Stack direction="row" justifyContent="space-between" spacing={1} useFlexGap flexWrap="wrap">
     <Typography variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
     <Typography variant={strong ? 'subtitle2' : 'body2'} sx={{ textAlign: 'right', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums', ...(mono ? monoSx : {}) }}>{value}</Typography>
   </Stack>
@@ -99,7 +99,15 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
   const { satoshis, access, relinquish, deploy } = view
   return (
     <Stack spacing={2.5}>
-      <Typography id="color-permission-description" variant="body2" color="text.secondary">{descriptions[view.type]}</Typography>
+      <Typography id="color-permission-description" variant="body2" color="text.secondary">{colorTrial && view.issuanceCost ? 'These test tokens stay in this wallet.' : descriptions[view.type]}</Typography>
+      {colorTrial && view.issuanceCost && deploy && <Section title="Fixed supply · TTN">
+        <Row label="Added to this wallet" value={deploy.amount.replace(/ base units$/, ' units')} strong />
+        <Row label="Wallet debit" value={testSats(view.issuanceCost.debit)} strong />
+        <Row label="Network fee" value={testSats(satoshis!.fee)} />
+        <Row label="Storage fee" value={testSats(view.issuanceCost.storage)} />
+        <Row label="Held with tokens" value={testSats(1)} />
+        <Typography variant="caption" color="text.secondary">You can’t increase this supply later.</Typography>
+      </Section>}
       {studioHost && view.studioTransfer && <Section title="Recipient · TTN test network">
         <Typography variant="body2" sx={monoSx}>{view.studioTransfer.recipient}</Typography>
         <Row label="Sending" value={view.studioTransfer.units + ' units'} strong />
@@ -134,7 +142,7 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
         </Section>
       ))}
 
-      {deploy && (
+      {deploy && !view.issuanceCost && (
         <Section title="New token">
           <Row label="Operation" value={deploy.operation} />
           <Row label="Amount" value={deploy.amount} strong />
@@ -158,7 +166,7 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
         </Section>
       )}
 
-      {satoshis && (
+      {satoshis && !view.issuanceCost && (
         <Section title="Satoshis">
           <Row label="Inputs" value={sats(satoshis.inputs)} />
           <Row label="Outputs" value={sats(satoshis.outputs)} />

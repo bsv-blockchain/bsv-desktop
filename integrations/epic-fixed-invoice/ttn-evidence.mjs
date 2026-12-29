@@ -1,4 +1,5 @@
 // Bounded verification for new TTN wallet outputs. A miss is never a positive UTXO verdict.
+import { activeArchive } from './archive.mjs'
 import { Buffer } from 'node:buffer'
 import { Hash, LockingScript, Transaction, UnlockingScript, Utils } from '@bsv/sdk'
 import { ttn, ttnCheckpoint, ttnScope } from './chain.mjs'
@@ -55,8 +56,11 @@ export function encodeHeader(h) {
 export async function header(height) {
   check(Number.isSafeInteger(height) && height >= 0, 'Invalid height')
   const h = (await get(tracks + '/header/height/' + height)).value
-  // Bulk ChainTracks headers omit isActive. At the checkpoint only the
-  // pinned header qualifies. Newer blocks must be explicitly active.
+  if (height > 44000 && h && !Object.hasOwn(h, 'isActive')) {
+    encodeHeader(h)
+    return activeArchive(h, height, tracks, async (next, signal) =>
+      (await get(tracks + '/header/height/' + next, { signal })).value)
+  }
   check(
     h?.height === height &&
       (h.isActive === true || (height <= 44000 && !Object.hasOwn(h, 'isActive'))),

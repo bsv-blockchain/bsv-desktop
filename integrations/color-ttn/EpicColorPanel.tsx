@@ -21,7 +21,7 @@ const action: Record<string, [Command, string]> = {
   issuing: ['issue', 'Resume issuance'],
   issued: ['collect', 'Check payment'],
   authorized: ['collect', 'Check payment'],
-  collecting: ['collect', 'Check receipt'],
+  crediting: ['collect', 'Check receipt'],
   review: ['pay', 'Prepare payment'],
   proposed: ['finish', 'Pay 29 units'],
   signed: ['deliver', 'Deliver signed receipt'],
@@ -33,7 +33,7 @@ const copy: Record<string, string> = {
   issued:
     'Invoice issued. Once the payer prepares payment, check it to authorize the exact transfer.',
   authorized: 'Payment authorized. The payer can now sign the transfer.',
-  collecting: 'Check the original receipt to finish. No second payment is needed.',
+  crediting: 'Check the original receipt to finish. No second payment is needed.',
   review: 'Signature and terms verified. Review your TTN fees before signing.',
   proposed: 'Ask BSV Desktop to check the payment. Continue once it shows Payment authorized.',
   signing: 'Signing started. Reconcile this action in Activity before doing anything else.',
@@ -77,7 +77,7 @@ export default function EpicColorPanel(host: Host) {
         // connectInvoice independently checks the current TTN chain and profile.
         const connected = await connectInvoice(host, provider, asset);
         if (snapshot.identity !== connected.summary().id) throw Error('Wallet profile mismatch.');
-        if (snapshot.recoveries.has(asset) && connected.summary().stage !== 'collecting')
+        if (snapshot.recoveries.has(asset) && connected.summary().stage !== 'crediting')
           throw Error('This receipt changed. Connect again to review it.');
         session.current = connected;
         setInventory(undefined);

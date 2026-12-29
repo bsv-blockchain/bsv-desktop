@@ -106,7 +106,7 @@ describe('Payments page wiring', () => {
     const dialog = reviewStep
     expect(page).toMatch(/<PayReview [^\n]*fallback=\{fallback\}[^\n]*send=\{send\} closeReview=\{closeReview\}[^\n]*cancelReaching=\{cancelReaching\}/)
     expect(dialog).toMatch(/\{fallback && review && <Alert severity="warning">\{fallbackPrompt\(fallback, review\.name\)\}<\/Alert>\}/)
-    expect(dialog).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button><Button size="large" sx=\{\{ flex: 1 \}\} variant="contained" disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(true\)\}>\{busy \? t\('payy_sending'\) : t\('payy_send_to_box'\)\}/)
+    expect(dialog).toMatch(/onClick=\{closeReview\}>\{t\('msgbox_cancel'\)\}<\/Button><Button size="large" sx=\{\{ flex: 1 \}\} variant="contained" disabled=\{busy \|\| switchingNetwork \|\| shortOfFunds \|\| repeat === false\} aria-describedby=\{shortOfFunds \? 'payments-review-funds' : undefined\} onClick=\{\(\) => void send\(true\)\}>\{busy \? t\('payy_sending'\) : t\('payy_send_to_box'\)\}/)
     // Pay names the amount ("Pay 1,500 sats"); while reaching them, Cancel stops the dial (Back is the step's own).
     expect(dialog).toMatch(/\{busy \? reaching \? t\('payy_reaching', \{ name: review\?\.name \}\) : t\('payy_sending'\) : payLabel\}/)
     expect(page).toMatch(/payLabel=\{t\('paystep_pay_amount', \{ amount: formatAmount\(review\.amount\) \}\)\}/)
@@ -137,6 +137,19 @@ describe('Payments page wiring', () => {
 
   it('records message box rows as such', () => {
     expect(page).toMatch(/\{ \.\.\.original, via: 'messagebox' as const/)
+  })
+
+  it('resolves a recipient service before signing, and routes completed rows to receipt-only recovery', () => {
+    const handler = page.slice(page.indexOf('const shareReceipt ='), page.indexOf('const payAuth ='))
+    expect(page).toMatch(/await prepareRoutedPayment\(peerPayClient!, wallet, target.recipient/)
+    expect(page).toContain('rows={outgoing.filter(canShareReceipt)}')
+    expect(handler).toContain('await redeliverReceipt(')
+    expect(handler).not.toMatch(/broadcastPayment|createAction|prepareMessageBoxPayment|deliverDirect/)
+    const sent = step('PaySent.tsx')
+    expect(sent).toContain('if (sent.viaInbox) return')
+    expect(sent).toContain('{!sent.viaInbox && <Button onClick={onPayAgain}')
+    expect(sent).toContain("sent.viaInbox ? t('pay_inbox_pending')")
+    expect(reviewStep).toContain('onChange={event => onRepeat(event.target.checked)}')
   })
 
   it('shows how each saved payment was sent and retries it either way with the same transaction', () => {
@@ -184,13 +197,13 @@ describe('Payments page wiring', () => {
 
   // Final review M18: switching tabs clears `error`; this warning must stay while it is true.
   it('keeps warning that saved payments could not be read, across tab changes', () => {
-    expect(page).toMatch(/const rows = readOutbox\(outboxKey\); setOutboxUnreadable\(!rows\); if \(rows\) setOutgoing\(rows\)/)
+    expect(page).toMatch(/const rows = readOutbox\(outboxKey\); setOutboxUnreadable\(!rows\); setOutgoing\(rows \?\? \[\]\)/)
     expect(page).toMatch(/\{outboxUnreadable && <Alert severity="warning" sx=\{\{ mb: 2 \}\}>\{t\('payy_outbox_unreadable'\)\}/)
     expect(page).not.toMatch(/setError\('Saved payments could not be read/)
   })
 
   it('always shows the identity as a payment QR on Receive, with or without a message box', () => {
-    expect(page).toMatch(/peerPayLink\(identity, useMessageBox && messageBoxUrl \? messageBoxUrl : undefined, requestAmount \?\? undefined, linkNote\)/)
+    expect(page).toMatch(/peerPayLink\(identity, useMessageBox && messageBoxUrl \? messageBoxUrl : undefined, requestAmount \?\? undefined, linkNote, chain\)/)
     const receive = page.slice(page.indexOf("{tab === 'receive' &&"), page.indexOf('</Paper>', page.indexOf("{tab === 'receive' &&")))
     expect(receive.indexOf('<QRCodeSVG value={receiveLink}')).toBeGreaterThan(-1)
     expect(receive.indexOf('<QRCodeSVG value={receiveLink}')).toBeLessThan(receive.indexOf('!messageBoxAvailable ?'))

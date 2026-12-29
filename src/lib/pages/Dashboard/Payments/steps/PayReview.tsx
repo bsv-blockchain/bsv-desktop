@@ -1,5 +1,5 @@
 import React, { type Ref } from 'react'
-import { Alert, Box, Button, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import AmountDisplay from '../../../../components/AmountDisplay'
 import SigilFace from '../../../../components/sigil/SigilFace'
@@ -19,7 +19,7 @@ const short = (value: string) => `${value.slice(0, 12)}…${value.slice(-6)}`
 function Line({ term, children, strong = false }: { term: string; children: React.ReactNode; strong?: boolean }) {
   return <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, py: 0.75 }}>
     <Typography component="dt" variant="body2" color={strong ? 'text.primary' : 'text.secondary'} sx={{ fontWeight: strong ? 600 : 400 }}>{term}</Typography>
-    <Typography component="dd" variant="body2" sx={{ m: 0, fontVariantNumeric: 'tabular-nums', fontWeight: strong ? 600 : 500, textAlign: 'right' }}>{children}</Typography>
+    <Typography component="dd" variant="body2" sx={{ m: 0, fontVariantNumeric: 'tabular-nums', fontWeight: strong ? 600 : 500, textAlign: 'right', overflowWrap: 'anywhere', minWidth: 0 }}>{children}</Typography>
   </Box>
 }
 
@@ -29,7 +29,7 @@ function Line({ term, children, strong = false }: { term: string; children: Reac
  * named button. While a live attempt is reaching them, Back becomes Cancel; when it could not reach
  * them, the review asks before using their message box.
  */
-export default function PayReview({ headingRef, review, photo, preview, note, chain, busy, reaching, cancelling, switchingNetwork, fallback, shortOfFunds, error, savedSats, reviewLookAlike, reviewFirstTime = false, keyCheck, payLabel: plainPayLabel, send, closeReview, onBack, cancelReaching, payNewKey, step, total }: {
+export default function PayReview({ headingRef, review, photo, preview, note, chain, busy, reaching, cancelling, switchingNetwork, fallback, shortOfFunds, error, savedSats, repeat, onRepeat, reviewLookAlike, reviewFirstTime = false, keyCheck, payLabel: plainPayLabel, send, closeReview, onBack, cancelReaching, payNewKey, step, total }: {
   headingRef: Ref<HTMLHeadingElement>
   review: { target: PaymentTarget; amount: number; name: string; request?: unknown }
   photo?: string
@@ -47,6 +47,8 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
   error: string
   /** a saved, undelivered payment to the same wallet (its amount, said in sats) */
   savedSats?: string
+  repeat?: boolean
+  onRepeat: (checked: boolean) => void
   /** who this recipient imitates (recipientCheck.ts): a red warning, and Pay becomes "Pay anyway" */
   reviewLookAlike: RecipientLookalike | null
   /** nobody this wallet paid or saved: a quiet note */
@@ -95,13 +97,14 @@ export default function PayReview({ headingRef, review, photo, preview, note, ch
     {reviewFirstTime && <Typography variant="body2" color="text.secondary" role="status">{t('pay_recipient_first_time')}</Typography>}
     <Stack direction="row" gap={1} alignItems="flex-start" sx={{ color: 'text.secondary' }}><AlertCircleOutlineIcon aria-hidden="true" sx={{ fontSize: 18, mt: '1px', flexShrink: 0 }} /><Typography variant="body2">{t('pay_review_final')}</Typography></Stack>
     {savedSats && <Alert severity="warning">{t('payy_saved_exists', { sats: savedSats })}</Alert>}
+    {repeat !== undefined && <FormControlLabel sx={{ mx: 0 }} control={<Checkbox checked={repeat} disabled={busy} onChange={event => onRepeat(event.target.checked)} />} label={t('pay_inbox_repeat')} />}
     {review && keyCheck?.result === 'changed' && sameRecipient(keyCheck.recipient, review.target.recipient) && <Alert severity="warning" action={<Button color="inherit" size="small" disabled={busy} onClick={() => payNewKey(keyCheck.newKey)}>{t('contacts_key_use_new')}</Button>}>{t('contacts_key_changed', { name: review.name, certified: keyCheck.newName })}</Alert>}
     {fallback && review && <Alert severity="warning">{fallbackPrompt(fallback, review.name)}</Alert>}
     {shortOfFunds && <Alert severity="warning" id="payments-review-funds">{t('pay_insufficient_funds')}</Alert>}
     {error && <Alert severity="error">{error}</Alert>}
-    <Box sx={{ display: 'flex', gap: 1.5 }}>{fallback
-      ? <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy} onClick={closeReview}>{t('msgbox_cancel')}</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send(true)}>{busy ? t('payy_sending') : t('payy_send_to_box')}</Button></>
-      : <>{reaching && <Button size="large" sx={[{ flex: 1 }, tonal]} disabled={cancelling} onClick={cancelReaching}>{cancelling ? t('payy_cancelling') : t('msgbox_cancel')}</Button>}<Button size="large" sx={{ flex: 2 }} variant="contained" color={reviewLookAlike ? 'error' : 'primary'} disabled={busy || switchingNetwork || shortOfFunds} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send()}>{busy ? reaching ? t('payy_reaching', { name: review?.name }) : t('payy_sending') : payLabel}</Button></>}
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, '& button': { minWidth: 'min(100%, 140px)', whiteSpace: 'normal' } }}>{fallback
+      ? <><Button size="large" sx={[{ flex: 1 }, tonal]} disabled={busy} onClick={closeReview}>{t('msgbox_cancel')}</Button><Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || switchingNetwork || shortOfFunds || repeat === false} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send(true)}>{busy ? t('payy_sending') : t('payy_send_to_box')}</Button></>
+      : <>{reaching && <Button size="large" sx={[{ flex: 1 }, tonal]} disabled={cancelling} onClick={cancelReaching}>{cancelling ? t('payy_cancelling') : t('msgbox_cancel')}</Button>}<Button size="large" sx={{ flex: 2 }} variant="contained" color={reviewLookAlike ? 'error' : 'primary'} disabled={busy || switchingNetwork || shortOfFunds || repeat === false} aria-describedby={shortOfFunds ? 'payments-review-funds' : undefined} onClick={() => void send()}>{busy ? reaching ? t('payy_reaching', { name: review?.name }) : t('payy_sending') : payLabel}</Button></>}
     </Box>
   </Stack>
 }

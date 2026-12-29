@@ -122,6 +122,7 @@ export async function deliverDirect(o: {
   host?: string
   existing?: OutgoingPayment
   persist: (p: OutgoingPayment) => void
+  markSubmitted?: (txid: string) => void
   markDelivered: (txid: string) => void
   peer?: AuthenticatedPeer
   /** Cancels the dial; once connected, a cancelled payment is stopped before it is made. */
@@ -155,11 +156,16 @@ export async function deliverDirect(o: {
       })
       payment = { ...prepared, via: 'direct' }
     }
-    try {
-      await broadcastPayment(o.wallet, payment.txid, o.originator)
-    } catch (error) {
-      const why = messageOf(error)
-      throw new Error(`Couldn't broadcast the payment yet${why.startsWith('Broadcast is pending.') ? '' : ` (${why.replace(/\.$/, '')})`}. Retry when you are online; retrying reuses the same transaction.`)
+    // A lost inbox or peer reply can lead to a retry on either transport.
+    // Once storage accepted the original, only its token needs delivery.
+    if (!payment.broadcastSubmitted) {
+      try {
+        await broadcastPayment(o.wallet, payment.txid, o.originator)
+      } catch (error) {
+        const why = messageOf(error)
+        throw new Error(`Couldn't broadcast the payment yet${why.startsWith('Broadcast is pending.') ? '' : ` (${why.replace(/\.$/, '')})`}. Retry when you are online; retrying reuses the same transaction.`)
+      }
+      o.markSubmitted?.(payment.txid)
     }
     let ack: PaymentAck
     try {

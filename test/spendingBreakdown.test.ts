@@ -136,6 +136,10 @@ describe('spending approval wiring', () => {
     expect(read('index.tsx')).toContain('balance={estimateBalance ? spendContext?.balance : null}')
     expect(read('index.tsx')).toMatch(/<WhereItGoes key=\{currentPerm\.requestID\} lineItems=\{currentPerm\.lineItems\} total=\{amount\}/)
   })
+  it('keeps the one-time TTN details keyboard reachable in short windows', () => {
+    expect(read('index.tsx')).toContain('ttnTransfer={trial}')
+    expect(read('WhereItGoes.tsx')).toContain('tabIndex={ttnTransfer ? 0 : undefined}')
+  })
   it('labels the fee with the shared "Network fee" key and the toggle with aria-expanded', () => {
     const source = read('WhereItGoes.tsx')
     expect(source).toContain("t('payx_fee')")

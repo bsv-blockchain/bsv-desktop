@@ -56,7 +56,10 @@ export default function WhereItGoes ({ lineItems, total, format, ttnTransfer }: 
   )
 
   return (
-    <Box component="section" aria-labelledby={headingId} sx={{
+    // The one-time TTN flow has no scope choice or disclosure button.
+    // Let keyboard users reach its details in either scrolling container.
+    <Box component="section" aria-labelledby={headingId} tabIndex={ttnTransfer ? 0 : undefined} sx={{
+      '&:focus-visible': { outline: theme => `3px solid ${theme.tokens.focusRing}`, outlineOffset: 2 },
       mt: 1.5, px: 1.5, py: 1, borderRadius: '12px',
       bgcolor: theme => theme.tokens.fillTertiary,
     }}>

@@ -27,6 +27,8 @@ import { OneColor } from '@bsv/templates';
 import {
   checkedIdentity,
   issueOrSend,
+  isTransferCancellation,
+  transferAmountError,
   parseTransfer,
   receive,
   unitsFrom,
@@ -253,6 +255,17 @@ describe('TTN 1Color panel', () => {
     expect(() => createColorProvider('https://example.org')).toThrow(/local/);
   });
 
+  it('distinguishes an explicit cancelled review from payment or service errors', () => {
+    const denied = () => Error('Permission denied.');
+    expect(isTransferCancellation(Object.assign(denied(), { code: 'ERR_PERMISSION_DENIED' }))).toBe(true);
+    expect(isTransferCancellation(denied())).toBe(true);
+    expect(isTransferCancellation(Object.assign(Error(), { name: 'ColorConsentDeclinedError' }))).toBe(true);
+    for (const details of [{code: 'WERR_REVIEW_ACTIONS'}, {code: 'EACCES'}, {tx: []}, {txid: 'pending'}, {sendWithResults: []}])
+      expect(isTransferCancellation(Object.assign(denied(), details))).toBe(false);
+    expect(isTransferCancellation(Error('Storage method failed. Permission denied.'))).toBe(false);
+    expect(isTransferCancellation(Error('The service did not respond.'))).toBe(false);
+  });
+
   it('explains a local fee shortfall without treating an uncertain send as free to repeat', async () => {
     const key = await checkedIdentity(wallet(sender));
     const target = await checkedIdentity(wallet(recipient));
@@ -295,7 +308,9 @@ describe('TTN 1Color panel', () => {
   });
 
   it('rejects invalid amounts, self-payment, and insufficient balance before funding', async () => {
-    for (const invalid of ['0', '-5', '03', '1.2', '1e3', '1000000000']) {
+    expect(transferAmountError('29', 12n)).toMatch(/12 units available/);
+    expect(transferAmountError('12', 12n)).toBeUndefined();
+    for (const invalid of ['', '0', '-5', '03', '1.2', '1e3', '1000000000']) {
       expect(() => unitsFrom(invalid)).toThrow();
     }
     const key = await checkedIdentity(wallet(sender));

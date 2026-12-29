@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { Box, Button, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
-import { buildSpendingBreakdown, hiddenRowCount, visibleRows, type BreakdownRow } from './spendingBreakdown'
+import { buildSpendingBreakdown, hiddenRowCount, visibleRows, ttnRowLabel, type BreakdownRow } from './spendingBreakdown'
 
 /**
  * "Where it goes" for an app's payment: each output the app asked for (with the app's own
@@ -13,7 +13,8 @@ import { buildSpendingBreakdown, hiddenRowCount, visibleRows, type BreakdownRow 
  *
  * Key it by request so "Show all" starts closed for each one.
  */
-export default function WhereItGoes ({ lineItems, total, format }: {
+export default function WhereItGoes ({ lineItems, total, format, ttnTransfer }: {
+  ttnTransfer?: boolean
   lineItems: unknown
   /** the request's total, in satoshis */
   total: number
@@ -26,12 +27,14 @@ export default function WhereItGoes ({ lineItems, total, format }: {
   const { rows, fee, unexplained } = buildSpendingBreakdown(lineItems, total)
   if (!rows.length && fee == null) return null
 
-  const shown = visibleRows(rows, expanded)
+  const shown = visibleRows(rows, !!ttnTransfer || expanded)
   const hidden = hiddenRowCount(rows, expanded)
   // Only lists longer than the collapsed few get the button.
-  const canToggle = hiddenRowCount(rows, false) > 0
+  const canToggle = !ttnTransfer && hiddenRowCount(rows, false) > 0
 
   const label = (row: BreakdownRow) => {
+    const trialLabel = ttnTransfer && ttnRowLabel(row)
+    if (trialLabel) return trialLabel
     switch (row.kind) {
       case 'serviceCharge': return t('spendy_service_charge')
       case 'appInput': return row.description ? t('spendy_app_input', { description: row.description }) : t('spendy_app_input_unnamed')
@@ -58,7 +61,7 @@ export default function WhereItGoes ({ lineItems, total, format }: {
       bgcolor: theme => theme.tokens.fillTertiary,
     }}>
       <Typography id={headingId} component="h3" variant="caption" sx={{ display: 'block', fontWeight: 600, color: 'text.primary', mb: 0.25 }}>
-        {t('spendy_where_title')}
+        {ttnTransfer ? 'Test transfer cost' : t('spendy_where_title')}
       </Typography>
       {rows.length > 0 && (
         <Box component="dl" id={listId} sx={{ m: 0 }}>
@@ -88,7 +91,7 @@ export default function WhereItGoes ({ lineItems, total, format }: {
       )}
       {rows.some(row => row.kind === 'output' || row.kind === 'other') && (
         <Typography component="p" variant="caption" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
-          {t('spendy_names_note')}
+          {ttnTransfer ? 'Labels come from the request. It includes no addresses.' : t('spendy_names_note')}
         </Typography>
       )}
     </Box>

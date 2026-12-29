@@ -1,0 +1,55 @@
+name: Check macOS signatures
+# Opt in by pushing the exact shared QA head to qa-mac-check/<full SHA>.
+# A separate namespace keeps the normal three-platform test build unchanged.
+on:
+  push:
+    branches: ['qa-mac-check/*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: github.event.created && !github.event.deleted && github.repository == 'bsv-blockchain/bsv-desktop' && github.ref_name == format('qa-mac-check/{0}', github.sha)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the current QA commit
+        run: test "$(git rev-parse refs/remotes/origin/codex/epic-desktop-wallets)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22.23.4'
+          package-manager-cache: false
+      - name: Build the ordinary app and universal copy helper
+        run: |
+          node qa/macos/check.cjs source
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test qa/macos/check.test.cjs
+          npm run build
+          node_modules/.bin/electron-builder install-app-deps --platform darwin --arch "${{ matrix.arch }}"
+          bash scripts/build-copy-helper.sh
+          node qa/macos/check.cjs compiled
+          git diff --exit-code --quiet HEAD
+      - name: Sign, notarize and verify the app on the disposable runner
+        env:
+          ARCH: ${{ matrix.arch }}
+          CSC_LINK: ${{ secrets.APPLE_DEVELOPER_ID_CERT }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASS }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_ID_PASS }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # The runner is disposable. Never publish certificate or notarization diagnostics.
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if ! node qa/macos/sign.cjs >"$log" 2>&1; then
+            echo "::error::The app did not pass the macOS signing check."
+            exit 1
+          fi

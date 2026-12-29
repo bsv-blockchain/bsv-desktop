@@ -454,7 +454,10 @@ describe('TTN 1Color guard release', () => {
 describe('external TTN 1Color wallet', () => {
   const origin = 'localhost:5184';
 
-  async function fixture(mode: 'issue' | 'transfer' = 'issue') {
+  async function fixture(
+    mode: 'issue' | 'transfer' = 'issue',
+    change: 'last' | 'first' | 'separate' = 'last'
+  ) {
     const key = PrivateKey.fromRandom();
     const pkh = Hash.hash160(key.toPublicKey().encode(true));
     const coins = new P2PKH();
@@ -472,9 +475,22 @@ describe('external TTN 1Color wallet', () => {
     await deploy.sign();
     const asset = deploy.id('hex') + '_0';
     const tx = mode === 'issue' ? deploy : new Transaction();
+    let tokens = deploy;
     if (mode === 'transfer') {
+      if (change === 'separate') {
+        // Move only the token. The original deployment will contribute
+        // ordinary change, but no token, to the final transaction.
+        tokens = new Transaction();
+        tokens.addInput({
+          sourceTransaction: deploy,
+          sourceOutputIndex: 0,
+          unlockingScriptTemplate: color.unlock(key),
+        });
+        tokens.addOutput({ satoshis: 1, lockingScript: color.lock(asset, 100n, pkh) });
+        await tokens.sign();
+      }
       tx.addInput({
-        sourceTransaction: deploy,
+        sourceTransaction: tokens,
         sourceOutputIndex: 0,
         unlockingScriptTemplate: color.unlock(key),
       });
@@ -486,6 +502,7 @@ describe('external TTN 1Color wallet', () => {
       tx.addOutput({ satoshis: 1, lockingScript: color.lock(asset, 29n, pkh) });
       tx.addOutput({ satoshis: 1, lockingScript: color.lock(asset, 71n, pkh) });
       tx.addOutput({ satoshis: 800, lockingScript: coins.lock(pkh) });
+      if (change === 'first') tx.inputs.reverse();
       await tx.sign();
     }
     const selector = mode === 'issue' ? 'ISSUE' : asset;
@@ -518,7 +535,9 @@ describe('external TTN 1Color wallet', () => {
     };
     const provider = createColorProvider(bridge, async (_path, init) => {
       const { query } = JSON.parse(String(init!.body));
-      const transaction = query.outpoints[0].startsWith(deploy.id('hex')) ? deploy : tx;
+      const transaction = [deploy, tokens, tx].find((item) =>
+        query.outpoints[0].startsWith(item.id('hex') + '.')
+      )!;
       return Response.json({
         type: 'output-list',
         outputs: query.outpoints.map((point: string) => ({
@@ -575,6 +594,33 @@ describe('external TTN 1Color wallet', () => {
       expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', signed.txid]]);
     }
   );
+
+  it.each(['first', 'last'] as const)(
+    'releases the held token parent once before its child with the change input %s',
+    async (change) => {
+      const { app, args, guard, signed, asset, createAction } = await fixture('transfer', change);
+      const parent = asset.slice(0, 64);
+      guard.held.mockResolvedValue(['aa'.repeat(32), signed.txid, parent]);
+      await expect(app.createAction(args, origin)).resolves.toEqual(signed);
+      expect(createAction).toHaveBeenCalledTimes(1);
+      expect(guard.release.mock.calls).toEqual([
+        ['wallet', 'ttn', parent],
+        ['wallet', 'ttn', signed.txid],
+      ]);
+    }
+  );
+
+  it('keeps every hold when a different admitted parent contributes only fee change', async () => {
+    const { app, args, guard, asset, signed, createAction } = await fixture('transfer', 'separate');
+    const transfer = Transaction.fromAtomicBEEF(signed.tx);
+    const tokenParent = transfer.inputs[0].sourceTransaction!.id('hex');
+    const feeParent = asset.slice(0, 64);
+    expect(tokenParent).not.toBe(feeParent);
+    guard.held.mockResolvedValue([tokenParent, feeParent, signed.txid]);
+    await expect(app.createAction(args, origin)).rejects.toMatchObject({ code: 5, ...signed });
+    expect(guard.release).not.toHaveBeenCalled();
+    expect(createAction).toHaveBeenCalledTimes(1);
+  });
 
   it('settles a split action only after signing the same reference and origin', async () => {
     const { app, args, createAction, guard, signed } = await fixture('transfer');

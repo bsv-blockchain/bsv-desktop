@@ -73,6 +73,7 @@ export async function verifyTtnAdmission(provider: ColorOverlayProvider, asset: 
     const indices = checkPlainTransfer(current, asset);
     const points = indices.map((i) => current.id('hex') + '.' + i);
     matchAdmission(await provider.admission(asset, points), current, indices);
+    return indices;
   }
 
   await verify(tx);
@@ -107,21 +108,28 @@ export async function settleTtn(
       'The overlay admitted this transfer. The wallet has not queued it for release yet.'
     );
   }
-  const parents = new Set<string>();
+  // A single action may spend both a token and ordinary fee change from
+  // the same held transaction. Require a token input from each parent,
+  // independent of input order, before releasing any part of the chain.
+  const parents = new Map<string, { source: Transaction; spent: Set<number> }>();
   for (const input of tx.inputs) {
     const source = input.sourceTransaction;
     const id = input.sourceTXID ?? source?.id('hex');
     if (!id || !held.has(id)) continue;
-    if (
-      !source ||
-      source.id('hex') !== id ||
-      !checkPlainTransfer(source, asset).includes(input.sourceOutputIndex)
-    ) {
+    const index = input.sourceOutputIndex;
+    const spent = parents.get(id)?.spent ?? new Set<number>();
+    if (!source || source.id('hex') !== id || !source.outputs[index] || spent.has(index)) {
       throw Error('The held input requires separate settlement.');
     }
-    await verify(source);
-    parents.add(id);
+    spent.add(index);
+    parents.set(id, { source, spent });
   }
-  for (const id of parents) await guard.release(walletKey, 'ttn', id);
+  for (const { source, spent } of parents.values()) {
+    const tokens = await verify(source);
+    if (!tokens.some((index) => spent.has(index))) {
+      throw Error('The held input requires separate settlement.');
+    }
+  }
+  for (const id of parents.keys()) await guard.release(walletKey, 'ttn', id);
   if (held.has(txid)) await guard.release(walletKey, 'ttn', txid);
 }

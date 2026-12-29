@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bridgeRequest } from '../qa/ttn/transport';
+import { bridgeRequest, createDepositReader } from '../qa/ttn/transport';
 import { ttnStudioOrigin } from '../electron/ttnPackage';
 
 describe('private packaged TTN wallet', () => {
@@ -19,6 +19,28 @@ describe('private packaged TTN wallet', () => {
         vi.resetModules();
       }
     }
+  });
+  it('bounds receipt requests and rejects missing time, cached and oversized answers', async () => {
+    const coin = {txid:'ab'.repeat(32), script:'76a914'+'aa'.repeat(20)+'88ac',
+      amount:25, height:200, index:0, tip:250, hash:'cd'.repeat(32)};
+    const base = 'https://test.invalid';
+    const tip = JSON.stringify({chain:'teratestnet', blocks:coin.tip, bestblockhash:coin.hash});
+    const provider = vi.fn(async () => new Response(tip, {headers:{Date:new Date().toUTCString()}}));
+    const read = createDepositReader(provider, base);
+    for (const wrong of [{txid:'1'}, {script:'../../'}, {index:-1}, {height:0}, {tip:100}, {amount:0}])
+      expect(await read({...coin, ...wrong})).toBe(false);
+    expect(provider).not.toHaveBeenCalled();
+    provider.mockResolvedValueOnce(new Response(tip));
+    provider.mockResolvedValueOnce(new Response(tip, {headers:{Date:new Date().toUTCString(), Age:'30'}}));
+    provider.mockResolvedValueOnce(new Response(tip.padEnd(256 * 1024 + 1), {headers:{Date:new Date().toUTCString()}}));
+    for (let i=0; i<3; i++) expect(await read(coin)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(3);
+    provider.mockRejectedValue(new Error('offline'));
+    const concurrent = read(coin);
+    expect(await read(coin)).toBe(false);
+    expect(await concurrent).toBe(false);
+    for (let i=0; i<8; i++) expect(await read(coin)).toBe(false);
+    expect(provider).toHaveBeenCalledTimes(6);
   });
   it('accepts only known JSON requests and the binary token submission', () => {
     expect(bridgeRequest('/color-ttn/lookup', '{}').url).toBe('http://127.0.0.1:33281/lookup');

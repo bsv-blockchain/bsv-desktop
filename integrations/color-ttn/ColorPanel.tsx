@@ -11,6 +11,7 @@ import {
   type Holding,
   type Transfer,
 } from './actions';
+import { canImportDeposit, reviewDeposit } from './receiptImport';
 import { issuanceRecovery } from './deployments';
 import RecoverTransfer from './RecoverTransfer';
 import { studioHost } from './bridge';
@@ -71,6 +72,9 @@ function CopyField({ label, value }: { label: string; value: string }) {
 
 export default function ColorPanel({ wallet, account, overlayUrl, fetcher, beginOperation }: Props) {
   const [key, setKey] = useState('');
+  const [deposit, setDeposit] = useState<Awaited<ReturnType<typeof reviewDeposit>>>();
+  const [imported, setImported] = useState('');
+  const [depositError, setDepositError] = useState('');
   const [pending, setPending] = useState<string[]>([]);
   const [assets, setAssets] = useState<Holding[]>([]);
   const [selected, setSelected] = useState('');
@@ -122,6 +126,19 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
     }
   }
 
+  async function checkDeposit(action: () => Promise<void>) {
+    setDepositError('');
+    setDeposit(undefined);
+    setImported('');
+    await run(async () => {
+      try {
+        await action();
+      } catch (cause) {
+        setDepositError(cause instanceof Error ? cause.message : 'Check Activity before continuing.');
+      }
+    });
+  }
+
   function recovery(current: string) {
     if (!account) return;
     const host = issuanceRecovery(account.wallet);
@@ -149,6 +166,9 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   async function connect() {
     const current = await checkedIdentity(wallet);
     if (key && key !== current) {
+      setDeposit(undefined);
+      setImported('');
+      setDepositError('');
       setKey('');
       setReceipt(undefined);
       setTo('');
@@ -262,6 +282,37 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
           Verify your TTN profile and view available tokens. This session uses a private test
           overlay.
         </small>
+      )}
+      {key && account && account.identity === key && canImportDeposit() && (
+        <details>
+          <summary>Import a TTN deposit receipt</summary>
+          <p>Use a confirmed deposit to an address from Get paid. This won’t request more funds.</p>
+          <label>
+            Deposit receipt (.json)
+            <input type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              // Let the same receipt be chosen again after a missing or stale answer.
+              event.target.value = '';
+              void checkDeposit(async () => {
+                if (file.size > 2 * 1024 * 1024) throw Error('Choose a JSON receipt up to 2 MB.');
+                setDeposit(await reviewDeposit(account.wallet, key, await file.text()));
+              });
+            }}/>
+          </label>
+          {deposit && <div className="ctresult" role="status">
+            <strong>Confirmed · {deposit.amount.toLocaleString()} TTN sats</strong>
+            <span>Get paid address · {deposit.date}</span>
+            <small>{deposit.address}</small>
+            <small>Transaction {deposit.txid} · output {deposit.outputIndex}</small>
+            <button type="button" className="cta" disabled={busy} onClick={() => void checkDeposit(async () => {
+              await deposit.importOnce();
+              setImported('Added ' + deposit.amount.toLocaleString() + ' TTN sats to this wallet.');
+            })}>Add to wallet</button>
+          </div>}
+          {depositError && <div role="alert">{depositError}</div>}
+          {imported && <p role="status">{imported}</p>}
+        </details>
       )}
       {key && pending.length > 0 && (
         <div className="ctresult" role="status">

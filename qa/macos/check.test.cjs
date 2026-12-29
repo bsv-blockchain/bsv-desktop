@@ -49,8 +49,10 @@ test('source and output inspections exclude private trial inputs', (t) => {
   writeFileSync(marker, 'export const ttnStudioOrigin = "https://trial.invalid";')
   assert.throws(() => checkCompiled(root))
   writeFileSync(marker, 'export const ttnStudioOrigin = null;')
-  writeFileSync(join(root, 'dist-electron/preload.js'), 'exposeInMainWorld("ttnPost")')
-  assert.throws(() => checkCompiled(root))
+  for (const name of ['ttnPost', 'ttnCheckDeposit']) {
+    writeFileSync(join(root, 'dist-electron/preload.js'), 'exposeInMainWorld("' + name + '")')
+    assert.throws(() => checkCompiled(root))
+  }
   writeFileSync(join(root, 'dist-electron/preload.js'), '')
   writeFileSync(join(root, 'dist-electron/qa.js'), '')
   assert.throws(() => checkCompiled(root))

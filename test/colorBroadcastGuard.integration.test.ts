@@ -9,18 +9,21 @@
  *   --config vitest.config.electron.ts test/colorBroadcastGuard.integration.test.ts
  */
 
+import { createDepositReader } from '../qa/ttn/transport'
+import { reviewDeposit } from '../integrations/color-ttn/receiptImport'
 import { bindIssuances, issuanceProvider, issuanceRecovery } from '../integrations/color-ttn/deployments'
 import { issueOrSend, holdings } from '../integrations/color-ttn/actions'
 import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client'
 import { createColorModule } from '@bsv/color-permission-module'
 import { createIpcColorModuleStore } from '../src/lib/permissionModules/color/store'
 import { ColorStoreService } from '../electron/colorStore'
+import { createHash } from 'node:crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import knex from 'knex'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { Beef, CachedKeyDeriver, MerklePath, P2PKH, PrivateKey, Transaction, UnlockingScript } from '@bsv/sdk'
+import { Beef, CachedKeyDeriver, MerklePath, P2PKH, PrivateKey, PublicKey, Transaction, UnlockingScript } from '@bsv/sdk'
 import { OneColor } from '@bsv/templates'
 import {
   ColorGuardJournal,
@@ -46,6 +49,17 @@ async function canUseBetterSqlite3 (): Promise<boolean> {
 const sqliteAvailable = await canUseBetterSqlite3()
 
 describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', () => {
+  const header = Buffer.concat([
+    Buffer.from('00000020', 'hex'),
+    Buffer.from('00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722', 'hex').reverse(),
+    Buffer.from('37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010', 'hex').reverse(),
+    ...[1796494210, 486604799, 84727686].map((n) => {
+      const buf = Buffer.alloc(4)
+      buf.writeUInt32LE(n)
+      return buf
+    }),
+  ]).toString('hex')
+
   let dir: string
   let db: any
   let storage: any
@@ -99,6 +113,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
   }
 
   afterEach(async () => {
+    vi.unstubAllEnvs()
     vi.unstubAllGlobals()
     await db?.destroy()
     fs.rmSync(dir, { recursive: true, force: true })
@@ -245,17 +260,6 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
   })
 
   test('one local TTN debit, credit and guard release after reopening an interrupted issuance', async () => {
-    const header = Buffer.concat([
-      Buffer.from('00000020', 'hex'),
-      Buffer.from('00000000671dfd660d887ae81a8bf85971bc511eda0b5e3a40c184680e01e722', 'hex').reverse(),
-      Buffer.from('37e21a32b9664950143ef9bbf42f0592e52ddcfe10323ca2c7507c4d01c50010', 'hex').reverse(),
-      ...[1796494210, 486604799, 84727686].map((n) => {
-        const buf = Buffer.alloc(4)
-        buf.writeUInt32LE(n)
-        return buf
-      }),
-    ]).toString('hex')
-
     await prepare('ttn', header)
     const signed = vi.spyOn(wallet, 'signAction')
     const credit = vi.spyOn(wallet, 'internalizeAction')
@@ -371,5 +375,157 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(arc.posts.filter((p) => p.txids.includes(txid))).toHaveLength(1)
     expect(await reopened.recovery.pending()).toEqual([])
     reopened.close()
+  })
+
+  test('TTN Get paid imports only a proven local receipt, once, without a broadcast', async () => {
+    await prepare('ttn', header)
+    vi.stubEnv('VITE_COLOR_TTN', '1')
+    const amount = 3000, outputIndex = 0, date = '2026-10-21'
+    const derivationPrefix = Buffer.from(date).toString('base64')
+    const derivationSuffix = Buffer.from('legacy').toString('base64')
+    const senderIdentityKey = new PrivateKey(1).toPublicKey().toString()
+    const { publicKey } = await wallet.getPublicKey({
+      protocolID: [2, '3241645161d8'], keyID: derivationPrefix + ' ' + derivationSuffix,
+      counterparty: 'anyone', forSelf: true
+    })
+    const tx = new Transaction()
+    tx.addOutput({ satoshis: amount, lockingScript: new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()) })
+    const txid = tx.id('hex')
+    const unproven = Buffer.from(tx.toAtomicBEEF()).toString('hex')
+    tx.merklePath = MerklePath.fromCoinbaseTxidAndHeight(txid, 900)
+    const atomicBEEF = Buffer.from(tx.toAtomicBEEF()).toString('hex')
+    const deposit = { network: 'ttn', txid, atomicBEEF, senderIdentityKey, derivationPrefix, derivationSuffix, amount, outputIndex }
+    const originalHeader = Array.from(Buffer.from(header, 'hex'))
+    const subjectHeader = [...originalHeader.slice(0, 36), ...Buffer.from(txid, 'hex').reverse(), ...originalHeader.slice(68)]
+    const tipHeader = Buffer.from(header, 'hex')
+    tipHeader.writeUInt32LE(Math.floor(Date.now() / 1000), 68)
+    vi.spyOn(storage.getServices(), 'getHeaderForHeight').mockImplementation(async (height) =>
+      height === 900 ? subjectHeader : height === 1000 ? Array.from(tipHeader) : originalHeader)
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest()
+    const script = sha(Buffer.from(tx.outputs[0].lockingScript.toHex(), 'hex')).reverse().toString('hex')
+    const bestblockhash = sha(sha(tipHeader)).reverse().toString('hex')
+    const tip = {chain: 'teratestnet', blocks: 1000, bestblockhash}
+    const row = {tx_hash: txid, tx_pos: 0, height: 900, value: amount, status: 'confirmed', isSpentInMempoolTx: false}
+    const unspent = {script, result: [row]}
+    let answer: any = unspent, tipReads = 0, scriptReads = 0
+    let liveTip = tip, age = 0, status = 200, changeDuringRead = false
+    const base = 'https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test/'
+    const requests = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init).toMatchObject({headers:{'Cache-Control':'no-cache, no-store'}, redirect:'error', credentials:'omit'})
+      expect(init.method ?? 'GET').toBe('GET')
+      const isTip = url === base + 'chain/info'
+      if (isTip) tipReads++
+      else {
+        expect(url).toBe(base + 'script/' + script + '/unspent/all')
+        scriptReads++
+        if (changeDuringRead) liveTip = {...tip, blocks: tip.blocks + 1}
+      }
+      return new Response(JSON.stringify(isTip ? liveTip : answer), {status: isTip ? 200 : status,
+        headers:{ Date: new Date(Date.now() - age).toUTCString() }})
+    })
+    const signed = vi.spyOn(wallet, 'signAction')
+    const credit = vi.spyOn(wallet, 'internalizeAction')
+    const shown = vi.fn(key => key === 'payment-address-dates-v1:' + identityKey + ':ttn' ? JSON.stringify([date]) : null)
+    vi.stubGlobal('localStorage', { getItem: shown })
+    // Isolated main-process reader per case. Its rate limit has separate coverage.
+    const read = (coin: Parameters<ReturnType<typeof createDepositReader>>[0]) =>
+      createDepositReader(requests, base.slice(0, -1))(coin)
+    vi.stubGlobal('window', {ttnCheckDeposit: read, electronAPI: { storage: {
+      callMethod: async (who, network, method, args) => {
+        expect([who, network, method]).toEqual([identityKey, 'ttn', 'findOutputs'])
+        return { success: true, result: await storage.findOutputs(...args) }
+      }
+    } } })
+    const review = (edit = {}) => reviewDeposit(wallet, identityKey, JSON.stringify({ ...deposit, ...edit }))
+    for (const edit of [
+      { network: 'main' }, { senderIdentityKey: identityKey }, { amount: amount + 1 },
+      { outputIndex: 1 }, { txid: '11'.repeat(32) }, { derivationPrefix: 'AAAA' },
+      { derivationSuffix: 'AAAA' }, { atomicBEEF: unproven }, { atomicBEEF: atomicBEEF + '00' },
+    ]) await expect(review(edit)).rejects.toThrow()
+    // Valid date and shape, but the active wallet never displayed it.
+    shown.mockReturnValueOnce('[]')
+    await expect(review()).rejects.toThrow()
+    // Reusing the proof with another shown date must not change its owner.
+    const otherDate = '2026-10-20'
+    shown.mockReturnValueOnce(JSON.stringify([otherDate]))
+    await expect(review({ derivationPrefix: Buffer.from(otherDate).toString('base64') })).rejects.toThrow()
+    const headers = vi.mocked(storage.getServices().getHeaderForHeight)
+    headers.mockImplementationOnce(async () => originalHeader).mockImplementationOnce(async () => originalHeader)
+    await expect(review()).rejects.toThrow()
+    const switchProfile = await review()
+    vi.stubEnv('VITE_COLOR_TTN', '0')
+    await expect(switchProfile.importOnce()).rejects.toThrow()
+    vi.stubEnv('VITE_COLOR_TTN', '1')
+    const tracker = vi.spyOn(wallet.getServices(), 'getChainTracker')
+    tracker.mockResolvedValueOnce({isValidRootForHeight: async () => false, currentHeight: async () => 1000})
+    await expect(review()).rejects.toThrow()
+    vi.spyOn(wallet.storage, 'getStores').mockReturnValueOnce([{isActive:true, endpointURL:'https://remote.invalid'}])
+    await expect(review()).rejects.toThrow()
+    vi.stubEnv('VITE_COLOR_TTN', '0')
+    await expect(review()).rejects.toThrow()
+    vi.stubEnv('VITE_COLOR_TTN', '1')
+    const preload = window as any
+    preload.ttnCheckDeposit = undefined
+    await expect(review()).rejects.toThrow(/Nothing was added/)
+    preload.ttnCheckDeposit = read
+    // A confirmed receipt can still be spent remotely after review. A local
+    // absence and the internalizer's default spendable flag prove nothing.
+    for (const changed of [
+      { script, result: [] }, { script, result: [{...row, isSpentInMempoolTx: true}] },
+      { script, result: [{...row, isSpentInMempoolTx: undefined}] },
+      { script, result: [{...row, isSpentInMempoolTx: 'false'}] },
+      { script, result: [row, {...row, isSpentInMempoolTx: true}] },
+      { script: 'ab'.repeat(32), result: [row] }, { script, result: null },
+      ...[{tx_hash:'11'.repeat(32)}, {tx_pos:1}, {height:901}, {value:amount+1}, {status:'unconfirmed'},
+        {hex:'51'}].map(diff => ({script, result:[{...row, ...diff}]}))
+    ]) {
+      const approved = await review()
+      answer = changed
+      await expect(approved.importOnce()).rejects.toThrow(/Nothing was added/)
+      await expect(review()).rejects.toThrow(/Nothing was added/)
+      answer = unspent
+    }
+    const stale = await review()
+    age = 90_000
+    await expect(stale.importOnce()).rejects.toThrow(/Nothing was added/)
+    age = 0
+    const changedTip = await review()
+    liveTip = {...tip, bestblockhash: 'aa'.repeat(32)}
+    await expect(changedTip.importOnce()).rejects.toThrow(/Nothing was added/)
+    liveTip = tip
+    const movingTip = await review()
+    changeDuringRead = true
+    await expect(movingTip.importOnce()).rejects.toThrow(/Nothing was added/)
+    changeDuringRead = false
+    liveTip = tip
+    const expired = await review()
+    const later = Date.now() + 61_000
+    vi.useFakeTimers({toFake:['Date']})
+    try {
+      vi.setSystemTime(later)
+      await expect(expired.importOnce()).rejects.toThrow(/Nothing was added/)
+    } finally {
+      vi.useRealTimers()
+    }
+    status = 500
+    await expect(review()).rejects.toThrow(/Nothing was added/)
+    status = 200
+    expect(credit).not.toHaveBeenCalled()
+    expect((await wallet.listOutputs({basket: 'default'})).outputs).toEqual([])
+    scriptReads = tipReads = 0
+    const first = await review(), simultaneous = await review()
+    expect(first).toMatchObject({ amount, date, outputIndex, txid })
+    expect(credit).not.toHaveBeenCalled()
+    const imported = first.importOnce()
+    await expect(simultaneous.importOnce()).rejects.toThrow()
+    await imported
+    expect([scriptReads, tipReads]).toEqual([3, 6])
+    await expect(review()).rejects.toThrow(/already/)
+    await expect(first.importOnce()).rejects.toThrow()
+    const outputs = await wallet.listOutputs({basket: 'default'})
+    expect(outputs.outputs).toMatchObject([{ outpoint: txid + '.0', satoshis: amount, spendable: true }])
+    expect(credit).toHaveBeenCalledOnce()
+    expect(signed).not.toHaveBeenCalled()
+    expect(arc.posts).toHaveLength(0)
   })
 })

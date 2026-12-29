@@ -1,5 +1,8 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
+import { IndexedDbEpicStore } from '@bsv/epic/wallet';
 import {
+  Hash,
+  MerklePath,
   PrivateKey,
   ProtoWallet,
   Transaction,
@@ -27,6 +30,7 @@ import {
 } from '@bsv/epic/protocol';
 import { ttn } from '../integrations/epic-fixed-invoice/chain.mjs';
 import {
+  connectInvoice,
   creditInvoice,
   publishInvoice,
   openTerms,
@@ -105,8 +109,8 @@ test('both parties verify one sealed option, and unrelated viewers and substitut
     openTerms(payer, order, PrivateKey.fromRandom().toHex(32), tx, code, false)
   ).rejects.toThrow(/sealed/);
 });
-test('one authorized spend conserves the asset and binds its exact destination and marker', async () => {
-  const { tx: marker, q } = await fixture();
+async function approvedPayment() {
+  const { tx: marker, q, code } = await fixture();
   const receipt = {
     protocol: 'basket insertion',
     outputIndex: 0,
@@ -125,9 +129,11 @@ test('one authorized spend conserves the asset and binds its exact destination a
   expect(await destination(issuer, undefined, order, receipt, true)).toEqual(script);
   const value = (n) => ({
     satoshis: 1,
-    lockingScript: new OneColor().lock(asset, n, Array(20).fill(2)),
+    lockingScript: new OneColor().lock(asset, n, Hash.hash160(Utils.toArray(order.payer, 'hex'))),
   });
   const tokens = new Transaction(1, [], [value(71n)], 0);
+  marker.merklePath = MerklePath.fromCoinbaseTxidAndHeight(marker.id('hex'), 45000);
+  tokens.merklePath = MerklePath.fromCoinbaseTxidAndHeight(tokens.id('hex'), 45001);
   const inputs = [marker, tokens].map((sourceTransaction) => ({
     sourceTransaction,
     sourceTXID: sourceTransaction.id('hex'),
@@ -150,8 +156,15 @@ test('one authorized spend conserves the asset and binds its exact destination a
     1,
     marker.outputs[0].lockingScript
   );
+  const raw = Uint8Array.from(tx.toBinary());
   const sig = await signer.sign(tx, 0);
   tx.inputs[0].unlockingScript = new UnlockingScript([{ op: 0 }, ...sig.chunks]);
+  tx.inputs[1].unlockingScript = await new OneColor().unlock(payerKey).sign(tx, 1);
+  return { tx, marker, raw, code, receipt, script, value };
+}
+
+test('one authorized spend conserves the asset and binds its exact destination and marker', async () => {
+  const { tx, marker, script, value } = await approvedPayment();
   expect(checkPlan(tx, marker.id('hex'), asset, script).vin).toBe(0);
   expect(() => checkPlan(tx, marker.id('hex'), asset, '51')).toThrow(/Recipient/);
   expect(() => checkPlan(tx, '00'.repeat(32), asset, script)).toThrow();
@@ -290,22 +303,200 @@ test('issuer preserves failures before submission and never infers success from 
   }
 });
 
+// Interrupt the receiver, using a real signed payment and synthetic one-leaf TTN proofs.
+test('Check payment resumes the same signed receipt before or after a wallet commit', async () => {
+  const { tx, marker, code, receipt, raw } = await approvedPayment();
+  const txid = tx.id('hex');
+  const beef = Utils.toBase64(tx.toAtomicBEEF());
+  const point = { txid, vout: 0 };
+  const roots = tx.inputs.map((input) => input.sourceTXID);
+  const stored = {
+    ...point,
+    userId: 1,
+    lockingScript: tx.outputs[0].lockingScript.toBinary(),
+    basketId: 8,
+    satoshis: 1,
+    outputId: 42,
+    spendable: false,
+    spentBy: 201,
+  };
+  const local = {
+    isActive: true,
+    isEnabled: true,
+    storageIdentityKey: key(PrivateKey.fromRandom()),
+  };
+  const storage = {
+    getStores: () => [local],
+    getAuth: async () => ({ userId: 1, identityKey: order.payee }),
+    findOutputs: vi.fn(),
+    findOutputBaskets: vi.fn(async () => [
+      { basketId: 8, name: receipt.insertionRemittance.basket },
+    ]),
+  };
+  const wallet = Object.assign(new ProtoWallet(issuerKey), {
+    chain: 'ttn',
+    storage,
+    getNetwork: async () => ({ network: 'testnet' }),
+    getHeaderForHeight: async () => ({
+      header:
+        '0000002022e7010e6884c1403a5e0bda1e51bc7159f88b1ae87a880d66fd1d67000000001000c5014d7c50c7a23c3210fedc2de592052ff4bbf93e14504966b9321ae2378253146bffff001d86d70c05',
+    }),
+  });
+  const evidence = { marker: marker.id('hex'), payment: { txid, receipt, beef } };
+  const epicFetch = async (_, { body }) => {
+    const { tip, root } = JSON.parse(body);
+    const data = tip
+      ? { genesis: ttn, height: 46000 }
+      : root
+        ? { height: root, merkleRoot: roots[root - 45000] }
+        : evidence;
+    return { ok: true, json: async () => data };
+  };
+  const lookup = async (_, points) => ({
+    type: 'output-list',
+    outputs: points.map((p) => ({
+      txid,
+      beef: tx.toAtomicBEEF(),
+      outputIndex: Number(p.split('.')[1]),
+    })),
+  });
+  const provider = { admission: lookup, spendability: vi.fn(lookup) };
+  const internalizeAction = vi.fn();
+  const settlePayment = vi.fn();
+  const host = {
+    wallet,
+    role: 'issuer',
+    originator: 'local.test',
+    epicFetch,
+    settlePayment,
+    colorWallet: { internalizeAction, listOutputs: async () => ({ outputs: [] }) },
+  };
+  const open = () => connectInvoice(host, provider, asset);
+  let snapshot = JSON.stringify({
+    order: {
+      ...order,
+      chain: ttn,
+      profile,
+      amount: '29',
+      viewer: key(PrivateKey.fromRandom()),
+      request: 'a0'.repeat(32),
+    },
+    code,
+    receipt,
+    marker: evidence.marker,
+    stage: 'authorized',
+    template: Utils.toBase64(Array.from(raw)),
+  });
+  vi.stubGlobal('localStorage', {
+    getItem: () => snapshot,
+    setItem: (_, next) => {
+      snapshot = next;
+    },
+  });
+  // Collection uses the invoice snapshot, never a new issuance journal entry.
+  vi.spyOn(IndexedDbEpicStore, 'open').mockResolvedValue({});
+  try {
+    let credits = 0;
+    storage.findOutputs.mockImplementation(async ({ partial }) => {
+      expect(partial).toEqual(point);
+      return credits ? [stored] : [];
+    });
+    internalizeAction.mockRejectedValueOnce(Error('before credit'));
+    const first = await open();
+    const old = await open();
+    await expect(first.collect()).rejects.toThrow('before credit');
+    await expect(old.collect()).rejects.toThrow('another window');
+    expect((await open()).summary().stage).toBe('crediting');
+    const pending = snapshot;
+    expect(JSON.parse(pending)).toMatchObject({ txid, receipt, beef });
+    wallet.chain = 'main';
+    await expect((await open()).collect()).rejects.toThrow(/original TTN wallet/);
+    wallet.chain = 'ttn';
+    local.isEnabled = false;
+    await expect((await open()).collect()).rejects.toThrow(/original TTN wallet/);
+    local.isEnabled = true;
+    const original = local.storageIdentityKey;
+    local.storageIdentityKey = key(PrivateKey.fromRandom());
+    await expect((await open()).collect()).rejects.toThrow(/original TTN wallet/);
+    local.storageIdentityKey = original;
+    for (const fault of [
+      async () => {
+        throw Error('history unavailable');
+      },
+      async () => [stored, stored],
+      async () => [{ ...stored, userId: 2 }],
+      async () => [{ ...stored, lockingScript: [0] }],
+      async () => [{ ...stored, lockingScript: undefined }],
+      async () => [{ ...stored, vout: 1 }],
+      async () => [{ ...stored, basketId: 9 }],
+    ]) {
+      storage.findOutputs.mockImplementationOnce(fault);
+      await expect((await open()).collect()).rejects.toThrow();
+      expect(snapshot).toBe(pending);
+    }
+    storage.findOutputs.mockResolvedValueOnce([stored]).mockResolvedValueOnce([]);
+    await expect((await open()).collect()).rejects.toThrow();
+    storage.findOutputs
+      .mockResolvedValueOnce([stored])
+      .mockResolvedValueOnce([{ ...stored, userId: 2 }]);
+    await expect((await open()).collect()).rejects.toThrow();
+    snapshot = JSON.stringify({ ...JSON.parse(pending), txid: '11'.repeat(32) });
+    await expect((await open()).collect()).rejects.toThrow();
+    snapshot = pending;
+    provider.spendability.mockResolvedValueOnce({ type: 'output-list', outputs: [] });
+    await expect((await open()).collect()).rejects.toThrow();
+    expect(internalizeAction).toHaveBeenCalledTimes(1);
+    internalizeAction.mockImplementationOnce(async () => {
+      credits++;
+      throw Error('lost wallet response');
+    });
+    // The relay has removed its copy. Recheck the original signed receipt locally.
+    evidence.payment = undefined;
+    const sessions = await Promise.all([open(), open()]);
+    const results = await Promise.allSettled(sessions.map((s) => s.collect()));
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(credits).toBe(1);
+    expect(internalizeAction).toHaveBeenCalledTimes(2);
+    expect(internalizeAction.mock.calls[1]).toEqual(internalizeAction.mock.calls[0]);
+    // Already spent since collection. The receipt survives even though the live balance does not.
+    provider.spendability.mockClear();
+    settlePayment.mockRejectedValueOnce(Error('settlement interrupted'));
+    await expect((await open()).collect()).rejects.toThrow('settlement interrupted');
+    await (await open()).collect();
+    await (await open()).collect();
+    expect((await open()).summary().stage).toBe('credited');
+    expect(provider.spendability).not.toHaveBeenCalled();
+    expect(internalizeAction).toHaveBeenCalledTimes(2);
+    expect(credits).toBe(1);
+    expect(settlePayment).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 test('EPIC receipt resumes across both sides of the credit write and never credits twice', async () => {
-  const { tx } = await fixture();
+  const { tx } = await approvedPayment();
   const txid = tx.id('hex');
   const state = { stage: 'authorized' };
-  const output = { txid, userId: 1, vout: 0, satoshis: 1, spendable: true };
-  const visible = {
-    outpoint: txid + '.0',
+  const output = {
+    txid,
+    outputId: 9,
+    basketId: 2,
+    lockingScript: tx.outputs[0].lockingScript.toBinary(),
+    userId: 1,
+    vout: 0,
+    satoshis: 1,
     spendable: true,
-    lockingScript: tx.outputs[0].lockingScript.toHex(),
   };
   let rows: (typeof output)[] = [];
   let writes = 0,
     settles = 0,
     checks = 0;
-  const receipt = { outputIndex: 0 };
+  const receipt = { outputIndex: 0, insertionRemittance: { basket: 'invoice' } };
   const storage = {
+    getStores: () => [{ isEnabled: true, isActive: true, storageIdentityKey: 'local' }],
+    findOutputBaskets: async () => [{ basketId: 2, name: 'invoice' }],
     getAuth: async () => ({ userId: 1, identityKey: order.payee }),
     findOutputs: async (query: { partial: unknown }) => {
       expect(query.partial).toEqual({ txid, vout: 0 });
@@ -314,7 +505,9 @@ test('EPIC receipt resumes across both sides of the credit write and never credi
   };
   const wallet = { chain: 'ttn', storage };
   const colorWallet = {
-    listOutputs: async () => ({ outputs: [visible] }),
+    listOutputs: async () => {
+      throw Error('Do not infer historical credit from a page of spendable outputs.');
+    },
     internalizeAction: async (args: { tx: number[]; outputs: unknown[] }) => {
       expect(Transaction.fromAtomicBEEF(args.tx).toHex()).toEqual(tx.toHex());
       expect(args.outputs).toEqual([receipt]);
@@ -336,6 +529,7 @@ test('EPIC receipt resumes across both sides of the credit write and never credi
         Object.assign(state, patch);
         if (stop) throw Error('crash before wallet write');
       },
+      checkUnspent: async () => {},
       current: async () => {
         checks++;
       },
@@ -358,16 +552,27 @@ test('EPIC receipt resumes across both sides of the credit write and never credi
   expect(state.stage).toBe('credited');
 });
 
-test('EPIC credit stops on ambiguous evidence, a changed profile, an unrelated script or a spent point', async () => {
-  const { tx } = await fixture();
+test('EPIC credit stops on ambiguous evidence, a changed profile, an unrelated script or an unverified spent point', async () => {
+  const { tx } = await approvedPayment();
   const txid = tx.id('hex');
   const state = { stage: 'authorized', creditStarted: true, txid };
-  const row = { txid, userId: 1, vout: 0, satoshis: 1, spendable: true };
+  const row = {
+    txid,
+    outputId: 9,
+    basketId: 2,
+    lockingScript: [0],
+    userId: 1,
+    vout: 0,
+    satoshis: 1,
+    spendable: true,
+  };
   let writes = 0;
   async function run(rows: unknown, identityKey = order.payee) {
     const wallet = {
       chain: 'ttn',
       storage: {
+        getStores: () => [{ isEnabled: true, isActive: true, storageIdentityKey: 'local' }],
+        findOutputBaskets: async () => [{ basketId: 2, name: 'invoice' }],
         getAuth: async () => ({ userId: 1, identityKey }),
         findOutputs: async () => rows,
       },
@@ -385,8 +590,9 @@ test('EPIC credit stops on ambiguous evidence, a changed profile, an unrelated s
       colorWallet,
       id: order.payee,
       tx,
-      receipt: { outputIndex: 0 },
+      receipt: { outputIndex: 0, insertionRemittance: { basket: 'invoice' } },
       state,
+      checkUnspent: async () => {},
       current: async () => {},
       save: () => {
         writes++;

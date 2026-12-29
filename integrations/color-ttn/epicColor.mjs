@@ -11,7 +11,6 @@ import {
   Utils,
 } from '@bsv/sdk';
 import {
-  ASSETS_SELECTOR,
   COLOR_KEY_ID,
   ColorPlan,
   assetBasket,
@@ -331,9 +330,70 @@ export async function publishInvoice(client, state) {
   return { indexPending: !saved };
 }
 
-// A stopped renderer can leave the same durable intent on either side of
-// internalizeAction. Absence from the visible balance is not proof of absence
-// from storage. Check this user's exact outpoint, including spent outputs.
+// The panel holds a cross-window Web Lock. Also fence concurrent sessions in
+// this renderer, including direct callers that do not go through the panel.
+const collecting = new Set();
+const reviewCredit = 'Check Activity in the original TTN wallet. Do not pay again.';
+
+function activeStore(storage) {
+  const active = storage?.getStores?.().filter((s) => s.isActive);
+  const store = active?.[0];
+  yes(
+    active?.length === 1 && store.isEnabled && !store.endpointURL && store.storageIdentityKey,
+    reviewCredit
+  );
+  return store.storageIdentityKey;
+}
+
+// Query the authenticated profile by exact outpoint. The spendable list can
+// omit a prior credit (spent, reserved or on another page). Only an entirely
+// absent row permits importing the same verified, still-unspent receipt.
+async function hasCredit(storage, txid, basket, userId, script) {
+  const query = () => ({ partial: { txid, vout: 0 }, noScript: false, paged: { limit: 2 } });
+  const rows = await storage.findOutputs(query());
+  yes(Array.isArray(rows), reviewCredit);
+  if (!rows.length) return false;
+  const [row] = rows;
+  yes(
+    rows.length === 1 &&
+      row.txid === txid &&
+      row.userId === userId &&
+      Array.isArray(row.lockingScript) &&
+      same(row.lockingScript, script) &&
+      row.vout === 0 &&
+      row.satoshis === 1 &&
+      Number.isSafeInteger(row.outputId) &&
+      row.outputId > 0 &&
+      Number.isSafeInteger(row.basketId) &&
+      row.basketId > 0,
+    reviewCredit
+  );
+  const live = await storage.findOutputs({ ...query(), txStatus: ['completed', 'unproven'] });
+  const baskets = await storage.findOutputBaskets({
+    partial: { basketId: row.basketId },
+    paged: { limit: 2 },
+  });
+  yes(
+    live.length === 1 &&
+      live[0].outputId === row.outputId &&
+      live[0].userId === userId &&
+      live[0].satoshis === 1 &&
+      Array.isArray(live[0].lockingScript) &&
+      same(live[0].lockingScript, script) &&
+      live[0].txid === txid &&
+      live[0].vout === 0 &&
+      live[0].basketId === row.basketId &&
+      baskets.length === 1 &&
+      baskets[0].basketId === row.basketId &&
+      baskets[0].name === basket,
+    reviewCredit
+  );
+  return true;
+}
+
+// The signed template, destination and inputs were verified by collectOnce.
+// Bind recovery to the same authenticated local wallet and its complete history,
+// including a payment no longer present on the first page of spendable assets.
 export async function creditInvoice({
   wallet,
   colorWallet,
@@ -343,63 +403,49 @@ export async function creditInvoice({
   state,
   save,
   current,
+  checkUnspent,
   settle,
 }) {
   const txid = hash(tx);
-  const point = txid + '.0';
-  const hold = 'Check the original payment in Activity. Do not request another payment.';
-  yes(receipt.outputIndex === 0 && (!state.txid || state.txid === txid), hold);
+  yes(receipt.outputIndex === 0 && (!state.txid || state.txid === txid), reviewCredit);
   if (state.stage === 'credited') return;
-  let filed = false;
-  if (state.creditStarted) {
-    yes(state.txid === txid && wallet.chain === 'ttn', hold);
+  const { storage } = wallet;
+  const store = activeStore(storage);
+  yes(!state.creditStore || state.creditStore === store, reviewCredit);
+  const checkWallet = async () => {
     await current();
-    const auth = await wallet.storage.getAuth(true);
-    yes(auth.identityKey === id && auth.userId > 0, hold);
-    const rows = await wallet.storage.findOutputs({
-      partial: { txid, vout: 0 },
-      paged: { limit: 2 },
-    });
-    yes(Array.isArray(rows) && rows.length <= 1, hold);
-    if (rows.length) {
-      const [row] = rows;
-      yes(
-        row.userId === auth.userId &&
-          row.txid === txid &&
-          row.vout === 0 &&
-          row.satoshis === tx.outputs[0].satoshis &&
-          row.spendable &&
-          !row.spentBy,
-        hold
-      );
-      // Also require the active module to recognize this exact owned script.
-      const page = await colorWallet.listOutputs(
-        { basket: ASSETS_SELECTOR, include: 'locking scripts', limit: 1000 },
-        origin
-      );
-      const matches = page.outputs.filter((o) => o.outpoint === point);
-      yes(
-        matches.length === 1 &&
-          matches[0].spendable &&
-          matches[0].lockingScript === tx.outputs[0].lockingScript.toHex(),
-        hold
-      );
-      filed = true;
-    }
-  }
-  if (!filed) {
-    await current();
-    save({ stage: 'crediting', creditStarted: true, txid });
+    const auth = await storage.getAuth(true);
+    yes(
+      wallet.chain === 'ttn' &&
+        wallet.storage === storage &&
+        activeStore(storage) === store &&
+        auth.identityKey === id &&
+        Number.isSafeInteger(auth.userId) &&
+        auth.userId > 0,
+      reviewCredit
+    );
+    return auth.userId;
+  };
+  const userId = await checkWallet();
+  const script = tx.outputs[0].lockingScript.toBinary();
+  const credited = () =>
+    hasCredit(storage, txid, receipt.insertionRemittance.basket, userId, script);
+  const recorded = await credited();
+  if (!recorded) await checkUnspent();
+  // A previous IPC request may have committed during the overlay check.
+  if (!recorded && !(await credited())) {
+    yes((await checkWallet()) === userId, reviewCredit);
+    save({ stage: 'crediting', creditStarted: true, creditStore: store, txid, beef: pack(tx) });
     const accepted = await colorWallet.internalizeAction(
       { tx: tx.toAtomicBEEF(), description: 'Receive EPIC 1Color invoice', outputs: [receipt] },
       origin
     );
-    yes(accepted.accepted, 'Payment needs wallet review.');
+    yes(accepted.accepted && (await credited()), reviewCredit);
   }
-  await current();
+  yes((await checkWallet()) === userId, reviewCredit);
   await settle();
-  await current();
-  save({ stage: 'credited', txid });
+  yes((await checkWallet()) === userId, reviewCredit);
+  save({ stage: 'credited', txid, beef: undefined });
 }
 
 export async function connectInvoice(host, provider, asset) {
@@ -520,7 +566,7 @@ export async function connectInvoice(host, provider, asset) {
     asset,
     id,
     peer: issuer ? state.order?.payer : state.order?.payee,
-    stage: state.stage || 'start',
+    stage: state.creditStarted && state.stage !== 'credited' ? 'crediting' : state.stage || 'start',
     code: state.code,
     marker: state.marker,
     indexPending: state.indexPending,
@@ -699,28 +745,42 @@ export async function connectInvoice(host, provider, asset) {
     save({ stage: 'authorized' });
   }
   async function collect() {
+    yes(!collecting.has(key), 'Finish checking this payment in the other window.');
+    collecting.add(key);
+    try {
+      await collectOnce();
+    } finally {
+      collecting.delete(key);
+    }
+  }
+  async function collectOnce() {
     await current();
     yes(issuer && state.marker, 'Issue an invoice first.');
     if (state.stage === 'credited') return;
     const latest = await poll();
     yes(latest.marker === state.marker, 'Invoice mismatch.');
-    if (!latest.payment) {
+    let payment = latest.payment;
+    if (!payment && state.creditStarted) {
+      yes(state.beef && state.txid, reviewCredit);
+      payment = { beef: state.beef, receipt: state.receipt, txid: state.txid };
+    }
+    if (!payment) {
       if (latest.proposal && !latest.authorization) await authorize(latest.proposal);
       else if (latest.authorization && state.authorization) save({ stage: 'authorized' });
       return;
     }
-    const { beef, txid, receipt } = latest.payment,
+    const { beef, txid, receipt } = payment,
       tx = unpack(beef);
     yes(
       state.template &&
+        (!state.creditStarted || state.txid === txid) &&
         same(blank(tx), raw(state.template)) &&
         hash(tx) === txid &&
         same(encodeCanonical(receipt), encodeCanonical(state.receipt)),
       'Payment differs from the signed authorization.'
     );
+    checkOrder(state.order, id, asset, true);
     await inspect(tx, receipt, true);
-    const point = txid + '.0';
-    await verifyPoints([point]);
     await creditInvoice({
       wallet,
       colorWallet,
@@ -728,8 +788,9 @@ export async function connectInvoice(host, provider, asset) {
       tx,
       receipt,
       state,
-      current,
       save,
+      current,
+      checkUnspent: () => verifyPoints([txid + '.0']),
       settle: () => host.settlePayment?.(id, asset, tx),
     });
   }

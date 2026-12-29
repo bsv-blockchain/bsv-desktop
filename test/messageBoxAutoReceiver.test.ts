@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { LockingScript, MerklePath, P2PKH, PrivateKey, Transaction, UnlockingScript } from '@bsv/sdk'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client'
+import { MessageBoxClient } from '@bsv/message-box-client'
+import { Hash, PublicKey, Utils, ProtoWallet, LockingScript, MerklePath, P2PKH, PrivateKey, Transaction, UnlockingScript } from '@bsv/sdk'
 import { paymentKey } from '@bsv/webrtpay'
 import { CALL_MS, MessageBoxAutoReceiver, recordsStorageKey, YIELD_MS } from '../src/lib/services/MessageBoxAutoReceiver'
 import { activeUserWalletOperations, BACKGROUND_RETRY_BUSY, beginBackgroundWalletOperation, MESSAGEBOX_RECEIVE_BUSY, setHttpBridgePaused, walletChangeBlocker, _test_resetHttpBridgeSessions } from '../src/lib/services/httpBridgeSession'
@@ -565,5 +567,142 @@ describe('MessageBoxAutoReceiver', () => {
       releaseReceive()
       expect(walletChangeBlocker('x')).toBe('')
     })
+  })
+})
+
+// Use the published PeerPay receipt path. Mock only the two user wallets'
+// persistence and relay IO. The BRC-29 destination and signature are real.
+describe('requested payment receipts', () => {
+  const messageId = 'wallet-payment-v1-ba23b203-aac0-4043-a881-0bd37a4aa555'
+  let receiver: MessageBoxAutoReceiver
+  afterEach(async () => { await receiver?.stop(); vi.restoreAllMocks() })
+
+  async function fixture(chain: 'main' | 'ttn' | 'test' = 'main') {
+    const payer = new ProtoWallet(PrivateKey.fromRandom())
+    const payee = new ProtoWallet(PrivateKey.fromRandom())
+    const sender = (await payer.getPublicKey({ identityKey: true })).publicKey
+    const recipient = (await payee.getPublicKey({ identityKey: true })).publicKey
+    const customInstructions = { derivationPrefix: 'cHJlZml4', derivationSuffix: 'c3VmZml4' }
+    const { publicKey } = await payer.getPublicKey({ protocolID: [2, '3241645161d8'],
+      keyID: 'cHJlZml4 c3VmZml4', counterparty: recipient, forSelf: false })
+    const funding = Transaction.fromAtomicBEEF(beef(50).tx)
+    const tx = new Transaction()
+    tx.addInput({ sourceTransaction: funding, sourceOutputIndex: 0, unlockingScript: new UnlockingScript() })
+    tx.addOutput({ satoshis: 25, lockingScript: new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()) })
+    const token = { transaction: tx.toAtomicBEEF(), outputIndex: 0, amount: 25, customInstructions }
+    const txid = tx.id('hex')
+    const listed = { messageId, sender, token }
+    const body = { ...token, ...customInstructions }
+    const envelope = { messageId, sender, created_at: '', updated_at: '', body }
+    const client = fakeClient([listed])
+    const row = { txid, vout: 0, senderIdentityKey: sender, satoshis: 25, ...customInstructions, change: true,
+      spendable: false, spentBy: 88 }
+    const rows: typeof row[] = []
+    const findOutputs = vi.fn(async () => [...rows])
+    const internalizeAction = vi.fn(async () => { rows.push(row); return { accepted: true } })
+    const createAction = vi.fn(), signAction = vi.fn()
+    const read = vi.spyOn(MessageBoxClient.prototype, 'listMessagesLite').mockResolvedValue([envelope] as any)
+    const send = vi.spyOn(MessageBoxClient.prototype, 'sendMessage').mockResolvedValue({ status: 'success', messageId: 'ok' } as any)
+    const ack = vi.spyOn(MessageBoxClient.prototype, 'acknowledgeMessage').mockResolvedValue('success' as any)
+    const currentChain = vi.fn(() => chain as string)
+    const wallet = Object.assign(payee, { createAction, signAction, internalizeAction,
+      getNetwork: async () => ({ network: chain === 'main' ? 'mainnet' : 'testnet' }) })
+    const scope = { client: client as any, identity: recipient, host: HOST, chain,
+      creditSession: { wallet: new WalletPermissionsManager(wallet as any, 'admin.local'), originator: 'admin.local', currentChain, storage: { findOutputs } as any } }
+    receiver = new MessageBoxAutoReceiver()
+    return { listed, sender, recipient, payer, client, envelope, row, rows, txid, findOutputs,
+      internalizeAction, createAction, signAction, currentChain, send, read, ack, scope, start: () => receiver.start(scope) }
+  }
+
+  it.each(['main', 'ttn', 'test'] as const)('signs the exact %s receipt only after a fresh durable credit', async chain => {
+    const f = await fixture(chain)
+    await f.start()
+    expect(receiver.records()).toMatchObject([{ status: 'received' }])
+    expect(f.client.acceptPayment).not.toHaveBeenCalled()
+    expect(f.findOutputs).toHaveBeenCalledTimes(2)
+    expect(f.findOutputs.mock.invocationCallOrder[1]).toBeLessThan(f.send.mock.invocationCallOrder[0])
+    expect(f.read).toHaveBeenCalledWith(expect.objectContaining({ host: HOST, messageId, messageBox: 'payment_inbox' }))
+    const box = 'wallet-payment-receipts-v1'
+    const data = Utils.toArray(JSON.stringify([box, chain, messageId, f.sender, f.recipient, f.txid, 0, 25]), 'utf8')
+    const signature = JSON.parse(f.send.mock.calls[0][0].body as string).signature
+    expect(f.send).toHaveBeenCalledExactlyOnceWith({ messageBox: box, recipient: f.sender, maximumPayment: 0,
+      messageId: Utils.toHex(Hash.sha256(data)), body: JSON.stringify({ signature }) }, HOST)
+    expect((await f.payer.verifySignature({ protocolID: [1, 'wallet payment receipt'], keyID: 'v1',
+      counterparty: f.recipient, data, signature })).valid).toBe(true)
+    expect(f.ack).toHaveBeenCalledExactlyOnceWith({ messageIds: [messageId], host: HOST })
+    expect(f.createAction).not.toHaveBeenCalled()
+    expect(f.signAction).not.toHaveBeenCalled()
+    expect(announced()).toHaveLength(1)
+  })
+
+  it('retries failed delivery and cleanup across restart without another import or notification', async () => {
+    const f = await fixture()
+    f.send.mockRejectedValueOnce(Error('offline'))
+    await f.start()
+    expect(f.ack).not.toHaveBeenCalled()
+    expect(receiver.records()[0].status).toBe('received')
+    f.ack.mockRejectedValueOnce(Error('retry cleanup'))
+    await f.start()
+    expect(f.send).toHaveBeenCalledTimes(2)
+    const key = [...local.keys()].find(k => k.startsWith('messagebox-received-v1:ack:'))!
+    expect(key).toBeTruthy()
+    expect(local.get(key)).not.toContain('signature')
+    await receiver.stop()
+    receiver = new MessageBoxAutoReceiver()
+    await f.start()
+    expect(f.ack).toHaveBeenCalledTimes(2)
+    expect(local.has(key)).toBe(false)
+    expect(f.send).toHaveBeenCalledTimes(2)
+    expect(f.internalizeAction).toHaveBeenCalledOnce()
+    expect(announced()).toHaveLength(1)
+  })
+
+  it.each(['unconfirmed', 'wrong sender', 'ambiguous', 'foreign output', 'switched', 'different message', 'expired'])('does not sign or clear %s evidence', async reason => {
+    const f = await fixture()
+    if (reason === 'unconfirmed') f.internalizeAction.mockResolvedValue({ accepted: true })
+    if (reason === 'wrong sender') f.rows.push({ ...f.row, senderIdentityKey: f.recipient })
+    if (reason === 'ambiguous') f.rows.push(f.row, f.row)
+    if (reason === 'foreign output') f.rows.push({ ...f.row, vout: 1 })
+    if (reason === 'switched') f.currentChain.mockReturnValue('ttn')
+    if (reason === 'different message') f.listed.sender = f.recipient
+    if (reason === 'expired') f.findOutputs.mockImplementation(async () => { await receiver.stop(); return [] })
+    await f.start()
+    expect(f.send).not.toHaveBeenCalled()
+    expect(f.ack).not.toHaveBeenCalled()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(f.internalizeAction).toHaveBeenCalledTimes(reason === 'unconfirmed' ? 1 : 0)
+    expect(announced()).toEqual([])
+  })
+
+  it('acknowledges already spent exact credit silently without re-import', async () => {
+    const f = await fixture()
+    f.rows.push(f.row)
+    await f.start()
+    expect(f.internalizeAction).not.toHaveBeenCalled()
+    expect(f.send).toHaveBeenCalledOnce()
+    expect(f.ack).toHaveBeenCalledOnce()
+    expect(announced()).toEqual([])
+  })
+
+  it('does not use a stale seen flag to send a receipt, remove the message or repeat an import', async () => {
+    const f = await fixture()
+    f.rows.push(f.row)
+    f.send.mockRejectedValueOnce(Error('offline'))
+    await f.start()
+    f.rows.length = 0
+    await f.start()
+    expect(f.send).toHaveBeenCalledTimes(1)
+    expect(f.ack).not.toHaveBeenCalled()
+    expect(f.client.acknowledgeMessage).not.toHaveBeenCalled()
+    expect(f.internalizeAction).not.toHaveBeenCalled()
+  })
+
+  it('keeps legacy delivery unchanged without sending a receipt', async () => {
+    const f = await fixture()
+    f.listed.messageId = 'legacy'
+    await f.start()
+    expect(f.client.acceptPayment).toHaveBeenCalledOnce()
+    expect(f.read).not.toHaveBeenCalled()
+    expect(f.send).not.toHaveBeenCalled()
   })
 })

@@ -1607,7 +1607,17 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       void this.messageBoxReceiver.stop()
       return
     }
-    void this.messageBoxReceiver.start({ client, host: this._messageBoxUrl, identity: session.identityKey, chain: session.chain })
+    const host = this._messageBoxUrl
+    void this.messageBoxReceiver.start({
+      client, host, identity: session.identityKey, chain: session.chain,
+      creditSession: {
+        wallet: this._managers.permissionsManager, storage: session.manager, originator: this._adminOriginator,
+        currentChain: () => this.walletData?.manager === session.manager &&
+          this.walletData.identityKey === session.identityKey && this.walletData.chain === session.chain &&
+          this._useMessageBox && this._messageBoxUrl === host &&
+          this.peerPay.getSnapshot().peerPayClient === client ? this._selectedNetwork : undefined
+      }
+    })
   }
 
   private _tryAutoInitialize() {

@@ -253,6 +253,7 @@ export interface WalletContextValue {
   updatePermissionsConfig: (config: PermissionsConfig) => Promise<void>;
   peerPayClient: PeerPayClient | null;
   isHostAnointed: boolean;
+  registrationPending: boolean;
   anointedHosts: AdvertisementToken[];
   anointmentLoading: boolean;
   anointCurrentHost: () => Promise<void>;
@@ -333,6 +334,7 @@ export const WalletContext = createContext<WalletContextValue>({
   updatePermissionsConfig: async () => {},
   peerPayClient: null,
   isHostAnointed: false,
+  registrationPending: false,
   anointedHosts: [],
   anointmentLoading: false,
   anointCurrentHost: async () => {},

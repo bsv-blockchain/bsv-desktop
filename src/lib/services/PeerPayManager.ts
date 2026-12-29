@@ -9,6 +9,7 @@
  */
 
 import { PeerPayClient, AdvertisementToken } from '@bsv/message-box-client'
+import type { CreateActionArgs, WalletInterface } from '@bsv/sdk'
 import { bindPaymentInbox } from './peerPayNotice'
 import { EventEmittable } from './EventEmittable'
 
@@ -26,9 +27,47 @@ export function requireUnpaidRelayTransport(client: Pick<PeerPayClient, 'authFet
   })
 }
 
+const adsBasket = 'overlay advertisements'
+const waiting = 'We couldn’t verify your receiving service yet. Share your payment link for now.'
+
+// The public directory can lag the wallet after an interrupted registration.
+// A partial list cannot establish that it is safe to create another output.
+async function registrationOutputs(wallet: WalletInterface, originator: string): Promise<Set<string>> {
+  const page = await wallet.listOutputs({ basket: adsBasket, limit: 1000 }, originator)
+  const points = new Set(page.outputs.map(output => output.outpoint))
+  if (page.totalOutputs !== points.size || points.size !== page.outputs.length ||
+      page.outputs.some(output => !output.spendable || !/^[0-9a-f]{64}\.[0-9]+$/.test(output.outpoint))) {
+    throw new Error(waiting)
+  }
+  return points
+}
+
+// The 2.10 client spends only the intersection of directory and wallet.
+// Check again at creation, including changes during its own lookup. Never
+// pass a new charge through if it leaves an unresolved registration behind.
+function guardRegistration(wallet: WalletInterface, originator: string, current: () => boolean): WalletInterface {
+  return new Proxy(wallet, {
+    get(target, prop) {
+      if (prop !== 'createAction') {
+        const value = Reflect.get(target, prop, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+      return async (args: CreateActionArgs, caller?: string) => {
+        if (args.outputs?.some(output => output.basket === adsBasket)) {
+          const points = await registrationOutputs(target, originator)
+          for (const input of args.inputs ?? []) if (!points.delete(input.outpoint)) throw new Error(waiting)
+          if (points.size || !current()) throw new Error(waiting)
+        }
+        return target.createAction(args, caller)
+      }
+    }
+  })
+}
+
 export type PeerPaySnapshot = {
   peerPayClient: PeerPayClient | null
   isHostAnointed: boolean
+  registrationPending: boolean
   anointedHosts: AdvertisementToken[]
   anointmentLoading: boolean
 }
@@ -49,6 +88,8 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
   private _host = ''
   private _lookup = 0
   private _submitted = false
+  private _unresolved = false
+  private _registrations?: () => Promise<Set<string>>
   private _isHostAnointed = false
   private _anointedHosts: AdvertisementToken[] = []
   private _anointmentLoading = false
@@ -57,6 +98,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
     return {
       peerPayClient: this._client,
       isHostAnointed: this._isHostAnointed,
+      registrationPending: !this._isHostAnointed && (this._submitted || this._unresolved),
       anointedHosts: this._anointedHosts,
       anointmentLoading: this._anointmentLoading,
     }
@@ -79,8 +121,8 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
 
     try {
       console.log('[PeerPayManager] Creating PeerPayClient...')
-      const client = new PeerPayClient({
-        walletClient: walletForPeerPay,
+      const client: PeerPayClient = new PeerPayClient({
+        walletClient: guardRegistration(walletForPeerPay, adminOriginator, () => client === this._client),
         messageBoxHost: messageBoxUrl,
         enableLogging: true,
         originator: adminOriginator,
@@ -88,6 +130,7 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
 
       requireUnpaidRelayTransport(client)
       bindPaymentInbox(client, messageBoxUrl)
+      this._registrations = () => registrationOutputs(walletForPeerPay, adminOriginator)
       this._host = messageBoxUrl.replace(/\/+$/, '')
 
       // Don't anoint here: it creates a transaction and needs spending
@@ -126,16 +169,24 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
     this._emitChanged()
     try {
       // Recheck an earlier submission without buying another advertisement.
-      if (!this._submitted && !this._isHostAnointed) {
+      if (!this._submitted && !this._unresolved && !this._isHostAnointed) {
         await client.init(host)
         if (client !== this._client) throw new Error('The active wallet changed.')
-        await client.anointHost(host)
+        try {
+          await client.anointHost(host)
+        } catch (error) {
+          if (client !== this._client) throw new Error('The active wallet changed.')
+          await this._checkAnointmentStatus(host)
+          if (client === this._client && this._isHostAnointed) return
+          if (this._unresolved || this._submitted) throw new Error(waiting)
+          throw error
+        }
         if (client !== this._client) throw new Error('The active wallet changed.')
         this._submitted = true
       }
       await this._checkAnointmentStatus(host)
       if (client !== this._client || !this._isHostAnointed) {
-        throw new Error('We couldn’t verify your receiving service yet. Share your payment link for now.')
+        throw new Error(waiting)
       }
     } finally {
       if (client === this._client) {
@@ -197,6 +248,8 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
   reset() {
     this._host = ''
     this._submitted = false
+    this._unresolved = false
+    this._registrations = undefined
     this._lookup++
     this._client = null
     this._isHostAnointed = false
@@ -211,22 +264,28 @@ export class PeerPayManager extends EventEmittable<PeerPayEvents> {
 
   private async _checkAnointmentStatus(messageBoxUrl: string): Promise<void> {
     const client = this._client
-    if (!client || messageBoxUrl.replace(/\/+$/, '') !== this._host) return
+    const registrations = this._registrations
+    if (!client || !registrations || messageBoxUrl.replace(/\/+$/, '') !== this._host) return
     const lookup = ++this._lookup
     try {
       const identityKey = await client.getIdentityKey()
       if (lookup !== this._lookup) return
-      const ads = await client.queryAdvertisements(identityKey)
+      const ads = await client.queryAdvertisements(identityKey, undefined, { requireComplete: true })
       if (lookup !== this._lookup) return
+      const local = await registrations()
+      if (lookup !== this._lookup) return
+      for (const ad of ads) local.delete(ad.txid + '.' + ad.outputIndex)
+      this._unresolved = local.size !== 0
       // A sender resolving an identity needs a single unambiguous service.
       const hosts = new Set(ads.map(ad => ad.host.replace(/\/+$/, '')))
-      this._isHostAnointed = hosts.size === 1 && hosts.has(this._host)
+      this._isHostAnointed = !this._unresolved && hosts.size === 1 && hosts.has(this._host)
       this._anointedHosts = ads.filter(ad => ad.host.replace(/\/+$/, '') === this._host)
       // A duplicate route or a later lookup outage does not justify paying
       // for the same advertisement again. Only an explicit revocation resets it.
       if (this._anointedHosts.length) this._submitted = true
     } catch (checkError) {
       if (lookup !== this._lookup) return
+      this._unresolved = true
       console.warn('[PeerPayManager] Could not check anointment status:', checkError)
       this._isHostAnointed = false
       this._anointedHosts = []

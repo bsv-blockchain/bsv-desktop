@@ -34,7 +34,7 @@ vi.mock('@bsv/message-box-client', () => ({
 async function managerWithClient() {
   const { PeerPayManager } = await import('../src/lib/services/PeerPayManager')
   const manager = new PeerPayManager()
-  await manager.createClient({}, HOST, 'admin.local')
+  await manager.createClient({ listOutputs: async () => ({ outputs: [], totalOutputs: 0 }) }, HOST, 'admin.local')
   return manager
 }
 
@@ -92,6 +92,20 @@ describe('PeerPayManager.anointCurrentHost', () => {
   it('does not create a transaction while only creating the client', async () => {
     await managerWithClient()
     expect(client.anointHost).not.toHaveBeenCalled()
+  })
+
+  it('refuses to pay after an incomplete inventory, then allows a fresh choice after a read-only refresh', async () => {
+    const { PeerPayManager } = await import('../src/lib/services/PeerPayManager')
+    const manager = new PeerPayManager()
+    const listOutputs = vi.fn(async () => ({ totalOutputs: 0, outputs: [] }))
+      .mockResolvedValueOnce({ totalOutputs: 1, outputs: [] })
+    await manager.createClient({ listOutputs }, HOST, 'admin.local')
+    expect(manager.getSnapshot().registrationPending).toBe(true)
+    await manager.checkAnointmentStatus(HOST)
+    expect(manager.getSnapshot().registrationPending).toBe(false)
+    expect(client.anointHost).not.toHaveBeenCalled()
+    expect(client.queryAdvertisements).toHaveBeenCalledWith(IDENTITY, undefined, { requireComplete: true })
+    expect(listOutputs).toHaveBeenCalledWith({ basket: 'overlay advertisements', limit: 1000 }, 'admin.local')
   })
 
   it('surfaces a failed advertisement and clears the loading state', async () => {

@@ -308,3 +308,70 @@ it('validates notices before showing a payment and binds any embedded sender to 
   const oversized = 'A'.repeat(5592407) + '='
   expect(() => paymentBody({ ...payment, transaction: oversized }, key)).toThrow('Invalid payment data.')
 })
+
+describe('PeerPay receiving service registration with the published client', () => {
+  it.each(['wallet', 'overlay'] as const)('does not fund a second registration after a lost %s response, even after restart', async lost => {
+    const { PushDrop, TopicBroadcaster } = await import('@bsv/sdk')
+    const { tx, bytes } = atomicPayment(1)
+    const txid = tx.id('hex')
+    const local: { outpoint: string; spendable: boolean; satoshis: number }[] = []
+    const wallet = {
+      ...walletMock(),
+      listOutputs: vi.fn(async () => ({ totalOutputs: local.length, outputs: local })),
+      createAction: vi.fn(async () => {
+        if (!local.length) local.push({ outpoint: txid + '.0', spendable: true, satoshis: 1 })
+        if (lost === 'wallet') throw Error('Lost wallet reply')
+        return { tx: bytes }
+      })
+    }
+    const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+    const lock = vi.spyOn(PushDrop.prototype, 'lock').mockResolvedValue(tx.outputs[0].lockingScript)
+    const broadcast = vi.spyOn(TopicBroadcaster.prototype, 'broadcast').mockRejectedValue(Error('Lost overlay reply'))
+    try {
+      const first = new PeerPayManager()
+      await first.createClient(wallet, host, 'wallet')
+      await expect(first.anointCurrentHost(host)).rejects.toThrow(/couldn’t verify/)
+      await expect(first.anointCurrentHost(host)).rejects.toThrow(/couldn’t verify/)
+      expect(first.getSnapshot().registrationPending).toBe(true)
+      first.reset()
+      const restarted = new PeerPayManager()
+      await restarted.createClient(wallet, host, 'wallet')
+      await expect(restarted.anointCurrentHost(host)).rejects.toThrow(/couldn’t verify/)
+      expect(wallet.createAction).toHaveBeenCalledTimes(1)
+      expect(broadcast).toHaveBeenCalledTimes(lost === 'overlay' ? 1 : 0)
+      expect(restarted.getSnapshot()).toMatchObject({ isHostAnointed: false, registrationPending: true })
+      ads.mockResolvedValue([{ host, txid, outputIndex: 0 }] as any)
+      await restarted.anointCurrentHost(host)
+      expect(restarted.getSnapshot()).toMatchObject({ isHostAnointed: true, registrationPending: false })
+      expect(wallet.createAction).toHaveBeenCalledTimes(1)
+    } finally {
+      broadcast.mockRestore()
+      lock.mockRestore()
+      ads.mockRestore()
+    }
+  })
+
+  it('checks local outputs once more when a delayed registration appears during the lookup', async () => {
+    const { PushDrop } = await import('@bsv/sdk')
+    const { tx } = atomicPayment(1)
+    const local = { outpoint: tx.id('hex') + '.0', spendable: true, satoshis: 1 }
+    const wallet = {
+      ...walletMock(),
+      listOutputs: vi.fn(async () => ({ totalOutputs: 1, outputs: [local] }))
+        .mockResolvedValueOnce({ totalOutputs: 0, outputs: [] }) // initial status
+        .mockResolvedValueOnce({ totalOutputs: 0, outputs: [] }) // client lookup
+    }
+    const ads = vi.spyOn(PeerPayClient.prototype, 'queryAdvertisements').mockResolvedValue([])
+    const lock = vi.spyOn(PushDrop.prototype, 'lock').mockResolvedValue(tx.outputs[0].lockingScript)
+    try {
+      const manager = new PeerPayManager()
+      await manager.createClient(wallet, host, 'wallet')
+      await expect(manager.anointCurrentHost(host)).rejects.toThrow(/couldn’t verify/)
+      expect(wallet.createAction).not.toHaveBeenCalled()
+      expect(manager.getSnapshot().registrationPending).toBe(true)
+    } finally {
+      lock.mockRestore()
+      ads.mockRestore()
+    }
+  })
+})

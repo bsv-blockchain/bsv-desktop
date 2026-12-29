@@ -482,6 +482,7 @@ export function useWalletService() {
     // PeerPay
     peerPayClient: peerPayState.peerPayClient,
     isHostAnointed: peerPayState.isHostAnointed,
+    registrationPending: peerPayState.registrationPending,
     anointedHosts: peerPayState.anointedHosts,
     anointmentLoading: peerPayState.anointmentLoading,
     anointCurrentHost,

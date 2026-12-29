@@ -1,6 +1,9 @@
 import { test, expect, vi } from 'vitest';
+import { Wallet, ScriptTemplateBRC29 } from '@bsv/wallet-toolbox-client';
 import { IndexedDbEpicStore } from '@bsv/epic/wallet';
 import {
+  Beef,
+  CachedKeyDeriver,
   Hash,
   MerklePath,
   PrivateKey,
@@ -614,4 +617,309 @@ test('EPIC credit stops on ambiguous evidence, a changed profile, an unrelated s
   }
   await expect(run([], order.payer)).rejects.toThrow(/Activity/);
   expect(writes).toBe(0);
+});
+
+// Exercise real EPIC anchors, registration and encrypted basket writes with
+// the published Wallet. All funding, storage, roots and relay replies are local.
+async function issuerFixture({ lost = 0, network = 1, storageFee = 10 } = {}) {
+  const rows = new Map();
+  const events = {
+    read: async (stream, after, limit) =>
+      (rows.get(stream) || []).slice(after, after + limit).map((r) => r.cipher),
+    append: async (stream, previous, cipher, attempt) => {
+      const list = rows.get(stream) || [];
+      if (list.length !== previous) return false;
+      list.push({ cipher, attempt });
+      rows.set(stream, list);
+      return true;
+    },
+    tail: async (stream, attempt) =>
+      (rows.get(stream) || []).reduce(
+        (last, row, i) => (!attempt || row.attempt === attempt ? i + 1 : last),
+        0
+      ),
+  };
+  vi.spyOn(IndexedDbEpicStore, 'open').mockResolvedValue(events);
+  const roots = new Map(),
+    activity = new Map();
+  const keyDeriver = new CachedKeyDeriver(issuerKey);
+  const derivationPrefix = 'BQ==',
+    derivationSuffix = 'Bg==';
+  const lock = new ScriptTemplateBRC29({ derivationPrefix, derivationSuffix, keyDeriver }).lock(
+    issuerKey.toString(),
+    order.payee
+  );
+  let leg = 0;
+  const createAction = vi.fn(async (args) => {
+    const reference = Utils.toBase64([++leg, 2, 3, 4]);
+    const source = new Transaction(1, [], [], leg);
+    const sats = storageFee + network + (args.inputs.length ? 0 : 1);
+    source.addOutput({ satoshis: sats, lockingScript: lock });
+    roots.set(46000 + leg, source.id('hex'));
+    source.merklePath = MerklePath.fromCoinbaseTxidAndHeight(source.id('hex'), 46000 + leg);
+    const proof = new Beef();
+    proof.mergeTransaction(source);
+    const inputs = [];
+    if (args.inputs.length) {
+      const tx = Beef.fromBinary(args.inputBEEF).findAtomicTransaction(
+        args.inputs[0].outpoint.txid
+      );
+      proof.mergeTransaction(tx);
+      inputs.push({
+        vin: 0,
+        sourceSatoshis: 1,
+        sourceTxid: tx.id('hex'),
+        sourceVout: 0,
+        sourceTransaction: tx.toBinary(),
+        sourceLockingScript: tx.outputs[0].lockingScript.toHex(),
+        providedBy: 'you',
+        type: 'custom',
+        ...args.inputs[0],
+      });
+    }
+    inputs.push({
+      vin: inputs.length,
+      sourceSatoshis: sats,
+      sourceTxid: source.id('hex'),
+      sourceVout: 0,
+      sourceTransaction: source.toBinary(),
+      sourceLockingScript: lock.toHex(),
+      senderIdentityKey: order.payee,
+      providedBy: 'storage',
+      type: 'P2PKH',
+      derivationPrefix,
+      derivationSuffix,
+    });
+    return {
+      reference,
+      derivationPrefix,
+      inputBeef: proof.toBinary(),
+      inputs,
+      outputs: [
+        { ...args.outputs[0], vout: 0, purpose: 'payment', providedBy: 'you' },
+        {
+          vout: 1,
+          purpose: 'service-charge',
+          satoshis: storageFee,
+          lockingScript: lock.toHex(),
+          providedBy: 'storage',
+        },
+      ],
+    };
+  });
+  const processAction = vi.fn(async ({ reference, rawTx, sendWith }) => {
+    if (sendWith.length) return { sendWithResults: [{ txid: sendWith[0], status: 'unproven' }] };
+    const tx = Transaction.fromBinary(rawTx);
+    activity.set(reference, { txid: tx.id('hex'), rawTx });
+    if (lost === leg) throw Error('lost wallet reply');
+    return {};
+  });
+  const storage = {
+    _authId: { identityKey: order.payee },
+    setWalletChain() {},
+    createAction,
+    processAction,
+    abortAction: vi.fn(async () => ({ aborted: true })),
+    getStores: () => [{ isActive: true, isEnabled: true, storageIdentityKey: 'local' }],
+    getAuth: async () => ({ userId: 1, identityKey: order.payee }),
+  };
+  const wallet = new Wallet({ chain: 'ttn', keyDeriver, storage, lookupResolver: {} });
+  wallet.setAdminOriginator('local.test');
+  wallet.listOutputs = async () => ({ totalOutputs: 0, outputs: [] });
+  wallet.getNetwork = async () => ({ network: 'testnet' });
+  wallet.getHeaderForHeight = async () => ({
+    header:
+      '0000002022e7010e6884c1403a5e0bda1e51bc7159f88b1ae87a880d66fd1d67000000001000c5014d7c50c7a23c3210fedc2de592052ff4bbf93e14504966b9321ae2378253146bffff001d86d70c05',
+  });
+  const request = freshInvoiceId();
+  const introduction = {
+    ...order,
+    chain: ttn,
+    profile,
+    amount: '29',
+    viewer: key(PrivateKey.fromRandom()),
+    request: Utils.toHex([...request]),
+  };
+  const data = encodeCanonical(introduction);
+  const signature = await signRecord(payer, 'epic ttn introduction', request, data, 'anyone');
+  let snapshot = JSON.stringify({
+    stage: 'ready',
+    order: introduction,
+    introduction: { request: Utils.toBase64([...data]), signature: Utils.toBase64([...signature]) },
+  });
+  vi.stubGlobal('localStorage', {
+    getItem: () => snapshot,
+    setItem: (_, next) => {
+      snapshot = next;
+    },
+  });
+  let publication;
+  const host = {
+    role: 'issuer',
+    originator: 'local.test',
+    wallet,
+    confirmIssuance: vi.fn(async () => true),
+    issuanceHistory: vi.fn(async (sender, reference) => {
+      expect(sender).toBe(order.payee);
+      return activity.get(reference);
+    }),
+    epicFetch: async (path, { body }) => {
+      const request = JSON.parse(body);
+      if (path === '/issue') publication = request;
+      const result = request.tip
+        ? { genesis: ttn, height: 47000 }
+        : request.root
+          ? { height: request.root, merkleRoot: roots.get(request.root) }
+          : publication;
+      return { ok: true, json: async () => result };
+    },
+  };
+  return { host, activity, storage, open: () => connectInvoice(host, {}, asset) };
+}
+
+test('one issuer approval covers exact setup, registration and shortcut debits', async () => {
+  try {
+    const f = await issuerFixture();
+    const page = await f.open();
+    await page.issue();
+    expect(page.summary()).toMatchObject({
+      stage: 'issued',
+      issuanceTotal: 35,
+      issuance: { setup: 12, registration: 11, shortcut: 12 },
+    });
+    expect(f.activity.size).toBe(3);
+    expect(f.host.confirmIssuance).toHaveBeenCalledTimes(1);
+    expect((await f.open()).summary().issuanceTotal).toBe(35);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each([1, 2])(
+  'issuer recovery after wallet commit %i checks the original and never pays that leg again',
+  async (lost) => {
+    try {
+      const f = await issuerFixture({ lost });
+      const page = await f.open();
+      await expect(page.issue()).rejects.toThrow();
+      expect(f.activity.size).toBe(lost);
+      expect(f.storage.abortAction).not.toHaveBeenCalled();
+      const reopened = await f.open();
+      await reopened.issue();
+      expect(reopened.summary()).toMatchObject({
+        stage: 'issued',
+        issuanceTotal: lost === 1 ? 35 : 23,
+      });
+      expect(f.storage.createAction).toHaveBeenCalledTimes(lost === 1 ? 3 : 2);
+      expect(f.host.issuanceHistory).toHaveBeenCalledOnce();
+      expect(f.host.confirmIssuance).toHaveBeenCalledTimes(lost === 1 ? 2 : 1);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+test('issuer stops before signing at the per-action fee limit', async () => {
+  try {
+    const f = await issuerFixture({ storageFee: 250 });
+    await expect((await f.open()).issue()).rejects.toThrow(/limit/);
+    expect(f.activity.size).toBe(0);
+    expect(f.storage.abortAction).toHaveBeenCalledOnce();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+test('shortcut limit keeps the verified registration and never reissues', async () => {
+  try {
+    const f = await issuerFixture({ storageFee: 190 });
+    const page = await f.open();
+    await page.issue();
+    expect(page.summary()).toMatchObject({
+      stage: 'issued',
+      issuanceTotal: 383,
+      indexPending: true,
+    });
+    expect(f.storage.abortAction).toHaveBeenCalledOnce();
+    await expect((await f.open()).issue()).rejects.toThrow();
+    expect(f.activity.size).toBe(2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('issuer recovery refuses missing and substituted history, even if a paid result was reported', async () => {
+  try {
+    const f = await issuerFixture({ lost: 2 });
+    await expect((await f.open()).issue()).rejects.toThrow();
+    const [setup, registration] = [...f.activity.values()];
+    for (const result of [undefined, setup, { ...registration, txid: setup.txid }]) {
+      f.host.issuanceHistory.mockResolvedValueOnce(result);
+      await expect((await f.open()).issue()).rejects.toThrow(/Activity/);
+    }
+    expect(f.storage.createAction).toHaveBeenCalledTimes(2);
+    expect(f.host.confirmIssuance).toHaveBeenCalledOnce();
+    const page = await f.open();
+    await page.issue();
+    expect(page.summary()).toMatchObject({
+      stage: 'issued',
+      issuanceTotal: 23,
+      indexPending: true,
+    });
+    expect(f.storage.createAction).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+test('issuer resumes a lost shortcut reply from Activity without a fourth action', async () => {
+  try {
+    const f = await issuerFixture({ lost: 3 });
+    await expect((await f.open()).issue()).rejects.toThrow();
+    expect(f.storage.abortAction).not.toHaveBeenCalled();
+    const again = await f.open();
+    await again.issue();
+    expect(again.summary()).toMatchObject({ stage: 'issued', issuanceTotal: 35 });
+    expect(f.storage.createAction).toHaveBeenCalledTimes(3);
+    expect(f.host.confirmIssuance).toHaveBeenCalledOnce();
+    expect(f.host.issuanceHistory).toHaveBeenCalledOnce();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+test('issuer stops if cancelled or a stale window resumes the same invoice', async () => {
+  try {
+    const f = await issuerFixture();
+    const a = await f.open(),
+      b = await f.open();
+    f.host.confirmIssuance.mockResolvedValueOnce(false);
+    await expect(a.issue()).rejects.toThrow(/cancelled/);
+    expect(f.storage.createAction).not.toHaveBeenCalled();
+    const inFlight = a.issue();
+    await expect(a.issue()).rejects.toThrow(/in progress/);
+    await inFlight;
+    await expect(b.issue()).rejects.toThrow(/another window/);
+    expect(f.storage.createAction).toHaveBeenCalledTimes(3);
+    expect(f.host.confirmIssuance).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+test('issuer stops when the signed payer identity is replaced across reopen', async () => {
+  try {
+    const f = await issuerFixture();
+    const state = JSON.parse(localStorage.getItem('invoice'));
+    state.order.payer = key(PrivateKey.fromRandom());
+    localStorage.setItem('invoice', JSON.stringify(state));
+    await expect((await f.open()).issue()).rejects.toThrow(/request changed/);
+    expect(f.host.confirmIssuance).not.toHaveBeenCalled();
+    expect(f.storage.createAction).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

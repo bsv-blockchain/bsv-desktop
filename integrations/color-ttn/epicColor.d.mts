@@ -9,9 +9,11 @@ export interface Host {
   overlayUrl: string;
   fetcher: typeof fetch;
   beginOperation?(): () => void;
-  confirmIssuance?(): Promise<boolean>;
+  confirmIssuance?(limit: number): Promise<boolean>;
+  issuanceHistory?(sender: string, reference: string): Promise<{ txid: string; rawTx: number[] }>;
   settlePayment?(key: string, asset: string, tx: Transaction): Promise<void>;
 }
+export const issuanceLimit: number;
 export interface Summary {
   asset: string;
   id: string;
@@ -24,6 +26,9 @@ export interface Summary {
   expires?: number;
   until?: number;
   fee?: number;
+  issuance?: Partial<Record<'setup' | 'registration' | 'shortcut', number>>;
+  issuanceTotal?: number;
+  checkingCost?: number;
 }
 export type Command =
   'introduce' | 'request' | 'issue' | 'collect' | 'review' | 'pay' | 'finish' | 'deliver';

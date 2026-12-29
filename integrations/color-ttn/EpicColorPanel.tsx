@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  issuanceLimit,
   connectInvoice,
   type Host,
   type Summary,
@@ -28,8 +29,8 @@ const action: Record<string, [Command, string]> = {
 };
 const copy: Record<string, string> = {
   requested: 'Request sent. Review the sealed invoice once BSV Desktop issues it.',
-  ready: 'Check the payer and asset. Issuance spends TTN test sats for the marker and fees.',
-  issuing: 'Resume the original invoice. Check Activity if signing was interrupted.',
+  ready: 'Check the payer and asset before issuing this invoice.',
+  issuing: 'Resume to check the original invoice. Completed steps are skipped.',
   issued:
     'Invoice issued. Once the payer prepares payment, check it to authorize the exact transfer.',
   authorized: 'Payment authorized. The payer can now sign the transfer.',
@@ -144,12 +145,18 @@ export default function EpicColorPanel(host: Host) {
               : 'Enter BSV Desktop’s receiving key to request a private invoice.')}
       </p>
       {view && (
-        <details open={stage === 'start' || stage === 'review' || stage === 'ready'}>
+        <details
+          open={stage === 'start' || stage === 'review' || stage === 'ready' || stage === 'issuing'}
+        >
           <summary>Invoice details</summary>
           <dl>
             {[
               [issuer ? 'Payer' : 'Issuer', view.peer],
               ['Asset', view.asset],
+              ...(['setup', 'registration', 'shortcut'] as const).map((leg) => [
+                leg[0].toUpperCase() + leg.slice(1),
+                view.issuance?.[leg] !== undefined ? view.issuance[leg] + ' TTN sats' : undefined,
+              ]),
               ['Invoice code', view.code],
               ['Marker', view.marker],
               ['Payment', view.txid],
@@ -182,12 +189,30 @@ export default function EpicColorPanel(host: Host) {
           />
         </label>
       )}
+      {issuer && (stage === 'ready' || stage === 'issuing') && (
+        <p>
+          <strong>Up to {issuanceLimit} TTN sats in total.</strong> Includes setup, registration, a
+          wallet shortcut and fees.
+        </p>
+      )}
+      {issuer && view?.issuanceTotal !== undefined && (
+        <p>
+          Invoice cost{stage === 'issuing' || view.checkingCost !== undefined ? ' so far' : ''} ·{' '}
+          {view.issuanceTotal} TTN sats
+        </p>
+      )}
+      {issuer && view?.checkingCost !== undefined && (
+        <p>Unconfirmed · {view.checkingCost} TTN sats. Do not pay again.</p>
+      )}
       {view?.fee !== undefined && <p>Network and storage fees · {view.fee} TTN sats</p>}
       {stage === 'proposed' && view?.until && (
         <p>Sign by {new Date(view.until * 1000).toLocaleTimeString()}. Keep both wallets open.</p>
       )}
       {view?.indexPending && stage === 'issued' && (
-        <p>The invoice is live. Keep this profile to collect it. No wallet shortcut was saved.</p>
+        <p>
+          The invoice is live. Keep this profile to collect it. The wallet shortcut could not be
+          confirmed.
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
       {(stage === 'start' || action[stage]) && (
@@ -200,7 +225,13 @@ export default function EpicColorPanel(host: Host) {
           }
           onClick={() => void run()}
         >
-          {busy ? 'Verifying…' : view ? label : choices?.length ? 'Use this asset' : 'Connect to TTN'}
+          {busy
+            ? 'Verifying…'
+            : view
+              ? label
+              : choices?.length
+                ? 'Use this asset'
+                : 'Connect to TTN'}
         </button>
       )}
     </section>

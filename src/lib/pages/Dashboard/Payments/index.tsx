@@ -870,9 +870,9 @@ export default function Payments() {
               colorWallet={wallet}
               identity={identity}
               originator={adminOriginator}
-              confirmIssuance={() => payAuth.verify({
-                title: 'Issue this 1Color invoice?',
-                description: invoicePasswordHint
+              confirmIssuance={limit => payAuth.verify({
+                title: 'Issue this 29-unit invoice?',
+                description: 'Up to ' + limit + ' TTN sats in total, including fees. ' + invoicePasswordHint
               })}
             />
           </React.Suspense>

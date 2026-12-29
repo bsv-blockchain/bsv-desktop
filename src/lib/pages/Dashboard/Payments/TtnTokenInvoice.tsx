@@ -5,6 +5,7 @@ import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
 import { COLOR_TTN_BRIDGE, colorFetch, epicColorFetch } from '../../../../../integrations/color-ttn/bridge'
 import { createColorProvider } from '../../../../../integrations/color-ttn/provider'
 import { settleTtn } from '../../../../../integrations/color-ttn/settlement'
+import { readHistory } from '../../../../../integrations/color-ttn/receipt'
 import EpicColorPanel from '../../../../../integrations/color-ttn/EpicColorPanel'
 
 type Props = {
@@ -12,7 +13,7 @@ type Props = {
   originator: string
   wallet: WalletInterface
   colorWallet: WalletInterface
-  confirmIssuance: () => Promise<boolean>
+  confirmIssuance: (limit: number) => Promise<boolean>
 }
 
 export default function TtnTokenInvoice({
@@ -42,6 +43,7 @@ export default function TtnTokenInvoice({
       epicFetch={epicColorFetch}
       originator={originator}
       beginOperation={beginUserWalletOperation}
+      issuanceHistory={readHistory}
       confirmIssuance={requestApproval}
       settlePayment={settlePayment}
     />

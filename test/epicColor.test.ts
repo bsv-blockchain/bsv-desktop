@@ -478,8 +478,10 @@ test('Check payment resumes the same signed receipt before or after a wallet com
   }
 });
 
-test('EPIC receipt resumes across both sides of the credit write and never credits twice', async () => {
+test('EPIC credits an unmined payment once across interruptions on either side of the write', async () => {
   const { tx } = await approvedPayment();
+  expect(tx.merklePath).toBeUndefined();
+  let unprovenReads = 0;
   const txid = tx.id('hex');
   const state = { stage: 'authorized' };
   const output = {
@@ -501,8 +503,12 @@ test('EPIC receipt resumes across both sides of the credit write and never credi
     getStores: () => [{ isEnabled: true, isActive: true, storageIdentityKey: 'local' }],
     findOutputBaskets: async () => [{ basketId: 2, name: 'invoice' }],
     getAuth: async () => ({ userId: 1, identityKey: order.payee }),
-    findOutputs: async (query: { partial: unknown }) => {
+    findOutputs: async (query: { partial: unknown; txStatus?: string[] }) => {
       expect(query.partial).toEqual({ txid, vout: 0 });
+      if (query.txStatus) {
+        if (!query.txStatus.includes('unproven')) return [];
+        unprovenReads++;
+      }
       return rows;
     },
   };
@@ -552,6 +558,7 @@ test('EPIC receipt resumes across both sides of the credit write and never credi
   expect(checks).toBeGreaterThan(3);
   expect(writes).toBe(1);
   expect(settles).toBe(2);
+  expect(unprovenReads).toBeGreaterThan(0);
   expect(state.stage).toBe('credited');
 });
 
@@ -804,6 +811,7 @@ test.each([1, 2])(
       const page = await f.open();
       await expect(page.issue()).rejects.toThrow();
       expect(f.activity.size).toBe(lost);
+      expect(page.summary().checkingCost).toBe(lost === 1 ? 12 : 11);
       expect(f.storage.abortAction).not.toHaveBeenCalled();
       const reopened = await f.open();
       await reopened.issue();
@@ -811,6 +819,7 @@ test.each([1, 2])(
         stage: 'issued',
         issuanceTotal: lost === 1 ? 35 : 23,
       });
+      expect(reopened.summary().checkingCost).toBeUndefined();
       expect(f.storage.createAction).toHaveBeenCalledTimes(lost === 1 ? 3 : 2);
       expect(f.host.issuanceHistory).toHaveBeenCalledOnce();
       expect(f.host.confirmIssuance).toHaveBeenCalledTimes(lost === 1 ? 2 : 1);

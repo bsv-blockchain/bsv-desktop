@@ -38,7 +38,7 @@ const copy: Record<string, string> = {
   review: 'Signature and terms verified. Review your TTN fees before signing.',
   proposed: 'Ask BSV Desktop to check the payment. Continue once it shows Payment authorized.',
   signing: 'Signing started. Reconcile this action in Activity before doing anything else.',
-  signed: 'Your wallet signed this payment. Deliver the same receipt when the network sees it.',
+  signed: 'Payment signed. Deliver the original receipt without paying again.',
   credited: 'Payment received. Your wallet recorded 29 units.',
   paid: 'Payment sent. BSV Desktop can collect the 29 units now.',
 };
@@ -202,7 +202,7 @@ export default function EpicColorPanel(host: Host) {
         </p>
       )}
       {issuer && view?.checkingCost !== undefined && (
-        <p>Unconfirmed · {view.checkingCost} TTN sats. Do not pay again.</p>
+        <p>Check Activity for a possible charge of {view.checkingCost} TTN sats. Do not pay again.</p>
       )}
       {view?.fee !== undefined && <p>Network and storage fees · {view.fee} TTN sats</p>}
       {stage === 'proposed' && view?.until && (
@@ -210,8 +210,7 @@ export default function EpicColorPanel(host: Host) {
       )}
       {view?.indexPending && stage === 'issued' && (
         <p>
-          The invoice is live. Keep this profile to collect it. The wallet shortcut could not be
-          confirmed.
+          The invoice is live. Keep this profile to collect it. The wallet shortcut may be missing.
         </p>
       )}
       {error && <p role="alert">{error}</p>}

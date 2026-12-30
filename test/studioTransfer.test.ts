@@ -597,6 +597,7 @@ describe('Token Studio TTN recovery', () => {
 describe('TTN original issuance', () => {
   it.each([
     'missing input proof',
+    'unproven subject',
     'mined subject',
     'Studio, interrupted release',
     'changed charges',
@@ -636,7 +637,8 @@ describe('TTN original issuance', () => {
         expect([identity, chain]).toEqual([sender, 'ttn']);
         const subject = txid === tx.id('hex');
         expect(subject || txid === funding.id('hex')).toBe(true);
-        const action = { txid, isOutgoing: true, status: mined ? 'completed' : 'nosend' };
+        const status = mined ? 'completed' : kind === 'unproven subject' ? 'unproven' : 'nosend';
+        const action = { txid, isOutgoing: true, status };
         const result =
           method === 'findTransactions'
             ? [action]

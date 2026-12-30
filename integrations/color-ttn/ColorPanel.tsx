@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { WalletInterface } from '@bsv/sdk';
 import {
   checkedIdentity,
@@ -100,6 +100,15 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
   const [blocked, setBlocked] = useState(false);
   const [paused, setPaused] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const focused = useRef<typeof receipt>(undefined);
+  useEffect(() => {
+    if (busy || focused.current === receipt) return;
+    focused.current = receipt;
+    if (!receipt || !confirmation.current) return;
+    confirmation.current.focus({ preventScroll: true });
+    confirmation.current.scrollIntoView({ block: 'start' });
+  }, [receipt, busy]);
   const lock = useRef(false);
   const holding = assets.find((a) => a.id === selected) ?? assets[0];
   const amountError = mode === 'Send' && holding && amount
@@ -169,7 +178,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       result = await host.finish(txid);
     } catch (cause) {
       if (cause instanceof Error && cause.message.includes('Check Activity')) throw cause;
-      throw Error('Still waiting for confirmation. Refresh the balance and try finishing again.');
+      throw Error('Couldn’t verify your units. Refresh balance and check Activity. Do not issue again.');
     }
     setPending((list) => list.filter((id) => id !== txid));
     await showReceipt({ ...result, title: 'Issued' });
@@ -231,7 +240,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
         return;
       }
     }
-    const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Sent'
+    const title = mode === 'Issue' ? 'Issued' : mode === 'Send' ? 'Transfer code ready ·'
       : result.alreadyReceived ? 'Already received' : 'Accepted';
     await showReceipt({ ...result, title });
   }
@@ -304,7 +313,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       {key && account && account.identity === key && canImportDeposit() && (
         <details>
           <summary>Import a TTN deposit receipt</summary>
-          <p>Use a confirmed deposit to an address from Get paid. This won’t request more funds.</p>
+          <p>Choose a receipt with proof of a deposit to your Get paid address. This won’t request more funds.</p>
           <label>
             Deposit receipt (.json)
             <input type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
@@ -319,7 +328,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
             }}/>
           </label>
           {deposit && <div className="ctresult" role="status">
-            <strong>Confirmed · {deposit.amount.toLocaleString()} TTN sats</strong>
+            <strong>Receipt verified · {deposit.amount.toLocaleString()} TTN sats</strong>
             <span>Get paid address · {deposit.date}</span>
             <small>{deposit.address}</small>
             <small>Transaction {deposit.txid} · output {deposit.outputIndex}</small>
@@ -334,8 +343,8 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       )}
       {key && pending.length > 0 && (
         <div className="ctresult" role="status">
-          <strong>Issuance pending</strong>
-          <span>The wallet already signed. Finish the original issuance without paying again.</span>
+          <strong>Already signed</strong>
+          <span>Finish adding your units to this profile without paying again.</span>
           {pending.map((txid) => (
             <div className="ctr" key={txid}>
               <small title={txid}>{short(txid)}</small>
@@ -542,7 +551,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
       {busy && <small role="status">Checking the wallet and overlay. Keep this screen open.</small>}
       {error && <div ref={showAlert} key={error} role="alert">{error}</div>}
       {receipt && (
-        <div className="ctresult" role="status">
+        <div className="ctresult" role="status" ref={confirmation} tabIndex={-1}>
           <strong>
             {receipt.review ? 'Review required for' : receipt.pending ? 'Signed' : receipt.title}{' '}
             {quantity(receipt.units)} · {short(receipt.id)}
@@ -569,7 +578,7 @@ export default function ColorPanel({ wallet, account, overlayUrl, fetcher, begin
             <>
               {!receipt.review && !receipt.pending && (
                 <small>
-                  Paste this code under Receive in the other wallet.
+                  Share this code privately. The recipient adds it under Receive.
                   {studioHost && ' You can find it later under Recover transfer.'}
                 </small>
               )}
@@ -603,7 +612,8 @@ const styles = `
 .cttn :is(input,textarea)::placeholder { color:inherit; opacity:.75 }
 .cttn input[readonly] { flex:1; font:13px ui-monospace,monospace }
 .cttn button { min-height:44px; cursor:pointer; font-size:14px; font-weight:600 }
-.cttn button[aria-pressed] { flex:1 }
+.cttn button[aria-pressed] { flex:1 0 auto; white-space:nowrap }
+.cttn .ctresult:focus-visible { outline:2px solid currentColor; outline-offset:3px }
 .cttn button[aria-pressed=true],.cttn .cta { background:#3160bd; color:white }
 .cttn button:disabled { opacity:.55; cursor:default }
 .cttn button:enabled:hover { box-shadow:inset 0 0 0 1px currentColor }

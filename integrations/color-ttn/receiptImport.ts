@@ -16,7 +16,7 @@ import { isTtnColorBridgeEnabled } from './bridge';
 // Read existing Get paid deposits only. This helper neither requests funds
 // nor accepts unmined subjects (which internalizeAction can rebroadcast).
 const pending = new WeakSet<WalletInterface>();
-const badReceipt = 'Choose a confirmed TTN receipt for an address shown by this wallet.';
+const badReceipt = 'Choose a TTN receipt with proof of a deposit to this wallet’s Get paid address.';
 const checkActivity = 'Check Activity before continuing. This receipt may already be recorded.';
 const anyone = new PrivateKey(1).toPublicKey().toString();
 const maximum = 2 * 1024 * 1024;

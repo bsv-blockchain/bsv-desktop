@@ -51,6 +51,7 @@ import { MessageBoxAutoReceiver, RECEIVED_RECORDS_PREFIX } from './MessageBoxAut
 import { DirectPayManager } from './DirectPayManager'
 import { StorageElectronIPC } from '../StorageElectronIPC'
 import { WalletDataStorageManager } from '../walletPortability/WalletDataStorageManager'
+import { BackupUnavailableError, checkBackupCoverage } from './backupStorage'
 import { isLocalStoreActive } from './localStoreActive'
 import { WalletDataSession, walletDataCall } from '../walletPortability/session'
 import * as secrets from './secrets'
@@ -960,12 +961,10 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         }
       }
 
-      // Set primary store as active
-      const stores = storageManager.getStores()
-      if (stores && stores.length > 0) {
-        await storageManager.setActive(stores[0].storageIdentityKey)
-      }
-
+      // Opening a wallet is not permission to choose a primary. Toolbox may
+      // surface a disabled local store while the real primary is offline, or
+      // conflicting choices from multiple devices. Only an explicit user
+      // action may change that selection or copy records between stores.
       if (generation !== this._walletDataGeneration) throw new Error('Wallet profile changed while opening storage')
       this.walletData = candidate
       const permissionsManager = this.permissionQueue.createPermissionsManager(wallet, {
@@ -1227,6 +1226,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
   async addBackupStorageUrl(url: string): Promise<void> {
     if (!this._managers.walletManager) throw new Error('Wallet manager not available')
+    url = url.trim().replace(/\/+$/, '')
     if (this._backupStorageUrls.includes(url)) throw new Error('This backup storage is already added.')
 
     const isLocalStorage = url === 'LOCAL_STORAGE'
@@ -1243,6 +1243,16 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
     const wallet = this._wallet
     const { storageManager } = this._managers
     if (!wallet || !storageManager) throw new Error('Wallet not available')
+
+    const primary = this._useRemoteStorage ? this._selectedStorageUrl : 'LOCAL_STORAGE'
+    // Adding a backup must not resolve an existing primary conflict.
+    if (!storageManager.isAvailable()) await storageManager.makeAvailable()
+    const before = storageManager.getStores()
+    const source = before.find(store => store.isActive && store.isEnabled)
+    if (!source || (source.endpointURL ?? 'LOCAL_STORAGE') !== primary ||
+        before.some(store => store.isBackup && !this._backupStorageUrls.includes(store.endpointURL ?? 'LOCAL_STORAGE'))) {
+      throw new BackupUnavailableError()
+    }
 
     let backupProvider: any
     if (isLocalStorage) {
@@ -1263,13 +1273,22 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       await backupProvider.makeAvailable()
     }
 
+    if (this._managers.storageManager !== storageManager) throw new BackupUnavailableError()
     await storageManager.addWalletStorageProvider(backupProvider)
 
-    const stores = storageManager.getStores()
-    await this._sweepColorGuardBeforeSync()
-    if (stores?.length > 0) await storageManager.setActive(stores[0].storageIdentityKey)
-
     const newBackupUrls = [...this._backupStorageUrls, url]
+    // A fresh provider may initially name itself as primary. Only reconcile
+    // that conflict to the previously verified source, never the first row.
+    const attached = storageManager.getStores()
+    if (!attached.some(store => store.storageIdentityKey === source.storageIdentityKey && store.isEnabled)) {
+      await this._sweepColorGuardBeforeSync()
+      if (this._managers.storageManager !== storageManager) throw new BackupUnavailableError()
+      await storageManager.setActive(source.storageIdentityKey)
+    }
+    const stores = storageManager.getStores()
+    if (this._managers.storageManager !== storageManager ||
+        !stores.some(store => store.isBackup && (store.endpointURL ?? 'LOCAL_STORAGE') === url)) throw new BackupUnavailableError()
+    checkBackupCoverage(stores, primary, newBackupUrls)
     const snapshot = this.saveEnhancedSnapshot({ backupStorageUrls: newBackupUrls })
     secrets.setSnapshot(snapshot)
     this._backupStorageUrls = newBackupUrls
@@ -1328,17 +1347,23 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
 
   async syncBackupStorage(progressCallback?: (message: string) => void): Promise<void> {
     const { storageManager } = this._managers
-    if (!storageManager) throw new Error('Storage manager not available')
-    await this._sweepColorGuardBeforeSync()
-    if (typeof storageManager.updateBackups === 'function') {
-      await storageManager.updateBackups(undefined, (s: string) => {
-        console.log('[WalletService syncBackup]', s)
-        progressCallback?.(s)
-        return s
-      })
-    } else {
-      progressCallback?.('Backup storage syncs automatically after each wallet action.')
+    if (!storageManager || typeof storageManager.updateBackups !== 'function') throw new BackupUnavailableError()
+    const generation = this._walletDataGeneration
+    const configured = this._backupStorageUrls
+    const primary = this._useRemoteStorage ? this._selectedStorageUrl : 'LOCAL_STORAGE'
+    const complete = () => {
+      if (generation !== this._walletDataGeneration || this._managers.storageManager !== storageManager ||
+          configured !== this._backupStorageUrls) throw new BackupUnavailableError()
+      return checkBackupCoverage(storageManager.getStores(), primary, configured)
     }
+
+    await this._sweepColorGuardBeforeSync()
+    const allAttached = complete()
+    await storageManager.updateBackups(undefined, progressCallback && (line => {
+      progressCallback(line)
+      return line
+    }))
+    if (!complete() || !allAttached) throw new BackupUnavailableError()
   }
 
   /**
@@ -1349,11 +1374,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
    * - Underneath this calls `WalletStorageManager.setActive`, which syncs pending writes
    *   to the target backup before atomically flipping the active pointer. The wallet
    *   object is not rebuilt; subsequent reads/writes route through the new active store.
-   * - The snapshot fields (`useRemoteStorage`, `storageUrl`, `backupStorageUrls`) are
-   *   re-derived from `storageManager.getStores()` after the operation. The manager is
-   *   the authoritative source of truth, so the snapshot always matches its actual
-   *   active store. This also self-heals any prior divergence (e.g., a swap that
-   *   flipped the manager but failed to persist to the snapshot).
+   * - Persist the verified selection without dropping any offline backups.
    */
   async setPrimaryStorage(target: string, progressCallback?: (message: string) => void): Promise<void> {
     const { storageManager } = this._managers
@@ -1365,74 +1386,53 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       throw new Error('Storage target must be a URL or LOCAL_STORAGE')
     }
 
-    const stores = storageManager.getStores()
-    if (!stores || stores.length === 0) throw new Error('No storage providers configured')
-
-    const targetStore = stores.find(s =>
-      isLocal ? !s.endpointURL : s.endpointURL === normalizedTarget
-    )
-    if (!targetStore) {
-      throw new Error(`No storage matches ${normalizedTarget}. Add it as a backup first.`)
-    }
-
-    // Snapshot the *visible* primary before any change, so we can decide which toast to
-    // show after reconciliation.
-    const visiblePrimaryBefore = this._useRemoteStorage ? this._selectedStorageUrl : 'LOCAL_STORAGE'
-    const targetWasAlreadyActive = targetStore.isActive
-
-    if (!targetWasAlreadyActive) {
-      await this._sweepColorGuardBeforeSync()
-      await storageManager.setActive(targetStore.storageIdentityKey, (s: string) => {
-        console.log('[WalletService setPrimaryStorage]', s)
-        progressCallback?.(s)
-        return s
-      })
-    }
-
-    if (this.walletData) {
-      await walletDataCall('preference', { identity: this.walletData.identityKey, chain: this.walletData.chain, preferLocal: isLocal })
-      this.walletData = new WalletDataSession(this.walletData.identityKey, this.walletData.chain, storageManager as WalletDataStorageManager, isLocal)
-    }
-
-    // Reconcile the snapshot from the manager's authoritative store list. Always run
-    // this — even on the no-op path — because the snapshot may have drifted out of
-    // sync from a prior operation (e.g., a swap that completed in the manager but
-    // didn't persist to localStorage). Re-deriving `useRemoteStorage` / `storageUrl` /
-    // `backupStorageUrls` from `getStores()` heals any divergence.
-    const reconciledStores = storageManager.getStores() || []
-    const activeStore = reconciledStores.find(s => s.isActive)
-    if (!activeStore) throw new Error('No active storage after setPrimaryStorage')
-
-    if (activeStore.endpointURL) {
-      this._useRemoteStorage = true
-      this._selectedStorageUrl = activeStore.endpointURL
-    } else {
-      this._useRemoteStorage = false
-      this._selectedStorageUrl = ''
-    }
-    const newBackups: string[] = []
-    let localSeenAsBackup = false
-    for (const s of reconciledStores) {
-      if (s.isActive) continue
-      if (s.endpointURL) {
-        if (!newBackups.includes(s.endpointURL)) newBackups.push(s.endpointURL)
-      } else if (!localSeenAsBackup) {
-        newBackups.push('LOCAL_STORAGE')
-        localSeenAsBackup = true
+    const primary = this._useRemoteStorage ? this._selectedStorageUrl : 'LOCAL_STORAGE'
+    const configured = new Set([primary, ...this._backupStorageUrls])
+    const session = this.walletData
+    const verifiedStores = () => {
+      const stores = storageManager.getStores()
+      if (this._managers.storageManager !== storageManager || this.walletData !== session ||
+          stores.some(store => !configured.has(store.endpointURL ?? 'LOCAL_STORAGE')) ||
+          new Set(stores.map(store => store.storageIdentityKey)).size !== stores.length) {
+        throw new BackupUnavailableError()
       }
+      return stores
     }
-    this._backupStorageUrls = newBackups
+    const targetStore = verifiedStores().find(store => (store.endpointURL ?? 'LOCAL_STORAGE') === normalizedTarget)
+    if (!targetStore) throw new BackupUnavailableError()
 
-    const snapshot = this.saveEnhancedSnapshot()
-    secrets.setSnapshot(snapshot)
+    // Conflicting stores are also marked isActive, but are not enabled.
+    if (!targetStore.isEnabled) {
+      await this._sweepColorGuardBeforeSync()
+      verifiedStores()
+      await storageManager.setActive(targetStore.storageIdentityKey, progressCallback && (line => {
+        progressCallback(line)
+        return line
+      }))
+    }
+
+    // A resolved transition is insufficient: verify the requested destination
+    // before changing the boot preference, recovery session or saved snapshot.
+    const stores = verifiedStores()
+    const active = stores.find(store => store.isActive && store.isEnabled)
+    if (!active || active.storageIdentityKey !== targetStore.storageIdentityKey ||
+        (active.endpointURL ?? 'LOCAL_STORAGE') !== normalizedTarget || stores.some(store => store.isConflicting)) {
+      throw new BackupUnavailableError()
+    }
+    if (session) {
+      await walletDataCall('preference', { identity: session.identityKey, chain: session.chain, preferLocal: isLocal })
+      verifiedStores()
+      this.walletData = new WalletDataSession(session.identityKey, session.chain, storageManager as WalletDataStorageManager, isLocal)
+    }
+
+    // getStores() omits a backup that was offline at startup. Keep its saved
+    // destination across a switch so reopening can reconnect it.
+    this._useRemoteStorage = !isLocal
+    this._selectedStorageUrl = active.endpointURL ?? ''
+    configured.delete(normalizedTarget)
+    this._backupStorageUrls = [...configured]
+    secrets.setSnapshot(this.saveEnhancedSnapshot())
     this._emitState()
-
-    const visiblePrimaryAfter = this._useRemoteStorage ? this._selectedStorageUrl : 'LOCAL_STORAGE'
-    if (targetWasAlreadyActive && visiblePrimaryBefore === visiblePrimaryAfter) {
-      toast.info('This is already your primary storage.')
-    } else {
-      toast.success('Primary storage changed.')
-    }
   }
 
   async updateMessageBoxUrl(url: string): Promise<void> {

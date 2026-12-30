@@ -105,6 +105,31 @@ describe('failed profile construction', () => {
 describe('successful wallet build', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
+  it('never selects a different primary merely because a backup was offline at startup', async () => {
+    const service = new WalletService()
+    const state = service as any
+    state._useMessageBox = false
+    state._backupStorageUrls = ['https://offline.example']
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    vi.stubGlobal('window', { electronAPI: { walletData: { call: vi.fn(async () => ({ preferLocal: false })) } } })
+    const manager = {
+      setWalletChain: vi.fn(), setServices: vi.fn(),
+      getStores: () => [{ isActive: true, isEnabled: false, storageIdentityKey: 'local' }],
+      setActive: vi.fn(), closeForRestore: vi.fn()
+    }
+    vi.mocked(WalletDataStorageManager).mockImplementationOnce(function (identityKey) { return { ...manager, _authId: { identityKey } } as any })
+    const { StorageClient } = await import('@bsv/wallet-toolbox-client')
+    const offline = vi.spyOn(StorageClient.prototype, 'makeAvailable').mockRejectedValueOnce(new Error('offline'))
+    vi.spyOn(service.directPay, 'start').mockResolvedValue()
+    try {
+      await state._buildWallet(new Array(32).fill(1), {})
+      expect(offline).toHaveBeenCalledOnce()
+      expect(manager.setActive).not.toHaveBeenCalled()
+      expect(service.backupStorageUrls).toEqual(['https://offline.example'])
+      expect(service.lifecycle).toBe('ready')
+    } finally { offline.mockRestore() }
+  })
+
   it('starts direct payments for the new wallet with its identity, network and device settings', async () => {
     const service = new WalletService()
     const state = service as any
@@ -166,7 +191,7 @@ describe('successful wallet build', () => {
     expect(context.localStorageSelected).toBe(true)
     const { isLocalStorageActive } = context
     const manager = vi.mocked(WalletDataStorageManager).mock.results[0].value as any
-    const local = { isActive: true, isConflicting: false, endpointURL: undefined }
+    const local = { isActive: true, isEnabled: true, isConflicting: false, endpointURL: undefined }
     const remote = { isActive: true, isConflicting: false, endpointURL: 'https://store.example' }
     // an unused manager is made available first: its active store is only known then
     // (user.activeStorage may name a backup)
@@ -185,6 +210,8 @@ describe('successful wallet build', () => {
     await expect(isLocalStorageActive()).resolves.toBe(false)
     // no active store, conflicting actives, a throwing manager or the remote flag: not local
     manager.getStores = () => []
+    await expect(isLocalStorageActive()).resolves.toBe(false)
+    manager.getStores = () => [{ ...local, isEnabled: false }]
     await expect(isLocalStorageActive()).resolves.toBe(false)
     manager.getStores = () => [local, { ...remote, isConflicting: true }]
     await expect(isLocalStorageActive()).resolves.toBe(false)

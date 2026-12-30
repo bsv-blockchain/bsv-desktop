@@ -251,6 +251,9 @@
     }
   },
   "overrides": {
+    "electron-updater": {
+      "semver@~7.7.3": "7.8.6"
+    },
     "qs": "^6.16.0",
     "app-builder-lib": {
       "@electron/get": "^5.1.0"

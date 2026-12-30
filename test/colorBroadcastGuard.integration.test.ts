@@ -12,6 +12,9 @@
 import { createDepositReader } from '../qa/ttn/transport'
 import { reviewDeposit } from '../integrations/color-ttn/receiptImport'
 import { bindIssuances, issuanceProvider, issuanceRecovery } from '../integrations/color-ttn/deployments'
+import { TtnColorAppWallet } from '../integrations/color-ttn/appWallet'
+import { createHostLedger, memoryStorage } from '@bsv/mandala'
+import { createMandalaProfile, MANDALA_PROFILE_ID } from '@bsv/mandala/profile'
 import { issueOrSend, holdings, receive } from '../integrations/color-ttn/actions'
 import { WalletPermissionsManager } from '@bsv/wallet-toolbox-client'
 import { assetBasket, COLOR_KEY_ID, colorProtocolID, createColorModule } from '@bsv/color-permission-module'
@@ -46,6 +49,7 @@ async function canUseBetterSqlite3 (): Promise<boolean> {
   }
 }
 
+vi.mock('../electron/ttnPackage', () => ({ ttnStudioOrigin: 'https://studio.example' }))
 const sqliteAvailable = await canUseBetterSqlite3()
 
 describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', () => {
@@ -78,7 +82,7 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     db = knex({ client: 'better-sqlite3', connection: { filename: path.join(dir, 'wallet.db') }, useNullAsDefault: true })
     await db.migrate.latest({ migrationSource: new KnexMigrations(chain, 'color guard test', identityKey, 10000) })
     storage = new StorageKnex({
-      knex: db, chain, feeModel: { model: 'sat/kb', value: 100 },
+      knex: db, chain, feeModel: { model: 'sat/kb', value: chain === 'ttn' ? 250 : 100 },
       ...(chain === 'test'
         ? { commissionSatoshis: 0 }
         : { commissionSatoshis: 10, commissionPubKeyHex: PrivateKey.fromRandom().toPublicKey().toString() })
@@ -259,7 +263,8 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     expect(await journal.held(identityKey, 'test')).toEqual([])
   })
 
-  test('one local TTN debit, credit and guard release after reopening an interrupted issuance', async () => {
+  test.each(['native', 'Studio', 'reopen', 'after broadcast'])(
+    'one local TTN debit, credit and guard release for a self-issuance at 250 sat/kB (%s)', async (path) => {
     await prepare('ttn', header)
     const signed = vi.spyOn(wallet, 'signAction')
     const credit = vi.spyOn(wallet, 'internalizeAction')
@@ -298,8 +303,10 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
     const ipc = { journal, withStorage: async (id, chain, f) => f(storage) }
     const guard = {
       held: async () => journal.held(identityKey, 'ttn'),
-      release: async (who, chain, id) => releaseColorTx(ipc, who, chain, id),
+      released: (who, chain, id) => journal.isReleased(who, chain, id),
+      release: vi.fn(async (who, chain, id) => releaseColorTx(ipc, who, chain, id)),
     }
+    Object.assign(window.electronAPI, { colorGuard: guard })
     let accepted = false,
       available: number[] | undefined,
       txid = ''
@@ -312,27 +319,41 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
       txid = Transaction.fromAtomicBEEF(beef).id('hex')
       if (!available) {
         available = beef
-        throw Error('local intentional interruption')
+        if (path === 'reopen') throw Error('local intentional interruption')
+        // Deterministic substitute for the next delayed-send monitor tick.
+        if (!(await guard.held()).includes(txid))
+          await storage.attemptToPostReqsToNetwork([
+            new (await import('@bsv/wallet-toolbox')).EntityProvenTxReq(await reqOf(txid)),
+          ])
+        expect(await guard.held()).toContain(txid)
+        expect(arc.posts.some(p => p.txids.includes(txid))).toBe(false)
       }
       expect(beef).toEqual(available)
       accepted = true
       return {}
     })
+    // ARC can only observe the original after the host releases it.
+    // Overlay admission alone is not an unspent response.
+    let visible = path !== 'after broadcast'
+    const spendability = vi.fn(async () => visible && arc.posts.some(p => p.txids.includes(txid))
+      ? lookup() : { type: 'output-list' as const, outputs: [] })
     const provider = issuanceProvider(
       identityKey,
-      { admission: lookup, spendability: lookup, submit },
+      { admission: lookup, spendability, submit },
       async () => true,
     )
     function open() {
+      const ledger = createHostLedger(memoryStorage())
       const mod = createColorModule({
         wallet,
         provider,
+        profiles: { [MANDALA_PROFILE_ID]: createMandalaProfile({ overlays: [], ledger }) },
         store: createIpcColorModuleStore(identityKey, 'ttn', new ColorStoreService({ root: dir + '/cpm' })),
         requestTokenAccess: (app, msg) => host.confirm(app, msg, approve),
       })
       const host = bindIssuances(wallet, identityKey, mod, provider, async () => true, guard)
       const manager = new WalletPermissionsManager(wallet, 'admin.example', {
-        encryptWalletMetadata: false,
+        encryptWalletMetadata: true,
         permissionModules: { color: host.decorate(mod) },
       })
       vi.spyOn(manager, 'ensureSpendingAuthorization').mockResolvedValue(true)
@@ -347,6 +368,61 @@ describe.skipIf(!sqliteAvailable)('1Color broadcast guard over a real wallet', (
       }
     }
     const before = open()
+    if (path !== 'reopen') {
+      try {
+        const app = new TtnColorAppWallet({ identityKey, active: () => true, provider, guard }, before.manager, 'profile', () => {})
+        const studio = {
+          getPublicKey: args => app.getPublicKey(args, 'studio.example'),
+          getNetwork: args => app.getNetwork(args, 'studio.example'),
+          getHeaderForHeight: args => app.getHeaderForHeight(args, 'studio.example'),
+          createAction: args => app.createAction(args, 'studio.example'),
+        } as import('@bsv/sdk').WalletInterface
+        const issue = () => path === 'Studio'
+          ? issueOrSend(studio, identityKey, '100')
+          : issueOrSend(before.manager, identityKey, '100', undefined, provider)
+        if (path === 'after broadcast') {
+          await expect(issue()).rejects.toThrow('Issuance signed')
+          expect(await guard.held()).not.toContain(txid)
+          expect(await journal.isReleased(identityKey, 'ttn', txid)).toBe(true)
+          expect(credit).not.toHaveBeenCalled()
+          expect(await before.recovery.pending()).toEqual([txid])
+          before.close()
+          const next = open()
+          try {
+            await expect(issueOrSend(next.manager, identityKey, '100')).rejects.toThrow('Issuance signed')
+            visible = true
+            await expect(next.recovery.finish(txid)).resolves.toMatchObject({txid, units:100n})
+            await expect(next.recovery.finish(txid)).rejects.toThrow()
+            expect(await next.recovery.pending()).toEqual([])
+            expect((await holdings(next.manager))[0]?.units).toBe(100n)
+          } finally {
+            next.close()
+          }
+        } else {
+          const result = await issue()
+          expect(result).toMatchObject({txid, id:txid + '_0', units:100n})
+          expect(result.pending).toBeUndefined()
+          expect(result.review).toBeUndefined()
+          expect(await before.recovery.pending()).toEqual([])
+          expect((await holdings(before.manager))[0]?.units).toBe(100n)
+        }
+        expect(guard.release).toHaveBeenCalledOnce()
+        expect(guard.release).toHaveBeenCalledWith(identityKey, 'ttn', txid)
+        expect(guard.release.mock.invocationCallOrder[0]).toBeLessThan(spendability.mock.invocationCallOrder[0])
+        expect(spendability.mock.invocationCallOrder[0]).toBeLessThan(credit.mock.invocationCallOrder[0])
+        expect(arc.posts.filter(p => p.txids.includes(txid))).toHaveLength(1)
+        expect(credit).toHaveBeenCalledOnce()
+        // The inventory read has its own permission, never a second spend.
+        const sends = approve.mock.calls.filter(([, msg]) => JSON.parse(msg).type === 'color_send')
+        expect(sends).toHaveLength(1)
+        expect(sends[0][0]).toBe(path === 'Studio' ? 'studio.example' : 'color.local')
+        expect(signed).toHaveBeenCalledOnce()
+        expect(submit).toHaveBeenCalledOnce()
+      } finally {
+        before.close()
+      }
+      return
+    }
     await expect(issueOrSend(before.manager, identityKey, '100')).rejects.toThrow('Issuance signed')
     expect(approve).toHaveBeenCalledOnce()
     const { issuanceCost, satoshis } = JSON.parse(approve.mock.calls[0][1])

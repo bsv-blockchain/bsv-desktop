@@ -22,7 +22,7 @@ type Host = {
   identityKey: string;
   active: () => boolean;
   provider: ColorOverlayProvider;
-  guard: Pick<ColorGuardBridge, 'held' | 'release'>;
+  guard: Pick<ColorGuardBridge, 'held' | 'release' | 'released'>;
 };
 
 type Send = { selector: string; script: string; origin: string };
@@ -87,6 +87,10 @@ export class TtnColorAppWallet extends RequestInterceptorWallet {
         held: (key, network) => {
           assertCurrent();
           return guard.held(key, network);
+        },
+        released: async (key, network, txid) => {
+          assertCurrent();
+          return guard.released?.(key, network, txid) ?? false;
         },
         release: (key, network, txid) => {
           assertCurrent();

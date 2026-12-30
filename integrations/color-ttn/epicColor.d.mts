@@ -9,7 +9,8 @@ export interface Host {
   overlayUrl: string;
   fetcher: typeof fetch;
   beginOperation?(): () => void;
-  confirmIssuance?(limit: number): Promise<boolean>;
+  readIssuanceRate?(): Promise<number | undefined>;
+  confirmIssuance?(limit: number, paid: number): Promise<boolean>;
   issuanceHistory?(sender: string, reference: string): Promise<{ txid: string; rawTx: number[] }>;
   settlePayment?(key: string, asset: string, tx: Transaction): Promise<void>;
 }

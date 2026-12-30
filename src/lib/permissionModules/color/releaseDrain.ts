@@ -17,6 +17,7 @@ import type { WalletNetwork } from '../../networkConfig'
 
 export type ColorGuardBridge = {
   held(identityKey: string, chain: WalletNetwork): Promise<string[]>
+  released?(identityKey: string, chain: WalletNetwork, txid: string): Promise<boolean>
   release(identityKey: string, chain: WalletNetwork, txid: string): Promise<void>
   onHeld(cb: (txid: string) => void): () => void
 }

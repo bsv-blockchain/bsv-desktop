@@ -1,4 +1,4 @@
-import { unfundedMessage } from './funding.mjs';
+import { fundingRejected, unfundedMessage } from './funding.mjs';
 import {
   Beef,
   Hash,
@@ -292,9 +292,53 @@ export async function verifyExchange(exchange, asset, code, tx, receipt) {
 // One user decision covers setup, registration (which reuses setup's sat)
 // and at most one optional wallet shortcut. Keep the payer's fee limit.
 export const issuanceLimit = 500;
+const actionFeeLimit = 250;
+
+function invoiceTerms(order, roles, expires) {
+  return {
+    profile,
+    payee: bytes(order.payee),
+    payer: bytes(order.payer),
+    asset: order.asset,
+    amount,
+    url: endpoint,
+    expires,
+    ...roles,
+  };
+}
+
+// Only for this one-option, two-viewer sealed invoice. Each box contains the
+// entire canonical opening. Omit encryption overhead, signatures, script and
+// transaction framing to obtain a lower bound, never an approval estimate.
+function minimumPayloadBytes(order) {
+  const key = new Uint8Array(33);
+  const nonce = new Uint8Array(32);
+  const terms = invoiceTerms(order, { settleKey: key, cancelKey: key }, 0);
+  const opening = encodeCanonical([nonce, [[profile, nonce]], nonce, terms, new Uint8Array()]);
+  return encodeCanonical({ c: new Uint8Array(36), p: { profile, boxes: [opening, opening] } }).length;
+}
+
+async function checkIssuanceRate(host, state) {
+  const rate = await host.readIssuanceRate?.();
+  yes(
+    Number.isFinite(rate) && rate > 0,
+    'Can’t verify the active TTN fee rate. Check Transaction fees in Settings and restart if prompted.'
+  );
+  const minimum = Math.ceil((minimumPayloadBytes(state.order) / 1000) * rate);
+  yes(
+    minimum <= actionFeeLimit,
+    `Registration alone costs at least ${minimum} TTN sats at ${rate} sats/kB, ` +
+      `above the ${actionFeeLimit} limit. ` +
+      (state.issuance?.setup === undefined ? 'Nothing charged.' : 'Setup won’t be repeated.') +
+      ' Review Transaction fees in Settings.'
+  );
+}
+
 const reconcileIssue =
   'Check the original invoice in Activity before continuing. Do not pay again.';
 const skipShortcut = 'Invoice shortcut unavailable within this approval.';
+const checkRegistration =
+  'The wallet couldn’t verify registration. Check the original invoice in Activity. Don’t issue another.';
 
 // The published client persists its signed anchor and marker. Bridge the
 // narrower gap between the wallet committing and the client saving its result
@@ -446,7 +490,7 @@ function issuerActions(host, state, current, save) {
             reconcileIssue
           );
           yes(
-            cost.networkFee + cost.storageFee <= 250 &&
+            cost.networkFee + cost.storageFee <= actionFeeLimit &&
               cost.total >= 0 &&
               previous + cost.total <= issuanceLimit,
             leg === 'shortcut'
@@ -891,8 +935,13 @@ export async function connectInvoice(host, provider, asset) {
         );
         await readFrame(party, order, intro, 'introduction');
         await current();
-        yes(await host.confirmIssuance?.(issuanceLimit), 'Issuance cancelled.');
+        await checkIssuanceRate(host, state);
+        yes(
+          await host.confirmIssuance?.(issuanceLimit, state.issuance?.setup ?? 0),
+          'Issuance cancelled.'
+        );
         await current();
+        await checkIssuanceRate(host, state);
         if (!state.attempt)
           save({ attempt: newEpicAttempt(), stage: 'issuing', introduction: intro });
         actions.approve();
@@ -904,16 +953,7 @@ export async function connectInvoice(host, provider, asset) {
         const q = freshInvoiceId();
         const roles = await deriveInvoiceKeys(party, q, payer, 'payee');
         const expires = now() + 3600;
-        const terms = {
-          profile,
-          payee: bytes(id),
-          payer,
-          asset,
-          amount,
-          url: endpoint,
-          expires,
-          ...roles,
-        };
+        const terms = invoiceTerms(order, roles, expires);
         const [p] = await createSealedOptions(
           party,
           { chain: bytes(ttn), q, c, ...roles },
@@ -931,21 +971,26 @@ export async function connectInvoice(host, provider, asset) {
       }
       const history = await client.issuanceHistory(state.code);
       if (history.length === 0) {
-        const result = await client.issue(
-          {
-            scheme,
-            inputs: [anchor],
-            payload: decodeCanonical(raw(state.payload)),
-            suffix: raw(state.suffix),
-          },
-          state.attempt
-        );
+        const plan = {
+          scheme,
+          inputs: [anchor],
+          payload: decodeCanonical(raw(state.payload)),
+          suffix: raw(state.suffix),
+        };
+        const result = await client.issue(plan, state.attempt).catch((error) => {
+          // A funding error does not establish whether the signer was reached.
+          if (fundingRejected(error)) throw Error(checkRegistration);
+          throw error;
+        });
         yes(result.code === state.code, 'Invoice code changed.');
         save({ marker: hash(result.tx), markerBeef: pack(result.tx) });
       } else {
         yes(
-          history[1]?.detail.beef,
-          'An issuance may be signed. Reconcile the original wallet action.'
+          history[0].attempt === state.attempt &&
+            history[1]?.kind === 'signed' &&
+            history[1].attempt === state.attempt &&
+            history[1].detail.beef,
+          checkRegistration
         );
         save({ marker: history[1].txid, markerBeef: b64(history[1].detail.beef) });
       }

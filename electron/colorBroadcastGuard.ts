@@ -25,7 +25,9 @@
  *    BEEF the network sees.
  *
  * Release (`registerColorGuardIpc`): the renderer drain calls
- * `color-guard:release` only for a txid the host ledger records settled. Main writes
+ * `color-guard:release` for a txid the host ledger records settled. TTN self-issuance
+ * also releases a verified owned deployment after admission, before checking
+ * spendability. The durable release marker is not proof of credit. Main writes
  * `<txid>.released`, un-parks the req, posts it (through both layers, which now
  * pass it) and deletes `<txid>.held`. A crash anywhere before the delete leaves
  * `.held`, so the next drain redoes the (idempotent) steps.
@@ -60,6 +62,7 @@ export const COLOR_GUARD_CHANNELS = {
   list: 'color-guard:list',
   /** invoke: (identityKey, chain, txid) -> void */
   release: 'color-guard:release',
+  released: 'color-guard:released',
   /** main -> renderer event: (txid) a broadcast was withheld (1Color or child); run a tick */
   held: 'color-guard:held'
 } as const
@@ -1134,7 +1137,7 @@ export async function sweepColorGuard (o: ColorGuardIpcOptions, identityKey: unk
   }
 }
 
-/** Registers `color-guard:list` and `color-guard:release`. */
+/** Registers the held list, release and durable release lookup. */
 export function registerColorGuardIpc (ipcMain: ColorGuardIpcMainLike, o: ColorGuardIpcOptions): void {
   // Not a pure read: every drain starts with this call, so it first runs the
   // re-park sweep. A sweep fault is logged and the list is still returned (the
@@ -1148,6 +1151,12 @@ export function registerColorGuardIpc (ipcMain: ColorGuardIpcMainLike, o: ColorG
       console.warn('[color-guard] re-park sweep failed', error)
     }
     return await o.journal.held(identityKey, chain)
+  })
+  ipcMain.handle(COLOR_GUARD_CHANNELS.released, async (_event, identityKey, chain, txid) => {
+    assertIdentity(identityKey)
+    assertChain(chain)
+    assertTxid(txid)
+    return o.journal.isReleased(identityKey, chain, txid)
   })
   ipcMain.handle(COLOR_GUARD_CHANNELS.release, async (_event, identityKey, chain, txid) =>
     await releaseColorTx(o, identityKey, chain, txid))

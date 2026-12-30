@@ -1,5 +1,5 @@
 import { test, expect, vi } from 'vitest';
-import { Wallet, ScriptTemplateBRC29 } from '@bsv/wallet-toolbox-client';
+import { sdk, Wallet, ScriptTemplateBRC29 } from '@bsv/wallet-toolbox-client';
 import { IndexedDbEpicStore } from '@bsv/epic/wallet';
 import {
   Beef,
@@ -628,7 +628,12 @@ test('EPIC credit stops on ambiguous evidence, a changed profile, an unrelated s
 
 // Exercise real EPIC anchors, registration and encrypted basket writes with
 // the published Wallet. All funding, storage, roots and relay replies are local.
-async function issuerFixture({ lost = 0, network = 1, storageFee = 10 } = {}) {
+async function issuerFixture({
+  lost = 0,
+  network = 1,
+  storageFee = 10,
+  refuse = (_leg: number): unknown => undefined,
+} = {}) {
   const rows = new Map();
   const events = {
     read: async (stream, after, limit) =>
@@ -658,6 +663,8 @@ async function issuerFixture({ lost = 0, network = 1, storageFee = 10 } = {}) {
   );
   let leg = 0;
   const createAction = vi.fn(async (args) => {
+    const refusal = refuse(leg + 1);
+    if (refusal) throw refusal;
     const reference = Utils.toBase64([++leg, 2, 3, 4]);
     const source = new Transaction(1, [], [], leg);
     const sats = storageFee + network + (args.inputs.length ? 0 : 1);
@@ -765,6 +772,7 @@ async function issuerFixture({ lost = 0, network = 1, storageFee = 10 } = {}) {
     role: 'issuer',
     originator: 'local.test',
     wallet,
+    readIssuanceRate: vi.fn(async (): Promise<number | undefined> => 25),
     confirmIssuance: vi.fn(async () => true),
     issuanceHistory: vi.fn(async (sender, reference) => {
       expect(sender).toBe(order.payee);
@@ -927,6 +935,85 @@ test('issuer stops when the signed payer identity is replaced across reopen', as
     await expect((await f.open()).issue()).rejects.toThrow(/request changed/);
     expect(f.host.confirmIssuance).not.toHaveBeenCalled();
     expect(f.storage.createAction).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('local default rate exceeds the registration cap before setup or approval', async () => {
+  try {
+    const f = await issuerFixture();
+    f.host.readIssuanceRate.mockResolvedValue(250);
+    const page = await f.open();
+    const message = await page.issue().catch((error) => error.message);
+    expect(message).toMatch(/Registration alone costs at least (\d+) TTN sats at 250.*Nothing charged/);
+    const minimum = Number(message.match(/at least (\d+)/)[1]);
+    expect(minimum).toBeGreaterThan(250);
+    expect(f.host.confirmIssuance).not.toHaveBeenCalled();
+    expect(f.storage.createAction).not.toHaveBeenCalled();
+    expect(page.summary().stage).toBe('ready');
+    expect(f.activity.size).toBe(0);
+
+    f.host.readIssuanceRate.mockResolvedValue(25);
+    await page.issue();
+    expect(page.summary().stage).toBe('issued');
+    const script = f.storage.createAction.mock.calls[1][0].outputs[0].lockingScript;
+    expect(Math.ceil((script.length / 2 / 1000) * 250)).toBeGreaterThanOrEqual(minimum);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('no setup debit on an unknown rate or a rate change during approval', async () => {
+  try {
+    const f = await issuerFixture();
+    const page = await f.open();
+    f.host.readIssuanceRate.mockResolvedValueOnce(undefined);
+    await expect(page.issue()).rejects.toThrow(/verify the active TTN fee rate/);
+    expect(f.host.confirmIssuance).not.toHaveBeenCalled();
+    f.host.readIssuanceRate.mockResolvedValueOnce(25).mockResolvedValueOnce(250);
+    await expect(page.issue()).rejects.toThrow(/Registration alone/);
+    expect(f.host.confirmIssuance).toHaveBeenCalledTimes(1);
+    expect(f.storage.createAction).not.toHaveBeenCalled();
+    expect(f.activity.size).toBe(0);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('ambiguous funding reply keeps the 60-sat setup and never retries registration', async () => {
+  try {
+    const error = Object.assign(new sdk.WERR_INSUFFICIENT_FUNDS(479, 299), { reference: 'pending' });
+    const f = await issuerFixture({ storageFee: 58, refuse: (leg) => leg === 2 && error });
+    const page = await f.open();
+    await expect(page.issue()).rejects.toThrow(/Check the original invoice/);
+    expect(page.summary()).toMatchObject({ stage: 'issuing', issuanceTotal: 60 });
+    const original = localStorage.getItem('invoice');
+    const retry = await f.open();
+    await expect(retry.issue()).rejects.toThrow(/Check the original invoice/);
+    expect(localStorage.getItem('invoice')).toBe(original);
+    expect(f.activity.size).toBe(1);
+    expect(f.storage.createAction).toHaveBeenCalledTimes(2);
+    expect(f.host.confirmIssuance).toHaveBeenCalledOnce();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a completed registration recovers at a high rate without another approval', async () => {
+  try {
+    const f = await issuerFixture({ lost: 2 });
+    await expect((await f.open()).issue()).rejects.toThrow();
+    f.host.readIssuanceRate.mockResolvedValue(250);
+    const page = await f.open();
+    await page.issue();
+    expect(page.summary().stage).toBe('issued');
+    expect(f.storage.createAction).toHaveBeenCalledTimes(2);
+    expect(f.host.confirmIssuance).toHaveBeenCalledOnce();
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

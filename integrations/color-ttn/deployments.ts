@@ -39,7 +39,7 @@ function requireMatch(value: unknown): asserts value {
 async function row(identity: string, method: string, txid: string) {
   requireMatch(idPattern.test(txid));
   const response = await window.electronAPI.storage.callMethod(identity, 'ttn', method, [
-    { partial: { txid }, paged: { limit: 2 } },
+    { partial: method === 'findOutputs' ? { txid, vout: 0 } : { txid }, paged: { limit: 2 } },
   ]);
   const rows = response.result;
   requireMatch(response.success && Array.isArray(rows) && rows.length <= 1);
@@ -111,15 +111,28 @@ export async function issuanceProof(identity: string, id: string): Promise<Trans
   return tx;
 }
 
-// Keep CPM's original sealed journal. Only enrich its outbound proof. No
-// new createAction or signAction is involved, including on a legacy retry.
+// The host checks only the self-deployment being signed or resumed. CPM
+// has already persisted its journal and checked admission at this boundary.
+// Never substitute an admission response for an actual unspent response.
+type ActiveIssuance = { id: string; release: () => Promise<void>; check: () => Promise<void> };
+const issuingNow = new WeakMap<ColorOverlayProvider, ActiveIssuance>();
 export function issuanceProvider(
   identity: string,
   provider: ColorOverlayProvider,
   local: () => Promise<boolean>,
 ): ColorOverlayProvider {
-  return {
+  const scoped: ColorOverlayProvider = {
     ...provider,
+    async spendability(asset, points) {
+      const current = issuingNow.get(scoped);
+      if (!current || asset !== current.id + '_0' || points.length !== 1 || points[0] !== current.id + '.0') {
+        return provider.spendability(asset, points);
+      }
+      await current.release();
+      const evidence = await provider.spendability(asset, points);
+      await current.check();
+      return evidence;
+    },
     async submit(topics, beef, offChain) {
       if (topics.length !== 1 || topics[0] !== 'tm_color' || offChain?.length) {
         return provider.submit(topics, beef, offChain);
@@ -137,6 +150,7 @@ export function issuanceProvider(
       return provider.submit(topics, original.toAtomicBEEF());
     },
   };
+  return scoped;
 }
 
 type Recovery = {
@@ -178,7 +192,17 @@ async function verifyCredit(
       credit.satoshis === 1 &&
       credit.customInstructions,
   );
-  const custody = await readColorCustody(wallet, credit.customInstructions, origin);
+  await verifyCustody(wallet, identity, units, script, credit.customInstructions);
+}
+
+async function verifyCustody(
+  wallet: WalletInterface,
+  identity: string,
+  units: bigint,
+  script: string,
+  instructions: string,
+) {
+  const custody = await readColorCustody(wallet, instructions, origin);
   requireMatch(custody.senderIdentityKey === identity && custody.assetId === ISSUE);
   const { publicKey } = await wallet.getPublicKey(
     {
@@ -203,7 +227,7 @@ export function bindIssuances(
   module: Pick<ColorPermissionModule, 'pendingDeployments' | 'retryDeployment'>,
   provider: ColorOverlayProvider,
   local: () => Promise<boolean>,
-  guard?: Pick<ColorGuardBridge, 'held' | 'release'>,
+  guard?: Pick<ColorGuardBridge, 'held' | 'release' | 'released'>,
 ) {
   let busy = false;
   let signing:
@@ -216,6 +240,59 @@ export function bindIssuances(
         hosts.get(wallet) === recovery,
     );
   }
+  async function release(tx: Transaction) {
+    const id = tx.id('hex');
+    requireMatch(guard);
+    await check();
+    await settleTtn(identity, provider, id + '_0', tx, {
+      async held(key, chain) {
+        await check();
+        return guard.held(key, chain);
+      },
+      async released(key, chain, txid) {
+        await check();
+        return guard.released?.(key, chain, txid) ?? false;
+      },
+      async release(key, chain, txid) {
+        requireMatch(txid === id);
+        await check();
+        await guard.release(key, chain, txid);
+      },
+    }, true);
+    requireMatch(!(await guard.held(identity, 'ttn')).includes(id));
+    await check();
+  }
+
+  async function withIssuance<T>(id: string, run: () => Promise<T>): Promise<T> {
+    requireMatch(!issuingNow.has(provider) && idPattern.test(id));
+    const current = {
+      id,
+      check,
+      async release() {
+        await check();
+        requireMatch((await module.pendingDeployments()).includes(id));
+        const tx = await issuanceProof(identity, id);
+        const output = await row(identity, 'findOutputs', id);
+        const script = tx.outputs[0].lockingScript.toHex();
+        // This output belongs to the original local action. CPM has not yet
+        // put it in the asset basket. Verify its stored derivation and key.
+        requireMatch(
+          output?.vout === 0 && output.satoshis === 1 && output.spendable === true &&
+          output.spentBy == null && output.basketId == null && output.customInstructions &&
+          output.lockingScript?.length && Utils.toHex(Array.from<number>(output.lockingScript)) === script,
+        );
+        await verifyCustody(wallet, identity, fixedSupply(tx), script, output.customInstructions);
+        await release(tx);
+      },
+    };
+    issuingNow.set(provider, current);
+    try {
+      return await run();
+    } finally {
+      issuingNow.delete(provider);
+    }
+  }
+
   const recovery: Recovery = {
     async pending(list = []) {
       await check();
@@ -230,7 +307,7 @@ export function bindIssuances(
       return Array.from(ids);
     },
     async finish(id) {
-      requireMatch(!busy && !signing && guard && idPattern.test(id));
+      requireMatch(!busy && !signing && !issuingNow.has(provider) && guard && idPattern.test(id));
       busy = true;
       try {
         await check();
@@ -239,30 +316,14 @@ export function bindIssuances(
         const tx = await issuanceProof(identity, id);
         const units = fixedSupply(tx);
         await check();
-        if (pending) await module.retryDeployment(id);
+        if (pending) await withIssuance(id, () => module.retryDeployment(id));
         await check();
         await verifyCredit(wallet, identity, tx, units);
-        const asset = id + '_0';
-        await settleTtn(
-          identity,
-          provider,
-          asset,
-          tx,
-          {
-            async held(key, chain) {
-              await check();
-              return guard.held(key, chain);
-            },
-            async release(key, chain, txid) {
-              requireMatch(txid === id);
-              await check();
-              await guard.release(key, chain, txid);
-            },
-          },
-          true,
-        );
-        requireMatch(!(await guard.held(identity, 'ttn')).includes(id));
-        return { txid: id, id: asset, units };
+        // A legacy journal may already have filed the credit while the
+        // broadcast remained held. Verify that exact credit before release.
+        if ((await guard.held(identity, 'ttn')).includes(id)) await release(tx);
+        await check();
+        return { txid: id, id: id + '_0', units };
       } finally {
         busy = false;
       }
@@ -315,7 +376,7 @@ export function bindIssuances(
             (req.method === 'createAction' && issuing(req.args as CreateActionArgs)) ||
             (req.method === 'signAction' && issuing(req.action?.createArgs))
           ) {
-            if (busy || (await recovery.pending()).length) throw Error(unfinished);
+            if (busy || issuingNow.has(provider) || (await recovery.pending()).length) throw Error(unfinished);
             const app = req.originator;
             if (
               req.method === 'signAction' &&
@@ -360,6 +421,15 @@ export function bindIssuances(
         },
         async onResponse(result, ctx) {
           try {
+            if (ctx.method === 'signAction' && ctx.action && !ctx.action.noSend &&
+                (ctx.originator === origin || ctx.originator === studioHost) &&
+                issuing(ctx.action.createArgs)) {
+              const signed = result as { tx?: number[] };
+              if (signed?.tx) {
+                const id = Transaction.fromAtomicBEEF(signed.tx).id('hex');
+                return await withIssuance(id, () => hooks.onResponse(result, ctx));
+              }
+            }
             return await hooks.onResponse(result, ctx);
           } catch (error) {
             if (

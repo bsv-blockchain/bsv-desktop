@@ -13,7 +13,8 @@ type Props = {
   originator: string
   wallet: WalletInterface
   colorWallet: WalletInterface
-  confirmIssuance: (limit: number) => Promise<boolean>
+  readIssuanceRate: () => Promise<number | undefined>
+  confirmIssuance: (limit: number, paid: number) => Promise<boolean>
 }
 
 export default function TtnTokenInvoice({
@@ -21,10 +22,12 @@ export default function TtnTokenInvoice({
   wallet,
   colorWallet,
   originator,
+  readIssuanceRate,
   confirmIssuance
 }: Props) {
   // Keep the current invoice mounted while the native approval sheet is open.
   const requestApproval = useEventCallback(confirmIssuance)
+  const currentRate = useEventCallback(readIssuanceRate)
   const settlePayment = useCallback(
     async (key: string, asset: string, tx: Transaction) => {
       if (key !== identity) throw Error('Return to the issuing TTN wallet.')
@@ -44,6 +47,7 @@ export default function TtnTokenInvoice({
       originator={originator}
       beginOperation={beginUserWalletOperation}
       issuanceHistory={readHistory}
+      readIssuanceRate={currentRate}
       confirmIssuance={requestApproval}
       settlePayment={settlePayment}
     />

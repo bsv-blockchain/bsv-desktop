@@ -91,7 +91,7 @@ export async function settleTtn(
   provider: ColorOverlayProvider,
   asset: string,
   tx: Transaction,
-  guard: Pick<ColorGuardBridge, 'held' | 'release'> = window.electronAPI.colorGuard,
+  guard: Pick<ColorGuardBridge, 'held' | 'release' | 'released'> = window.electronAPI.colorGuard,
   waitForSender = false
 ) {
   const txid = tx.id('hex');
@@ -99,6 +99,13 @@ export async function settleTtn(
   // Delayed actions first reach the guard in the monitor's send tick (normally
   // 7–15 seconds). Do not mark a send successful before the journal exists.
   let held = new Set(await guard.held(walletKey, 'ttn'));
+  // Owned fixed supplies must be released before the operator can attest
+  // spendability. A later credit retry or the app's outer settlement can
+  // encounter the completed release. Never infer it from an empty held list.
+  if (
+    waitForSender && !held.has(txid) && asset === txid + '_0' &&
+    (await guard.released?.(walletKey, 'ttn', txid)) === true
+  ) return;
   for (let i = 0; waitForSender && !held.has(txid) && i < 35; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     held = new Set(await guard.held(walletKey, 'ttn'));

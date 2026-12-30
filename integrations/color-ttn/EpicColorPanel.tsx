@@ -56,6 +56,10 @@ export default function EpicColorPanel(host: Host) {
   const stage = view?.stage || 'start';
   const [command, label] =
     action[stage] ?? (issuer ? ['request', 'Review request'] : ['introduce', 'Request invoice']);
+  const reviewLabel =
+    issuer && error && command === 'issue'
+      ? stage === 'ready' ? 'Review again' : 'Review original invoice'
+      : label;
   async function run() {
     if (active.current) return;
     active.current = true;
@@ -134,20 +138,20 @@ export default function EpicColorPanel(host: Host) {
           {selected && <code>{selected}</code>}
         </label>
       ) : null}
-      <p role="status">
-        {copy[stage] ??
-          (!view
-            ? choices?.length
-              ? 'Choose the same asset in both wallets. Check the full ID before continuing.'
-              : 'Connect your test wallet to verify the asset and identity.'
-            : issuer
-              ? 'Review the signed request from Metanet Client.'
-              : 'Enter BSV Desktop’s receiving key to request a private invoice.')}
-      </p>
+      {!(issuer && error) && (
+        <p role="status">
+          {copy[stage] ??
+            (!view
+              ? choices?.length
+                ? 'Choose the same asset in both wallets. Check the full ID before continuing.'
+                : 'Connect your test wallet to verify the asset and identity.'
+              : issuer
+                ? 'Review the signed request from Metanet Client.'
+                : 'Enter BSV Desktop’s receiving key to request a private invoice.')}
+        </p>
+      )}
       {view && (
-        <details
-          open={stage === 'start' || stage === 'review' || stage === 'ready' || stage === 'issuing'}
-        >
+        <details open={stage === 'start' || stage === 'review' || (stage === 'ready' && !error)}>
           <summary>Invoice details</summary>
           <dl>
             {[
@@ -189,7 +193,7 @@ export default function EpicColorPanel(host: Host) {
           />
         </label>
       )}
-      {issuer && (stage === 'ready' || stage === 'issuing') && (
+      {issuer && !error && (stage === 'ready' || (stage === 'issuing' && !view?.issuance)) && (
         <p>
           <strong>Up to {issuanceLimit} TTN sats in total.</strong> Includes setup, registration, a
           wallet shortcut and fees.
@@ -199,6 +203,9 @@ export default function EpicColorPanel(host: Host) {
         <p>
           Invoice cost{stage === 'issuing' || view.checkingCost !== undefined ? ' so far' : ''} ·{' '}
           {view.issuanceTotal} TTN sats
+          {stage === 'issuing' && view.checkingCost === undefined && !view.marker && !error && (
+            <> · Up to {issuanceLimit - view.issuanceTotal} more, including fees</>
+          )}
         </p>
       )}
       {issuer && view?.checkingCost !== undefined && (
@@ -217,8 +224,8 @@ export default function EpicColorPanel(host: Host) {
       {(stage === 'start' || action[stage]) && (
         <button
           type="button"
+          aria-disabled={busy || undefined}
           disabled={
-            busy ||
             (!view && !!choices?.length && !choices.some(({ id }) => id === selected)) ||
             (!!view && !issuer && stage === 'start' && key.trim().length !== 66)
           }
@@ -227,7 +234,7 @@ export default function EpicColorPanel(host: Host) {
           {busy
             ? 'Verifying…'
             : view
-              ? label
+              ? reviewLabel
               : choices?.length
                 ? 'Use this asset'
                 : 'Connect to TTN'}
@@ -244,8 +251,9 @@ const styles = `
 .epic-color-test :is(p,dt,small){opacity:.83;font-size:14px;line-height:1.5}
 .epic-color-test dt{margin-top:12px}.epic-color-test dd{font:13px/1.55 ui-monospace,monospace}
 .epic-color-test :is(button,input,select){font:inherit;border-radius:10px;padding:11px 14px}
-.epic-color-test button{background:#acc9ff;color:#112948;font-weight:600;border:none;cursor:pointer;justify-self:start}
-.epic-color-test button:disabled{opacity:.6;cursor:default}
+.epic-color-test button{min-height:44px;background:#acc9ff;color:#112948;font-weight:600;border:none;cursor:pointer;justify-self:start}
+.epic-color-test button:is(:disabled,[aria-disabled=true]){opacity:.6;cursor:default}
+.epic-color-test :is(button,summary):focus-visible{outline:3px solid #5279bc;outline-offset:3px}
 .epic-color-test code{display:block;margin-top:8px;font-size:13px}
 .epic-color-test :is(input,select){display:block;width:100%;box-sizing:border-box;margin-top:6px;color:inherit;background:transparent;border:1px solid #8298bd88}
 .epic-color-test summary{cursor:pointer;font-size:14px}

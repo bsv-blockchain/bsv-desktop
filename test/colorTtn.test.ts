@@ -596,6 +596,7 @@ describe('external TTN 1Color wallet', () => {
     const signed = { tx: tx.toAtomicBEEF(), txid: tx.id('hex') };
     const guard = {
       held: vi.fn(async () => ['aa'.repeat(32), signed.txid]),
+      released: vi.fn(async (_key: string, _chain: string, _id: string) => false),
       release: vi.fn(async () => undefined),
     };
     const provider = createColorProvider(bridge, async (_path, init) => {
@@ -659,6 +660,15 @@ describe('external TTN 1Color wallet', () => {
       expect(guard.release.mock.calls).toEqual([['wallet', 'ttn', signed.txid]]);
     }
   );
+
+  it('recognizes only a completed release of this exact issuance through the app bridge', async () => {
+    const { app, args, guard, signed } = await fixture('issue');
+    guard.held.mockResolvedValue(['aa'.repeat(32)]);
+    guard.released.mockResolvedValue(true);
+    await expect(app.createAction(args, origin)).resolves.toEqual(signed);
+    expect(guard.released).toHaveBeenCalledWith('wallet', 'ttn', signed.txid);
+    expect(guard.release).not.toHaveBeenCalled();
+  });
 
   it.each(['first', 'last'] as const)(
     'releases the held token parent once before its child with the change input %s',
@@ -748,7 +758,7 @@ it('confirms a chosen invoice asset from one wallet read and current spendabilit
     lockingScript: new OneColor().lock(asset, 20n, Array(20).fill(1)).toHex(),
   }));
   const listOutputs = vi.fn(async () => ({ totalOutputs: outputs.length, outputs }));
-  const getPublicKey = vi.fn(sender.getPublicKey.bind(sender));
+  const getPublicKey = vi.fn<WalletInterface['getPublicKey']>(sender.getPublicKey.bind(sender));
   const walletA = wallet(sender, { getPublicKey, listOutputs });
   const session = await invoiceInventory(walletA);
   expect(session.assets.map((item) => item.units)).toEqual([40n, 20n]);

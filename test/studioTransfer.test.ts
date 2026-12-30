@@ -653,6 +653,10 @@ describe('TTN original issuance', () => {
     'unproven subject',
     'mined subject',
     'Studio, interrupted release',
+    'Studio, lost release response',
+    'post-broadcast ARC lag',
+    'interrupted after credit',
+    'profile switch during spendability',
     'changed charges',
   ])('finishes a signed deployment after restart exactly once with %s', async (kind) => {
     const root = await mkdtemp(join(tmpdir(), 'color-recover-issue-'));
@@ -676,6 +680,8 @@ describe('TTN original issuance', () => {
       };
     };
     let corrupt = false;
+    let custody = '';
+    let foreign = false;
     const history = vi.fn(
       async (
         identity,
@@ -690,6 +696,14 @@ describe('TTN original issuance', () => {
         expect([identity, chain]).toEqual([sender, 'ttn']);
         const subject = txid === tx.id('hex');
         expect(subject || txid === funding.id('hex')).toBe(true);
+        if (method === 'findOutputs') {
+          expect(subject).toBe(true);
+          return { success: true, result: [{
+            txid, vout: 0, spendable: true, satoshis: 1,
+            customInstructions: foreign ? 'corrupt' : custody,
+            lockingScript: tx.outputs[0].lockingScript.toBinary(),
+          }] };
+        }
         const status = mined ? 'completed' : kind === 'unproven subject' ? 'unproven' : 'nosend';
         const action = { txid, isOutgoing: true, status };
         const result =
@@ -710,15 +724,19 @@ describe('TTN original issuance', () => {
     let available: number[] = [];
     let filed = '';
     let held = true;
-    let denyRelease = studio;
+    let denyRelease = kind === 'Studio, interrupted release';
+    let spendable = kind !== 'post-broadcast ARC lag';
+    let switchProfile = kind === 'profile switch during spendability';
     let local = true;
     const localCheck = async () => local;
     const guard = {
       held: async () => (held ? [tx.id('hex')] : []),
+      released: async (_who, _chain, id) => !held && id === tx.id('hex'),
       release: vi.fn(async (who, network, id) => {
         expect([who, network, id]).toEqual([sender, 'ttn', tx.id('hex')]);
         if (denyRelease) throw Error('Interrupted before release');
         held = false;
+        if (kind === 'Studio, lost release response') throw Error('Lost release response');
       }),
     };
     const lookup = async () => ({
@@ -742,7 +760,11 @@ describe('TTN original issuance', () => {
     });
     const provider = issuanceProvider(
       sender,
-      { admission: lookup, spendability: lookup, submit },
+      { admission: lookup, spendability: async () => {
+        if (held || !spendable) return { type: 'output-list', outputs: [] };
+        if (switchProfile) local = false;
+        return lookup();
+      }, submit },
       localCheck,
     );
     const pendingSignActions = {};
@@ -764,11 +786,16 @@ describe('TTN original issuance', () => {
             ]
           : [],
       }),
+      listActions: async () => ({ actions: [], totalActions: 0 }),
       internalizeAction: vi.fn(async (args) => {
+        expect(held).toBe(false);
+        expect(spendable).toBe(true);
         filed = args.outputs[0].insertionRemittance.customInstructions;
+        if (kind === 'interrupted after credit') throw Error('Lost credit reply');
         return { accepted: true };
       }),
       createAction: vi.fn(async (args) => {
+        custody = args.outputs[0].customInstructions;
         tx.addInput({
           sourceTransaction: funding,
           sourceOutputIndex: 0,
@@ -884,17 +911,30 @@ describe('TTN original issuance', () => {
         corrupt = true;
         await expect(reopened.recovery.finish(id)).rejects.toThrow();
         corrupt = false;
+        foreign = true;
+        await expect(reopened.recovery.finish(id)).rejects.toThrow();
+        foreign = false;
         expect(guard.release).not.toHaveBeenCalled();
         expect(wallet.internalizeAction).not.toHaveBeenCalled();
         const finish = reopened.recovery.finish(id);
         await expect(reopened.recovery.finish(id)).rejects.toThrow();
-        if (studio) {
-          await expect(finish).rejects.toThrow('Interrupted before release');
-          expect(await reopened.recovery.pending()).toEqual([]);
+        if (studio || !spendable || switchProfile || kind === 'interrupted after credit') {
+          await expect(finish).rejects.toThrow();
+          if (switchProfile) {
+            expect(local).toBe(false);
+            await expect(reopened.recovery.pending()).rejects.toThrow();
+            switchProfile = false;
+            local = true;
+          }
+          expect(await reopened.recovery.pending()).toEqual([id]);
+          expect(held).toBe(denyRelease);
+          if (kind !== 'interrupted after credit') expect(wallet.internalizeAction).not.toHaveBeenCalled();
           reopened.close();
           denyRelease = false;
+          spendable = true;
           const third = open();
           try {
+            await expect(issueOrSend(third.manager, sender, '100')).rejects.toThrow('Issuance signed');
             const inventory = [{ id: id + '_0', units: 100n, points: [id + '.0'] }];
             expect(await third.recovery.pending(inventory)).toEqual([id]);
             await expect(third.recovery.finish(id)).resolves.toMatchObject({
@@ -922,7 +962,7 @@ describe('TTN original issuance', () => {
         expect(wallet.signAction).toHaveBeenCalledOnce();
         expect(submit).toHaveBeenCalledTimes(2);
         expect(wallet.internalizeAction).toHaveBeenCalledOnce();
-        expect(guard.release).toHaveBeenCalledTimes(studio ? 2 : 1);
+        expect(guard.release).toHaveBeenCalledTimes(kind === 'Studio, interrupted release' ? 2 : 1);
       } finally {
         reopened.close();
       }

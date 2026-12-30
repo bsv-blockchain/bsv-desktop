@@ -880,9 +880,15 @@ export default function Payments() {
               colorWallet={wallet}
               identity={identity}
               originator={adminOriginator}
-              confirmIssuance={limit => payAuth.verify({
-                title: 'Issue this 29-unit invoice?',
-                description: 'Up to ' + limit + ' TTN sats in total, including fees. ' + invoicePasswordHint
+              readIssuanceRate={async () => {
+                const { exact, rate } = await loadFeeRate(chain, !!useRemoteStorage, window.electronAPI?.fees)
+                return exact ? rate : undefined
+              }}
+              confirmIssuance={(limit, paid) => payAuth.verify({
+                title: paid ? 'Finish this 29-unit invoice?' : 'Issue this 29-unit invoice?',
+                description: (paid
+                  ? 'Setup cost ' + paid + ' TTN sats. Up to ' + (limit - paid) + ' more, including fees. '
+                  : 'Up to ' + limit + ' TTN sats in total, including fees. ') + invoicePasswordHint
               })}
             />
           </React.Suspense>

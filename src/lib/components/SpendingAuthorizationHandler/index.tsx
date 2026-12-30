@@ -10,7 +10,7 @@ import { scopeFor } from '../permissions/queueChoice'
 import { catchPermissionSave } from '../permissions/saveErrors'
 import { ApprovalNotes, PaymentOutcome, useSiteHistory } from '../permissions/ApprovalInsights'
 import WhereItGoes from './WhereItGoes'
-import { hasReservedInputs } from './spendingBreakdown'
+import { hasReservedInputs, LIMIT_REQUEST_DESCRIPTIONS, limitRequestKind } from './spendingBreakdown'
 import { isNativeTtnSpend } from '../../../../integrations/color-ttn/bridge'
 import { usePaymentAuth } from '../paymentAuth/usePaymentAuth'
 
@@ -46,9 +46,10 @@ const SpendingAuthorizationHandler: React.FC = () => {
   const currentPerm = spendingRequests[0]
   // The site's address imitates a known one: "Pay X anyway", and only by a click.
   const lookalikeOf = useSiteLookalike(spendingAuthorizationModalOpen ? currentPerm?.originator : undefined)
-  const isSpendingLimitIncrease = currentPerm?.description === 'Increase spending limit'
-  const isCreateSpendingLimit = currentPerm?.description === 'Create a spending limit'
-  const isPayment = !!currentPerm && !isSpendingLimitIncrease && !isCreateSpendingLimit
+  const limitKind = limitRequestKind(currentPerm?.description, currentPerm?.lineItems)
+  const isSpendingLimitIncrease = limitKind === 'increase'
+  const isCreateSpendingLimit = limitKind === 'create'
+  const isPayment = !!currentPerm && !limitKind
   const trial = isNativeTtnSpend(chain, currentPerm)
 
   // Each request starts on "Just this payment", today's answer. The choice is kept with the
@@ -178,7 +179,7 @@ const SpendingAuthorizationHandler: React.FC = () => {
       {!trial && <SpendContextBlock context={spendContext} format={formatSats} />}
       {!trial && <ApprovalNotes history={history} spend={isPayment ? amount : undefined} />}
       {isCreateSpendingLimit && <PermissionNote>{t('spending_limit_create_note')}</PermissionNote>}
-      {!trial && isPayment && currentPerm.description && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
+      {!trial && isPayment && currentPerm.description && !LIMIT_REQUEST_DESCRIPTIONS.includes(currentPerm.description) && <PermissionNote>{t('perm_reason', { reason: currentPerm.description })}</PermissionNote>}
       {currentPerm.renewal && <PermissionNote>{t('perm_renewal')}</PermissionNote>}
       {payAuth.sheet}
     </PermissionSheet>

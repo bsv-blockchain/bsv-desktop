@@ -20,6 +20,18 @@
  * Pure: no React, no i18n. The component turns kinds into words.
  */
 
+/** The wallet's own limit requests have no transaction items. A payment can carry the same description. */
+const INCREASE_LIMIT = 'Increase spending limit'
+const CREATE_LIMIT = 'Create a spending limit'
+export const LIMIT_REQUEST_DESCRIPTIONS: readonly string[] = [INCREASE_LIMIT, CREATE_LIMIT]
+
+export function limitRequestKind (description: unknown, lineItems: unknown): 'increase' | 'create' | null {
+  if (lineItems != null && (!Array.isArray(lineItems) || lineItems.length > 0)) return null
+  if (description === INCREASE_LIMIT) return 'increase'
+  if (description === CREATE_LIMIT) return 'create'
+  return null
+}
+
 export type BreakdownKind = 'output' | 'serviceCharge' | 'appInput' | 'other'
 
 export interface BreakdownRow {

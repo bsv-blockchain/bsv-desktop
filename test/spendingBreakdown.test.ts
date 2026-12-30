@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import {
-  buildSpendingBreakdown, ttnRowLabel, hasReservedInputs, visibleRows, hiddenRowCount, COLLAPSED_ROW_COUNT,
+  buildSpendingBreakdown, limitRequestKind, ttnRowLabel, hasReservedInputs, visibleRows, hiddenRowCount, COLLAPSED_ROW_COUNT,
 } from '../src/lib/components/SpendingAuthorizationHandler/spendingBreakdown'
 
 // Line items as WalletPermissionsManager.computeNetSpend builds them: caller inputs, caller
@@ -10,6 +10,20 @@ import {
 const output = (satoshis: number, description = 'Pay for article') => ({ type: 'output', satoshis, description })
 const input = (satoshis: number, description = 'Token to redeem') => ({ type: 'input', satoshis, description })
 const fee = (satoshis: number) => ({ type: 'fee', satoshis, description: 'Network fee' })
+
+describe('monthly limit requests', () => {
+  it.each([
+    ['Increase spending limit', 'increase'],
+    ['Create a spending limit', 'create'],
+  ])('keeps itemized payments named "%s" in the regular payment flow', (description, kind) => {
+    expect(limitRequestKind(description, [])).toBe(kind)
+    expect(limitRequestKind(description, undefined)).toBe(kind)
+    for (const items of [[output(499), fee(1)], [fee(0)], [input(1)], [{}], { length: 0 }]) {
+      expect(limitRequestKind(description, items)).toBeNull()
+    }
+    expect(limitRequestKind('Pay for article', [])).toBeNull()
+  })
+})
 
 describe('funded spending requests', () => {
   it('does not deduct a payment from its already reserved balance', () => {

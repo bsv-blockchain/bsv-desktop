@@ -96,7 +96,7 @@ async function fixture(origin = host) {
   const unsigned = Transaction.fromAtomicBEEF(bytes);
   for (const input of unsigned.inputs) input.unlockingScript = new UnlockingScript();
   const wallet = Object.assign(Object.create(proto), {
-    storage: { getStores: () => [{ isActive: true }] },
+    storage: { getStores: () => [{ isActive: true, isEnabled: true }] },
     pendingSignActions: { [reference]: { reference, tx: unsigned, amount: 100, dcr: { reference, inputBeef, outputs: [] } } },
     createAction: vi.fn(),
     signAction: vi.fn(),
@@ -172,8 +172,12 @@ async function fixture(origin = host) {
     noSend: false,
     createArgs: {
       labels, description: 'send tokens',
-      inputs: [{ outpoint: source.id('hex') + '.0' }],
-      outputs: [{ satoshis: 1 }, { satoshis: 1 }],
+      inputs: [{ outpoint: source.id('hex') + '.0', inputDescription: 'Original tokens' }],
+      outputs: tx.outputs.slice(0, 2).map((output, index) => ({
+        satoshis: output.satoshis!,
+        lockingScript: output.lockingScript.toHex(),
+        outputDescription: index === 0 ? 'Transfer to recipient' : 'Retained tokens',
+      })),
     },
   };
   const context = { method: 'signAction', originator: origin, action };
@@ -365,12 +369,61 @@ describe('Token Studio TTN recovery', () => {
       });
       expect(f.sign).toHaveBeenCalledOnce();
       Object.assign(f.wallet, {
-        storage: { getStores: () => [{ isActive: true, endpointURL: 'remote' }] },
+        storage: { getStores: () => [{ isActive: true, isEnabled: true, endpointURL: 'remote' }] },
       });
       await expect(f.recover().code(id)).rejects.toThrow();
       await expect(f.recover().file(id)).rejects.toThrow();
     }
   );
+
+  it.each([
+    ['disabled', { isActive: true, isEnabled: false }],
+    ['unverified', { isActive: true }],
+  ] as const)('keeps the original private while local storage is %s', async (_reason, store) => {
+    const f = await fixture();
+    await f.observe();
+    await f.approve();
+    await f.reply();
+    const [id] = f.data.keys();
+    const original = f.data.get(id);
+    const active = { isActive: true, isEnabled: true };
+    const storage = { getStores: vi.fn((): { isActive: boolean; isEnabled?: boolean }[] => [store]) };
+    Object.assign(f.wallet, { storage });
+    const recovery = f.recover();
+    expect(await recovery.list()).toEqual({ receipts: [], unresolved: 1 });
+    await expect(recovery.code(id)).rejects.toThrow();
+    await expect(recovery.file(id)).rejects.toThrow();
+    await expect(recovery.retry(id)).rejects.toThrow();
+    expect(f.history).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.data.get(id)).toBe(original);
+
+    // The same wallet can resume only after its local primary is verified.
+    storage.getStores.mockReturnValue([active]);
+    expect(await recovery.file(id)).toBe(f.file);
+    expect(f.sign).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks local storage after reading the original transfer', async () => {
+    const f = await fixture();
+    await f.observe();
+    await f.approve();
+    await f.reply();
+    const [id] = f.data.keys();
+    const active = { isActive: true, isEnabled: true };
+    Object.assign(f.wallet, { storage: { getStores: () => [active] } });
+    f.held.mockImplementationOnce(async () => {
+      active.isEnabled = false;
+      return [];
+    });
+    await expect(f.recover().file(id)).rejects.toThrow();
+    expect(f.history).toHaveBeenCalledOnce();
+    expect(f.admission).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    active.isEnabled = true;
+    expect(await f.recover().file(id)).toBe(f.file);
+    expect(f.sign).toHaveBeenCalledOnce();
+  });
 
   it('scopes disconnects and auto-pay exclusions to the exact transfer origins', () => {
     const target = new EventTarget();
@@ -427,7 +480,7 @@ describe('Token Studio TTN recovery', () => {
     });
     const submit = vi.fn(async () => ({}));
     const provider = { admission: lookup, spendability: lookup, submit };
-    const storage = { getStores: () => [{ isActive: true }] };
+    const storage = { getStores: () => [{ isActive: true, isEnabled: true }] };
     const pendingSignActions = {};
     const wallet = Object.assign(Object.create(proto), {
       storage,
@@ -782,8 +835,10 @@ describe('TTN original issuance', () => {
         ? manager
         : new Proxy(manager, {
             get(target, property) {
-              if (property === 'getPublicKey' || property === 'createAction')
-                return (args: any) => target[property](args, 'studio.example');
+              if (property === 'getPublicKey')
+                return (args: Parameters<typeof target.getPublicKey>[0]) => target.getPublicKey(args, 'studio.example');
+              if (property === 'createAction')
+                return (args: Parameters<typeof target.createAction>[0]) => target.createAction(args, 'studio.example');
               const original = Reflect.get(target, property);
               return typeof original === 'function' ? original.bind(target) : original;
             },

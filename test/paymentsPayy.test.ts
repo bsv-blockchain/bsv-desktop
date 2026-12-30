@@ -10,7 +10,7 @@ import { addressesFromLabels, findLookAlike, knownAddresses, splitDifference } f
 import { expiryParts, requestExpiry } from '../src/lib/pages/Dashboard/Payments/requestExpiry'
 import { cleanNote, NOTE_MAX, parsePaymentTarget, peerPayLink } from '../src/lib/pages/Dashboard/Payments/paymentProtocol'
 import { fromAddressLabel, toAddressLabel } from '../src/lib/components/sigil/sigilModel'
-import { counterpartUnit, parseAmountSats, unitForCurrency } from '../src/lib/components/AmountInput'
+import { amountPaste, counterpartUnit, parseAmountSats, unitForCurrency } from '../src/lib/components/AmountInput'
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib', file), 'utf8')
 const address = (n: number) => new PrivateKey(n).toPublicKey().toAddress()
@@ -159,6 +159,31 @@ describe('typing an amount in money or sats', () => {
     expect(parseAmountSats('1.255', unitForCurrency('EUR'), 400000)).toBeNull()
   })
 
+  it('floors fractional monthly limits without dropping exact sats', () => {
+    for (const currency of ['USD', 'GBP', 'EUR']) {
+      const unit = unitForCurrency(currency)
+      expect(parseAmountSats('0.01', unit, 199, 'limit')).toBe(1)
+      expect(parseAmountSats('0.01', unit, 99, 'limit')).toBeNull()
+      expect(parseAmountSats('0.29', unit, 100, 'limit')).toBe(29)
+      expect(parseAmountSats('2.50', unit, 11.6, 'limit')).toBe(29)
+      expect(parseAmountSats('1.25', unit, 400000, 'limit')).toBe(500000)
+      expect(parseAmountSats('0.01', unit, 199)).toBe(2)
+    }
+  })
+
+  it.each(['1\n25', '1\r25', '1\r\n25'])('never joins multiple pasted lines into an amount', raw => {
+    let value = '50'
+    let prevented = false
+    amountPaste(next => { value = next })({
+      currentTarget: { value, selectionStart: 0, selectionEnd: 1 },
+      clipboardData: { getData: () => raw },
+      preventDefault: () => { prevented = true }
+    } as unknown as React.ClipboardEvent<HTMLInputElement>)
+    expect(prevented).toBe(true)
+    expect(value).toBe('1 250')
+    expect(parseAmountSats(value, unitForCurrency('SATS'), 1)).toBeNull()
+  })
+
   it('keeps payment, permission and fee entry as raw text until validation', () => {
     const field = read('components/AmountInput/index.tsx')
     const payments = read('pages/Dashboard/Payments/index.tsx')
@@ -172,7 +197,7 @@ describe('typing an amount in money or sats', () => {
     expect(payments).toContain('amountEdit.current !== edit')
     expect(payments).toContain('swapState={sendUnit}')
     expect(read('pages/Dashboard/Payments/steps/GetPaidAmount.tsx')).toContain('const ready = !invalid')
-    expect(limits).toContain('limitSats = parse(text)')
+    expect(limits).toContain("limitSats = parse(text, 'limit')")
     expect(limits).toContain('if (sats < authorizedAmount)')
     expect(auto).toContain('setCustom(event.target.value)')
     expect(auto).toContain(String.raw`/^\d+$/.test(custom)`)

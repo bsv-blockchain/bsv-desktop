@@ -10,7 +10,7 @@ import AmountDisplay from './AmountDisplay';
 import { WalletContext } from '../WalletContext';
 import { PermissionToken } from '@bsv/wallet-toolbox-client';
 // NOTE: rely on the same exchange-rate provider used by AmountDisplay
-import { useAmountUnit } from './AmountInput';
+import { amountPaste, useAmountUnit } from './AmountInput';
 import AppLogo from './AppLogo';
 import { EmptyState } from './art/EmptyState';
 import { SkeletonBlock, SkeletonRegion } from './Skeleton';
@@ -59,7 +59,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
   const scope = JSON.stringify([app, activeProfile.id, quote]);
   const stale = !!draft && scope !== draft.quote;
   const text = draft && !stale ? draft.raw : '';
-  const limitSats = parse(text);
+  const limitSats = parse(text, 'limit');
   const inputError = !ratesReady || stale ? t('amount_quote_changed')
     : text && limitSats === null ? t(invalidHint, { decimals }) : '';
   // Never revive a draft if its profile, app, currency or rate changes back.
@@ -301,7 +301,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
                     disabled={!ratesReady}
                     placeholder={isEditingLimit ? '' : t('spending_auth_list_new_limit_placeholder', { unit: unitLabel })}
                     size="small"
-                    inputProps={{ inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal', 'aria-label': t('spending_auth_list_new_limit_placeholder', { unit: unitLabel }) }}
+                    inputProps={{ onPaste: amountPaste(editLimit), inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal', 'aria-label': t('spending_auth_list_new_limit_placeholder', { unit: unitLabel }) }}
                     InputProps={isEditingLimit ? { startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment> } : undefined}
                     sx={{ width: 220, maxWidth: '100%' }}
                   />
@@ -384,7 +384,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
                   error={!!inputError}
                   helperText={inputError || undefined}
                   disabled={!ratesReady || busy.create}
-                  inputProps={{ inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal', 'aria-label': inputPlaceholder }}
+                  inputProps={{ onPaste: amountPaste(editLimit), inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal', 'aria-label': inputPlaceholder }}
                   InputProps={{
                     startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment>
                   }}

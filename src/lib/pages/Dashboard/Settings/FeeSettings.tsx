@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, LinearProgress, Paper, TextField, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import type { FeeSettingsView } from '../../../../global'
+import { amountPaste } from '../../../components/AmountInput'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
 import LoadFailed from '../LoadFailed'
 
@@ -127,7 +128,7 @@ export default function FeeSettings({ chain, remote, reloadKey = 0 }: Props) {
                 value={rate}
                 disabled={busy}
                 onChange={event => setRate(event.target.value)}
-                inputProps={{ inputMode: 'numeric' }}
+                inputProps={{ onPaste: amountPaste(setRate), inputMode: 'numeric' }}
                 error={invalid || belowFloor}
                 helperText={invalid ? t('fees_invalid') : belowFloor ? t('fees_below_floor') : t('fees_units')}
                 sx={{ mb: 2 }}

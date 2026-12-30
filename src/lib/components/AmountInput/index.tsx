@@ -19,15 +19,38 @@ export type AmountUnit =
 
 const SATS_PER_BSV = 1e8
 
+// A single-line input can drop CR/LF on paste and join two amounts into one.
+// Keep a visible separator so the normal invalid-entry feedback applies.
+export function amountPaste (edit: (value: string) => void) {
+  return (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const raw = event.clipboardData.getData('text/plain')
+    if (!/[\r\n]/.test(raw)) return
+    event.preventDefault()
+    const { value, selectionStart, selectionEnd } = event.currentTarget
+    edit(value.slice(0, selectionStart ?? 0) + raw.replace(/\r\n?|\n/g, ' ') + value.slice(selectionEnd ?? value.length))
+  }
+}
+
+// Floor a monthly cap only after exact decimal multiplication. Floating point
+// would turn 0.29 × 100 into 28.999… and rounding up could exceed the cap.
+function fiatCapSats (whole: string, fraction: string, rate: number) {
+  const cents = BigInt(whole + fraction.padEnd(2, '0'))
+  const [mantissa, exponent = '0'] = String(rate).split('e')
+  const [integer, decimal = ''] = mantissa.split('.')
+  const product = cents * BigInt(integer + decimal)
+  const scale = 2 + decimal.length - Number(exponent)
+  return Number(scale >= 0 ? product / 10n ** BigInt(scale) : product * 10n ** BigInt(-scale))
+}
+
 // Validate the whole string before converting. Number inputs discard punctuation on
 // some platforms, so validating their already-normalized value is too late.
-export function parseAmountSats(raw: string, unit: AmountUnit, satsPerUnit: number): number | null {
+export function parseAmountSats(raw: string, unit: AmountUnit, satsPerUnit: number, mode: 'payment' | 'limit' = 'payment'): number | null {
   const pattern = unit.kind === 'sats' ? /^\d+$/ : unit.kind === 'bsv' ? /^\d+(?:\.\d{1,8})?$/ : /^\d+(?:\.\d{1,2})?$/
   if (!pattern.test(raw) || !Number.isFinite(satsPerUnit) || satsPerUnit <= 0) return null
   const [whole, fraction = ''] = raw.split('.')
   const sats = unit.kind === 'sats' ? Number(raw)
     : unit.kind === 'bsv' ? Number(whole) * SATS_PER_BSV + Number(fraction.padEnd(8, '0'))
-      : Math.round(Number(raw) * satsPerUnit)
+      : mode === 'limit' ? fiatCapSats(whole, fraction, satsPerUnit) : Math.round(Number(raw) * satsPerUnit)
   return Number.isSafeInteger(sats) && sats > 0 && sats <= 21_000_000 * SATS_PER_BSV ? sats : null
 }
 
@@ -90,7 +113,7 @@ export const useAmountUnit = (override?: AmountUnit | null) => {
   const ratesReady = Number.isFinite(satsPerUnit) && satsPerUnit > 0
   const quote = unitLabel + ':' + satsPerUnit
   const satsToInput = useCallback((sats: number) => ratesReady ? sats / satsPerUnit : NaN, [ratesReady, satsPerUnit])
-  const parse = (raw: string) => parseAmountSats(raw, unit, satsPerUnit)
+  const parse = (raw: string, mode: 'payment' | 'limit' = 'payment') => parseAmountSats(raw, unit, satsPerUnit, mode)
   const invalidHint = unit.kind === 'sats' ? 'fees_invalid' : 'amount_decimal_hint'
 
   /** satoshis -> the string to seed the input field with */
@@ -213,8 +236,7 @@ export const AmountInput: FC<AmountInputProps> = ({
     }
   }, [editing, draft, stale, onChangeSats])
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value
+  const editAmount = (raw: string) => {
     const next = parse(raw)
     setSwapped(typingOther)
     setDraft(raw ? { raw, sats: next, quote } : null)
@@ -272,13 +294,13 @@ export const AmountInput: FC<AmountInputProps> = ({
       {...rest}
       ref={fieldRef}
       value={text}
-      onChange={handleChange}
+      onChange={event => editAmount(event.target.value)}
       type="text"
       error={rest.error || invalid || stale}
       disabled={disabled || !ratesReady}
       placeholder={placeholder ?? unitPlaceholder}
       helperText={stale || !ratesReady ? t('amount_quote_changed') : invalid ? t(active.invalidHint, { decimals: active.decimals }) : shownHelper}
-      inputProps={{ ...inputProps, inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal' }}
+      inputProps={{ ...inputProps, onPaste: amountPaste(editAmount), inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal' }}
       InputProps={InputProps}
       sx={{
         '& input': { fontVariantNumeric: 'tabular-nums' },

@@ -12,6 +12,7 @@ import { Box, Button, InputAdornment, MenuItem, Select, TextField, Typography } 
 import { useTranslation } from 'react-i18next'
 
 import { WalletContext } from '../../WalletContext'
+import { amountPaste } from '../AmountInput'
 import { useAmountFormat } from '../permissions/hooks'
 import { useSatsLabel } from './useSatsLabel'
 import { AUTO_PAY_CHANGED_EVENT, AUTO_PAY_SITE_MAX_SATS, AUTO_PAY_SITE_PRESETS } from '../../services/autoPay/autoPaySettings'
@@ -116,7 +117,7 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
         <Box sx={{ display: 'flex' }}>
           <TextField size="small" value={custom} onChange={event => setCustom(event.target.value)}
             onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); saveCustom() } }}
-            placeholder={t('autopay_custom_label')} inputProps={{ inputMode: 'numeric', 'aria-label': t('autopay_custom_label') }}
+            placeholder={t('autopay_custom_label')} inputProps={{ onPaste: amountPaste(setCustom), inputMode: 'numeric', 'aria-label': t('autopay_custom_label') }}
             error={!!custom && !customOk} helperText={custom && !customOk ? customSats > AUTO_PAY_SITE_MAX_SATS ? t('autopay_custom_max', { max: sats(AUTO_PAY_SITE_MAX_SATS) }) : t('fees_invalid') : undefined}
             InputProps={{ endAdornment: <InputAdornment position="end">sats</InputAdornment> }}
             sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0 }, '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 } }} />

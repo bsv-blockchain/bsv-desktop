@@ -134,6 +134,9 @@ export default function Payments() {
   const [recipient, setRecipient] = useState('')
   const [recipientLabel, setRecipientLabel] = useState('')
   const [amount, setAmount] = useState<number | null>(null)
+  const sendUnit = useState(false)
+  const requestUnit = useState(false)
+  const amountEdit = useRef(0)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [noticeSeverity, setNoticeSeverity] = useState<'success' | 'warning'>('success')
@@ -243,7 +246,11 @@ export default function Payments() {
   const identitySearch = useIdentitySearch({ wallet, originator: adminOriginator, onIdentitySelected: selected => { if (selected) { setRecipient(selected.identityKey); setRecipientLabel(selected.name || '') } } })
 
   // A dial still reaching someone is for the wallet and network that were open: abort it (nothing is made before it connects).
-  useEffect(() => { dialAbort.current?.abort(); setReview(null); setPaid(null); setPayStep('who'); setWantReview(false); setPayNote(''); setRecipient(''); setRecipientLabel(''); setAmount(null); setError(''); setNotice(''); setClipOffer(null) }, [wallet, chain])
+  useEffect(() => { dialAbort.current?.abort(); setReview(null); setPaid(null); setPayStep('who'); setWantReview(false); setPayNote(''); setRecipient(''); setRecipientLabel(''); setAmount(null); setError(''); setNotice(''); setClipOffer(null) }, [wallet, chain, activeProfile?.identityKey])
+  useEffect(() => {
+    sendUnit[1](false); requestUnit[1](false)
+    setRequestAmount(null); setGetPaidStep('amount')
+  }, [wallet, chain, activeProfile?.identityKey])
   // Max's answer and message belong to the wallet and network they were worked out for.
   useEffect(() => { setMaxFound(null); setMaxProblem('') }, [wallet, chain])
   // The address book: suggested in the recipient field, named in the form and the review.
@@ -363,6 +370,7 @@ export default function Payments() {
    */
   const fillMax = async () => {
     if (!wallet || maxBusy || mutationLock.current || switchingNetwork) return
+    const edit = amountEdit.current
     const balance = overview.balance
     setMaxBusy(true); setMaxProblem(''); setError('')
     const release = beginUserWalletOperation()
@@ -376,18 +384,18 @@ export default function Payments() {
         const estimate = feeRate ?? await loadFeeRate(chain, !!useRemoteStorage, window.electronAPI?.fees)
         result = maxSendable(list.length ? list : balance ? [balance] : [], estimate.rate, ESTIMATE_MARGIN_BYTES)
       }
-      if (scopeRef.current !== scope) return
+      if (scopeRef.current !== scope || amountEdit.current !== edit) return
       if (!result || result.amount <= 0) { setAmount(null); setMaxProblem(t('payx_nothing_to_send')); return }
       setAmount(result.amount)
       requestAnimationFrame(() => amountInput.current?.focus())
     } catch (problem) {
       console.error('[Payments] Max failed:', problem)
-      if (scopeRef.current === scope) setMaxProblem(t('payx_max_failed'))
+      if (scopeRef.current === scope && amountEdit.current === edit) setMaxProblem(t('payx_max_failed'))
     } finally { release(); setMaxBusy(false) }
   }
   useEffect(() => { if (maxRequested && wallet && overview.balance !== null && fixedAmount === undefined) { setMaxRequested(false); void fillMax() } }, [maxRequested, wallet, overview.balance, fixedAmount]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Typing an amount: Max's message no longer applies. */
-  const changeAmount = (value: number | null) => { setAmount(value); setMaxProblem(''); setWantReview(false) }
+  const changeAmount = (value: number | null) => { amountEdit.current++; setAmount(value); setMaxProblem(''); setWantReview(false) }
   // Always a link, as BSV Wallet shows it: it names the message box only when there is one, so senders can always pay live.
   const receiveLink = useMemo(() => { try { return identity ? peerPayLink(identity, useMessageBox && messageBoxUrl ? messageBoxUrl : undefined, requestAmount ?? undefined, linkNote, chain) : '' } catch { return '' } }, [useMessageBox, identity, messageBoxUrl, requestAmount, linkNote, chain])
   /** A scanned or pasted code. A face-to-face code (kilobytes long) stays the recipient, for its amount, but the field shows its payee. */
@@ -926,7 +934,7 @@ export default function Payments() {
             </Stack> : null} />}
           {step === 'amount' && target && <PayAmount headingRef={headings.amount} step={2} total={PAY_STEPS.length} onBack={goBack} onChangeWho={goBack}
             who={recipientChip}
-            amountField={<AmountInput inputRef={amountInput} valueSats={sendAmount} onChangeSats={changeAmount} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) { event.preventDefault(); openReview() } }} label={t('activity_filters_amount')} fullWidth disabled={fixedAmount !== undefined} error={overBalance} helperText={fixedAmount !== undefined ? t('payy_amount_fixed') : undefined} sx={bigAmount}
+            amountField={<AmountInput swapState={sendUnit} inputRef={amountInput} valueSats={sendAmount} onChangeSats={changeAmount} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) { event.preventDefault(); openReview() } }} label={t('activity_filters_amount')} fullWidth disabled={fixedAmount !== undefined} error={overBalance} helperText={fixedAmount !== undefined ? t('payy_amount_fixed') : undefined} sx={bigAmount}
               InputProps={fixedAmount !== undefined ? undefined : { endAdornment: <InputAdornment position="end"><Button size="small" sx={[tonal, { minWidth: 56, fontWeight: 600 }]} onClick={() => void fillMax()} disabled={maxBusy || busy || switchingNetwork || overview.balance === 0} aria-busy={maxBusy} title={t('payx_max_hint')} aria-describedby="payments-max-hint">{maxBusy ? <CircularProgress size={16} aria-label={t('payx_max_working')} /> : t('payx_max')}</Button><Box component="span" id="payments-max-hint" sx={visuallyHidden}>{t('payx_max_hint')}</Box></InputAdornment> }} />}
             quick={fixedAmount !== undefined ? [] : quickAmounts(lastPaidTarget).map(row => ({ sats: row.sats, label: row.last ? t('payments_v2_same_as_last', { amount: formatAmount(row.sats) }) : formatAmount(row.sats) }))} onQuick={sats => { changeAmount(sats); amountInput.current?.focus() }}
             feeLine={preview && !preview.over && validAmount(sendAmount) && sendAmount === settledAmount ? <>{t(preview.exact ? 'payx_fee' : 'payx_fee_about')} <AmountDisplay>{preview.fee}</AmountDisplay> · {t('paystep_left_after')} <AmountDisplay>{preview.after}</AmountDisplay></> : overview.balance === null ? '\u00a0' : <>{t('payments_v2_available')} <AmountDisplay>{overview.balance}</AmountDisplay></>}
@@ -941,7 +949,7 @@ export default function Payments() {
         {tab === 'receive' && <Stack spacing={3} role="tabpanel" id="payments-panel-receive" aria-labelledby="payments-tab-receive" onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented && receiveKind === 'wallet' && getPaidStep === 'share') { event.preventDefault(); setGetPaidStep('amount') } }}>
           <ToggleButtonGroup size="small" fullWidth exclusive sx={segmented} value={receiveKind} onChange={(_, value) => { if (value) setReceiveKind(value) }} aria-label={t('payy_receive_type')}><ToggleButton value="wallet">{t('payy_wallet_payment')}</ToggleButton><ToggleButton value="address">{t('contacts_kind_address')}</ToggleButton></ToggleButtonGroup>
           {receiveKind === 'address' ? identity && <AddressReceive key={`${identity}:${chain}`} identity={identity} onSuccess={notify} /> : getPaidStep === 'amount'
-            ? <GetPaidAmount headingRef={getPaidHeadings.amount} amount={requestAmount} onAmount={setRequestAmount} note={linkNote} onNote={setLinkNote} onNext={() => setGetPaidStep('share')} onSkip={() => { setRequestAmount(null); setLinkNote(''); setGetPaidStep('share') }} />
+            ? <GetPaidAmount swapState={requestUnit} headingRef={getPaidHeadings.amount} amount={requestAmount} onAmount={setRequestAmount} note={linkNote} onNote={setLinkNote} onNext={() => setGetPaidStep('share')} onSkip={() => { setRequestAmount(null); setLinkNote(''); setGetPaidStep('share') }} />
             : <>
             <StepHeader ref={getPaidHeadings.share} id="getpaid-share-title" title={t('paystep_getpaid_share_title')} step={2} total={2} onBack={() => setGetPaidStep('amount')} backLabel={t('paystep_change_amount')} />
             {identity ? <Box sx={{ textAlign: 'center' }}>

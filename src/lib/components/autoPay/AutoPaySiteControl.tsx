@@ -60,6 +60,9 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
     setGlobal(readThresholdNow(identityKey))
   }, [identityKey, originator, version])
 
+  const [open, setOpen] = useState(false)
+  const [custom, setCustom] = useState('')
+  useEffect(() => { setOpen(false); setCustom('') }, [identityKey, originator])
   if (!identityKey) return null
 
   // A limit kept outside the presets (an older build) stays visible and selected.
@@ -74,9 +77,7 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
   }
   const paid = paidOf(originator)
   // The list's own amount field: any whole number of sats up to the wallet-wide maximum.
-  const [open, setOpen] = useState(false)
-  const [custom, setCustom] = useState('')
-  const customSats = /^\d+$/.test(custom.trim()) ? Number(custom.trim()) : NaN
+  const customSats = /^\d+$/.test(custom) ? Number(custom) : NaN
   const customOk = Number.isSafeInteger(customSats) && customSats >= 1 && customSats <= AUTO_PAY_SITE_MAX_SATS
   const saveCustom = () => { if (!customOk) return; choose(String(customSats)); setCustom(''); setOpen(false) }
   // Each choice in words, and (when it has an amount) what that is in money.
@@ -113,14 +114,14 @@ export default function AutoPaySiteControl ({ originator }: { originator: string
       <Box component="li" role="none" sx={{ listStyle: 'none', px: 1, pt: 1, pb: 0.5, mt: 0.5, borderTop: theme => `1px solid ${theme.tokens.hairline}` }}
         onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
         <Box sx={{ display: 'flex' }}>
-          <TextField size="small" value={custom} onChange={event => setCustom(event.target.value.replace(/[^\d]/g, ''))}
+          <TextField size="small" value={custom} onChange={event => setCustom(event.target.value)}
             onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); saveCustom() } }}
             placeholder={t('autopay_custom_label')} inputProps={{ inputMode: 'numeric', 'aria-label': t('autopay_custom_label') }}
-            error={!!custom && !customOk} helperText={custom && !customOk ? t('autopay_custom_max', { max: sats(AUTO_PAY_SITE_MAX_SATS) }) : undefined}
+            error={!!custom && !customOk} helperText={custom && !customOk ? customSats > AUTO_PAY_SITE_MAX_SATS ? t('autopay_custom_max', { max: sats(AUTO_PAY_SITE_MAX_SATS) }) : t('fees_invalid') : undefined}
             InputProps={{ endAdornment: <InputAdornment position="end">sats</InputAdornment> }}
             sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0 }, '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 } }} />
           <Button variant="contained" disableElevation onClick={saveCustom} disabled={!customOk}
-            sx={{ borderRadius: '0 10px 10px 0', px: 2, fontWeight: 600, alignSelf: 'flex-start', minHeight: 40 }}>{t('autopay_custom_set')}</Button>
+            sx={{ borderRadius: '0 10px 10px 0', px: 2, fontWeight: 600, alignSelf: 'flex-start', minHeight: 52 }}>{t('autopay_custom_set')}</Button>
         </Box>
       </Box>
     </Select>

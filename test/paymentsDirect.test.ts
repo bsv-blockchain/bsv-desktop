@@ -94,11 +94,11 @@ describe('Payments page wiring', () => {
   })
 
   // Desktop review minors 1 and 15.
-  it('never offers the message box once the payment exists, and aborts a dial on unmount or a wallet or network change', () => {
+  it('never offers the message box once the payment exists, and aborts a dial on unmount or a wallet, network or profile change', () => {
     const guard = page.indexOf("if (outcome.kind === 'ask_fallback' && prepared) throw new Error(")
     expect(guard).toBeGreaterThan(-1)
     expect(guard).toBeLessThan(page.indexOf("if (outcome.kind === 'ask_fallback') { setFallback(outcome.reason); return }"))
-    expect(page).toMatch(/useEffect\(\(\) => \{ dialAbort\.current\?\.abort\(\); setReview\(null\);[^\n]*\}, \[wallet, chain\]\)/)
+    expect(page).toMatch(/useEffect\(\(\) => \{ dialAbort\.current\?\.abort\(\); setReview\(null\);[^\n]*\}, \[wallet, chain, activeProfile\?\.identityKey\]\)/)
     expect(page).toMatch(/useEffect\(\(\) => \(\) => dialAbort\.current\?\.abort\(\), \[\]\)/)
   })
 

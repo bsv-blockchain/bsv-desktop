@@ -1,0 +1,36 @@
+name: Azure signing identity check
+on:
+  workflow_dispatch:
+    inputs:
+      verify_azure:
+        description: Also verify Azure token exchange after federation is configured
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  identity:
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22.23.4'
+      - name: Discover only the allowlisted signing claims without Azure credentials
+        run: node scripts/inspect-signing-oidc.mjs
+      - uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        if: inputs.verify_azure
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify Artifact Signing token exchange without creating a signature
+        if: inputs.verify_azure
+        shell: pwsh
+        run: |
+          az account get-access-token --scope https://codesigning.azure.net/.default --output none --only-show-errors
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -2,9 +2,11 @@ name: 'release'
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*.*.*'
+    inputs:
+      qualified_sha:
+        description: Full current master commit whose internal QA is complete
+        type: string
+        required: true
 
 concurrency:
   group: desktop-release
@@ -12,6 +14,8 @@ concurrency:
 
 jobs:
   check-release:
+    env:
+      RELEASE_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
     runs-on: ubuntu-latest
     # Drafts are visible only to collaborators with push access.
     permissions:
@@ -38,9 +42,9 @@ jobs:
             args: '--mac'
           - platform: 'ubuntu-22.04'
             args: '--linux'
-          - platform: 'windows-2022'
-            args: '--win'
     runs-on: ${{ matrix.platform }}
+    env:
+      RELEASE_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
     steps:
       - uses: actions/checkout@v5
 
@@ -176,63 +180,97 @@ jobs:
             release/SHA256SUMS
             release/SHA256SUMS.asc
 
-      # === Windows Build and Signing ===
-      - name: Decode DigiCert client certificate
-        if: matrix.platform == 'windows-2022'
-        shell: bash
-        run: |
-          echo "${{ secrets.DIGICERT_CLIENT_AUTH_CERT }}" | base64 --decode > /d/sm_client_cert.p12
-          echo "SM_HOST=${{ secrets.DIGICERT_HOST }}" >> "$GITHUB_ENV"
-          echo "SM_API_KEY=${{ secrets.DIGICERT_KEY_LOCKER_API_KEY }}" >> "$GITHUB_ENV"
-          echo "SM_CLIENT_CERT_FILE=D:\\sm_client_cert.p12" >> "$GITHUB_ENV"
-          echo "SM_CLIENT_CERT_PASSWORD=${{ secrets.DIGICERT_CLIENT_AUTH_PASS }}" >> "$GITHUB_ENV"
-
-      - name: Setup DigiCert Software Trust Manager
-        if: matrix.platform == 'windows-2022'
-        uses: digicert/code-signing-software-trust-action@v1
-        env:
-          SM_HOST: ${{ env.SM_HOST }}
-          SM_API_KEY: ${{ env.SM_API_KEY }}
-          SM_CLIENT_CERT_FILE: ${{ env.SM_CLIENT_CERT_FILE }}
-          SM_CLIENT_CERT_PASSWORD: ${{ env.SM_CLIENT_CERT_PASSWORD }}
-
-      - name: Sync certificate to Windows store
-        if: matrix.platform == 'windows-2022'
-        shell: cmd
-        run: smctl windows certsync
-
-      # Signing happens INSIDE electron-builder via build/win-sign.js, not as a
-      # separate step afterwards. signtool rewrites the .exe, so signing after
-      # the build left latest.yml holding the hash of the unsigned installer and
-      # every Windows auto-update failed with "sha512 checksum mismatch".
-      - name: build and sign Electron app (Windows)
-        if: matrix.platform == 'windows-2022'
+  check-windows-release:
+    needs: publish-electron
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22.23.4'
+      # A read-only contents token cannot see drafts. Repeat the full inventory
+      # in this separate narrow job before the Windows signer is scheduled.
+      - name: Recheck current source and draft-aware inventory before Windows signing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/check-release-source.mjs
+
+  publish-windows:
+    needs: check-windows-release
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22.23.4'
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Confirm the checked source still matches current master
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:RELEASE_QUALIFIED_SHA) { throw 'Qualified source changed' }
+          $current = git ls-remote origin refs/heads/master
+          if ($LASTEXITCODE -ne 0 -or $current -ne "$env:RELEASE_QUALIFIED_SHA`trefs/heads/master") {
+            throw 'Release source is no longer current master'
+          }
+      # Windows signing stays inside electron-builder so embedded executables,
+      # the NSIS uninstaller and installer are signed before updater hashes.
+      - name: Validate the Azure signing configuration
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          AZURE_ARTIFACT_SIGNING_PROFILE_EKU: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE_EKU }}
+        run: node scripts/verify-azure-signing-profile.mjs --check-config
+
+      - name: Authenticate the qualified release with GitHub OIDC
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install the reviewed Artifact Signing module
+        shell: pwsh
+        run: Install-Module -Name ArtifactSigning -RequiredVersion 0.1.8 -Force -Repository PSGallery -Scope CurrentUser
+
+      - name: Build and Azure-sign Electron app and NSIS installer
+        shell: pwsh
+        env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          WIN_SIGN_SHA1: ${{ secrets.DIGICERT_CODE_SIGNING_SHA1_HASH }}
+          WIN_SIGNING_MODE: azure
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          AZURE_ARTIFACT_SIGNING_PROFILE_EKU: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE_EKU }}
         run: |
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install electron-builder --win --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $files = @(Get-ChildItem -Path release -Filter '*.exe' -File)
-          if ($files.Count -ne 1) { throw 'Expected one installer' }
-          $sig = Get-AuthenticodeSignature -LiteralPath $files[0].FullName
-          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
-              $sig.SignerCertificate.Thumbprint -ne ($env:WIN_SIGN_SHA1 -replace '\s','')) {
-            throw 'Expected a timestamped installer from the configured publisher'
-          }
+          if ($files.Count -ne 1) { throw 'Expected one NSIS installer' }
+          ./scripts/verify-azure-windows.ps1 -File $files[0].FullName
 
       # Fails the release if any artifact no longer matches the sha512 recorded
       # in latest.yml — the exact condition that broke Windows auto-update.
       - name: verify auto-update metadata (Windows)
-        if: matrix.platform == 'windows-2022'
         shell: bash
         run: node scripts/verify-update-metadata.mjs release
 
       - name: Upload Windows Artifacts
-        if: matrix.platform == 'windows-2022'
         uses: actions/upload-artifact@v6
         with:
           name: windows-artifacts
@@ -242,14 +280,15 @@ jobs:
           if-no-files-found: error
 
       - name: List Windows build artifacts for debugging
-        if: matrix.platform == 'windows-2022'
         shell: powershell
         run: |
           Write-Host "Checking build directory structure:"
           Get-ChildItem -Path release -Recurse | Where-Object { $_.Name -like "*.exe" } | ForEach-Object { $_.FullName }
 
   create-release:
-    needs: publish-electron
+    env:
+      RELEASE_QUALIFIED_SHA: ${{ inputs.qualified_sha }}
+    needs: [publish-electron, publish-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

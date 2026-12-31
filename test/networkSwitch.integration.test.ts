@@ -36,7 +36,10 @@ function withColorModule(service: WalletService): WalletService {
 
 async function colorCapability(service: WalletService): Promise<boolean> {
   const { version } = await service.managers.permissionsManager!.getVersion({}, 'app.example.com')
-  return version.includes('brc207-color')
+  // BRC-263 flag zero advertises BRC-207. Other modules may set additional flags.
+  const flags = version.split('~')[1]
+  const first = flags ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.indexOf(flags[0]) : -1
+  return first >= 0 && (first & 1) === 1
 }
 
 /** A p color read reaches the module (its own refusal), not the remote-storage refusal. */
@@ -201,13 +204,16 @@ describe.skipIf(!sqliteAvailable)('runtime network changes with real wallet-tool
     expect((await service.wallet!.getPublicKey({ identityKey: true })).publicKey).toBe(identity)
     expect(isHttpBridgePaused()).toBe(false)
 
+    vi.mocked(PeerPayManager.prototype.createClient).mockClear()
     await service.applyNetworkSettings('ttn', defaultNetworkSettings('ttn'))
+    expect(PeerPayManager.prototype.createClient).not.toHaveBeenCalled()
     expect(service.lifecycle, service.startupError).toBe('ready')
     expect(service.selectedNetwork).toBe('ttn')
     expect((await service.wallet!.getPublicKey({ identityKey: true })).publicKey).toBe(identity)
 
-    const custom = { ...defaultNetworkSettings('ttn'), arcadeUrl: 'https://arcade.example.com', chaintracksUrl: 'https://chaintracks.example.com', messageBoxUrl: 'https://messagebox.example.com' }
+    const custom = { ...defaultNetworkSettings('ttn'), useMessageBox: true, arcadeUrl: 'https://arcade.example.com', chaintracksUrl: 'https://chaintracks.example.com', messageBoxUrl: 'https://messagebox.example.com' }
     await service.applyNetworkSettings('ttn', custom)
+    expect(PeerPayManager.prototype.createClient).toHaveBeenCalledWith(expect.anything(), custom.messageBoxUrl, expect.any(String))
     expect(started.at(-1)).toEqual({ chain: 'ttn', settings: custom })
     await service.walletData!.close()
     service.managers.walletManager.destroy()

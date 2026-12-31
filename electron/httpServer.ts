@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
+import { ttnStudioOrigin } from './ttnPackage.js';
 import { app as electronApp, BrowserWindow } from 'electron';
 import { Server } from 'https';
 import https from 'https';
@@ -95,6 +96,16 @@ export class PortInUseError extends Error {
 
 export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => Promise<void>> {
   const app = express();
+  if (ttnStudioOrigin) {
+    // Isolated packaged staging only. Never accept the originator fallback.
+    app.use((req, res, next) => {
+      if (req.headers.origin !== ttnStudioOrigin) {
+        res.sendStatus(403);
+        return;
+      }
+      next();
+    });
+  }
 
   // Private Network Access header on ALL responses (must be before cors middleware)
   app.use((_req: Request, res: Response, next) => {
@@ -378,7 +389,7 @@ export async function startHttpServer(mainWindow: BrowserWindow): Promise<() => 
   // it comes up.
   // Dev and test runs with a throwaway home folder (no login keychain) skip it:
   // BSV_DESKTOP_SKIP_CERT_TRUST=1, never read by an installed app.
-  if (!electronApp.isPackaged && process.env.BSV_DESKTOP_SKIP_CERT_TRUST === '1') {
+  if (ttnStudioOrigin || (!electronApp.isPackaged && process.env.BSV_DESKTOP_SKIP_CERT_TRUST === '1')) {
     console.log('Certificate trust skipped (BSV_DESKTOP_SKIP_CERT_TRUST)');
   } else void ensureCertTrusted(certPath, mainWindow).catch((error) => {
     console.error('Certificate trust check failed:', error);

@@ -1,3 +1,4 @@
+import { reviewRevocations } from './reviewedDebit'
 /**
  * PermissionQueueManager — plain TypeScript class owning all permission queue logic.
  *
@@ -50,6 +51,7 @@ import { sessionGrants, sessionKey, type SessionKind } from '../components/permi
 import { SESSION_GRANT_MS } from '../components/permissions/promptDuration'
 import { draftFromRequest, grantOutcome, type AnswerMethod, type RequestDraft, type RequestOutcome } from '../components/permissions/requestLog'
 import { recordRequestNow, setRequestLogScope } from '../components/permissions/requestLogStore'
+import { isTrialTransferHost } from '../../../integrations/color-ttn/bridge'
 import { tryAutoPay } from './autoPay/autoPayStore'
 
 // ---- Internal types (mirrors WalletContext private types) ----
@@ -792,6 +794,9 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
     if (!pm) return false
     const { requestID, spending } = args
     const satoshis = Number((spending as any)?.satoshis)
+    // Packaged TTN transfer screens always review costs. The token module
+    // separately confirms the funded recipient, even with a spending grant.
+    if (isTrialTransferHost(args.originator)) return false
     if (!tryAutoPay(args as any).pay) return false
     this._logAs(requestID, 'autopaid')
     Promise.resolve()
@@ -1321,7 +1326,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
           adminOriginator: this.adminOriginator,
           // Prompts may register after wallet construction or remount on a
           // theme change. Resolve the current handler at the time of the call.
-          promptHandler: (app: string, message: string) => this._promptHandlers.get(moduleId)?.(app, message) ?? Promise.resolve(false),
+          promptHandler: (app, message, signal) => this._promptHandlers.get(moduleId)?.(app, message, signal) ?? Promise.resolve(false),
           context: moduleContext,
         })
         this._permissionModuleInstances.push({ definition: descriptor, module })
@@ -1337,6 +1342,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
       }
 
       pm = new WalletPermissionsManager(wallet, this.adminOriginator, configWithModules as any)
+      reviewRevocations(pm, manager => manager === this._permissionsManager)
       managed = bindOriginator(pm as unknown as WalletInterface, this.adminOriginator)
     } catch (error) {
       // Nothing half-built keeps running without a manager.

@@ -65,7 +65,7 @@ function parseConsent (message: string): { type: ConsentType, seek: boolean } | 
   return { type, seek: seekPermission !== false }
 }
 
-export type ColorConsentGate = ((app: string, message: string) => Promise<boolean>) & { clear(): void }
+export type ColorConsentGate = ((app: string, message: string) => Promise<boolean>) & { clear(app?: string): void }
 
 export function createColorConsentGate (o: {
   adminOriginator: string
@@ -116,7 +116,7 @@ export function createColorConsentGate (o: {
     p = (async () => {
       try {
         const ok = await ask(app, message)
-        if (ok && gen === generation) grants.set(app, now())
+        if (ok && gen === generation && inFlight.get(app) === p) grants.set(app, now())
         return ok
       } finally {
         // Only remove our own entry: after clear() a newer prompt may own the slot.
@@ -144,7 +144,12 @@ export function createColorConsentGate (o: {
   }
 
   return Object.assign(gate, {
-    clear (): void {
+    clear (app?: string): void {
+      if (app !== undefined) {
+        grants.delete(app)
+        inFlight.delete(app)
+        return
+      }
       generation++
       grants.clear()
       inFlight.clear()

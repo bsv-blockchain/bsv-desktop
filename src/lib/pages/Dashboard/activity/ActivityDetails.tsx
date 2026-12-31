@@ -1,13 +1,13 @@
 /**
  * One action's details, after Revolut's transaction sheet: the amount and what it was first,
- * then where it stands in plain words (is it confirmed? is it final?), then the transaction ID
+ * then what the wallet knows about delivery, then the transaction ID
  * to copy or look up. Rarely needed technical fields wait behind "Technical details".
  *
  * For a payment this wallet sent, the network fee it paid (read when the sheet opens: one
  * listActions call for this action, activity/actionFee.ts). Any transaction can carry a private
  * note, kept on this computer only (activity/actionNotes.ts); it shows on the row and search finds it.
  *
- * A payment of this wallet's that hasn't gone through can be fixed from here: "Send again" posts
+ * A payment of this wallet's that hasn't gone through can be fixed from here: "Retry original" posts
  * the same signed payment to the network once more, "Cancel payment" (after a confirmation) gives
  * up on one the network never got. Which payment gets which is activity/stuckPayment.ts.
  */
@@ -24,6 +24,7 @@ import CustomDialog from '../../../components/CustomDialog'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
 import { plainWalletError } from '../../../utils/walletErrors'
 import { cancelOutcome, resendOutcomeKey, stuckPaymentActions, type StuckPaymentActions } from './stuckPayment'
+import type { useWalletOverview } from '../../../hooks/useWalletOverview'
 import { WALLET_REFRESH_EVENT } from '../useWalletRefresh'
 import { wocExplorerBase, type Chain } from '../../../utils/woc'
 import { ActivityAmount, TxFace, canSaveContact, saveContactFrom, useActionWho, whoName } from './ActivityParts'
@@ -36,18 +37,20 @@ import { readActionFee } from './actionFee'
 import { cleanNote, NOTE_MAX } from './actionNotes'
 import { useActionNotes } from './useActionNotes'
 
+export type ActivityOverview = Pick<ReturnType<typeof useWalletOverview>, 'actions' | 'refresh' | 'refreshing' | 'stale' | 'error'>
+
 /** `time`: when the action was made (ms), when the list knows; it lets the fee be read in one call. */
-export function ActivityDetails({ action, onClose, masked, chain, time }: { action: WalletAction | null; onClose: () => void; masked: boolean; chain: Chain; time?: number }) {
+export function ActivityDetails({ action, onClose, masked, chain, time, overview }: { action: WalletAction | null; overview?: ActivityOverview; onClose: () => void; masked: boolean; chain: Chain; time?: number }) {
   const { t } = useTranslation()
   const explorer = chain !== 'ttn' && chain !== 'tstn'
   return (
-    <BottomSheet open={!!action} onClose={onClose} title={t(action?.satoshis === 0 ? 'activity_details_title' : 'activity_menu_details')} actions={action && <DetailsActions key={`${action.txid}-${action.status}`} action={action} explorer={explorer} chain={chain} onClose={onClose} time={time} />}>
-      {action && <DetailsBody key={`${action.txid}-${action.status}`} action={action} masked={masked} explorer={explorer} chain={chain} time={time} onClose={onClose} />}
+    <BottomSheet open={!!action} onClose={onClose} title={t(action?.satoshis === 0 ? 'activity_details_title' : 'activity_menu_details')} actions={action && <DetailsActions overview={overview} key={`${action.txid}-${action.status}`} action={action} explorer={explorer} chain={chain} onClose={onClose} time={time} />}>
+      {action && <DetailsBody overview={overview} key={action.txid} action={action} masked={masked} explorer={explorer} chain={chain} time={time} onClose={onClose} />}
     </BottomSheet>
   )
 }
 
-function DetailsBody({ action, masked, explorer, chain, time, onClose }: { action: WalletAction; masked: boolean; explorer: boolean; chain: Chain; time?: number; onClose: () => void }) {
+function DetailsBody({ action, masked, explorer, chain, time, onClose, overview }: { action: WalletAction; overview?: ActivityOverview; masked: boolean; explorer: boolean; chain: Chain; time?: number; onClose: () => void }) {
   const { t } = useTranslation()
   const history = useHistory()
   const { recentApps } = useContext(WalletContext)
@@ -62,14 +65,12 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
   const who = useActionWho()(action)
   const direction = activityDirection(action)
   const state = activityState(action.status)
-  const keys = statusKeys(action.status)
-  const directionKey = direction === 'in' ? 'activity_v2_direction_in' : direction === 'out' ? 'activity_v2_direction_out' : 'activity_v2_direction_neutral'
+  const keys = statusKeys(action.status, action)
   const known = knownDescriptionKey(action.description)
   const description = known ? t(known) : action.description || t(fallbackTitleKey(action))
-  const directionWord = t(directionKey)
   // Nothing moved (a collectible arriving, a contact saved): what happened is the headline, not "0 sats".
   const nothingMoved = action.satoshis === 0 && direction === 'neutral'
-  const subtitle = [nothingMoved || description.toLowerCase().includes(directionWord.toLowerCase()) ? '' : directionWord, whoName(who)].filter(Boolean).join(' · ')
+  const subtitle = whoName(who)
   const StateIcon = state === 'confirmed' ? CheckmarkCircleOutlineIcon : state === 'failed' ? AlertCircleOutlineIcon : SyncOutlineIcon
   const technicalRows: [string, string][] = [
     [t('activity_v2_tech_status'), action.status],
@@ -88,22 +89,24 @@ function DetailsBody({ action, masked, explorer, chain, time, onClose }: { actio
           {nothingMoved
             ? <Typography variant="h3" component="p" sx={{ maxWidth: '32ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>
             : <Typography variant="h2" component="p"><ActivityAmount action={action} masked={masked} /></Typography>}
-          {/* Direction and who, without repeating the description ("Received" over "Received BSV at address"). */}
+          {/* The status below explains direction without calling a pending or failed payment sent. */}
           {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{subtitle}</Typography>}
         </Box>
         {!nothingMoved && <Typography sx={{ maxWidth: '40ch', textWrap: 'balance', overflowWrap: 'anywhere' }}>{description}</Typography>}
       </Stack>
 
-      <Stack direction="row" gap={1.5} alignItems="center" sx={{
+      <Stack role="status" aria-atomic="true" direction="row" gap={1.5} alignItems="center" sx={{
         p: 2, borderRadius: 3,
         bgcolor: theme => state === 'failed' ? alpha(theme.tokens.error, 0.08) : state === 'pending' ? alpha(theme.tokens.warning, 0.08) : theme.tokens.surfaceSunken,
       }}>
         {/* As tall as the title and its explanation together. */}<StateIcon aria-hidden="true" sx={{ fontSize: 40, flexShrink: 0, color: theme => state === 'failed' ? theme.tokens.error : state === 'pending' ? theme.tokens.warning : theme.tokens.success }} />
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle2">{keys ? t(keys.label) : action.status}</Typography>
-          {keys && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t(keys.explain)}</Typography>}
+          {overview?.stale
+            ? <Typography variant="body2" sx={{ mt: 0.5 }}>{t(overview.error ? 'collect_refresh_failed' : 'tray_status_checking')}</Typography>
+            : keys && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t(keys.explain)}</Typography>}
           {/* What the buttons below can do about it, when there is something to do. */}
-          {(stuck.resend || stuck.cancel) && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
+          {overview && !overview.stale && !overview.refreshing && (stuck.resend || stuck.cancel) && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
             {t(stuck.resend && stuck.cancel ? 'stuck_explain_both' : stuck.resend ? 'stuck_explain_resend' : 'stuck_explain_cancel')}
           </Typography>}
         </Box>
@@ -216,9 +219,10 @@ function NoteField({ txid }: { txid: string }) {
  * button), then looking it up on the block explorer and checking a pending one again. The ID row
  * above copies; × and Esc close.
  */
-function DetailsActions({ action, explorer, chain, onClose, time }: { action: WalletAction; explorer: boolean; chain: Chain; onClose: () => void; time?: number }) {
+function DetailsActions({ action, explorer, chain, onClose, time, overview }: { action: WalletAction; overview?: ActivityOverview; explorer: boolean; chain: Chain; onClose: () => void; time?: number }) {
   const { t } = useTranslation()
   const pending = activityState(action.status) === 'pending'
+  const current = !!overview && !overview.stale && !overview.refreshing
   const history = useHistory()
   const who = useActionWho()(action)
   const [finding, setFinding] = useState(false)
@@ -230,14 +234,14 @@ function DetailsActions({ action, explorer, chain, onClose, time }: { action: Wa
   return <Stack direction="row" gap={1} flexWrap="wrap" sx={{ width: '100%' }}>
     {canSaveContact(who) && <Button size="large" variant="contained" startIcon={<PersonAddOutlineIcon />} disabled={finding} onClick={addContact} sx={button}>{t('contacts_save_to')}</Button>}
     {action.txid && explorer && <Button size="large" variant="outlined" startIcon={<OpenOutlineIcon />} href={`${wocExplorerBase(chain)}/tx/${action.txid}`} target="_blank" rel="noopener noreferrer" sx={button}>{t('activity_v2_whatsonchain')}</Button>}
-    {pending && <Button size="large" variant="outlined" startIcon={<RefreshIcon />} onClick={() => window.dispatchEvent(new CustomEvent(WALLET_REFRESH_EVENT))} sx={button}>{t('activity_v2_check_again')}</Button>}
-    {stuck.offer.resend && <Button size="large" variant="outlined" startIcon={<SyncOutlineIcon />} disabled={stuck.busy !== null} aria-busy={stuck.busy === 'resend'} onClick={() => void stuck.resend()} sx={button}>
+    {overview && (pending || overview.stale) && <Button size="large" variant="outlined" startIcon={<RefreshIcon />} disabled={overview.refreshing} onClick={() => void overview.refresh()} sx={button}>{t(overview.refreshing ? 'tray_status_checking' : 'activity_v2_check_again')}</Button>}
+    {current && stuck.offer.resend && <Button size="large" variant="outlined" startIcon={<SyncOutlineIcon />} disabled={stuck.busy !== null} aria-busy={stuck.busy === 'resend'} onClick={() => void stuck.resend()} sx={button}>
       {stuck.busy === 'resend' ? t('stuck_resending') : t('stuck_resend')}
     </Button>}
-    {stuck.offer.cancel && <Button size="large" variant="outlined" color="error" disabled={stuck.busy !== null} onClick={stuck.askCancel} sx={button}>
+    {current && stuck.offer.cancel && <Button size="large" variant="outlined" color="error" disabled={stuck.busy !== null} onClick={stuck.askCancel} sx={button}>
       {stuck.busy === 'cancel' ? t('stuck_cancelling') : t('stuck_cancel')}
     </Button>}
-    {stuck.offer.cancel && <CustomDialog open={stuck.confirming} onClose={() => { if (stuck.busy === null) stuck.keep() }} maxWidth="xs"
+    {current && stuck.offer.cancel && <CustomDialog open={stuck.confirming} onClose={() => { if (stuck.busy === null) stuck.keep() }} maxWidth="xs"
       title={t('stuck_cancel_title')} description={t('stuck_cancel_body')}
       actions={<>
         <Button onClick={stuck.keep} disabled={stuck.busy !== null}>{t('stuck_cancel_keep')}</Button>

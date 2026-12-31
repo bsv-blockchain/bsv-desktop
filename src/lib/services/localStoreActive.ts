@@ -8,14 +8,14 @@
  * endpoint, or a manager that throws all mean "not local".
  */
 
-type StoreInfo = { isActive?: boolean, endpointURL?: string }
+type StoreInfo = { isActive?: boolean, isEnabled?: boolean, endpointURL?: string }
 
 export function isLocalStoreActive (storageManager: { getStores?: () => StoreInfo[] } | undefined): boolean {
   try {
     const stores = storageManager?.getStores?.()
     if (!Array.isArray(stores)) return false
     const active = stores.filter(s => s?.isActive === true)
-    return active.length === 1 && !active[0].endpointURL
+    return active.length === 1 && active[0].isEnabled === true && !active[0].endpointURL
   } catch {
     return false
   }

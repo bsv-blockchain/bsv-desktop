@@ -2,7 +2,7 @@
  * Activity: every payment and app action in this wallet, newest first.
  *
  * Ordered by what people come here for:
- *   most often   scan what moved lately, check whether something has confirmed, find one
+ *   most often   scan what moved lately, check a payment’s status, find one
  *                transaction (search or a filter), copy its ID or open it on the explorer
  *   now and then load older activity, read a transaction's details
  *   rarely       technical fields (status code, version, lock time), behind "Technical details"
@@ -45,16 +45,16 @@ import { Kbd, ShortcutKeys } from '../../components/shell/Kbd'
 import { ariaKeyShortcuts, isMacPlatform } from '../../components/shell/shortcuts'
 import LoadFailed from './LoadFailed'
 import { RowMenu, useRowMenu } from './RowMenu'
-import { useWalletRefresh, WALLET_REFRESH_EVENT } from './useWalletRefresh'
+import { useWalletRefresh } from './useWalletRefresh'
 import { ROVING_ATTR, ROVING_LIST_SX, ROVING_ROW_SX, useRovingList } from './useRovingList'
 import { expandingSearchSx, useSearchField } from './useSearchField'
 import { readLocal, readSession, scopedViewKey, VIEW_KEYS, writeChoice, writeSession } from './viewState'
 import { copyFromCommand } from './copyCommand'
 import { ActivityAmount, TxFace, quickActionsFor, saveContactFrom, useActionWho, whoName, type ActionWho, type QuickAction } from './activity/ActivityParts'
-import { ActivityDetails } from './activity/ActivityDetails'
+import { ActivityDetails, type ActivityOverview } from './activity/ActivityDetails'
 import { ACTIVITY_PANEL_ID, ActivityFilters, activityTabId } from './activity/ActivityFilters'
 import { useHideBalance } from './activity/useHideBalance'
-import { actionTimeOf, dateFilterOn, localDay, matchesWhen, ACTIVITY_WHEN, type ActivityDates, type ActivityWhen, activityDirection, dayHeading, groupByDay, activityKind, activityTags, knownDescriptionKey, ACTIVITY_ADVANCED_VIEW_KEY, ACTIVITY_FILTER_VIEW_KEY, NO_ADVANCED_FILTER, activityState, advancedCount, countByFilter, fallbackTitleKey, filterOptions, isCopyShortcut, parseAdvanced, parseFilter, shortTxid, statusKeys, visibleActivity, type ActivityFilter, type AdvancedFilter } from './activity/activityModel'
+import { actionTimeOf, dateFilterOn, localDay, matchesWhen, ACTIVITY_WHEN, type ActivityDates, type ActivityWhen, activityDirection, dayHeading, groupByDay, activityKind, activityTags, knownDescriptionKey, ACTIVITY_ADVANCED_VIEW_KEY, ACTIVITY_FILTER_VIEW_KEY, NO_ADVANCED_FILTER, activityState, advancedCount, countByFilter, fallbackTitleKey, filterOptions, isCopyShortcut, parseAdvanced, parseFilter, shortTxid, statusKeys, selectedActivity, visibleActivity, type ActivityFilter, type AdvancedFilter } from './activity/activityModel'
 import { ActivityFilterSheet, KIND_LABEL_KEYS, STATE_LABEL_KEYS, tagName, whenChipLabel } from './activity/ActivityFilterSheet'
 import { readActionTimes, useActionTimes } from './activity/useActionTimes'
 import { activityCsv, activityCsvFileName, type ActivityCsvRow } from './activity/activityCsv'
@@ -108,13 +108,21 @@ function scrollParent(element: HTMLElement | null): HTMLElement | null {
  * `times`: when each action was made (by txid); given, the rows are grouped under day headings
  * (at `headingComponent`'s level), and the keyboard still moves through every row as one list.
  */
-export function ActivityList({ actions, loading, emptyAction = false, skeletonRows = 5, failed = false, onRetry, headingComponent = 'h3', handle, masked = false, times, dayHeadings = true }: { actions: WalletAction[]; /** group under day headings when times are known (Home's short list doesn't) */ dayHeadings?: boolean; masked?: boolean; loading?: boolean; emptyAction?: boolean; skeletonRows?: number; failed?: boolean; onRetry?: () => void; headingComponent?: 'h2' | 'h3'; handle?: MutableRefObject<ActivityListHandle | null>; times?: ReadonlyMap<string, number> }) {
-  const { chain } = useContext(WalletContext)
+export function ActivityList({ actions, overview, empty, loading, emptyAction = false, skeletonRows = 5, failed = false, onRetry, headingComponent = 'h3', handle, masked = false, times, dayHeadings = true }: { actions: WalletAction[]; overview?: ActivityOverview; empty?: ReactNode; /** group under day headings when times are known (Home's short list doesn't) */ dayHeadings?: boolean; masked?: boolean; loading?: boolean; emptyAction?: boolean; skeletonRows?: number; failed?: boolean; onRetry?: () => void; headingComponent?: 'h2' | 'h3'; handle?: MutableRefObject<ActivityListHandle | null>; times?: ReadonlyMap<string, number> }) {
+  const { chain, activeProfile, managers } = useContext(WalletContext)
   const { t, i18n } = useTranslation()
   const dayId = useId()
-  const [selected, setSelected] = useState<WalletAction | null>(null)
-  const menu = useRowMenu<WalletAction>()
+  const [selection, setSelected] = useState<WalletAction | null>(null)
+  const selected = selectedActivity(selection, overview?.actions ?? actions)
+  useLayoutEffect(() => { setSelected(null) }, [chain, activeProfile?.identityKey, managers.permissionsManager])
+  useLayoutEffect(() => { if (selection && !selected) setSelected(null) }, [selection, selected])
   const explorer = chain !== 'ttn' && chain !== 'tstn'
+  const quickFor = (action: WalletAction, who: ActionWho) => quickActionsFor(action, who, explorer).filter(id => {
+    if (id === 'check-again') return !!overview && !overview.refreshing
+    if (id === 'pay-again') return !overview?.stale && !overview?.refreshing
+    return true
+  })
+  const menu = useRowMenu<WalletAction>()
   const mac = isMacPlatform()
   // A library's own wording ("Anoint host for overlay routing") is shown in plain words.
   const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
@@ -134,7 +142,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
     const kind = activityKind(action)
     return kind === 'other' ? '' : t(KIND_KEYS[kind])
   }
-  const statusText = (status: string) => { const keys = statusKeys(status); return keys ? t(keys.label) : status }
+  const statusText = (action: WalletAction) => { const keys = statusKeys(action.status, action); return keys ? t(keys.label) : action.status }
   const history = useHistory()
   /** What each quick action does: only ever opens a form, a page or the explorer, or copies. */
   const runQuick = (id: QuickAction, action: WalletAction, who: ActionWho) => {
@@ -144,7 +152,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
       case 'save-contact': void saveContactFrom(action, who, chain, path => history.push(path)).then(found => { if (!found) toast.error(t('activity_quick_payer_unknown')) }); break
       case 'open-app': if (who.app) void openUrl(`https://${who.app.domain}`); break
       case 'manage-app': if (who.app) history.push(`/dashboard/manage-app/${encodeURIComponent(who.app.domain)}`); break
-      case 'check-again': window.dispatchEvent(new CustomEvent(WALLET_REFRESH_EVENT)); break
+      case 'check-again': void overview?.refresh(); break
       case 'woc': if (action.txid) void openUrl(`${wocExplorerBase(chain)}/tx/${action.txid}`); break
       case 'copy': if (action.txid) void copyFromCommand(action.txid, t); break
     }
@@ -186,7 +194,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
     if (focused && plain && letter && event.target === focused) {
       const action = actions[Number(focused.getAttribute(ROVING_ATTR))]
       const who = action && whoOf(action)
-      if (action && who && quickActionsFor(action, who, explorer).includes(letter)) { event.preventDefault(); runQuick(letter, action, who) }
+      if (action && who && quickFor(action, who).includes(letter)) { event.preventDefault(); runQuick(letter, action, who) }
       return
     }
     if (!isCopyShortcut(event, mac)) return
@@ -197,12 +205,12 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
     void copyFromCommand(txid, t)
   }
   if (failed && !actions.length && onRetry) return <LoadFailed headingComponent={headingComponent} title={t('activity_load_failed')} body={t('activity_load_failed_body')} onRetry={onRetry} />
-  if (loading && !actions.length) return <SkeletonRegion label={t('a11y_home_loading_activity')}><SkeletonList count={skeletonRows} /></SkeletonRegion>
+  if (loading && !actions.length && !overview?.actions.length) return <SkeletonRegion label={t('a11y_home_loading_activity')}><SkeletonList count={skeletonRows} /></SkeletonRegion>
   /** One row; `divided`: a hairline under it (not under the last row of a day or of the list). */
   const renderRow = (action: WalletAction, index: number, divided: boolean) => {
       const state = activityState(action.status)
       const who = whoOf(action)
-      const quick = quickActionsFor(action, who, explorer)
+      const quick = quickFor(action, who)
       const keys = rowShortcuts(quick)
       // The row is a grid: the button spans it all (face, words, amount), and the quick actions share
       // the amount's cell, over the button, so they are never inside it (no nested buttons). On hover
@@ -217,8 +225,10 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="subtitle2" noWrap title={action.description || undefined}>{title(action)}</Typography>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
-              {/* Confirmed is the norm: said only to screen readers, so the eye goes to what isn't (as Revolut). */}
-              <Box component="span" sx={state === 'confirmed' ? visuallyHidden : { color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.warning, fontWeight: 600, mr: 1 }}>{statusText(action.status)}</Box>
+              {/* Show wallet-side submission on outgoing identity payments, without implying pickup. */}
+              <Box component="span" sx={state === 'confirmed'
+                ? activityKind(action) === 'identity' && action.satoshis < 0 ? { mr: 1 } : visuallyHidden
+                : { color: theme => state === 'failed' ? theme.tokens.error : theme.tokens.warning, fontWeight: 600, mr: 1 }}>{statusText(action)}{' '}</Box>
               {/* The person's own note on it (kept on this computer), first on the line, then who or what it was. */}
               {noteOf(action.txid) && <><Box component="span" title={noteOf(action.txid)} sx={{ fontStyle: 'italic', color: 'text.primary' }}><Box component="span" sx={visuallyHidden}>{t('actcon_note_label')}: </Box>{noteOf(action.txid)}</Box><Box component="span" aria-hidden="true" sx={{ mx: 0.75 }}>·</Box></>}
               {/* Who or what it was, in words; the transaction ID is in the details (and ⌘C copies it). */}
@@ -256,7 +266,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
   const days = { today: t('actx_today'), yesterday: t('actx_yesterday') }
   const dated = groups.some(group => group.time !== null)
   return <>
-    {!actions.length ? <EmptyState art={<ActivityArt />} headingComponent={headingComponent} title={t('activity_v2_empty_title')} body={t('activity_v2_empty_body')} action={emptyAction ? { label: t('activity_v2_empty_action'), to: '/dashboard/payments?tab=receive' } : undefined} /> : <Box ref={roving.containerProps.ref} onKeyDown={onListKeyDown} sx={ROVING_LIST_SX}>{dated
+    {!actions.length ? empty ?? <EmptyState art={<ActivityArt />} headingComponent={headingComponent} title={t('activity_v2_empty_title')} body={t('activity_v2_empty_body')} action={emptyAction ? { label: t('activity_v2_empty_action'), to: '/dashboard/payments?tab=receive' } : undefined} /> : <Box ref={roving.containerProps.ref} onKeyDown={onListKeyDown} sx={ROVING_LIST_SX}>{dated
       ? groups.map((group, g) => {
         const id = `${dayId}-day-${group.start}`
         // A labelled group, so moving into a new day from the keyboard says which day it is.
@@ -268,7 +278,7 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
         </Box>
       })
       : actions.map((action, index) => renderRow(action, index, index < actions.length - 1))}</Box>}
-    <ActivityDetails action={selected} onClose={() => setSelected(null)} masked={masked} chain={chain} time={selected?.txid ? times?.get(selected.txid) : undefined} />
+    <ActivityDetails action={selected} overview={overview} onClose={() => setSelected(null)} masked={masked} chain={chain} time={selected?.txid ? times?.get(selected.txid) : undefined} />
     <RowMenu menu={menu} label={menu.opened ? t('activity_menu_label', { name: title(menu.opened.item) }) : ''} items={action => [
       ...(action.txid ? [{ label: t('a11y_copy_txid'), icon: <CopyOutlineIcon fontSize="small" />, copy: () => action.txid }] : []),
       ...(action.txid && explorer ? [{ label: t('activity_menu_view_woc'), icon: <OpenOutlineIcon fontSize="small" />, href: `${wocExplorerBase(chain)}/tx/${action.txid}` }] : []),
@@ -280,7 +290,8 @@ export function ActivityList({ actions, loading, emptyAction = false, skeletonRo
 export default function Activity() {
   const { t, i18n } = useTranslation()
   const [limit, setLimit] = useState(30)
-  const { actions, totalActions, loading, error, refresh } = useWalletOverview(limit)
+  const overview = useWalletOverview(limit)
+  const { actions, totalActions, loading, error, refresh } = overview
   useWalletRefresh(refresh)
   const [masked, setMasked] = useHideBalance()
   // The search and filter are kept for the session, so coming back to Activity finds them as
@@ -339,7 +350,7 @@ export default function Activity() {
   const whoOf = useActionWho()
   const { noteOf, notes } = useActionNotes()
   const describe = (action: WalletAction) => { const known = knownDescriptionKey(action.description); return known ? t(known) : action.description || t(fallbackTitleKey(action)) }
-  const statusLabel = (status: string) => { const keys = statusKeys(status); return keys ? t(keys.label) : '' }
+  const statusLabel = (status: string, action: WalletAction) => { const keys = statusKeys(status, action); return keys ? t(keys.label) : '' }
   const searchText = (action: WalletAction) => { const who = whoOf(action); return [whoName(who), who.app?.domain, who.counterparty?.kind === 'txid' ? '' : who.counterparty?.value, who.payable?.recipient, describe(action), noteOf(action.txid)] }
   // Tab counts and the sheet's counts are both of what the other filters leave.
   const advancedOnly = useMemo(() => visibleActivity(actions, 'all', '', undefined, advanced, undefined, dates), [actions, advanced, dates])
@@ -386,7 +397,7 @@ export default function Activity() {
       if (!rows.length) { toast.info(t('actx_export_nothing')); return }
       const csvRows: ActivityCsvRow[] = rows.map(action => {
         const who = whoOf(action), cp = who.counterparty
-        const statusKey = statusKeys(action.status)
+        const statusKey = statusKeys(action.status, action)
         return {
           time: (action.txid ? known.get(action.txid) : undefined) ?? actionTimeOf(action),
           direction: activityDirection(action),
@@ -442,7 +453,7 @@ export default function Activity() {
       </Tooltip>}
     </Stack>
     {/* A refresh that fails over activity already shown keeps it, with the error above. */}
-    {error && !failed && <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{error}</Alert>}
+    {error && !failed && <Alert severity="error" sx={{ mb: 2 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{t('collect_refresh_failed')}</Alert>}
     <Stack direction="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={1.5} sx={{ mb: 2 }}>
       {/* Filters first, search to their right (same order for the eye and the Tab key). */}
       <ActivityFilters value={filter} onChange={setFilter} counts={counts} showCounts={actions.length > 0} />
@@ -472,11 +483,15 @@ export default function Activity() {
     </Stack>}
     <ActivityFilterSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} value={advanced} onChange={setAdvanced} options={options} apps={recentApps} resultCount={filtered.length} loadedCount={actions.length} moreToLoad={canLoadMore} whenCounts={whenCounts} undatedLeftOut={undatedLeftOut} />
     <Box role="status" sx={visuallyHidden}>{announcement}</Box>
-    <Paper ref={list} tabIndex={-1} id={ACTIVITY_PANEL_ID} role="tabpanel" aria-labelledby={activityTabId(filter)} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}>{filtered.length === 0 && search && !failed && !(loading && !actions.length) ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_v2_no_match')} body={t('actx_no_match_body')} action={{ label: t('activity_v2_clear_search'), onClick: () => { setSearch(''); searchField.inputRef.current?.focus() } }} /></Box>
-      : filtered.length === 0 && filtersOn > 0 && !failed && !firstLoad && actions.length > 0 ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_filters_no_match')} body={undatedLeftOut ? t('datetrust_when_undated') : canLoadMore ? t('activity_v2_empty_filter_more') : t('activity_filters_no_match_body')} action={{ label: t('activity_filters_clear_all'), onClick: () => setAdvanced(NO_ADVANCED_FILTER) }} /></Box>
-      : filtered.length === 0 && filter !== 'all' && !failed && !firstLoad && actions.length > 0 ? <FilterEmpty filter={filter} more={canLoadMore} onShowAll={() => setFilter('all')} />
-      : <ActivityList actions={filtered} loading={loading} failed={failed && !loading} onRetry={retry} headingComponent="h2" skeletonRows={8} emptyAction handle={rows} masked={masked} times={times} />}</Paper>
-    {filtered.length > 0 && <KeyHints />}
+    <Paper ref={list} tabIndex={-1} id={ACTIVITY_PANEL_ID} role="tabpanel" aria-labelledby={activityTabId(filter)} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}>
+      <ActivityList actions={filtered} overview={overview} loading={loading} failed={failed && !loading} onRetry={retry} headingComponent="h2" skeletonRows={8} emptyAction handle={rows} masked={masked} times={times} empty={
+        filtered.length === 0 && search && !failed && !(loading && !actions.length) ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_v2_no_match')} body={t('actx_no_match_body')} action={{ label: t('activity_v2_clear_search'), onClick: () => { setSearch(''); searchField.inputRef.current?.focus() } }} /></Box>
+        : filtered.length === 0 && filtersOn > 0 && !failed && !firstLoad && actions.length > 0 ? <Box role="status"><EmptyState art={<NoMatchArt />} headingComponent="h2" title={t('activity_filters_no_match')} body={undatedLeftOut ? t('datetrust_when_undated') : canLoadMore ? t('activity_v2_empty_filter_more') : t('activity_filters_no_match_body')} action={{ label: t('activity_filters_clear_all'), onClick: () => setAdvanced(NO_ADVANCED_FILTER) }} /></Box>
+        : filtered.length === 0 && filter !== 'all' && !failed && !firstLoad && actions.length > 0 ? <FilterEmpty filter={filter} more={canLoadMore} onShowAll={() => setFilter('all')} />
+        : null
+      } />
+    </Paper>
+    {filtered.length > 0 && <KeyHints canRepeat={!overview.stale && !overview.refreshing && filtered.some(action => action.status === 'completed' && action.satoshis < 0 && activityKind(action) !== 'identity' && !!whoOf(action).payable)} />}
     {canLoadMore && <Stack alignItems="center" gap={1} sx={{ mt: 3 }}>
       <Button color="inherit" onClick={loadMore} disabled={loading} sx={{ px: 2.5, borderRadius: 999, bgcolor: theme => alpha(theme.palette.text.primary, 0.06), '&:hover': { bgcolor: theme => alpha(theme.palette.text.primary, 0.09) } }}>{loading ? t('activity_v2_loading_more') : t('activity_v2_load_more')}</Button>
       <Typography variant="caption" color="text.secondary">{t('activity_v2_loaded_count', { shown: actions.length, total: totalActions })}</Typography>
@@ -493,7 +508,7 @@ function FilterEmpty({ filter, more, onShowAll }: { filter: Exclude<ActivityFilt
 }
 
 /** Raycast's footer of keys: visual only, the rows carry aria-keyshortcuts. */
-function KeyHints() {
+function KeyHints({ canRepeat }: { canRepeat: boolean }) {
   const { t } = useTranslation()
   const hint = (keys: ReactNode, label: string) => <Stack direction="row" alignItems="center" gap={0.75} component="span">{keys}<span>{label}</span></Stack>
   return (
@@ -501,7 +516,7 @@ function KeyHints() {
       {hint(<Box component="span" sx={{ display: 'inline-flex', gap: 0.5 }}><Kbd>↑</Kbd><Kbd>↓</Kbd></Box>, t('activity_v2_hint_move'))}
       {hint(<ShortcutKeys shortcut="enter" />, t('activity_v2_hint_open'))}
       {hint(<ShortcutKeys shortcut="mod+C" />, t('activity_v2_hint_copy'))}
-      {hint(<Kbd>P</Kbd>, t('activity_v2_hint_pay_again'))}
+      {canRepeat && hint(<Kbd>P</Kbd>, t('activity_v2_hint_pay_again'))}
       {hint(<Kbd>S</Kbd>, t('activity_v2_hint_save'))}
       {hint(<ShortcutKeys shortcut="shift+F10" />, t('activity_v2_hint_more'))}
     </Stack>

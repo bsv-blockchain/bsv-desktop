@@ -38,7 +38,7 @@ describe('tray model: recent activity', () => {
   it('signs amounts, marks pending, and drops actions without a txid', () => {
     const txid = 'cd'.repeat(32)
     const rows = recentItems([
-      { txid, satoshis: 1200, status: 'completed' },
+      { txid, satoshis: 1200, status: 'unproven' },
       { txid: 'ef'.repeat(32), satoshis: -50, status: 'sending' },
       { satoshis: 1, status: 'completed' },
     ], { who: action => (action.satoshis > 0 ? 'Alice' : ''), timeOf: () => 1000, format, hidden: false })

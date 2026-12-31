@@ -17,7 +17,7 @@ import { readRecents, recentsStorageKey, subscribeRecents, type RecentRecipient 
 import AmountDisplay from '../../../components/AmountDisplay'
 import { AlertCircleOutlineIcon, SwapHorizontalOutlineIcon, SyncOutlineIcon } from '../../../components/icons'
 import { ArrowUpRightIcon, ArrowDownLeftIcon } from '../../../components/icons/moneyArrows'
-import { activityDirection, activityState } from './activityModel'
+import { activityDirection, activityKind, activityState } from './activityModel'
 
 export function ActivityAvatar({ action, size = 40 }: { action: Pick<WalletAction, 'satoshis' | 'status'>; size?: number }) {
   const direction = activityDirection(action)
@@ -171,7 +171,7 @@ export type QuickAction = 'pay-again' | 'save-contact' | 'open-app' | 'manage-ap
  * The few things a row offers on hover, most useful first, at most three: pay someone again or
  * save them, open or manage an app, check a pending payment, see it on the explorer, copy its ID.
  */
-export function quickActionsFor(action: Pick<WalletAction, 'satoshis' | 'status' | 'txid'>, who: ActionWho, explorer: boolean): QuickAction[] {
+export function quickActionsFor(action: Pick<WalletAction, 'satoshis' | 'status' | 'txid' | 'labels'>, who: ActionWho, explorer: boolean): QuickAction[] {
   const state = activityState(action.status)
   const direction = activityDirection(action)
   const woc: QuickAction[] = explorer && action.txid ? ['woc'] : []
@@ -181,7 +181,7 @@ export function quickActionsFor(action: Pick<WalletAction, 'satoshis' | 'status'
   if (state === 'failed') list = copy
   else if (state === 'pending') list = ['check-again', ...woc, ...copy]
   else if (who.app) list = ['open-app', 'manage-app', ...copy]
-  else if (direction === 'out' && who.payable) list = ['pay-again', ...(save.length ? save : woc), ...copy]
+  else if (direction === 'out' && who.payable && action.status === 'completed' && activityKind(action) !== 'identity') list = ['pay-again', ...(save.length ? save : woc), ...copy]
   else list = [...save, ...woc, ...copy]
   return list.slice(0, 3)
 }

@@ -10,7 +10,7 @@ import { addressesFromLabels, findLookAlike, knownAddresses, splitDifference } f
 import { expiryParts, requestExpiry } from '../src/lib/pages/Dashboard/Payments/requestExpiry'
 import { cleanNote, NOTE_MAX, parsePaymentTarget, peerPayLink } from '../src/lib/pages/Dashboard/Payments/paymentProtocol'
 import { fromAddressLabel, toAddressLabel } from '../src/lib/components/sigil/sigilModel'
-import { counterpartUnit, unitForCurrency } from '../src/lib/components/AmountInput'
+import { amountPaste, counterpartUnit, parseAmountSats, unitForCurrency } from '../src/lib/components/AmountInput'
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib', file), 'utf8')
 const address = (n: number) => new PrivateKey(n).toPublicKey().toAddress()
@@ -132,7 +132,7 @@ describe('a note on payment links', () => {
 
   it('is set on Get paid and shown to the payer on the form and in the review', () => {
     const page = read('pages/Dashboard/Payments/index.tsx')
-    expect(page).toMatch(/requestAmount \?\? undefined, linkNote\)/)
+    expect(page).toMatch(/requestAmount \?\? undefined, linkNote, chain\)/)
     expect(page).toMatch(/\{target\?\.note && <Typography[^\n]*t\('payy_for', \{ note: target\.note \}\)/)
     // ...and on How much (linkNote) and in the review, Pay's steps 2 and 3.
     expect(read('pages/Dashboard/Payments/steps/PayAmount.tsx')).toMatch(/\{linkNote && <Typography[^\n]*t\('payy_for', \{ note: linkNote \}\)/)
@@ -141,6 +141,69 @@ describe('a note on payment links', () => {
 })
 
 describe('typing an amount in money or sats', () => {
+  it('does not remove separators or truncate invalid edits into another payment', () => {
+    for (const unit of ['SATS', 'BSV', 'USD', 'EUR', 'GBP']) {
+      for (const raw of ['1,25', '1,000', '0,001', '1 000', '1_000', '1e3', '+25', '-1.25', '−5', '1.2.3', '1.', '100oops', '', '0']) {
+        expect(parseAmountSats(raw, unitForCurrency(unit), 400000)).toBeNull()
+      }
+    }
+    expect(parseAmountSats('1.5', unitForCurrency('SATS'), 1)).toBeNull()
+    expect(parseAmountSats('250', unitForCurrency('SATS'), 1)).toBe(250)
+    expect(parseAmountSats('0.000000015', unitForCurrency('BSV'), 1e8)).toBeNull()
+    expect(parseAmountSats('0.00000001', unitForCurrency('BSV'), 1e8)).toBe(1)
+    expect(parseAmountSats('0.001', unitForCurrency('BSV'), 1e8)).toBe(100000)
+    expect(parseAmountSats('21000000.00000001', unitForCurrency('BSV'), 1e8)).toBeNull()
+    expect(parseAmountSats('20999999.99999999', unitForCurrency('BSV'), 1e8)).toBe(2099999999999999)
+    expect(parseAmountSats('1.25', unitForCurrency('USD'), 400000)).toBe(500000)
+    for (const rate of [0, NaN, Infinity, -4]) expect(parseAmountSats('1.25', unitForCurrency('USD'), rate)).toBeNull()
+    expect(parseAmountSats('1.255', unitForCurrency('EUR'), 400000)).toBeNull()
+  })
+
+  it('floors fractional monthly limits without dropping exact sats', () => {
+    for (const currency of ['USD', 'GBP', 'EUR']) {
+      const unit = unitForCurrency(currency)
+      expect(parseAmountSats('0.01', unit, 199, 'limit')).toBe(1)
+      expect(parseAmountSats('0.01', unit, 99, 'limit')).toBeNull()
+      expect(parseAmountSats('0.29', unit, 100, 'limit')).toBe(29)
+      expect(parseAmountSats('2.50', unit, 11.6, 'limit')).toBe(29)
+      expect(parseAmountSats('1.25', unit, 400000, 'limit')).toBe(500000)
+      expect(parseAmountSats('0.01', unit, 199)).toBe(2)
+    }
+  })
+
+  it.each(['1\n25', '1\r25', '1\r\n25'])('never joins multiple pasted lines into an amount', raw => {
+    let value = '50'
+    let prevented = false
+    amountPaste(next => { value = next })({
+      currentTarget: { value, selectionStart: 0, selectionEnd: 1 },
+      clipboardData: { getData: () => raw },
+      preventDefault: () => { prevented = true }
+    } as unknown as React.ClipboardEvent<HTMLInputElement>)
+    expect(prevented).toBe(true)
+    expect(value).toBe('1 250')
+    expect(parseAmountSats(value, unitForCurrency('SATS'), 1)).toBeNull()
+  })
+
+  it('keeps payment, permission and fee entry as raw text until validation', () => {
+    const field = read('components/AmountInput/index.tsx')
+    const payments = read('pages/Dashboard/Payments/index.tsx')
+    const limits = read('components/SpendingAuthorizationList.tsx')
+    const auto = read('components/autoPay/AutoPaySiteControl.tsx')
+    const fees = read('pages/Dashboard/Settings/FeeSettings.tsx')
+    for (const entry of [field, limits, auto, fees]) expect(entry).not.toContain('type="number"')
+    expect(field).toContain('editing.quote !== quote')
+    expect(field).toContain('onChangeSats(null, true)')
+    expect(field).toContain('exact(nextUnit)')
+    expect(payments).toContain('amountEdit.current !== edit')
+    expect(payments).toContain('swapState={sendUnit}')
+    expect(read('pages/Dashboard/Payments/steps/GetPaidAmount.tsx')).toContain('const ready = !invalid')
+    expect(limits).toContain("limitSats = parse(text, 'limit')")
+    expect(limits).toContain('if (sats < authorizedAmount)')
+    expect(auto).toContain('setCustom(event.target.value)')
+    expect(auto).toContain(String.raw`/^\d+$/.test(custom)`)
+    expect(fees).toContain(String.raw`/^\d+$/.test(rate)`)
+  })
+
   it('swaps money for sats, and sats or BSV for money', () => {
     expect(unitForCurrency('EUR')).toEqual({ kind: 'fiat', code: 'EUR' })
     expect(unitForCurrency('SATS')).toEqual({ kind: 'sats' })
@@ -160,7 +223,7 @@ describe('typing an amount in money or sats', () => {
     expect(input).toMatch(/<Box component="span" role="status" sx=\{visuallyHidden\}>\{unitNews\}<\/Box>/)
     expect(input).toMatch(/aria-live="polite"[^\n]*t\('payy_amount_about'/)
     // Swapping to money needs a rate; the value handed back is always sats.
-    expect(input).toMatch(/const canSwap = swappable && showAdornment && \(other\.unit\.kind !== 'fiat' \|\| other\.ratesReady\)/)
-    expect(input).toMatch(/onChangeSats\(next\)/)
+    expect(input).toMatch(/const canSwap = swappable && showAdornment && nextUnit\.ratesReady/)
+    expect(input).toMatch(/onChangeSats\(next, raw !== '' && next === null\)/)
   })
 })

@@ -138,6 +138,9 @@ function quitAndInstall() {
 async function checkForUpdates() {
   const result = await autoUpdater.checkForUpdates();
 
+  // A rejected version still has metadata. Keep tray and Settings aligned with the updater.
+  if (result?.isUpdateAvailable === false) return { updateInfo: null };
+
   // Apply version comparison for manual checks
   if (result && result.updateInfo) {
     const { version: currentVersion } = require('../package.json');

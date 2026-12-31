@@ -947,6 +947,22 @@ describe('release IPC', () => {
     expect(await ipc.held()).toEqual([])
   })
 
+  test('release lookup is scoped to the original wallet, network and transaction after reopen', async () => {
+    const { storage, t } = await parkedReceipt()
+    const ipc = setup(storage)
+    const released = () => setup(storage).handlers.get('color-guard:released')!({}, A, 'test', t)
+    expect(await released()).toBe(false)
+    await ipc.release(t)
+    expect(await released()).toBe(true)
+    const check = ipc.handlers.get('color-guard:released')!
+    expect(await check({}, A, 'ttn', t)).toBe(false)
+    expect(await check({}, '03' + 'bb'.repeat(32), 'test', t)).toBe(false)
+    expect(await check({}, A, 'test', 'bb'.repeat(32))).toBe(false)
+    await expect(Promise.resolve(check({}, 'wrong', 'test', t))).rejects.toThrow('Invalid color guard identity')
+    await expect(Promise.resolve(check({}, A, 'bad', t))).rejects.toThrow('Invalid color guard chain')
+    await expect(Promise.resolve(check({}, A, 'test', 'bad'))).rejects.toThrow('Invalid color guard txid')
+  })
+
   test('IPC validates identity, chain and txid', async () => {
     const { storage } = await parkedReceipt()
     const ipc = setup(storage)

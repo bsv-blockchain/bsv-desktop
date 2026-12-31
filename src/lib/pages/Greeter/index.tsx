@@ -10,7 +10,7 @@ import { alpha } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
 import { WalletContext, createDisabledPrivilegedManager } from '../../WalletContext'
 import { UserContext } from '../../UserContext'
-import { DEFAULT_CHAIN, MESSAGEBOX_HOST } from '../../config'
+import { DEFAULT_CHAIN, DEFAULT_USE_MESSAGE_BOX, MESSAGEBOX_HOST } from '../../config'
 import type { WalletNetwork as WalletChain } from '../../networkConfig'
 import { GREETER_START_KEY } from '../../components/LeaveTryOutDialog'
 import * as secrets from '../../services/secrets'
@@ -74,8 +74,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
   const exportFile = useExportDataToFile()
   // "Try out BSV Browser first": a new wallet opened straight away, its phrase saved for later
   // (Home keeps asking to back it up). The welcome stays on screen while it opens.
-  /** "Try out" in progress: with real coins ('main') or free test coins ('test'). */
-  const [tryingOut, setTryingOut] = useState<false | 'main' | 'test'>(false)
+  const [tryingOut, setTryingOut] = useState(false)
   // Blurred again while the window is in the background (as 1Password does).
   const [away, setAway] = useState(false)
   // After "I saved it": pick the right word for three positions, or skip for now.
@@ -137,7 +136,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
     const ok = finalizeConfig({
       wabUrl: '', wabInfo: null, method: '', network,
       storageUrl: '', messageBoxUrl: MESSAGEBOX_HOST,
-      loginType, useWab: false, useRemoteStorage: false, useMessageBox: true,
+      loginType, useWab: false, useRemoteStorage: false, useMessageBox: DEFAULT_USE_MESSAGE_BOX,
     })
     if (!ok) throw new Error(t('greeter_error_prepare_wallet'))
   }
@@ -810,6 +809,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
         ) : welcome ? (
           <TwoColumn balanced
             main={<Stack alignItems={{ xs: 'center', md: 'flex-start' }} sx={{ textAlign: { xs: 'center', md: 'left' } }}>
+              {DEFAULT_CHAIN === 'ttn' && <Typography role="status" variant="subtitle2" sx={{ mb: 1 }}>Terra testnet · Separate test wallet</Typography>}
               <Typography variant="h1" sx={{ mb: 1.5, textWrap: 'balance' }}>{t('greeter_welcome_title_start')}{' '}<Box component="span" sx={{ whiteSpace: 'nowrap' }}>{t('greeter_welcome_title_end')}</Box></Typography>
               <Typography color="text.secondary" sx={{ mb: 4, maxWidth: 460, textWrap: 'balance' }}>{t('greeter_welcome_body')}</Typography>
               {/* The choice sits right under the title and its line, in one column too, with room below it. */}
@@ -821,7 +821,7 @@ export default function Greeter({ history, initialMode = 'welcome' }: { history:
                 <Button fullWidth size="large" onClick={() => { setError(''); setMode('phone') }} disabled={!!tryingOut} sx={TONAL}>{t('greeter_from_phone')}</Button>
                 {/* Straight in with a new, empty wallet; backing it up can wait (Home keeps reminding). Test coins
                     are offered inside the wallet, on Home's try-out card. */}
-                <Button size="small" onClick={() => { setTryingOut('main'); begin('create') }} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut}
+                <Button size="small" onClick={() => { setTryingOut(true); begin('create') }} onPointerEnter={() => prepareNewWallet()} onFocus={() => prepareNewWallet()} disabled={!!tryingOut}
                   sx={{ alignSelf: 'center', mt: 0.25, color: 'text.secondary', fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: '3px', textDecorationColor: theme => alpha(theme.palette.text.secondary, 0.4), '&:hover': { bgcolor: 'transparent', textDecorationColor: 'currentColor' } }}>
                   {tryingOut ? <><CircularProgress size={14} color="inherit" aria-hidden="true" sx={{ mr: 1 }} />{tryLabel}</> : t('greeter_try_out')}
                 </Button>

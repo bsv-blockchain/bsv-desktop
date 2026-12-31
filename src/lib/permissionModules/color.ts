@@ -79,6 +79,10 @@ import type { MandalaOverlaySetting } from '../networkConfig'
 import { createIpcColorModuleStore } from './color/store'
 import { createColorConsentGate } from './color/consentGate'
 import { createAssetDisplayResolver, enrichConsentMessage } from './color/assetDisplay'
+import { bindIssuances, issuanceProvider } from '../../../integrations/color-ttn/deployments'
+import { studioTransfers } from '../../../integrations/color-ttn/studioTransfer'
+import { studioHost, nativeTransferHost, COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../../integrations/color-ttn/bridge'
+import { createColorProvider } from '../../../integrations/color-ttn/provider'
 import { createShipColorProvider } from './color/defaultProvider'
 import { startColorSettleScheduler } from './color/settleScheduler'
 import { createColorReleaseDrain, type ColorGuardBridge } from './color/releaseDrain'
@@ -188,19 +192,20 @@ function refusingColorModule (): HostColorModule {
  * it only finishes a request that `onRequest` already let in. Everything else
  * reaches the module itself.
  */
-function storageGuardedModule (module: ColorPermissionModule, storage: ReturnType<typeof localStorageCheck>): HostColorModule {
+function storageGuardedModule (module: ColorPermissionModule, storage: ReturnType<typeof localStorageCheck>, hooks: PermissionsModule = module): HostColorModule {
   const handleRequest: PermissionsModule['handleRequest'] = async (req, next) => {
     if (!(await storage.check())) throw new ColorLocalStorageRequiredError()
-    return await module.handleRequest(req, next)
+    return await hooks.handleRequest!(req, next)
   }
   const onRequest: PermissionsModule['onRequest'] = async req => {
     if (!(await storage.check())) throw new ColorLocalStorageRequiredError()
-    return await module.onRequest(req)
+    return await hooks.onRequest(req)
   }
   return new Proxy(module, {
     get (target, prop) {
       if (prop === 'handleRequest') return handleRequest
       if (prop === 'onRequest') return onRequest
+      if (prop === 'onResponse' && hooks !== module) return hooks.onResponse
       // getVersion reads this per call: no BRC-207 capability while refusing.
       if (prop === 'capabilities') return storage.last() ? target.capabilities : {}
       const value = Reflect.get(target, prop, target)
@@ -258,7 +263,10 @@ export function createHostColorModule (
     console.warn('[color] the wallet uses remote storage; Colored Tokens requests are refused')
     return refusingColorModule()
   }
+  const session = new AbortController()
+  const { signal } = session
   const storage = localStorageCheck(context)
+  const current = async () => !signal.aborted && await storage.check() && !signal.aborted
 
   const configured = usableOverlays(context.settings?.mandalaOverlays, d.createMandalaOverlayProvider)
   const overlays = configured.map(c => c.overlay)
@@ -269,7 +277,10 @@ export function createHostColorModule (
   const store = d.createStore(context.identityKey, context.chain)
   const mandalaStorage = d.createMandalaStorage(context.identityKey, context.chain)
   const ledger: HostLedger = d.createHostLedger(mandalaStorage)
-  const provider = d.createDefaultProvider({ chain: context.chain })
+  const trial = colorTrial && isTtnColorBridgeEnabled(context.chain)
+  const provider = trial
+    ? issuanceProvider(context.identityKey, createColorProvider(COLOR_TTN_BRIDGE), storage.check)
+    : d.createDefaultProvider({ chain: context.chain })
 
   // The lib is single-overlay: its journals, submit URL and K are module
   // globals, set for this wallet (and cleared when none is configured, so a
@@ -288,24 +299,43 @@ export function createHostColorModule (
   const displayProviders: ColorOverlayProvider[] = [...configured.map(c => c.provider), provider]
   const display = createAssetDisplayResolver({ providers: () => displayProviders })
 
+  const transfers = new Map<string, ReturnType<typeof studioTransfers>>()
+  if (studioHost && isTtnColorBridgeEnabled(context.chain)) {
+    for (const origin of [studioHost, nativeTransferHost]) {
+      transfers.set(origin, studioTransfers(wallet, context.identityKey, origin, store, storage.check))
+    }
+  }
   const gate = createColorConsentGate({
     adminOriginator,
-    prompt: promptHandler ?? (async () => false),
+    // The React prompt host survives a wallet rebuild. A late answer must
+    // neither authorize a transaction nor seed an inventory grant.
+    prompt: async (app, message) => {
+      if (!promptHandler || !(await current())) return false
+      const approved = await promptHandler(app, message, signal)
+      return approved === true && await current()
+    },
     enrich: m => enrichConsentMessage(m, display)
   })
 
   let module: ColorPermissionModule
+  let issuance: ReturnType<typeof bindIssuances> | undefined
+  const confirm = (app: string, message: string) => transfers.get(app)?.confirm(app, message, gate) ?? gate(app, message)
   try {
     module = d.createColorModule({
       wallet,
       provider,
-      requestTokenAccess: gate,
+      requestTokenAccess: async (app, message) => {
+        if (signal.aborted) return false
+        const allowed = await (issuance?.confirm(app, message, confirm) ?? confirm(app, message))
+        return allowed && !signal.aborted
+      },
       store,
       profiles: {
         [MANDALA_PROFILE_ID]: d.createMandalaProfile({ overlays, ledger })
       }
     })
   } catch (e) {
+    session.abort()
     gate.clear()
     resetMandala(d)
     throw e
@@ -358,15 +388,34 @@ export function createHostColorModule (
     if (guard) unsubscribeHeld = guard.onHeld(() => { void scheduler.runNow() })
   } catch (e) {
     try { scheduler?.stop() } catch { /* already failing */ }
+    session.abort()
     gate.clear()
     resetMandala(d)
     try { module.dispose() } catch { /* already failing */ }
     throw e
   }
 
-  const guarded = storageGuardedModule(module, storage)
+  let hooks: PermissionsModule = module
+  for (const scope of transfers.values()) hooks = scope.decorate(hooks)
+  issuance = trial
+    ? bindIssuances(wallet, context.identityKey, module, provider, storage.check, guard)
+    : undefined
+  if (issuance) hooks = issuance.decorate(hooks)
+  const guarded = storageGuardedModule(module, storage, hooks)
+  const forget = (event: Event) => {
+    const origin = (event as CustomEvent<string>).detail
+    const scope = transfers.get(origin)
+    if (!scope) return
+    scope.revoke()
+    gate.clear(origin)
+  }
+  if (transfers.size) window.addEventListener('studio-disconnect', forget)
   setColorLinkageOverlayKeys(guarded, () => (storage.last() ? overlayKeys : []))
   cleanups.set(guarded, () => {
+    session.abort()
+    if (transfers.size) window.removeEventListener('studio-disconnect', forget)
+    issuance?.dispose()
+    for (const scope of transfers.values()) scope.dispose()
     setColorLinkageOverlayKeys(guarded, undefined)
     try { unsubscribeHeld() } catch (e) { console.error('[color] held listener removal failed', e) }
     try { scheduler.stop() } catch (e) { console.error('[color] scheduler stop failed', e) }

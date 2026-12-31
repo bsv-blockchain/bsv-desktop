@@ -25,6 +25,7 @@ vi.mock('@bsv/wallet-toolbox', () => ({
   StorageKnex: class { setServices() {} },
   WalletStorageManager: class { async addWalletStorageProvider() {} },
   Monitor: class {
+    _tasks = [{ name: 'ArcadeSSE' }]
     private end = () => {}
     addDefaultTasks() {}
     startTasks() {
@@ -58,8 +59,7 @@ vi.mock('../electron/arcadeSse', () => ({
     tokens.sse.push(wiring.callbackToken)
     return {}
   },
-  startArcadeSsePump: () => () => {},
-  tolerateTransientArcadeRejections: () => true
+  startArcadeSsePump: () => () => {}
 }))
 
 const workerMessages = new Set(['ready', 'monitor-started', 'monitor-error', 'monitor-stopped', 'tx-status-changed', 'color-held'])

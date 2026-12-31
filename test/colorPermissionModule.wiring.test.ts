@@ -436,6 +436,53 @@ describe('PermissionQueueManager module lifecycle', () => {
     return queue
   }
 
+  test.each(['same identity', 'different identity', 'close'])('1Color refuses a late answer on %s', async change => {
+    const deps = spyDeps()
+    const definition: PermissionModuleDefinition = {
+      ...colorPermissionModule,
+      createModule: args => createHostColorModule(args, deps)
+    }
+    const queue = setup([definition])
+    let allow!: (answer: boolean) => void
+    const pending = new Promise<boolean>(resolve => { allow = resolve })
+    const prompt = vi.fn(async (_app: string, _message: string, _signal?: AbortSignal) => pending)
+    queue.setPermissionsModuleHelpers(() => definition, new Map([['color', prompt]]))
+    const open = (identityKey: string) => {
+      queue.setPermissionsManager(queue.createPermissionsManager({ ...wallet }, { ...ctx([]), chain: 'ttn', identityKey }))
+      return deps.createColorModule.mock.calls.at(-1)![0].requestTokenAccess
+    }
+    const request = open(K)
+    const read = JSON.stringify({ type: 'color_access', basket: 'p color assets' })
+    const consent = change === 'different identity' ? JSON.stringify({ type: 'color_signature' }) : read
+    const original = request('test.example', consent)
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    const fresh = change !== 'close' && open(change === 'same identity' ? K : K2)
+    if (!fresh) queue.setPermissionsManager(null)
+    allow(true)
+    expect(await original).toBe(false)
+    expect(prompt.mock.calls[0][2]?.aborted).toBe(true)
+    expect(await request('test.example', consent)).toBe(false)
+    expect(prompt).toHaveBeenCalledTimes(1)
+    if (fresh) {
+      expect(await Promise.all([fresh('test.example', read), fresh('test.example', read)])).toEqual([true, true])
+      expect(prompt).toHaveBeenCalledTimes(2)
+    }
+    queue.setPermissionsManager(null)
+  })
+
+  test('a 1Color approval cannot outlive local storage', async () => {
+    const deps = spyDeps()
+    let local = true
+    const host = createHostColorModule({ wallet, adminOriginator: 'admin', context: { ...ctx([], () => local), chain: 'ttn' },
+      promptHandler: async () => { local = false; return true } }, deps)
+    const request = deps.createColorModule.mock.calls[0][0].requestTokenAccess
+    try {
+      expect(await request('test.example', JSON.stringify({ type: 'color_signature' }))).toBe(false)
+    } finally {
+      colorPermissionModule.dispose!(host)
+    }
+  })
+
   test('disposes the previous modules on rebuild and on close', () => {
     let n = 0
     const created: unknown[] = []
@@ -558,7 +605,7 @@ describe('real module behind the real manager', () => {
     prompt = vi.fn(async () => false)
     fakeWallet = {
       getPublicKey: vi.fn(async () => ({ publicKey: IDENTITY })),
-      getVersion: vi.fn(async () => ({ version: 'wallet-brc100-1.0.0' })),
+      getVersion: vi.fn(async () => ({ version: 'bsvwt-1.0.0' })),
       listOutputs: vi.fn(async () => ({ totalOutputs: 0, outputs: [] })),
       listActions: vi.fn(async () => ({ totalActions: 0, actions: [] })),
       createSignature: vi.fn(async () => ({ signature: [1] })),
@@ -575,7 +622,7 @@ describe('real module behind the real manager', () => {
   })
 
   test('advertises the BRC-207 capability', async () => {
-    expect((await pm.getVersion({}, 'app.example')).version).toContain('brc207-color')
+    expect((await pm.getVersion({}, 'app.example')).version).toBe('bsvwt-1.0.0~J')
   })
 
   test('A.115: an inventory read with seekPermission false errors without a prompt', async () => {
@@ -680,7 +727,7 @@ describe('real module behind the real manager', () => {
   test('remote active storage: p color requests fail typed, without a prompt or the capability', async () => {
     queue.disposePermissionModules()
     build(undefined, null)
-    expect((await pm.getVersion({}, 'app.example')).version).not.toContain('brc207-color')
+    expect((await pm.getVersion({}, 'app.example')).version).toBe('bsvwt-1.0.0~I')
     const refused = { name: 'ColorLocalStorageRequiredError', code: 'ERR_COLOR_LOCAL_STORAGE_REQUIRED', message: 'Colored Tokens need local wallet storage' }
     await expect(pm.listOutputs({ basket: 'p color assets' }, 'app.example')).rejects.toMatchObject(refused)
     fakeWallet.createAction = vi.fn(async () => ({ txid: 'ab'.repeat(32) }))
@@ -710,7 +757,7 @@ describe('real module behind the real manager', () => {
     local = false
     await expect(pm.listOutputs({ basket: 'p color assets', seekPermission: false }, 'app.example'))
       .rejects.toMatchObject({ name: 'ColorLocalStorageRequiredError' })
-    expect((await pm.getVersion({}, 'app.example')).version).not.toContain('brc207-color')
+    expect((await pm.getVersion({}, 'app.example')).version).toBe('bsvwt-1.0.0~I')
   })
 
   test('remote active storage: no linkage grant toward the overlay', async () => {

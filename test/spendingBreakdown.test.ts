@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import {
-  buildSpendingBreakdown, visibleRows, hiddenRowCount, COLLAPSED_ROW_COUNT,
+  buildSpendingBreakdown, limitRequestKind, ttnRowLabel, hasReservedInputs, visibleRows, hiddenRowCount, COLLAPSED_ROW_COUNT,
 } from '../src/lib/components/SpendingAuthorizationHandler/spendingBreakdown'
 
 // Line items as WalletPermissionsManager.computeNetSpend builds them: caller inputs, caller
@@ -10,6 +10,51 @@ import {
 const output = (satoshis: number, description = 'Pay for article') => ({ type: 'output', satoshis, description })
 const input = (satoshis: number, description = 'Token to redeem') => ({ type: 'input', satoshis, description })
 const fee = (satoshis: number) => ({ type: 'fee', satoshis, description: 'Network fee' })
+
+describe('monthly limit requests', () => {
+  it.each([
+    ['Increase spending limit', 'increase'],
+    ['Create a spending limit', 'create'],
+  ])('keeps itemized payments named "%s" in the regular payment flow', (description, kind) => {
+    expect(limitRequestKind(description, [])).toBe(kind)
+    expect(limitRequestKind(description, undefined)).toBe(kind)
+    for (const items of [[output(499), fee(1)], [fee(0)], [input(1)], [{}], { length: 0 }]) {
+      expect(limitRequestKind(description, items)).toBeNull()
+    }
+    expect(limitRequestKind('Pay for article', [])).toBeNull()
+  })
+})
+
+describe('funded spending requests', () => {
+  it('does not deduct a payment from its already reserved balance', () => {
+    const lines = [input(1), output(1), output(1), fee(120)]
+    expect(hasReservedInputs(lines)).toBe(true)
+    expect(buildSpendingBreakdown(lines, 121).fee).toBe(120)
+    expect(hasReservedInputs([fee(0)])).toBe(true)
+  })
+
+  it('keeps a TTN transfer cost exact without guessing which output returns change', () => {
+    const lines = [
+      input(1, 'No input description provided'), output(1, 'TTN 1Color value'),
+      output(1, 'No output description provided'), fee(120),
+    ]
+    const bill = buildSpendingBreakdown(lines, 121)
+    expect(bill.rows.map(ttnRowLabel)).toEqual(['Test token output', 'Unlabeled output', 'Input applied'])
+    expect(bill.rows.map(r => r.kind === 'appInput' ? -r.satoshis : r.satoshis)).toEqual([1, 1, -1])
+    expect([bill.fee, bill.unexplained]).toEqual([120, 0])
+    const unusual = buildSpendingBreakdown([
+      output(2, 'TTN 1Color value'), output(7, 'Unverified name'), input(1, 'Other source'),
+      { type: 'unknown', satoshis: 1 }, fee(2), output(10, 'Storage service charge'),
+    ], 21)
+    expect(unusual.rows.map(ttnRowLabel)).toEqual([undefined, undefined, 'Unlabeled item', undefined, 'Input applied · Other source'])
+  })
+
+  it('leaves balance checks intact for requests without a wallet fee', () => {
+    expect(hasReservedInputs(undefined)).toBe(false)
+    expect(hasReservedInputs([output(100, 'Network fee')])).toBe(false)
+    expect(hasReservedInputs([null, fee(-1), fee(1.5)])).toBe(false)
+  })
+})
 
 describe('buildSpendingBreakdown', () => {
   it('lists the app outputs and reads the fee from the typed fee item', () => {
@@ -101,7 +146,13 @@ describe('collapsed list', () => {
 describe('spending approval wiring', () => {
   const read = (file: string) => fs.readFileSync(path.join(__dirname, '../src/lib/components/SpendingAuthorizationHandler', file), 'utf-8')
   it('shows where a payment goes, keyed by request, with the request total', () => {
+    expect(read('index.tsx')).toContain('showDetailsInPanel')
+    expect(read('index.tsx')).toContain('balance={estimateBalance ? spendContext?.balance : null}')
     expect(read('index.tsx')).toMatch(/<WhereItGoes key=\{currentPerm\.requestID\} lineItems=\{currentPerm\.lineItems\} total=\{amount\}/)
+  })
+  it('keeps the one-time TTN details keyboard reachable in short windows', () => {
+    expect(read('index.tsx')).toContain('ttnTransfer={trial}')
+    expect(read('WhereItGoes.tsx')).toContain('tabIndex={ttnTransfer ? 0 : undefined}')
   })
   it('labels the fee with the shared "Network fee" key and the toggle with aria-expanded', () => {
     const source = read('WhereItGoes.tsx')

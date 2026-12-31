@@ -9,10 +9,8 @@ import {
   arcadeSseCursorPath,
   createArcadeMonitorOptions,
   createSseCursorStore,
-  isTransientArcadeRejection,
   renameReplacing,
-  startArcadeSsePump,
-  tolerateTransientArcadeRejections
+  startArcadeSsePump
 } from '../electron/arcadeSse'
 import { arcadeUrl } from '../electron/endpoints'
 
@@ -209,26 +207,21 @@ describe('createSseCursorStore', () => {
   })
 })
 
-describe('transient Arcade rejections', () => {
-  it('recognises Arcade infrastructure failures, and only those', () => {
-    expect(isTransientArcadeRejection({ txStatus: 'REJECTED', status: 503, extraInfo: 'no available server' })).toBe(true)
-    expect(isTransientArcadeRejection({ txStatus: 'REJECTED', extraInfo: 'No available server' })).toBe(true)
-    expect(isTransientArcadeRejection({ txStatus: 'REJECTED', status: 429 })).toBe(true)
-    expect(isTransientArcadeRejection({ txStatus: 'REJECTED', status: 461, extraInfo: 'script verification failed' })).toBe(false)
-    expect(isTransientArcadeRejection({ txStatus: 'REJECTED', extraInfo: 'missing inputs' })).toBe(false)
-    expect(isTransientArcadeRejection({ txStatus: 'SEEN_ON_NETWORK', status: 503 })).toBe(false)
-  })
-
-  it('keeps the task from failing a transaction Arcade never judged', () => {
+describe('published Arcade rejection policy', () => {
+  const cases: [number | undefined, string, boolean][] = [
+    [503, 'no available server', false],
+    [undefined, 'No available server', false],
+    [429, '', false],
+    // An intake error on re-post cannot invalidate a previously submitted payment.
+    [461, 'script verification failed', false],
+    [undefined, 'missing inputs', false],
+    [471, 'invalid transaction', true],
+    [466, 'conflicting transaction', true]
+  ]
+  it.each(cases)('classifies %s %s from durable network evidence', (status, extraInfo, terminal) => {
     const { monitor } = wiredMonitor('main')
     const task = monitor._tasks.find(t => t.name === 'ArcadeSSE') as any
-    const before = task.classifyRejection({ txid: TXID, txStatus: 'REJECTED', status: 503, extraInfo: 'no available server' })
-    expect(before.terminal).toBe(true)
-
-    expect(tolerateTransientArcadeRejections(monitor)).toBe(true)
-
-    expect(task.classifyRejection({ txid: TXID, txStatus: 'REJECTED', status: 503, extraInfo: 'no available server' }).terminal).toBe(false)
-    expect(task.classifyRejection({ txid: TXID, txStatus: 'REJECTED', status: 461, extraInfo: 'script verification failed' }).terminal).toBe(true)
+    expect(task.classifyRejection({ txid: TXID, txStatus: 'REJECTED', status, extraInfo }).terminal).toBe(terminal)
   })
 })
 

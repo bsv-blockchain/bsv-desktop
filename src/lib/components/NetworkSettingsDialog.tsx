@@ -12,7 +12,7 @@ import { WalletContext } from '../WalletContext'
 import BottomSheet from './BottomSheet'
 import { useSubmitShortcut } from './shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../pages/Dashboard/SubmitHint'
-import { defaultNetworkSettings, NETWORKS, normalizeNetworkSettings, type NetworkSettings, type WalletNetwork } from '../networkConfig'
+import { DEFAULT_MESSAGE_BOX_URL, defaultNetworkSettings, isTtnMessageBox, NETWORKS, normalizeNetworkSettings, type NetworkSettings, type WalletNetwork } from '../networkConfig'
 import { CheckmarkIcon, ChevronDownIcon } from './icons'
 import NetworkIcon from './NetworkIcon'
 import { focusSettingsTarget, OPEN_NETWORK_SETTINGS_EVENT, type OpenNetworkSettingsDetail } from '../pages/Dashboard/Settings/useFocusTarget'
@@ -106,8 +106,9 @@ const NetworkSettingsDialog: React.FC = () => {
     setForm(previous => ({ ...previous, [field]: value }))
     setError('')
   }
+  const ttnHostMissing = selected === 'ttn' && form.useMessageBox !== false && !isTtnMessageBox(form.messageBoxUrl)
   const save = async () => {
-    if (busy) return
+    if (busy || ttnHostMissing) return
     let settings: NetworkSettings
     try { settings = withMandalaOverlay(selected, form, overlayUrl, overlayKey) } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Check the Mandala overlay settings and try again.')
@@ -152,7 +153,7 @@ const NetworkSettingsDialog: React.FC = () => {
       description="Each network has its own balance and payment history. Your wallet identity stays the same."
       actions={<>
         {!nothingToDo && <Button variant="outlined" size="large" sx={{ flex: 1 }} disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>}
-        <Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || (!nothingToDo && !managers.permissionsManager)} onClick={nothingToDo ? () => setOpen(false) : save}
+        <Button size="large" sx={{ flex: 1 }} variant="contained" disabled={busy || ttnHostMissing || (!nothingToDo && !managers.permissionsManager)} onClick={nothingToDo ? () => setOpen(false) : save}
           aria-busy={busy} aria-keyshortcuts={submitKeyShortcuts()}
           startIcon={busy ? <CircularProgress size={16} color="inherit" aria-hidden="true" /> : undefined}>
           {busy ? 'Opening wallet…' : selected !== chain ? 'Switch network' : servicesChanged ? 'Save services' : 'Close'}
@@ -160,7 +161,7 @@ const NetworkSettingsDialog: React.FC = () => {
         </Button>
       </>}>
         <Stack spacing={2.5}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 15rem), 1fr))', gap: 1.5 }}>
             {NETWORKS.map(network => (
               // Test networks say what each is for on hover (and to screen readers, as a description).
               <Tooltip key={network.id} title={busy ? '' : network.hint ?? ''} describeChild placement="top" enterDelay={400} disableHoverListener={!network.hint} disableFocusListener={!network.hint}>
@@ -193,12 +194,16 @@ const NetworkSettingsDialog: React.FC = () => {
               {/* One "Advanced" section: the network's wallet services, then this computer's connection proxy. */}
               <Stack spacing={2}>
                 <Typography variant="subtitle2" component="h3">Wallet services</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: '4px !important' }}>Saved separately for each network. Mainnet, Testnet and TeraTestNet use the same defaults as BSV Wallet.</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: '4px !important' }}>Saved separately for each network.</Typography>
                 <TextField id="network-arcade-url" label="Arcade URL" value={form.arcadeUrl} onChange={event => update('arcadeUrl', event.target.value)} disabled={busy} fullWidth />
                 <TextField id="network-chaintracks-url" label="ChainTracks URL" value={form.chaintracksUrl} onChange={event => update('chaintracksUrl', event.target.value)} disabled={busy} fullWidth helperText="Blockchain headers and payment verification" />
                 <TextField id="network-explorer-url" label="Address explorer API URL" value={form.whatsOnChainUrl} onChange={event => update('whatsOnChainUrl', event.target.value)} disabled={busy} fullWidth helperText="WhatsOnChain compatible API, including its /v1/bsv/network path" />
                 <FormControlLabel label="Use Message Box for identity payments" control={<Switch id="network-use-message-box" checked={form.useMessageBox !== false} onChange={event => setForm(previous => ({ ...previous, useMessageBox: event.target.checked }))} disabled={busy} />} />
-                <TextField id="network-message-box-url" label="Message Box URL" value={form.messageBoxUrl} onChange={event => update('messageBoxUrl', event.target.value)} disabled={busy || form.useMessageBox === false} fullWidth helperText="Leave empty to use https://messagebox.bsvblockchain.tech" />
+                <TextField id="network-message-box-url" label="Message Box URL" value={selected === 'ttn' && form.messageBoxUrl === DEFAULT_MESSAGE_BOX_URL ? '' : form.messageBoxUrl}
+                  onChange={event => update('messageBoxUrl', event.target.value)} disabled={busy || form.useMessageBox === false}
+                  error={ttnHostMissing} fullWidth helperText={selected === 'ttn'
+                    ? 'Use a separate HTTPS address for TeraTestNet or leave Message Box off.'
+                    : `Leave empty to use ${DEFAULT_MESSAGE_BOX_URL}`} />
                 <TextField id="network-mandala-url" label="Mandala overlay URL (optional)" value={overlayUrl} onChange={event => { setOverlayUrl(event.target.value); setError('') }} disabled={busy} fullWidth helperText="The overlay that accepts Mandala tokens on this network. Leave both Mandala fields empty to refuse Mandala tokens." />
                 <TextField id="network-mandala-key" label="Mandala overlay identity key" value={overlayKey} onChange={event => { setOverlayKey(event.target.value); setError('') }} disabled={busy} fullWidth helperText="The overlay operator's 66-character compressed public key" inputProps={{ spellCheck: false, autoCapitalize: 'off' }} />
                 <TextField id="network-storage-url" label="Remote wallet storage URL (optional)" value={form.storageUrl} onChange={event => update('storageUrl', event.target.value)} disabled={busy} fullWidth helperText="Leave empty to keep your wallet data on this device." />

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   ACTIVITY_FILTERS, STATUS_KEYS, activityDirection, activityState, countByFilter, fallbackTitleKey, isCopyShortcut,
-  matchesFilter, matchesSearch, parseFilter, shortTxid, statusKeys, visibleActivity,
+  matchesFilter, matchesSearch, parseFilter, selectedActivity, shortTxid, statusKeys, visibleActivity,
 } from '../src/lib/pages/Dashboard/activity/activityModel'
 
 const txid = (c: string) => c.repeat(64)
@@ -23,33 +23,53 @@ describe('activity: direction and state', () => {
     expect(activityDirection(sent)).toBe('out')
     expect(activityDirection(token)).toBe('neutral')
   })
-  it('is confirmed only once mined, failed when failed, pending otherwise', () => {
+  it('keeps the saved recorded filter independent of block inclusion', () => {
     expect(activityState('completed')).toBe('confirmed')
     expect(activityState('failed')).toBe('failed')
-    for (const status of ['unproven', 'sending', 'unsigned', 'unprocessed', 'nosend', 'nonfinal', 'something-new']) expect(activityState(status)).toBe('pending')
+    expect(activityState('unproven')).toBe('confirmed')
+    for (const status of ['sending', 'unsigned', 'unprocessed', 'nosend', 'nonfinal', 'something-new']) expect(activityState(status)).toBe('pending')
+  })
+  it('keeps the selected payment when a refresh reorders groups or removes it from Pending', () => {
+    const before = { ...sent, status: 'sending' }
+    const after = [received, { ...sent }, token]
+    expect(visibleActivity(after, 'pending', '')).toEqual([])
+    expect(selectedActivity(before, after)).toBe(after[1])
+    expect(selectedActivity(before, [received])).toBeNull()
+    expect(selectedActivity(before, [sent, { ...sent }])).toBeNull()
+    const unnamed = { ...held, txid: '' }
+    expect(selectedActivity(unnamed, [unnamed])).toBe(unnamed)
+    expect(selectedActivity(unnamed, [{ ...unnamed }])).toBeNull()
   })
   it('names a row without a description by its direction', () => {
     expect(fallbackTitleKey(received)).toBe('activity_v2_title_received')
     expect(fallbackTitleKey(sent)).toBe('activity_v2_title_sent')
+    expect(fallbackTitleKey(held)).toBe('activity_v2_title_neutral')
+    expect(fallbackTitleKey(broken)).toBe('activity_v2_title_neutral')
     expect(fallbackTitleKey(token)).toBe('activity_v2_title_neutral')
   })
   it('has a label and an explanation for every status, and none for unknown ones', () => {
     for (const keys of Object.values(STATUS_KEYS)) { expect(keys.label).toMatch(/^activity_v2_status_/); expect(keys.explain).toMatch(/_explain$/) }
-    expect(statusKeys('unproven')?.label).toBe('activity_v2_status_unproven')
+    for (const status of ['unproven', 'completed']) {
+      expect(statusKeys(status, { ...sent, labels: ['peerpay', 'outbound'] })?.label).toBe('activity_v2_status_submitted')
+      expect(statusKeys(status, sent)?.label).toBe('activity_v2_status_completed')
+      expect(statusKeys(status, received)?.label).toBe('activity_v2_direction_in')
+      expect(statusKeys(status, token)?.label).toBe('activity_v2_status_completed')
+      expect(statusKeys(status, { ...held, labels: ['admin originator example.com'] })?.label).toBe('activity_v2_status_completed')
+    }
     expect(statusKeys('toString')).toBeNull()
     expect(statusKeys('something-new')).toBeNull()
   })
 })
 
 describe('activity: filters', () => {
-  it('keeps zero-satoshi actions out of Received and Sent, and pending covers every unconfirmed state', () => {
+  it('keeps zero-satoshi actions out of Received and Sent, and pending excludes recorded payments', () => {
     expect(all.filter(a => matchesFilter(a, 'received'))).toEqual([received])
     expect(all.filter(a => matchesFilter(a, 'sent'))).toEqual([sent, broken, held])
-    expect(all.filter(a => matchesFilter(a, 'pending'))).toEqual([sent, held])
+    expect(all.filter(a => matchesFilter(a, 'pending'))).toEqual([held])
     expect(all.filter(a => matchesFilter(a, 'all'))).toEqual(all)
   })
   it('counts what each filter would show', () => {
-    expect(countByFilter(all)).toEqual({ all: 5, received: 1, sent: 3, pending: 2 })
+    expect(countByFilter(all)).toEqual({ all: 5, received: 1, sent: 3, pending: 1 })
     expect(countByFilter([])).toEqual({ all: 0, received: 0, sent: 0, pending: 0 })
   })
   it('restores only filters it knows, falling back to All', () => {
@@ -69,7 +89,7 @@ describe('activity: search', () => {
   it('matches any part of a transaction ID, raw or shown status, and labels', () => {
     expect(matchesSearch(sent, 'bbbbbb')).toBe(true)
     expect(matchesSearch(sent, 'unproven')).toBe(true)
-    expect(matchesSearch(sent, 'waiting', 'Waiting to confirm')).toBe(true)
+    expect(matchesSearch(sent, 'submitted', 'Submitted')).toBe(true)
     expect(matchesSearch(held, 'example.com')).toBe(true)
   })
   it('matches amounts in satoshis, ignoring sign and separators', () => {
@@ -148,7 +168,7 @@ describe('activity: advanced filters', () => {
   })
   it('counts every choice in what is loaded', () => {
     const options = filterOptions(list)
-    expect(options.states).toEqual({ confirmed: 3, pending: 1, failed: 1 })
+    expect(options.states).toEqual({ confirmed: 4, pending: 0, failed: 1 })
     expect(options.kinds).toEqual({ address: 1, identity: 1, funding: 1, app: 1, other: 1 })
     expect(options.apps).toEqual([{ value: 'advent.example', count: 1 }])
     expect(options.tags).toEqual([{ value: 'advent calendar card', count: 1 }])
@@ -157,7 +177,7 @@ describe('activity: advanced filters', () => {
     const payments = toggleAdvanced(toggleAdvanced(NO_ADVANCED_FILTER, 'kinds', 'address'), 'kinds', 'identity')
     expect(list.filter(a => matchesAdvanced(a, payments))).toEqual([addressIn, peer])
     const confirmedPayments = toggleAdvanced(payments, 'states', 'confirmed')
-    expect(list.filter(a => matchesAdvanced(a, confirmedPayments))).toEqual([addressIn])
+    expect(list.filter(a => matchesAdvanced(a, confirmedPayments))).toEqual([addressIn, peer])
     expect(advancedCount(confirmedPayments)).toBe(3)
     expect(toggleAdvanced(payments, 'kinds', 'address').kinds).toEqual(['identity'])
   })

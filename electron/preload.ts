@@ -215,10 +215,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // 1Color broadcast guard (electron/colorBroadcastGuard.ts): the renderer releases a
-  // held txid only after the color module reports it settled
+  // held txid only after verifying settlement or TTN self-issuance admission
   colorGuard: {
     held: (identityKey: string, chain: 'main' | 'test' | 'ttn' | 'tstn'): Promise<string[]> =>
       ipcRenderer.invoke('color-guard:list', identityKey, chain),
+    released: (identityKey: string, chain: 'main' | 'test' | 'ttn' | 'tstn', txid: string): Promise<boolean> =>
+      ipcRenderer.invoke('color-guard:released', identityKey, chain, txid),
     release: (identityKey: string, chain: 'main' | 'test' | 'ttn' | 'tstn', txid: string): Promise<void> =>
       ipcRenderer.invoke('color-guard:release', identityKey, chain, txid),
     onHeld: (cb: (txid: string) => void): (() => void) => {

@@ -110,16 +110,27 @@ describe('wallet copy suite: secp256k1_AESGCM_SHA256', () => {
     expect(toHex(suite.hmac(key, data))).toBe(crypto.createHmac('sha256', key).update(data).digest('hex'))
   })
 
-  it('DH: both sides agree, it is SHA-256 of the compressed shared point, and bad keys are refused', () => {
+  it('DH hashes the exact compressed shared point, including its parity', () => {
+    // OpenSSL via node:crypto, independent of the SDK. Multiplying ±3G by 2 gives
+    // ±6G. SHA-256 of getPublicKey(null, 'compressed') for 6 and order - 6
+    // distinguishes the two results even though computeSecret returns the same x.
+    const secret = hex('02'.padStart(64, '0'))
+    const peerX = 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9'
+    expect(toHex(suite.dh(secret, hex('02' + peerX)))).toBe('c7d9ba2fa1496c81be20038e5c608f2fd5d0246d8643783730df6c2bbb855cb2')
+    expect(toHex(suite.dh(secret, hex('03' + peerX)))).toBe('ac054eb1b542028702d6f189e45653e1261c21bb79540ff00e2d46c8269a7731')
+  })
+
+  it('DH: both sides agree and bad keys are refused', () => {
     const a = suite.generateKeyPair(); const b = suite.generateKeyPair()
     expect(a.publicKey.length).toBe(33)
     expect(toHex(suite.dh(a.privateKey, b.publicKey))).toBe(toHex(suite.dh(b.privateKey, a.publicKey)))
-    // Node's own secp256k1 ECDH, compressed, then SHA-256
-    const ecdh = crypto.createECDH('secp256k1'); ecdh.setPrivateKey(Buffer.from(a.privateKey))
-    // Node gives the shared point's x; the compressed point is 02 or 03 followed by it
-    const x = ecdh.computeSecret(Buffer.from(b.publicKey))
-    const candidates = [2, 3].map(prefix => crypto.createHash('sha256').update(Buffer.concat([Buffer.of(prefix), x])).digest('hex'))
-    expect(candidates).toContain(toHex(suite.dh(a.privateKey, b.publicKey)))
+    // Electron's node:crypto lacks secp256k1. Keep the extra randomized cross-check where available.
+    if (crypto.getCurves().includes('secp256k1')) {
+      const ecdh = crypto.createECDH('secp256k1'); ecdh.setPrivateKey(Buffer.from(a.privateKey))
+      const x = ecdh.computeSecret(Buffer.from(b.publicKey))
+      const candidates = [2, 3].map(prefix => crypto.createHash('sha256').update(Buffer.concat([Buffer.of(prefix), x])).digest('hex'))
+      expect(candidates).toContain(toHex(suite.dh(a.privateKey, b.publicKey)))
+    }
     expect(() => suite.dh(a.privateKey, new Uint8Array(33))).toThrow()
     const offCurve = Uint8Array.from(b.publicKey); offCurve[0] = 0x04
     expect(() => suite.dh(a.privateKey, offCurve)).toThrow()

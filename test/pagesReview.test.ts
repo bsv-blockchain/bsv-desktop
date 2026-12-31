@@ -23,9 +23,9 @@ describe('the clipboard offer on Send', () => {
     expect(payments).toMatch(/readClipboardOffer\([^\n]*\.then\(value => \{ if \(value && !recipientInput\.current\?\.value\) setClipOffer\(value\) \}\)/)
   })
 
-  it('is cleared when the wallet or network changes', () => {
+  it('is cleared when the wallet, network or profile changes', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
-    expect(payments).toMatch(/setNotice\(''\); setClipOffer\(null\) \}, \[wallet, chain\]\)/)
+    expect(payments).toMatch(/setNotice\(''\); setClipOffer\(null\) \}, \[wallet, chain, activeProfile\?\.identityKey\]\)/)
   })
 })
 

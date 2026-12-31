@@ -33,6 +33,8 @@ const keptPayments: Record<string, string> = {
 // What a signed-in device holds: payment state that must outlive a logout,
 // and wallet state that must not.
 const paymentState: Record<string, string> = {
+  [`epic-unsafe/${'ab'.repeat(32)}/issuer/${identity}`]: '{"marker":"invoice"}',
+  [`epic-unsafe/${'ab'.repeat(32)}/payer/${identity}`]: '{"attempt":"retry"}',
   [`peerpay-outbox-v1:${identity}:main`]: '[{"id":"out-1"}]',
   [`nearby-payment-v1:${identity}:main`]: '{"id":"near-1"}',
   'direct-pay-seen-v1:abc': '["k1"]',
@@ -48,6 +50,7 @@ const walletState: Record<string, string> = {
   permissionsConfig: '{}',
   [`brc100_recent_apps_${identity}`]: '[]',
   // Near misses of the preserved prefixes and key.
+  'epic-unsafe-cache': '{}',
   'peerpay-outbox-v2:x': '[]',
   'nearby-payment-v2:x': '{}',
   'direct-payments-cache': '{}',
@@ -63,7 +66,7 @@ function readyService() {
   state._lifecycle = 'ready'
   state._wallet = { getPublicKey: vi.fn(async () => ({ publicKey: identity })) }
   state._managers = { walletManager: { saveSnapshot: () => [7, 8, 9], destroy: vi.fn() }, permissionsManager: {} }
-  state.walletData = { identityKey: identity, chain: 'main', close: vi.fn(async () => {}) }
+  state.walletData = { identityKey: identity, chain: 'main', manager: { findOutputs: vi.fn() }, close: vi.fn(async () => {}) }
   return service
 }
 
@@ -220,7 +223,47 @@ describe('message box payments are received for the open wallet', () => {
     await service.updateMessageBoxUrl('https://box.example.com/')
 
     expect(start).toHaveBeenCalledOnce()
-    expect(start.mock.calls[0][0]).toEqual({ client: replacement, host: service.messageBoxUrl, identity, chain: 'main' })
+    const options = start.mock.calls[0][0]
+    expect(options).toEqual({
+      client: replacement, host: service.messageBoxUrl, identity, chain: 'main',
+      creditSession: {
+        wallet: service.managers.permissionsManager,
+        storage: service.walletData!.manager,
+        originator: service.adminOriginator,
+        currentChain: expect.any(Function)
+      }
+    })
+    expect(options.creditSession!.wallet).toBe(service.managers.permissionsManager)
+    expect(options.creditSession!.storage).toBe(service.walletData!.manager)
+    expect(options.creditSession!.currentChain()).toBe('main')
+
+    // Even a reused client cannot authorize a credit receipt for the old host.
+    await service.updateMessageBoxUrl('https://second.example.com/')
+    expect(options.creditSession!.currentChain()).toBeUndefined()
+    const current = start.mock.calls[1][0].creditSession!
+    expect(current.currentChain()).toBe('main')
+    service.logout()
+    expect(current.currentChain()).toBeUndefined()
+  })
+
+  it.each(['chain', 'profile', 'storage', 'client'])('disables the old credit receipt session on a %s switch', async changed => {
+    const service = readyService()
+    vi.spyOn(service.directPay, 'start').mockResolvedValue()
+    const start = vi.spyOn(service.messageBoxReceiver, 'start').mockResolvedValue()
+    vi.spyOn(service.peerPay, 'replaceClient').mockImplementation(async () => {
+      ;(service.peerPay as any)._client = { name: 'first client' }
+    })
+    await service.updateMessageBoxUrl('https://box.example.com/')
+    const { currentChain } = start.mock.calls[0][0].creditSession!
+    expect(currentChain()).toBe('main')
+
+    // Model the interval between detaching the old account and restarting the inbox.
+    const state = service as any
+    if (changed === 'chain') state.walletData = { ...state.walletData, chain: 'ttn' }
+    if (changed === 'profile') state.walletData = { ...state.walletData, identityKey: `03${'34'.repeat(32)}` }
+    if (changed === 'storage') state.walletData = { ...state.walletData, manager: { findOutputs: vi.fn() } }
+    if (changed === 'client') state.peerPay._client = { name: 'second client' }
+    expect(currentChain()).toBeUndefined()
   })
 
   it('stop when the message box is removed', async () => {

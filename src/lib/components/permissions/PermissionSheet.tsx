@@ -77,6 +77,8 @@ export interface PermissionSheetProps<K extends string = string> {
   escapeOnly?: boolean
   /** a PermissionDetails, under the scope choice */
   details?: ReactNode
+  /** Keep the breakdown visible in the tray when it affects the payment decision. */
+  showDetailsInPanel?: boolean
   /** a PermissionActions */
   actions: ReactNode
   DialogProps?: Partial<DialogProps>
@@ -84,7 +86,7 @@ export interface PermissionSheetProps<K extends string = string> {
 
 export default function PermissionSheet<K extends string> ({
   open, onClose, busy = false, hideClose = false, width = 'sm', originator, moreCount = 0,
-  question, summaryId, describedBy, children, scope, details, actions, DialogProps, escapeOnly = false,
+  question, summaryId, describedBy, children, scope, details, showDetailsInPanel = false, actions, DialogProps, escapeOnly = false,
 }: PermissionSheetProps<K>) {
   const baseId = useId()
   const questionId = `${baseId}-question`
@@ -113,9 +115,9 @@ export default function PermissionSheet<K extends string> ({
       )}
       <Box id={summaryId}>{children}</Box>
       {scope && <ScopeChoice options={scope.options} value={scope.value} onChange={scope.onChange} labelledBy={questionId} disabled={busy} variant={inPanel || scope.options.every(option => !!option.phrase) ? 'menu' : scope.variant} label={scope.label} trust={scope.trust} />}
-      {/* The popup keeps to the decision: the hint and the technical details stay in the app's sheet. */}
+      {/* Technical details stay in the app unless the decision depends on them. */}
       {!inPanel && scope?.hint && <Typography variant="caption" component="p" color="text.secondary" aria-live="polite" sx={{ mt: 0.75 }}>{scope.hint}</Typography>}
-      {!inPanel && details}
+      {(!inPanel || showDetailsInPanel) && details}
     </SheetContext.Provider>
   )
 
@@ -514,6 +516,8 @@ export interface PermissionActionsProps {
   primaryLabel: string
   /** a shorter approve label for the popup by the tray icon, where both buttons share 340px (e.g. "Pay" under the amount) */
   compactPrimaryLabel?: string
+  /** Keep the full labels visible when shortcuts would crowd them. */
+  hideKeyHints?: boolean
   onPrimary: () => void
   /** both buttons, while an answer is in flight */
   disabled?: boolean
@@ -546,7 +550,7 @@ export interface PermissionActionsProps {
 }
 
 export function PermissionActions ({
-  denyLabel, onDeny, primaryLabel: fullPrimaryLabel, compactPrimaryLabel, onPrimary, disabled = false, primaryBusy = false, busyLabel,
+  denyLabel, onDeny, primaryLabel: fullPrimaryLabel, compactPrimaryLabel, hideKeyHints = false, onPrimary, disabled = false, primaryBusy = false, busyLabel,
   blockedReason, allowAll, denyAutoFocus: denyFocus = false, primaryAutoFocus: primaryFocus = false, onBlock, site, requestKey, deliberate = false,
 }: PermissionActionsProps) {
   const denyAutoFocus = denyFocus || deliberate
@@ -622,7 +626,7 @@ export function PermissionActions ({
           }}
         >
           <Box component="span" sx={oneLine}>{denyLabel}</Box>
-          {!compact && <KeyCap>esc</KeyCap>}
+          {!compact && !hideKeyHints && <KeyCap>esc</KeyCap>}
         </Button>
         {/* Accent-filled and the only shadowed element in the sheet, so the confirming action is
             unmistakable without being green: colour there would read as "safe" before it is read. */}
@@ -648,7 +652,7 @@ export function PermissionActions ({
             ...(guarded ? { ...disabledLook, cursor: 'default', '&:hover': disabledLook } : {}),
           }}
         >
-          {primaryBusy && busyLabel ? <Box component="span" sx={oneLine}>{busyLabel}</Box> : <><Box component="span" sx={oneLine}>{primaryLabel}</Box>{!deliberate && !compact && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
+          {primaryBusy && busyLabel ? <Box component="span" sx={oneLine}>{busyLabel}</Box> : <><Box component="span" sx={oneLine}>{primaryLabel}</Box>{!deliberate && !compact && !hideKeyHints && <KeyCap>{mac ? '⌘↵' : 'Ctrl ↵'}</KeyCap>}</>}
         </Button>
       </Box>
       {guarded && <Box component="span" id={guardId} sx={visuallyHidden}>{t('perm_primary_guard_reason')}</Box>}

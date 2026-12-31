@@ -31,10 +31,19 @@ Colored tokens (BRC-162 1Color outputs) are handled by the upstream BRC-207 wall
 **Mandala overlay setting.** Settings → BSV network (Network & services) has a Mandala overlay URL and the overlay operator's identity key for each network. Both are empty by default, and both must be set together. The key must be a valid compressed public key. Mandala assets are routed only to the overlay configured for the open network. With none configured, Mandala assets are refused (fail closed); the wallet never guesses an overlay.
 
 **Consent and grants.** Every prompt shows the asset id, and shows amounts as exact decimals using the deploy's `dec` (up to 18 places, digit-exact at and beyond the uint64 edge). Issuer-supplied display metadata is untrusted. A malformed or unknown consent message is declined without a prompt.
-- Approving `color_access` gives that app one 30-minute inventory **read** grant.
+- Approving `color_access` gives that app up to 30 minutes of read access to token balances and activity in the open wallet. The inventory basket name is available under **Details**.
 - Sends, signatures and relinquishments prompt every time. They never set or use the read grant. There is no offline-receive prompt: Mandala hand-overs are received by the desktop itself (below).
 - A request with `seekPermission: false` and no grant that covers it fails without a prompt: `Colored Tokens inventory read permission is required`, or `Colored Tokens spending permission is required`.
 - The admin originator reads silently, but its spends still prompt.
+
+**Check inventory consent on TTN.** Open a fresh local profile session in BSV Desktop, select TeraTestNet and keep the wallet unlocked. Run these commands in order from the repository root. Replace `23321` with the wallet’s HTTP bridge port if different.
+
+1. Run `node scripts/check-color-ttn.mjs --deny 23321` and decline the request from `1color-ttn-qa.localhost` to see token balances and activity. The next read must still require approval.
+2. Run `node scripts/check-color-ttn.mjs --approve 23321` and approve the same request. The next read must succeed without another prompt.
+
+Both checks verify the wallet’s TTN checkpoint before each read. They require no funds, print no holdings and request no transactions. To repeat after approval, reopen the wallet session or wait for the read grant to expire. Run `node --test scripts/check-color-ttn.test.mjs` for the offline checks.
+
+Run `node scripts/check-color-ttn.mjs --discover` separately to count TTN SHIP results for `tm_color` and `tm_mandala`. Exit code 2 means discovery returned no `tm_color` results. Exit code 1 indicates a failed check. A result count alone cannot establish overlay admission or settlement. Discovery does not test a manually configured Mandala overlay.
 
 **Holder-send linkage.** A Mandala holder send reveals the recipient output's linkage to the configured overlay, through the app's own wallet calls. With the encrypt / key-linkage-revelation prompts turned on in Settings, approving one `Mandala token sending` prompt lets that app make the `specific linkage revelation 2 p color …` calls toward a configured overlay key for 30 minutes. The `counterparty key linkage revelation <B>` call prompts once per (app, B) per 30 minutes. With the default settings these calls never prompt.
 

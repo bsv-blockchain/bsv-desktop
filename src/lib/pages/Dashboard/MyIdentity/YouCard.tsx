@@ -23,7 +23,7 @@ const short = (key: string) => `${key.slice(0, 10)}…${key.slice(-8)}`
 
 export default function YouCard({ identityKey }: { identityKey: string }) {
   const { t } = useTranslation()
-  const { activeProfile, useMessageBox, messageBoxUrl, isHostAnointed, anointCurrentHost, anointmentLoading } = useContext(WalletContext)
+  const { activeProfile, useMessageBox, messageBoxUrl, isHostAnointed, registrationPending, checkAnointmentStatus, anointCurrentHost, anointmentLoading } = useContext(WalletContext)
   const [qr, setQr] = useState(false)
   const [busy, setBusy] = useState(false)
   const ready = !!identityKey && identityKey !== '...'
@@ -33,7 +33,12 @@ export default function YouCard({ identityKey }: { identityKey: string }) {
   const makeFindable = async () => {
     setBusy(true)
     let release: (() => void) | undefined
-    try { release = beginUserWalletOperation(); await anointCurrentHost(); toast.success(t('home_attention_discovery_done')) }
+    try {
+      release = beginUserWalletOperation()
+      if (registrationPending) return await checkAnointmentStatus()
+      await anointCurrentHost()
+      toast.success(t('home_attention_discovery_done'))
+    }
     catch (error) { toast.error((error as Error).message || t('home_attention_discovery_failed')) }
     finally { release?.(); setBusy(false) }
   }
@@ -58,13 +63,13 @@ export default function YouCard({ identityKey }: { identityKey: string }) {
     <Typography variant="body2" color="text.secondary" sx={{ mt: 2, maxWidth: '64ch', textWrap: 'pretty' }}><Trans i18nKey="identity_key_explained" components={{ id: <IdentifierTerm /> }} /></Typography>
 
     {/* Whether people can find this wallet by its key (only with a message box to receive at). */}
-    {discoverable && <Stack direction="row" alignItems="center" gap={1.5} sx={{ mt: 2, px: 2, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
+    {discoverable && <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.5} sx={{ mt: 2, px: 2, py: 1.25, borderRadius: 3, bgcolor: theme => theme.tokens.fillTertiary }}>
       {isHostAnointed ? <CheckmarkCircleIcon aria-hidden="true" sx={{ fontSize: 22, color: theme => theme.tokens.success }} /> : <SearchIcon aria-hidden="true" sx={{ fontSize: 20, color: 'text.secondary' }} />}
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="subtitle2">{isHostAnointed ? t('msgbox_anointed') : t('msgbox_not_anointed')}</Typography>
-        <Typography variant="caption" color="text.secondary"><Trans i18nKey={isHostAnointed ? 'identity_findable_on' : 'identity_findable_off'} components={{ id: <IdentifierTerm /> }} /></Typography>
+      <Box sx={{ flex: '1 1 11rem', minWidth: 0, overflowWrap: 'anywhere' }}>
+        <Typography variant="subtitle2">{isHostAnointed ? t('msgbox_anointed') : registrationPending ? t('activity_v2_filter_pending') : t('msgbox_not_anointed')}</Typography>
+        <Typography variant="caption" color="text.secondary">{registrationPending ? t('msgbox_registration_pending') : <Trans i18nKey={isHostAnointed ? 'identity_findable_on' : 'identity_findable_off'} components={{ id: <IdentifierTerm /> }} />}</Typography>
       </Box>
-      {!isHostAnointed && <Button size="small" variant="contained" disabled={busy || anointmentLoading} onClick={() => void makeFindable()} sx={{ borderRadius: 999, px: 2, flexShrink: 0 }}>{busy || anointmentLoading ? t('msgbox_anointing') : t('msgbox_anoint_button')}</Button>}
+      {!isHostAnointed && <Button size="small" variant="contained" disabled={busy || anointmentLoading} onClick={() => void makeFindable()} sx={{ borderRadius: 999, px: 2, ml: 'auto', minHeight: 44 }}>{registrationPending ? t('header_refresh') : busy || anointmentLoading ? t('msgbox_anointing') : t('msgbox_anoint_button')}</Button>}
     </Stack>}
 
     <BottomSheet open={qr} onClose={() => setQr(false)} width="xs" title={t('identity_qr_title')} description={t('identity_qr_body')}>

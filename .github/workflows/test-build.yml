@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest' # Universal binary for both Intel and Apple Silicon
+          - platform: 'macos-latest' # Build both Intel and Apple Silicon installers
           - platform: 'ubuntu-22.04'
           - platform: 'windows-2022'
     runs-on: ${{ matrix.platform }}
@@ -40,12 +40,22 @@ jobs:
           node-version: '22.23.4'
 
       - name: install frontend dependencies
-        run: npm install
+        # Build SQLite for Node first, before Electron can cache its ABI.
+        run: npm ci --ignore-scripts
+
+      - name: Build and check the macOS wallet copy helper
+        if: matrix.platform == 'macos-latest'
+        run: bash scripts/build-copy-helper.sh
 
       # Wallet copy (docs/copy-to-phone.md) on each desktop OS: the protocol, the TCP listener, and
       # on Windows and Linux our own Bonjour announcer answering a phone's query.
+      - name: Build native SQLite for Node tests
+        run: npm rebuild better-sqlite3
       - name: wallet copy tests
-        run: npx vitest run --config vitest.config.electron.ts test/walletCopyNoise.test.ts test/walletCopySession.test.ts test/walletCopyNetwork.test.ts test/walletCopyMdns.test.ts test/walletCopyFile.test.ts test/walletCopyFromPhone.test.ts
+        run: npx --no-install vitest run --config vitest.config.electron.ts test/walletCopyNoise.test.ts test/walletCopySession.test.ts test/walletCopyNetwork.test.ts test/walletCopyMdns.test.ts test/walletCopyFile.test.ts test/walletCopyFromPhone.test.ts
+
+      - name: Restore native modules for Electron
+        run: npx --no-install electron-builder install-app-deps
 
       # === macOS: signed and notarized, so Gatekeeper opens it ===
       - name: import Apple Developer Certificate
@@ -80,13 +90,22 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ steps.verify_certificate.outputs.cert_id }}
         run: |
           npm run build
-          npx electron-builder --mac --publish never
+          npx --no-install electron-builder --mac --publish never --config.forceCodeSigning=true
+          node <<'NODE'
+          const { checkBundle, checkSigned, product } = require('./qa/macos/check.cjs')
+          for (const [folder, arch] of [['mac', 'x64'], ['mac-arm64', 'arm64']]) {
+            const app = 'release/' + folder + '/' + product + '.app'
+            checkBundle(app, arch)
+            checkSigned(app, process.env.APPLE_TEAM_ID)
+          }
+          NODE
 
       - name: Upload macOS artifacts
         if: matrix.platform == 'macos-latest'
         uses: actions/upload-artifact@v6
         with:
           name: macos-test-build
+          if-no-files-found: error
           path: release/*.dmg
           retention-days: 14
 
@@ -95,13 +114,14 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           npm run build
-          npx electron-builder --linux --publish never
+          npx --no-install electron-builder --linux --publish never
 
       - name: Upload Linux artifacts
         if: matrix.platform == 'ubuntu-22.04'
         uses: actions/upload-artifact@v6
         with:
           name: linux-test-build
+          if-no-files-found: error
           path: |
             release/*.AppImage
             release/*.deb
@@ -140,7 +160,16 @@ jobs:
           WIN_SIGN_SHA1: ${{ secrets.DIGICERT_CODE_SIGNING_SHA1_HASH }}
         run: |
           npm run build
-          npx electron-builder --win --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install electron-builder --win --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = @(Get-ChildItem -Path release -Filter '*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected one installer' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $files[0].FullName
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
+              $sig.SignerCertificate.Thumbprint -ne ($env:WIN_SIGN_SHA1 -replace '\s','')) {
+            throw 'Expected a timestamped installer from the configured publisher'
+          }
 
       - name: Upload Windows artifacts
         if: matrix.platform == 'windows-2022'
@@ -148,5 +177,5 @@ jobs:
         with:
           name: windows-test-build
           path: release/*.exe
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14

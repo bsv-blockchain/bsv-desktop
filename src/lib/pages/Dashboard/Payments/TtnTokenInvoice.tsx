@@ -1,4 +1,5 @@
-import React, { useCallback } from 'react'
+import React, { useCallback, useLayoutEffect, useRef } from 'react'
+import { Box } from '@mui/material'
 import { useEventCallback } from '@mui/material/utils'
 import type { Transaction, WalletInterface } from '@bsv/sdk'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
@@ -36,20 +37,48 @@ export default function TtnTokenInvoice({
     [identity]
   )
 
+  // Expanding the payer and asset details moves the focused action without a
+  // new focus event. Reveal just that control, leaving the backup reminder up.
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const root = panel.current
+    if (!root) return
+    const reveal = () => {
+      root.querySelector<HTMLElement>(':focus')?.scrollIntoView({ block: 'nearest' })
+    }
+    const observer = new ResizeObserver(reveal)
+    observer.observe(root)
+    window.addEventListener('resize', reveal)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', reveal)
+    }
+  }, [])
+
   return (
-    <EpicColorPanel
-      role="issuer"
-      wallet={wallet}
-      colorWallet={colorWallet}
-      overlayUrl={COLOR_TTN_BRIDGE}
-      fetcher={colorFetch}
-      epicFetch={epicColorFetch}
-      originator={originator}
-      beginOperation={beginUserWalletOperation}
-      issuanceHistory={readHistory}
-      readIssuanceRate={currentRate}
-      confirmIssuance={requestApproval}
-      settlePayment={settlePayment}
-    />
+    <Box ref={panel} sx={{
+      '& :is(button, select, summary)': {
+        scrollMarginTop: '88px',
+        scrollMarginBottom: 'calc(var(--announcement-height, 0px) + 16px)'
+      },
+      '@media (max-height: 640px)': {
+        '& .epic-color-test': { p: 2, gap: 1.25 }
+      }
+    }}>
+      <EpicColorPanel
+        role="issuer"
+        wallet={wallet}
+        colorWallet={colorWallet}
+        overlayUrl={COLOR_TTN_BRIDGE}
+        fetcher={colorFetch}
+        epicFetch={epicColorFetch}
+        originator={originator}
+        beginOperation={beginUserWalletOperation}
+        issuanceHistory={readHistory}
+        readIssuanceRate={currentRate}
+        confirmIssuance={requestApproval}
+        settlePayment={settlePayment}
+      />
+    </Box>
   )
 }

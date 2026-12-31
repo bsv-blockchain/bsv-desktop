@@ -12,6 +12,19 @@ import { isContextMenuKey } from '../src/lib/pages/Dashboard/contextMenuKey'
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib', file), 'utf8')
 
+describe('reviewing a token invoice', () => {
+  it('keeps the focused control clear of a wrapped reminder after details expand or the window shrinks', () => {
+    const invoice = read('pages/Dashboard/Payments/TtnTokenInvoice.tsx')
+    expect(invoice).toContain("scrollMarginBottom: 'calc(var(--announcement-height, 0px) + 16px)'")
+    expect(invoice).toContain("querySelector<HTMLElement>(':focus')?.scrollIntoView({ block: 'nearest' })")
+    expect(invoice).toContain('new ResizeObserver(reveal)')
+    expect(invoice).toContain('observer.observe(root)')
+    expect(invoice).toContain('observer.disconnect()')
+    expect(invoice).toContain("window.addEventListener('resize', reveal)")
+    expect(invoice).toContain("window.removeEventListener('resize', reveal)")
+  })
+})
+
 function memory(initial: Record<string, string> = {}) {
   const map = new Map(Object.entries(initial))
   return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v) } }

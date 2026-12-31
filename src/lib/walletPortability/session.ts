@@ -17,7 +17,14 @@ export class WalletDataSession {
   private operation?: AbortController
   constructor(readonly identityKey: string, readonly chain: 'main' | 'test' | 'ttn' | 'tstn', readonly manager: WalletDataStorageManager, readonly local: boolean) {}
   cancel(): void { this.operation?.abort(); void walletDataCall('cancel').catch(() => {}) }
-  async close(): Promise<void> { this.controller.abort(); this.cancel(); await this.manager.closeForRestore(async () => {}) }
+  private closers: Array<() => Promise<void> | void> = []
+  /** Work that must end before this wallet's storage closes (the backup push), run once by `close`. */
+  onClose(closer: () => Promise<void> | void): void { this.closers.push(closer) }
+  async close(): Promise<void> {
+    this.controller.abort(); this.cancel()
+    await Promise.allSettled(this.closers.splice(0).map(closer => closer()))
+    await this.manager.closeForRestore(async () => {})
+  }
   private async run<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.operation || this.controller.signal.aborted) throw new Error('Wallet is busy or has changed. Reopen the file screen.')
     const operation = new AbortController(); this.operation = operation

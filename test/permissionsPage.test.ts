@@ -107,14 +107,14 @@ describe('bulk revoke', () => {
     expect(result.failed.map(row => row.kind)).toEqual(['certificate', 'protocol', 'basket'])
     expect(String((result.error as Error).message)).toMatch(/Insufficient/)
   })
-  test('one at a time when the manager has no batch call', async () => {
+  test('missing batch support never retries as multiple payments', async () => {
     const seen: string[] = []
     const manager = { revokePermission: async (t: any) => { seen.push(t.txid); if (t === basket) throw new Error('nope') } }
     const progress: number[] = []
     const result = await revokePlan(manager, planRevoke(rows), finished => progress.push(finished))
-    expect(seen).toHaveLength(4)
-    expect(progress).toEqual([1, 2, 3, 4])
-    expect(result.failed.map(row => row.kind)).toEqual(['basket'])
+    expect(seen).toEqual([])
+    expect(progress).toEqual([])
+    expect(result.failed).toHaveLength(4)
   })
 })
 

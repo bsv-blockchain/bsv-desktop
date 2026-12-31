@@ -62,9 +62,8 @@ export default function CertificateHolders({ certType, fields = {} }: {
     if (!confirming || !permissions) return
     setRevoking(true)
     let failed = false
-    for (const grant of confirming.grants) {
-      try { await permissions.revokePermission(grant) } catch (problem) { failed = true; console.error('[CertificateHolders] Revoke failed:', problem) }
-    }
+    try { await permissions.revokePermissions(confirming.grants) }
+    catch { failed = true }
     window.dispatchEvent(new CustomEvent('cert-access-changed', { detail: { originator: confirming.originator } }))
     if (failed) toast.error(t('cert_access_list_revoke_error'))
     setRevoking(false)

@@ -37,7 +37,8 @@ export default function WalletHome() {
   const { activeProfile, chain, useRemoteStorage, managers, recentApps } = useContext(WalletContext)
   const [balanceHidden, setBalanceHidden] = useHideBalance()
   const { t, i18n } = useTranslation()
-  const { balance, actions, totalActions, loading, error, refresh } = useWalletOverview()
+  const overview = useWalletOverview()
+  const { balance, actions, totalActions, loading, error, refresh } = overview
   // Activity or App connections, remembered on this computer.
   const [homeTab, setHomeTab] = useState<HomeTab>(() => { try { const saved = localStorage.getItem(HOME_TAB_KEY); return saved === 'apps' || saved === 'collectibles' ? saved : 'activity' } catch { return 'activity' } })
   // The wallet's collectibles, for their tab (read once and shared with the Collectibles page).
@@ -87,7 +88,7 @@ export default function WalletHome() {
         and the window title, and the header already names the page. */}
     <Typography variant="h1" sx={visuallyHidden}>{t('home_title')}</Typography>
     {/* Nothing loaded at all: the activity card says so, with Try again (one alert, not two). */}
-    {error && !activityFailed && <Alert severity="error" sx={{ mb: 3 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{error}</Alert>}
+    {error && !activityFailed && <Alert severity="error" sx={{ mb: 3 }} action={<Button onClick={() => void refresh()}>{t('try_again')}</Button>}>{t('collect_refresh_failed')}</Alert>}
     {/* data-reveal-stagger: after the wallet opens, these arrive one by one (components/shell/shellReveal.ts). */}
     <Stack gap={3} data-reveal-stagger>
       {/* Every visit: the balance and the three things people come to do. */}
@@ -115,7 +116,7 @@ export default function WalletHome() {
           {homeTab === 'collectibles'
             ? <HomeCollectiblesCard items={collectibles.items} loading={!collectibles.loaded} chain={chain as Chain} wallet={collectibles.wallet} originator={collectibles.originator} />
             : homeTab === 'activity'
-            ? <Paper ref={activityList} tabIndex={-1} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}><ActivityList actions={actions.slice(0, 6)} times={activityTimes} dayHeadings={false} loading={loading} failed={activityFailed && !loading} onRetry={retryActivity} skeletonRows={6} emptyAction masked={balanceHidden} /></Paper>
+            ? <Paper ref={activityList} tabIndex={-1} sx={{ borderRadius: 4, overflow: 'hidden', outline: 'none' }}><ActivityList actions={actions.slice(0, 6)} overview={overview} times={activityTimes} dayHeadings={false} loading={loading} failed={activityFailed && !loading} onRetry={retryActivity} skeletonRows={6} emptyAction masked={balanceHidden} /></Paper>
             : <RecentAppsCard apps={recentApps} />}
         </Box>
       </Box>

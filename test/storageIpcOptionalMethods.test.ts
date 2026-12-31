@@ -22,11 +22,15 @@
  */
 
 import { EventEmitter } from 'events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import knex, { type Knex } from 'knex'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Beef, CachedKeyDeriver, Hash, P2PKH, PrivateKey, Script, Transaction, Utils, Validation } from '@bsv/sdk'
 import { KnexMigrations, MockServices, Monitor, StorageKnex, WalletStorageManager as MainWalletStorageManager } from '@bsv/wallet-toolbox'
 import { ScriptTemplateBRC29, Wallet, WalletStorageManager, sdk } from '@bsv/wallet-toolbox-client'
+import { WalletArchiveRepository } from '../electron/wallet-portability/repository'
 import { storageCallFailure, storageManager } from '../electron/storage'
 import { StorageElectronIPC } from '../src/lib/StorageElectronIPC'
 import { WalletDataStorageManager } from '../src/lib/walletPortability/WalletDataStorageManager'
@@ -353,7 +357,7 @@ describe.skipIf(!sqliteAvailable)('optional storage writer methods over IPC with
   // WERR_INSUFFICIENT_FUNDS, for one, lets WalletPermissionsManager keep a
   // grant whose token cannot be funded instead of asking for it again.
   test('an empty wallet createAction rejects with the toolbox error code over IPC', async () => {
-    const wallet = new Wallet({ chain: 'mock', keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services: new MockServices(db) })
+    const wallet = new Wallet({ chain, keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services: new MockServices(db) })
     const action = { description: 'empty wallet test', outputs: [{ lockingScript: '51', satoshis: 1, outputDescription: 'token' }] }
 
     const failure = await wallet.createAction(action).catch((error: unknown) => error)
@@ -379,13 +383,104 @@ describe.skipIf(!sqliteAvailable)('optional storage writer methods over IPC with
       // A mock coinbase can be spent after 100 confirmations.
       for (let i = 0; i < 101; i++) await services.mineBlock()
       storage.setServices(services)
-      const wallet = new Wallet({ chain: 'mock', keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services })
+      const wallet = new Wallet({ chain, keyDeriver: new CachedKeyDeriver(new PrivateKey(1)), storage: rendererStorageManager(), services })
       await fundWallet(wallet, services, chainDb)
       await run(wallet, services)
     } finally {
       await chainDb.destroy()
     }
   }
+
+  test('authenticated receipt history preserves the exact locking script and basket across IPC', async () => {
+    await withFundedWallet(async wallet => {
+      const [active] = wallet.storage.getStores().filter(s => s.isActive)
+      expect(active).toMatchObject({ isEnabled: true, storageIdentityKey })
+      expect(active.endpointURL).toBeFalsy()
+      const auth = await wallet.storage.getAuth(true)
+      expect(auth.identityKey).toBe(identityKey)
+      const [funding] = await storage.findOutputs({ partial: { userId: auth.userId } })
+      expect(funding.lockingScript?.length).toBeGreaterThan(0)
+      const rows = await wallet.storage.findOutputs({
+        partial: { txid: funding.txid, vout: funding.vout },
+        noScript: false,
+        txStatus: ['completed', 'unproven'],
+        paged: { limit: 2 }
+      })
+      expect(rows).toHaveLength(1)
+      expect(rows[0].userId).toBe(auth.userId)
+      expect(Array.isArray(rows[0].lockingScript)).toBe(true)
+      expect(rows[0].lockingScript).toEqual(funding.lockingScript)
+      const baskets = await wallet.storage.findOutputBaskets({ partial: { basketId: funding.basketId }, paged: { limit: 2 } })
+      expect(baskets).toHaveLength(1)
+      expect(baskets[0].basketId).toBe(funding.basketId)
+    })
+  })
+
+  test('a lost backup acknowledgement resumes without duplicating wallet history or changing the original', async () => {
+    await withFundedWallet(async (wallet, services) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wallet-sync-recovery-'))
+      const filename = path.join(root, 'backup.db')
+      const repo = new WalletArchiveRepository(path.join(root, 'archive'))
+      const copy = knex({ client: 'better-sqlite3', connection: { filename }, useNullAsDefault: true })
+      try {
+        const backupKey = new PrivateKey(3).toPublicKey().toString()
+        await copy.migrate.latest({ migrationSource: new KnexMigrations(chain, 'second copy', backupKey, 10000) })
+        const backup = new StorageKnex({ knex: copy, chain, feeModel: { model: 'sat/kb', value: 100 }, commissionSatoshis: 0 })
+        backup.setServices(services)
+        await backup.makeAvailable()
+        await backup.findOrInsertUser(identityKey)
+        await copy('users').where({ identityKey }).update({ activeStorage: storageIdentityKey })
+
+        const manager = wallet.storage as WalletDataStorageManager
+        await manager.addWalletStorageProvider(backup as any)
+        const history = (store: Knex) => store('transactions').select('txid', 'satoshis', 'reference', 'description')
+        const outputs = (store: Knex) => store('outputs').select('txid', 'vout', 'satoshis', 'spendable', 'lockingScript')
+        const originalHistory = await history(db)
+        const originalOutputs = await outputs(db)
+        expect(originalHistory).toHaveLength(1)
+        expect(originalOutputs).toMatchObject([{ satoshis: 1_000_000, spendable: 1 }])
+
+        // Drop only the reply. The destination has already committed the page.
+        const commit = backup.processSyncChunk.bind(backup)
+        vi.spyOn(backup, 'processSyncChunk').mockImplementationOnce(async (...args) => {
+          await commit(...args)
+          throw new Error('connection lost after commit')
+        })
+        await expect(manager.updateBackups()).rejects.toThrow('connection lost after commit')
+        expect(await outputs(copy)).toEqual(originalOutputs)
+        await manager.updateBackups()
+        expect(await history(copy)).toEqual(originalHistory)
+        expect(await outputs(copy)).toEqual(originalOutputs)
+        // The simulated backup has no other writers. Export the replica, never
+        // the original, and reopen a separately materialized copy twice.
+        const report = () => {}
+        const password = 'synthetic test wallet only'
+        const file = path.join(root, 'wallet.brc39')
+        await repo.ready()
+        const snapshot = await repo.snapshot(filename, identityKey, report)
+        await repo.exportStage(snapshot.id, password, file, report)
+        const sealed = fs.readFileSync(file)
+        const job = await repo.import(file, password, report)
+        const restored = await repo.restore(job.id, report)
+        for (let open = 0; open < 2; open++) {
+          const recovered = knex({ client: 'better-sqlite3', connection: { filename: repo.databasePath(restored.recoveryId!) }, useNullAsDefault: true })
+          try {
+            expect(await recovered('users').pluck('identityKey')).toEqual([identityKey])
+            expect(await history(recovered)).toEqual(originalHistory)
+            expect(await outputs(recovered)).toEqual(originalOutputs)
+          } finally { await recovered.destroy() }
+        }
+        expect(fs.readFileSync(file)).toEqual(sealed)
+        expect(await history(db)).toEqual(originalHistory)
+        expect(await outputs(db)).toEqual(originalOutputs)
+        expect((await manager.getAuth(true)).identityKey).toBe(identityKey)
+      } finally {
+        await copy.destroy()
+        await repo.close()
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    })
+  })
 
   test('a funded BRC-177 createAction completes over IPC and expires to its reclaim', async () => {
     await withFundedWallet(async (wallet, services) => {

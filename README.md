@@ -139,7 +139,7 @@ it yourself, clone the repository and install dependencies.
 
 ### Prerequisites
 
-- Node.js 18+ and npm. GitHub Actions installs Node.js `22.23.4` and `24.22.1`
+- Node.js 22+ and npm. GitHub Actions installs Node.js `22.23.4` and `24.22.1`
   (`.github/workflows/push.yaml`); the release workflow installs `22.23.4`.
 - Git
 
@@ -169,6 +169,192 @@ git clone https://github.com/bsv-blockchain/bsv-desktop.git
 cd bsv-desktop
 npm install
 ```
+
+### Private 1Color test on TeraTestNet
+
+Start the private BRC-207 operator bridge on `http://127.0.0.1:33281`. In a private
+QA workspace, launch the development server and Electron from separate terminals.
+Choose unused bridge ports for the test instance.
+
+```sh
+VITE_COLOR_TTN=1 npm run dev:vite -- --strictPort
+BSV_DESKTOP_BRIDGE_PORTS=22121,23321 BSV_DESKTOP_USER_DATA="${WALLET_WORK:?}/trial" npm run dev:electron
+```
+
+1. Choose a disposable local profile, switch to **TeraTestNet**, and use test coins only.
+2. Open **Payments → 1Color → Connect wallet**. Review the inventory prompt from
+   `color.local`. **Receive** shows your public key.
+3. Create a fixed supply with **Issue**, or use **Send** to transfer units to
+   the other test wallet's receiving key. Check the permissions and amount.
+   Keep the panel open. The wallet waits for the transaction to enter its
+   broadcast guard and verifies overlay admission before releasing it.
+4. Paste the private transfer code into **Receive** on the destination wallet.
+   Verify the asset ID and balances on both sides after refreshing and reopening.
+
+If signing succeeded but the overlay was unreachable, use **Retry overlay
+submission**. This resubmits the same signed transaction. If the wallet
+reports a review error, check **Activity** and keep the private code.
+**Recover a signed transfer** accepts only a held outgoing payment with the
+original recipient, code and signed atomic BEEF. Never send the same payment
+again to resolve a pending receipt.
+
+The development server proxies same-origin POST requests from
+`http://localhost:5173/color-ttn` to the private bridge. The development flag
+routes profile-free 1Color operations on TTN to that bridge while the app runs. The release renderer excludes the test panel.
+Quit the test wallet and stop the development server and bridge after testing.
+
+#### Test with an external BRC-100 app
+
+With that same local TTN profile open, point the browser app's HTTP wallet
+client at `http://127.0.0.1:23321`. Verify the TTN checkpoint and the wallet's
+`brc207-color=4` capability before requesting token operations. The wallet
+prompts for access under the browser origin. The app never needs the operator
+bridge URL or credentials.
+
+For a plain fixed-supply issue or transfer, request output zero, preserve
+output order, allow delayed broadcast and request the full signed transaction.
+The wallet checks the deployment and every token output against overlay
+admission before releasing the matching sender hold. Give the receiving app
+the original atomic BEEF and private remittance for `internalizeAction`.
+If the wallet returns `WERR_REVIEW_ACTIONS`, retain the signed bytes and
+remittance for review. Do not create a second transaction.
+
+### Local packaged 1Color trial on macOS
+
+For the paired test, build an arm64 ad hoc app in a private QA workspace.
+Prepare a disposable, **local TTN** profile under `$WALLET_WORK/profile`
+while the original instance is closed. The per-identity test database
+remains under `~/.bsv-desktop`. Never open the same profile concurrently.
+Set `STUDIO` to the exact canonical HTTPS origin of the staging frontend
+without a trailing slash or port. Set `ELECTRON_ZIP` to the absolute path
+of the cached darwin-arm64 archive matching the installed Electron version.
+Use the checkout’s locked dependencies, including its Electron SQLite build.
+
+```sh
+bash qa/ttn/package.sh
+"$WALLET_WORK/app/release/mac-arm64/BSV Desktop TTN.app/Contents/MacOS/BSV Desktop TTN"
+```
+
+In this packaged trial, ordinary 1Color transfers from Token Studio and the
+wallet show the funded recipient, units and fee for approval. Native sends
+use the internal permission scope `transfer.color.local`. Disconnecting one
+app clears only its own temporary inventory access and recipient key cache.
+The encrypted journal stays with the local wallet.
+
+If the app closes during a transfer, reopen the same profile and go to
+**Payments → 1Color → Recover transfer**. Verify the asset, recipient and
+transaction ID. For a held transfer, **Retry original transfer** submits
+only the saved signed bytes and verifies admission. After broadcast and
+overlay verification, choose **Copy transfer code** for a wallet or **Save
+.1color** for Token Studio. **Copy private receipt** copies the original
+file contents. Share only with the intended recipient. If verification
+fails, check Activity and avoid signing a replacement. Recovery covers
+new fixed-supply transfers. Older payments, issuance and EPIC invoices
+are outside this journal.
+
+The builder reads committed HEAD, packages only a private projection,
+verifies its local signature and never publishes. Launch the executable
+with the same absolute `WALLET_WORK` exported and unlock the trial normally.
+The packaged renderer loads from disk and hands the six allowed POST routes
+to the main process. Keep the private bridges running as described below.
+The HTTP wallet interface on port 23321 requires the configured browser
+Origin. Other origins and Originator-only requests are refused. The normal
+wallet permissions still apply. An Origin check alone cannot authenticate a
+non-browser caller.
+
+This test bundle skips update checks, certificate trust installation and
+the phone-copy helper. Its QA launcher, local transport and staging origin
+are separate from the ordinary build. Keep this bundle private. Reconcile
+all transactions before retaining the updated disposable profile and
+closing the workspace.
+
+### EPIC invoice for 1Color on TeraTestNet
+
+This paired exercise uses the published EPIC 1Color invoice profile and
+a private session on one Mac. Use dedicated TTN test profiles. Both must
+already hold a shared plain fixed-supply asset. Metanet needs at
+least 29 units. Both wallets need TTN sats, including issuance costs.
+
+1. Start the private 1Color bridge as above. In the Metanet checkout, set
+   `ASSET_ID` to the deployment ID ending in `_0` and `WALLET_WORK` to an
+   owner-only directory. Run `node qa/color-ttn/epicSession.mjs`. It binds
+   to `127.0.0.1:33282` and keeps immutable records in `epic-color/`.
+2. In BSV Desktop, start the server with
+   `VITE_COLOR_TTN=1 VITE_EPIC_TTN=1 npm run dev:vite -- --strictPort`
+   and launch Electron. In Metanet with the same private workspace, run
+   `VITE_COLOR_TTN=1 VITE_EPIC_TTN=1 bash qa/epic-ttn/macos-staging.sh`.
+   Choose **Connect to TTN** in BSV Desktop **Payments** and Metanet
+   **Send & Receive**. If the wallets hold multiple assets, select the
+   same asset in both wallets. Check the full ID and choose **Use this asset**
+   within two minutes. Stale or incomplete balances require reconnecting.
+3. In Metanet, enter the issuer's public identity key and choose **Request
+   invoice**. In BSV Desktop, **Review request**, compare the payer and
+   asset, then **Issue invoice** and approve on the device.
+4. In Metanet, **Review invoice**, check the terms and **Prepare payment**.
+   Keep both wallets open. Within five minutes, use **Check payment** in
+   BSV Desktop to authorize the proposed transaction, then **Pay 29 units**
+   in Metanet. Review the asset, token change and TTN fees before signing.
+5. In BSV Desktop, **Check payment** again. Refresh ordinary 1Color balances
+   and reopen both apps. Expect changes of +29 and −29 with constant supply.
+   The wallets check signed ancestry and network observation before mining.
+   A block inclusion proof is a separate check.
+
+The signed exchange uses a local mailbox and an `epic-unsafe:` registration.
+The URL in the sealed terms is an inert test identifier. This exercise omits
+public merchant hosting, cross-device discovery and portable BRC-177 delivery.
+The service sees payment metadata, signed messages and remittance. Preserve
+its journal, wallet data and receipts privately until reconciliation.
+
+If admission stalls, **Deliver signed receipt** reuses the signed payment.
+An interrupted signing step or expired draft requires reconciliation in
+Activity. Do not start a replacement payment. The session allows one invoice
+per pair and asset. Quit both apps, stop both services and unset the flags
+after the trial. Disable `VITE_COLOR_TTN` to return to fixed-key invoices.
+
+### Receiving payments on TeraTestNet
+
+Open **Network & services**, select **TeraTestNet**, then open **Advanced**. To use identity payments, enable **Use Message Box for identity payments** and enter the HTTPS address of a Message Box that serves TeraTestNet. Check the network with the operator first. Saving the address does not register it publicly. Leave Message Box off if you do not have a test server.
+
+Older profiles keep their saved addresses and explicit opt-outs. An inherited mainnet address stays inactive on TeraTestNet. An existing, separately configured HTTPS relay remains available. Check it before sharing a payment link. If registration is pending, use **Refresh** to check the original without another charge.
+
+### Local EPIC development
+
+For test funds, follow the [private TTN instructions](integrations/epic-fixed-invoice/README.md). Keep the mainnet development flag off during TTN testing.
+
+The opt-in fixed-key invoice panel appears under **Payments → Get paid** and **Payments → Pay** for BSV mainnet accounts. This development flow accepts only `epic-unsafe:` codes. **Issuing and paying spend real funds.** Use separate test profiles with small balances. Review the amount and recipient before paying. Issuance requires the device's wallet password or biometrics when a vault exists.
+
+Vite loads the checked-in panel from `integrations/epic-fixed-invoice` using the published `@bsv/epic` package. No local package links are needed. The lockfile keeps Mandala on its compatible 1Color module (0.2.2) and EPIC on its separate dependency (0.3.0).
+
+Use Node 24 and set `METANET` to the matching Metanet Client Desktop integration checkout. Install each checkout's locked dependencies before starting the loopback invoice service in a separate terminal.
+
+```sh
+npm --prefix "$METANET" run epic:overlay
+```
+
+```sh
+VITE_EPIC_LOCAL=1 npm run dev:vite
+```
+
+After Vite reports that this checkout owns localhost port 5173, launch Electron in another terminal.
+
+```sh
+VITE_EPIC_LOCAL=1 BSV_DESKTOP_USER_DATA="$HOME/Library/Application Support/BSV Desktop EPIC Local" npm run dev:electron
+```
+
+This development mode reserves localhost port 5173 for the renderer and proxies the service on 127.0.0.1 port 17466. It uses the internal wallet and leaves the external HTTP bridge to the installed wallet. The user data override separates the vault and browser state. Wallet databases remain keyed by identity under `~/.bsv-desktop`, so never open one profile in both copies. Packaged builds leave the panel and proxy disabled. See the companion checkout’s `integrations/epic-fixed-invoice/README.md` for the isolated two-wallet regtest.
+
+#### Funded regtest on two desktops
+
+For a test payment from Metanet Client to BSV Desktop, start the companion checkout's **two-desktop** regtest server first. Set its `BSV_DESKTOP_CHECKOUT` to this checkout so it bundles this wallet's signer and invoice panel. Use a private disposable workspace (`WALLET_WORK`, mode 0700) containing the server's `EPIC_REGTEST_DIR`. Keep the issuer pairing file private (mode 0600). From this source checkout, with `BSV_DESKTOP_LOAD_DIST` unset, run the following in that workspace environment.
+
+```sh
+npm run build:electron
+EPIC_ISSUER_PAIR_FILE="$EPIC_REGTEST_DIR/Issuer.url" ./node_modules/.bin/electron .
+```
+
+Check for **Local regtest · Test funds only**. Issue an invoice, copy its code to the paired Metanet test window and review the payment there. After credit, compare the transaction ID and balance in the issuer, then restart it with the same workspace and verify the output appears once.
+
+This source-only window uses the normal invoice review and a disposable IndexedDB wallet without a vault. It only connects to the paired regtest service on 127.0.0.1 port 17465. It skips the regular wallet startup, preload, bridge and tray. Keep the directory local and discard the disposable wallet with the test environment.
 
 <br/>
 
@@ -478,14 +664,14 @@ npm run package:linux    # Linux (AppImage, DEB, and RPM)
 ```
 
 Built packages land in `release/` with versioned filenames. For version
-`3.3.1` those names are:
+`4.0.1` those names are:
 
-- `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
-- `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
-- `BSV-Browser-Setup-3.3.1.exe`
-- `BSV-Browser-3.3.1-x86_64.AppImage`
-- `bsv-desktop-electron_3.3.1_amd64.deb`
-- `bsv-desktop-electron-3.3.1.x86_64.rpm`
+- `BSV-Browser-4.0.1-arm64-mac.dmg` and `BSV-Browser-4.0.1-x64-mac.dmg`
+- `BSV-Browser-4.0.1-arm64-mac.zip` and `BSV-Browser-4.0.1-x64-mac.zip`
+- `BSV-Browser-Setup-4.0.1.exe`
+- `BSV-Browser-4.0.1-x86_64.AppImage`
+- `bsv-desktop-electron_4.0.1_amd64.deb`
+- `bsv-desktop-electron-4.0.1.x86_64.rpm`
 
 macOS and Windows names come from `build.artifactName` in `package.json`. The
 Linux deb and rpm names follow the npm package name `bsv-desktop-electron`.
@@ -565,33 +751,26 @@ curl -X POST https://127.0.0.1:2121/isAuthenticated
 
 ### Releasing a new version
 
-`package.json` is version `3.3.1`. The steps below use that version as the
-example; substitute the version you are publishing.
+#### 1. Reserve the next unused version
 
-#### 1. Update the version
+Review the published releases, drafts and tags before changing the version.
+Update both npm files and the changelog in the reviewed branch. The following
+example assumes the change from 4.0.0 to 4.0.1 has already merged.
 
-Edit `package.json`:
+#### 2. Tag the qualified commit
 
-```json
-{
-  "version": "3.3.1"
-}
-```
-
-#### 2. Commit and tag
+On the tested, current `master` commit, push just its version tag.
 
 ```bash
-git add package.json
-git commit -m "Bump version to 3.3.1"
-git tag v3.3.1
-git push origin master --tags
+git tag -a v4.0.1 -m "BSV Browser 4.0.1"
+git push origin v4.0.1
 ```
 
-Pushing a `v*.*.*` tag starts
-[`.github/workflows/release.yml`](.github/workflows/release.yml), which builds
-macOS, Linux, and Windows and uploads the files onto a **draft** GitHub
-release titled `BSV Desktop v<version>`. You can also run that workflow with
-`workflow_dispatch`.
+The [release workflow](.github/workflows/release.yml) accepts a matching tag
+or a manual dispatch on current `master`. It checks the release inventory
+before signing and before creating a new draft. An existing release, draft,
+conflicting tag or moved branch stops the run. Inspect any partial draft
+before retrying. Never delete or overwrite a draft to clear a failed check.
 
 #### 3. Build packages locally
 
@@ -608,16 +787,14 @@ npm run package
 #### 4. Publish the release
 
 1. Go to [GitHub Releases](https://github.com/bsv-blockchain/bsv-desktop/releases)
-2. Open the draft for tag `v3.3.1` (or click **Draft a new release** and select that tag)
-3. Confirm the files from `release/`, named as in [Package](#package):
-   - `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
-   - `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
-   - `BSV-Browser-Setup-3.3.1.exe`
-   - `BSV-Browser-3.3.1-x86_64.AppImage`
-   - `bsv-desktop-electron_3.3.1_amd64.deb`
-   - `bsv-desktop-electron-3.3.1.x86_64.rpm`
-4. Write release notes
-5. Click **Publish release**
+2. Open the workflow draft for `v4.0.1` and verify its commit.
+3. Download the 14 assets into an empty directory. Expect the eight
+   [installers and archives](#package), three updater manifests, the AppImage
+   signature, `SHA256SUMS` and its signature. From the tagged checkout run
+   `node scripts/verify-release-assets.mjs <directory>` and
+   `node scripts/verify-update-metadata.mjs <directory>`. Verify the publisher
+   signatures and test installation and update from the last public version.
+4. Write release notes and publish only after the release checks pass.
 
 #### 5. Update documentation
 

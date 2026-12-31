@@ -20,11 +20,10 @@
  * Pure: everything is passed in, so the order is tested directly (test/autoPayDecision.test.ts).
  */
 import { spendRiskNote, type SiteHistory } from '../../components/permissions/approvalHistory'
-import { buildSpendingBreakdown } from '../../components/SpendingAuthorizationHandler/spendingBreakdown'
+import { buildSpendingBreakdown, LIMIT_REQUEST_DESCRIPTIONS } from '../../components/SpendingAuthorizationHandler/spendingBreakdown'
 import type { AutoApproveReason } from './autoApprovePolicy'
 
-/** The descriptions SpendingAuthorizationList gives its limit requests (SpendingAuthorizationHandler reads the same). */
-export const LIMIT_REQUEST_DESCRIPTIONS: readonly string[] = ['Increase spending limit', 'Create a spending limit']
+export { LIMIT_REQUEST_DESCRIPTIONS }
 
 export type AutoPayReason = 'not-payment' | 'renewal' | 'blocked' | 'paused' | 'first-payment' | 'warning' | 'payment-auth' | Exclude<AutoApproveReason, null>
 
@@ -48,6 +47,7 @@ export interface AutoPayInput {
 export function decideAutoPay (input: AutoPayInput): { pay: boolean; reason: AutoPayReason | null } {
   const no = (reason: AutoPayReason) => ({ pay: false, reason })
   if (!(Number.isSafeInteger(input.satoshis) && input.satoshis > 0)) return no('over-threshold')
+  // Even an itemized payment using a limit description needs a person's review.
   if (input.description && LIMIT_REQUEST_DESCRIPTIONS.includes(input.description)) return no('not-payment')
   if (input.renewal) return no('renewal')
   if (input.blocked) return no('blocked')

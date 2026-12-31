@@ -20,6 +20,18 @@
  * Pure: no React, no i18n. The component turns kinds into words.
  */
 
+/** The wallet's own limit requests have no transaction items. A payment can carry the same description. */
+const INCREASE_LIMIT = 'Increase spending limit'
+const CREATE_LIMIT = 'Create a spending limit'
+export const LIMIT_REQUEST_DESCRIPTIONS: readonly string[] = [INCREASE_LIMIT, CREATE_LIMIT]
+
+export function limitRequestKind (description: unknown, lineItems: unknown): 'increase' | 'create' | null {
+  if (lineItems != null && (!Array.isArray(lineItems) || lineItems.length > 0)) return null
+  if (description === INCREASE_LIMIT) return 'increase'
+  if (description === CREATE_LIMIT) return 'create'
+  return null
+}
+
 export type BreakdownKind = 'output' | 'serviceCharge' | 'appInput' | 'other'
 
 export interface BreakdownRow {
@@ -41,6 +53,17 @@ export interface SpendingBreakdown {
   unexplained: number
 }
 
+// The trial request lists amounts, not scripts. In particular, an extra
+// one-sat output is not proof of change or of a second recipient.
+export function ttnRowLabel (row: BreakdownRow): string | undefined {
+  if (row.kind === 'appInput') return row.description ? 'Input applied · ' + row.description : 'Input applied'
+  if (row.kind === 'other' && !row.description) return 'Unlabeled item'
+  if (row.kind !== 'output') return undefined
+  if (!row.description) return 'Unlabeled output'
+  if (row.description === 'TTN 1Color value' && row.satoshis === 1) return 'Test token output'
+  return undefined
+}
+
 /** Rows shown before "Show all". */
 export const COLLAPSED_ROW_COUNT = 3
 
@@ -51,6 +74,15 @@ const SERVICE_CHARGE = 'Storage service charge'
 
 const isSats = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+/**
+ * The permissions manager adds a typed fee after constructing and funding
+ * the transaction. The live wallet balance then excludes reserved inputs and
+ * may exclude unsigned change. Deducting this payment again is misleading.
+ */
+export function hasReservedInputs (lineItems: unknown): boolean {
+  return Array.isArray(lineItems) && lineItems.some(item => item?.type === 'fee' && isSats(item.satoshis))
+}
 
 const cleanDescription = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined

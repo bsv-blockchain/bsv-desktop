@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>BSV Desktop · EPIC regtest issuer</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --epic-paper: #192338;
+        --epic-text: #eff4ff;
+        --epic-muted: #b2bed2;
+        --epic-accent: #97b5fa;
+        --epic-on-accent: #0f1a2a;
+        --epic-divider: #32425d;
+        --epic-error: #ffadac;
+      }
+      body { background: #0f172a; color: var(--epic-text); font: 16px/1.5 system-ui; margin: 0; }
+      main { max-width: 660px; margin: auto; padding: clamp(18px, 5vw, 40px); }
+      h1 { margin: 4px 0 22px; font-size: 1.7rem; letter-spacing: -0.03em; }
+      .network { color: var(--epic-accent); font-weight: 600; }
+      .summary { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; margin-bottom: 18px; }
+      #receipt { color: var(--epic-muted); }
+      #txid { display: block; color: var(--epic-text); overflow-wrap: anywhere; user-select: all; }
+    </style>
+    <script src="/Issuer.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <div class="network">BSV Desktop · Local regtest · Test funds only</div>
+      <h1>Receive a payment</h1>
+      <div class="summary">Available balance <strong id="balance" aria-live="polite">Checking…</strong></div>
+      <div id="invoice">Opening the paired wallet…</div>
+      <div id="receipt" hidden>Credited transaction <code id="txid"></code></div>
+    </main>
+  </body>
+</html>

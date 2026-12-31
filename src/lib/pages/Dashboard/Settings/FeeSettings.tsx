@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, LinearProgress, Paper, TextField, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import type { FeeSettingsView } from '../../../../global'
+import { amountPaste } from '../../../components/AmountInput'
 import { SkeletonBlock, SkeletonRegion } from '../../../components/Skeleton'
 import LoadFailed from '../LoadFailed'
 
@@ -74,7 +75,7 @@ export default function FeeSettings({ chain, remote, reloadKey = 0 }: Props) {
 
   if (!api) return null
   const parsed = Number(rate)
-  const invalid = !rate.trim() || !Number.isSafeInteger(parsed) || parsed <= 0
+  const invalid = !/^\d+$/.test(rate) || !Number.isSafeInteger(parsed) || parsed <= 0
   const belowFloor = !invalid && view?.floorRate != null && parsed < view.floorRate
   const network = chain === 'main' ? 'Mainnet' : chain === 'ttn' ? 'TeraTestNet' : 'Testnet'
 
@@ -123,11 +124,11 @@ export default function FeeSettings({ chain, remote, reloadKey = 0 }: Props) {
                 id="fee-rate"
                 fullWidth
                 label={t('fees_rate_label')}
-                type="number"
+                type="text"
                 value={rate}
                 disabled={busy}
                 onChange={event => setRate(event.target.value)}
-                inputProps={{ min: Math.max(1, view.floorRate ?? 1), step: 1, inputMode: 'numeric' }}
+                inputProps={{ onPaste: amountPaste(setRate), inputMode: 'numeric' }}
                 error={invalid || belowFloor}
                 helperText={invalid ? t('fees_invalid') : belowFloor ? t('fees_below_floor') : t('fees_units')}
                 sx={{ mb: 2 }}

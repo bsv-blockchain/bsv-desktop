@@ -5,6 +5,7 @@
  */
 import { Utils } from '@bsv/sdk'
 import type { KeptCount, KeptDirectPaymentInfo } from './directPayments'
+import type { PayOutcome } from './payFlow'
 import { validAmount } from './paymentProtocol'
 
 const RETRYING = 'Your wallet is retrying automatically and adds it once it can verify it.'
@@ -23,10 +24,11 @@ export function receivedNotice(r: { amount?: unknown; status?: unknown; requeste
   return { severity: 'warning', text: sats ? `Pending: ${sats}` : 'Payment pending' }
 }
 
-/** What the payer is told after delivering a direct payment, from the payee's acknowledgement. */
-export function payerReceipt(status: 'accepted' | 'received' | 'rejected'): string {
-  if (status === 'accepted') return 'It is in their wallet.'
-  return 'Their wallet received it but has not added it yet. Their wallet is retrying automatically and adds it once it can verify it.'
+// Delivery to the inbox and a live handoff awaiting wallet credit are
+// different states. Neither is an invitation to create a second payment.
+export function pendingReceipt(outcome: Extract<PayOutcome, { kind: 'paid_live' | 'paid_messagebox' }>) {
+  if (outcome.kind === 'paid_messagebox') return 'pay_inbox_pending' as const
+  return outcome.ackStatus === 'accepted' ? undefined : 'pay_credit_pending' as const
 }
 
 /** A kept payment's line in the Payments page's list of payments not yet in the wallet. */

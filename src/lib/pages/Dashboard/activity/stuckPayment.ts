@@ -9,7 +9,7 @@
  *   unprocessed  signed, waiting to be sent                  → Cancel; Send again once it has waited
  *   sending      being sent (a broadcast that didn't get     → Send again once it has waited
  *                through is retried in this state)
- *   unproven     accepted by the network, not in a block yet → Send again once it has waited long
+ *   unproven     recorded by this wallet                     → nothing
  *   completed    in a block                                  → nothing
  *   failed       refused, or cancelled: the money is back    → nothing
  *
@@ -26,12 +26,10 @@
 /** Statuses abortAction accepts: never signed, kept back, or signed but not yet sent. */
 export const CANCELLABLE_STATUSES: readonly string[] = ['unsigned', 'nosend', 'unprocessed']
 
-/** Signed payments that may not have reached the network (or a block) yet, and how long each waits first. */
+/** Signed payments that may not have reached the network yet, and how long each waits first. */
 export const RESEND_AFTER_MS: Readonly<Record<string, number>> = {
   unprocessed: 2 * 60_000,
   sending: 2 * 60_000,
-  // Accepted, so give it a few blocks' time before suggesting it got lost.
-  unproven: 30 * 60_000,
 }
 
 /** The statuses Settings → Troubleshooting lists as needing attention. */

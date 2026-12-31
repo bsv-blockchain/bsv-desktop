@@ -179,33 +179,6 @@ export function createArcadeMonitorOptions(
 }
 
 /**
- * Arcade also answers REJECTED for its own infrastructure failures (a 503 "no
- * available server"). The toolbox reads any REJECTED that carries a reason as
- * terminal, which would fail a transaction that was never judged. bsv-wallet
- * patches the task for the same reason, but there it ignores every REJECTED;
- * here only an infrastructure failure is let through, so a rejection on the
- * transaction's merits still fails it.
- */
-export function isTransientArcadeRejection(event: { txStatus?: string, status?: number, extraInfo?: string }): boolean {
-  if (event?.txStatus !== 'REJECTED') return false
-  const status = Number(event.status)
-  if (Number.isFinite(status) && (status >= 500 || status === 408 || status === 429)) return true
-  return /no available server|service unavailable|temporarily unavailable/i.test(event.extraInfo ?? '')
-}
-
-/** Install {@link isTransientArcadeRejection} on the monitor's ArcadeSSE task. */
-export function tolerateTransientArcadeRejections(monitor: Monitor): boolean {
-  const task = monitor._tasks.find(t => t.name === 'ArcadeSSE') as any
-  if (typeof task?.classifyRejection !== 'function') return false
-  const classify = task.classifyRejection.bind(task)
-  task.classifyRejection = (event: any) =>
-    isTransientArcadeRejection(event)
-      ? { terminal: false, inputConflict: false, reqStatus: 'invalid', reason: 'Arcade reported an infrastructure failure' }
-      : classify(event)
-  return true
-}
-
-/**
  * The SSE client does not reconnect after an error; `monitor.fetchSSEEvents()`
  * reopens a closed stream and does nothing to an open one. bsv-wallet calls it
  * when the app returns to the foreground. A desktop app is never backgrounded,

@@ -4,14 +4,13 @@ import {
   Grid, Box, CircularProgress,
   TextField, InputAdornment
 } from '@mui/material';
-import { FC, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { FC, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { toast } from '../utils/toast'
 import AmountDisplay from './AmountDisplay';
 import { WalletContext } from '../WalletContext';
 import { PermissionToken } from '@bsv/wallet-toolbox-client';
-import { createServices } from '../services/createServices';
 // NOTE: rely on the same exchange-rate provider used by AmountDisplay
-import { useAmountUnit } from './AmountInput';
+import { amountPaste, useAmountUnit } from './AmountInput';
 import AppLogo from './AppLogo';
 import { EmptyState } from './art/EmptyState';
 import { SkeletonBlock, SkeletonRegion } from './Skeleton';
@@ -33,7 +32,7 @@ const SPENDING_CACHE = new Map<string, { auth: PermissionToken | null; spent: nu
 export const SpendingAuthorizationList: FC<Props> = ({
   app,
   limit = 5,
-  onEmptyList = () => { },
+  onEmptyList,
 }) => {
   const { t } = useTranslation();
   const { managers, spendingRequests, activeProfile } = useContext(WalletContext);
@@ -51,21 +50,24 @@ export const SpendingAuthorizationList: FC<Props> = ({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [busy, setBusy] = useState<{ revoke?: boolean; list?: boolean; create?: boolean; waitingForAuth?: boolean; renewLimit?: boolean }>({ list: true });
   const [isEditingLimit, setIsEditingLimit] = useState(false);
-  const [tempLimit, setTempLimit] = useState<string>('');
-  const [originalLimit, setOriginalLimit] = useState<string>('');
+  const [draft, setDraft] = useState<{ raw: string; quote: string } | null>(null);
 
   // --------------------------------------------------------------------------
   //   CURRENCY / UNITS (shared with every other amount input in the app)
   // --------------------------------------------------------------------------
-  const {
-    unit,
-    unitLabel,
-    adornmentLabel,
-    step: inputStep,
-    ratesReady: fiatRatesReady,
-    satsToInput,
-    inputToSats
-  } = useAmountUnit();
+  const { unit, unitLabel, adornmentLabel, ratesReady, quote, parse, invalidHint, decimals } = useAmountUnit();
+  const scope = JSON.stringify([app, activeProfile.id, quote]);
+  const stale = !!draft && scope !== draft.quote;
+  const text = draft && !stale ? draft.raw : '';
+  const limitSats = parse(text, 'limit');
+  const inputError = !ratesReady || stale ? t('amount_quote_changed')
+    : text && limitSats === null ? t(invalidHint, { decimals }) : '';
+  // Never revive a draft if its profile, app, currency or rate changes back.
+  useEffect(() => { if (stale && draft.quote) setDraft({ raw: '', quote: '' }); }, [stale, draft]);
+  const editLimit = (value: string) => {
+    setIsEditingLimit(true);
+    setDraft(value ? { raw: value, quote: scope } : null);
+  };
 
   const inputPlaceholder =
     unit.kind === 'sats' ? t('spending_auth_list_placeholder_sats')
@@ -76,7 +78,6 @@ export const SpendingAuthorizationList: FC<Props> = ({
   //   MISC
   // --------------------------------------------------------------------------
   const cacheKey = app + activeProfile.id;
-  const services = useMemo(() => createServices('main'), []); // keep if other code relies on this instantiation
   const prevRqRef = useRef<number>(spendingRequests.length);
 
   // --------------------------------------------------------------------------
@@ -103,7 +104,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
           setCurrentSpending(0);
           setAuthorizedAmount(0);
           SPENDING_CACHE.delete(cacheKey);
-          onEmptyList();
+          onEmptyList?.();
         }
       } else {
         const auth = auths[0];
@@ -116,7 +117,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
     } catch {
       // Keep a cached authorization on screen if only the refresh failed
       if (!busy.waitingForAuth && !busy.renewLimit && !showedCache) {
-        onEmptyList();
+        onEmptyList?.();
       }
     } finally {
       setBusy(b => ({ ...b, list: false }));
@@ -126,13 +127,10 @@ export const SpendingAuthorizationList: FC<Props> = ({
   // --------------------------------------------------------------------------
   //   MUTATIONS
   // --------------------------------------------------------------------------
-  const createSpendingAuthorization = async (limitValue: number) => {
+  const createSpendingAuthorization = async (sats: number | null) => {
+    if (sats === null) return;
     setBusy(b => ({ ...b, create: true }));
     try {
-      const sats = inputToSats(limitValue);
-      if (Number.isNaN(sats)) {
-        throw new Error("There's no exchange rate for this currency right now. Try again later.");
-      }
       await managers.permissionsManager.ensureSpendingAuthorization({
         originator: app,
         satoshis: sats,
@@ -143,6 +141,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
       await new Promise(res => setTimeout(res, 6000));
       SPENDING_CACHE.delete(cacheKey);
       await refreshAuthorizations();
+      setDraft(null);
       setIsEditingLimit(false);
     } catch (e: unknown) {
       console.error('[SpendingAuthorizationList] Create failed:', e);
@@ -152,7 +151,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
     }
   };
 
-  const revokeAndSetNewLimit = async (limitValue: number) => {
+  const revokeAndSetNewLimit = async (sats: number) => {
     if (!authorization) return;
     setBusy(b => ({ ...b, renewLimit: true }));
     try {
@@ -160,32 +159,27 @@ export const SpendingAuthorizationList: FC<Props> = ({
       SPENDING_CACHE.delete(cacheKey);
       await refreshAuthorizations();
       await new Promise(res => setTimeout(res, 2000));
-      await createSpendingAuthorization(limitValue);
+      await createSpendingAuthorization(sats);
     } catch (e: unknown) {
       console.error('[SpendingAuthorizationList] Update failed:', e);
       toast.error(t('spending_auth_list_update_error'));
     } finally {
       setBusy(b => ({ ...b, renewLimit: false }));
+      setDraft(null);
       setIsEditingLimit(false);
     }
   };
 
-  const updateSpendingAuthorization = async (auth: PermissionToken) => {
-    setBusy(b => ({ ...b, renewLimit: true }));
-    const newLimit = parseFloat(tempLimit);
-
-    // Compare using SAME unit as the input field
-    const currentLimitInInputUnits = satsToInput(authorizedAmount);
-
-    if (newLimit < currentLimitInInputUnits) {
-      await revokeAndSetNewLimit(newLimit);
+  const updateSpendingAuthorization = async () => {
+    // Decide in exact wallet units before revoking anything. Keep that amount across async work.
+    const sats = limitSats;
+    if (!authorization || sats === null || sats === authorizedAmount) return;
+    if (sats < authorizedAmount) {
+      await revokeAndSetNewLimit(sats);
       return;
     }
+    setBusy(b => ({ ...b, renewLimit: true }));
     try {
-      const sats = inputToSats(newLimit);
-      if (Number.isNaN(sats)) {
-        throw new Error("There's no exchange rate for this currency right now. Try again later.");
-      }
       await managers.permissionsManager.ensureSpendingAuthorization({
         originator: app,
         satoshis: sats,
@@ -195,6 +189,7 @@ export const SpendingAuthorizationList: FC<Props> = ({
       await new Promise(res => setTimeout(res, 2300));
       SPENDING_CACHE.delete(cacheKey);
       await refreshAuthorizations();
+      setDraft(null);
       setIsEditingLimit(false);
     } catch (e: unknown) {
       console.error('[SpendingAuthorizationList] Increase failed:', e);
@@ -295,65 +290,25 @@ export const SpendingAuthorizationList: FC<Props> = ({
 
               {/* Current monthly spending limit section */}
               <Box mb={3}>
-                <Box display="flex" alignItems="center" gap={2}>
+                <Box display="flex" alignItems="flex-start" flexWrap="wrap" gap={2}>
                   <TextField
-                  value={isEditingLimit ? tempLimit : ''}
-                  onChange={(e) => {
-                    if (!isEditingLimit) {
-                      setIsEditingLimit(true);
-                      setOriginalLimit('');           // baseline for cancel check
-                    }
-                    setTempLimit(e.target.value);     // don't prefill with current limit
-                  }}
-                  onFocus={() => {
-                    if (!isEditingLimit) {
-                      setIsEditingLimit(true);
-                      setTempLimit('');               // leave empty on focus
-                      setOriginalLimit('');           // so blur-without-change cancels cleanly
-                    }
-                  }}
-                  onBlur={() => {
-                    if (isEditingLimit && tempLimit === originalLimit) {
-                      // user didn't type anything — cancel edit & reset
-                      setIsEditingLimit(false);
-                      setTempLimit('');
-                      setOriginalLimit('');
-                    }
-                  }}
-                  placeholder={
-                    isEditingLimit
-                      ? ''
-                      : t('spending_auth_list_new_limit_placeholder', {
-                          unit: unitLabel
-                        })
-                  }
-                  size="small"
-                  type={isEditingLimit ? 'number' : 'text'}
-                  // The placeholder clears on focus, so the field needs a real name (1.3.1, 3.3.2, 4.1.2).
-                  inputProps={{
-                    'aria-label': t('spending_auth_list_new_limit_placeholder', { unit: unitLabel }),
-                    ...(isEditingLimit ? { min: 0, step: inputStep } : {})
-                  }}
-                  InputProps={
-                    isEditingLimit
-                      ? { startAdornment: <InputAdornment position="start">
-                          {adornmentLabel}
-                        </InputAdornment> }
-                      : undefined
-                  }
-                  sx={{
-                    width: 220,
-                    maxWidth: '100%',
-                    '& input': { cursor: isEditingLimit ? 'text' : 'pointer' },
-                    '& input[type=number]': { MozAppearance: 'textfield' },
-                    '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
-                    '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 }
-                  }}
-                />
-                  {isEditingLimit && tempLimit !== originalLimit && (
+                    value={text}
+                    onChange={e => editLimit(e.target.value)}
+                    onFocus={() => setIsEditingLimit(true)}
+                    onBlur={() => { if (!text) setIsEditingLimit(false); }}
+                    error={!!inputError}
+                    helperText={inputError || undefined}
+                    disabled={!ratesReady}
+                    placeholder={isEditingLimit ? '' : t('spending_auth_list_new_limit_placeholder', { unit: unitLabel })}
+                    size="small"
+                    inputProps={{ onPaste: amountPaste(editLimit), inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal', 'aria-label': t('spending_auth_list_new_limit_placeholder', { unit: unitLabel }) }}
+                    InputProps={isEditingLimit ? { startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment> } : undefined}
+                    sx={{ width: 220, maxWidth: '100%' }}
+                  />
+                  {isEditingLimit && text && (
                     <Button
-                      onClick={() => { updateSpendingAuthorization(authorization!) }}
-                      disabled={busy.renewLimit || !tempLimit || (unit.kind === 'fiat' && !fiatRatesReady)}
+                      onClick={() => void updateSpendingAuthorization()}
+                      disabled={busy.renewLimit || limitSats === null || limitSats === authorizedAmount}
                       size="small"
                       variant="contained"
                       sx={{
@@ -420,29 +375,16 @@ export const SpendingAuthorizationList: FC<Props> = ({
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25, textWrap: 'pretty' }}>{t('spending_row_none')}</Typography>
                 </Box>
               {/* The amount and Save limit as one control: the field's square right edge meets the button. */}
-              <Box display="flex" alignItems="stretch" sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
+              <Box display="flex" alignItems="flex-start" sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
                 <TextField
-                  value={isEditingLimit ? tempLimit : ''}
-                  onChange={(e) => {
-                    if (!isEditingLimit) {
-                      setIsEditingLimit(true);
-                      setTempLimit(e.target.value);
-                      setOriginalLimit('');
-                    } else {
-                      setTempLimit(e.target.value);
-                    }
-                  }}
-                  onFocus={() => {
-                    if (!isEditingLimit) {
-                      setIsEditingLimit(true);
-                      setTempLimit('');
-                      setOriginalLimit('');
-                    }
-                  }}
+                  value={text}
+                  onChange={e => editLimit(e.target.value)}
                   placeholder={inputPlaceholder}
                   size="small"
-                  type="number"
-                  inputProps={{ min: 0, step: inputStep, 'aria-label': inputPlaceholder }}
+                  error={!!inputError}
+                  helperText={inputError || undefined}
+                  disabled={!ratesReady || busy.create}
+                  inputProps={{ onPaste: amountPaste(editLimit), inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal', 'aria-label': inputPlaceholder }}
                   InputProps={{
                     startAdornment: <InputAdornment position="start">{adornmentLabel}</InputAdornment>
                   }}
@@ -453,17 +395,14 @@ export const SpendingAuthorizationList: FC<Props> = ({
                     // Joined to Save limit: square on the right, where the button meets it.
                     '& .MuiOutlinedInput-root': { borderTopRightRadius: 0, borderBottomRightRadius: 0, height: '100%' },
                     '& .MuiOutlinedInput-notchedOutline': { borderTopRightRadius: 0, borderBottomRightRadius: 0 },
-                    '& input[type=number]': { MozAppearance: 'textfield' },
-                    '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
-                    '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 }
                   }}
                 />
                 <Button
                     variant="contained"
-                    onClick={() => createSpendingAuthorization(parseFloat(tempLimit))}
-                    disabled={busy.create || busy.waitingForAuth || !tempLimit || (unit.kind === 'fiat' && !fiatRatesReady)}
+                    onClick={() => void createSpendingAuthorization(limitSats)}
+                    disabled={busy.create || busy.waitingForAuth || limitSats === null}
                     disableElevation
-                    sx={{ borderRadius: '0 10px 10px 0', px: 2.5, fontWeight: 600, flexShrink: 0, minHeight: 40, boxShadow: 'none' }}
+                    sx={{ borderRadius: '0 10px 10px 0', px: 2.5, fontWeight: 600, flexShrink: 0, minHeight: 52, boxShadow: 'none' }}
                   >
                     {busy.create ? (<><CircularProgress size={16} sx={{ mr: 1 }} color="inherit" aria-hidden />{t('spending_auth_list_creating')}</>) : t('spending_auth_list_submit')}
                   </Button>

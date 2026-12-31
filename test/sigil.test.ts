@@ -41,7 +41,9 @@ describe('activity rows: quick actions', () => {
   })
   it('offers the app for an app action, checking for a pending one, copying for a failed one', () => {
     expect(quickActionsFor(tx(0), { counterparty: null, app: { domain: 'a.com', name: 'A' } }, true)).toEqual(['open-app', 'manage-app', 'copy'])
-    expect(quickActionsFor(tx(-5, 'unproven'), person, true)).toEqual(['check-again', 'woc', 'copy'])
+    expect(quickActionsFor(tx(-5, 'sending'), person, true)).toEqual(['check-again', 'woc', 'copy'])
+    expect(quickActionsFor(tx(-5, 'unproven'), person, true)).toEqual(['save-contact', 'woc', 'copy'])
+    expect(quickActionsFor({ ...tx(-5), labels: ['peerpay', 'outbound'] }, person, true)).toEqual(['save-contact', 'woc', 'copy'])
     expect(quickActionsFor(tx(-5, 'failed'), person, true)).toEqual(['copy'])
   })
   it('never offers paying an address it only knows from a lower-cased label, nor the explorer on a local network', () => {

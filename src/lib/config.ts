@@ -3,8 +3,12 @@ import {
   type WalletSettings,
 } from '@bsv/wallet-toolbox-client'
 
-// Default configuration constants
-export const DEFAULT_CHAIN = 'main'
+import { ttnStudioOrigin } from '../../electron/ttnPackage'
+
+// Only the isolated QA builder sets this origin. Greeter warms the manager
+// before the first click, so use the selected chain from the very first read.
+export const DEFAULT_CHAIN = ttnStudioOrigin ? 'ttn' : 'main'
+export const DEFAULT_USE_MESSAGE_BOX = !ttnStudioOrigin
 export const ADMIN_ORIGINATOR = 'admin.com'
 export const DEFAULT_USE_WAB = false
 export { DEFAULT_MESSAGE_BOX_URL as MESSAGEBOX_HOST } from './networkConfig'

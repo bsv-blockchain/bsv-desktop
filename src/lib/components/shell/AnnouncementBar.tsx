@@ -49,7 +49,7 @@ const onBar = {
 
 export default function AnnouncementBar() {
   const { t } = useTranslation()
-  const { activeProfile, useMessageBox, messageBoxUrl, isHostAnointed, anointCurrentHost, anointmentLoading, switchingNetwork, managers, adminOriginator } = useContext(WalletContext)
+  const { activeProfile, useMessageBox, messageBoxUrl, isHostAnointed, registrationPending, anointCurrentHost, anointmentLoading, switchingNetwork, managers, adminOriginator } = useContext(WalletContext)
   const [discoveryDismissed, setDiscoveryDismissed] = useState(() => readFlag(DISCOVERY_DISMISSED_KEY))
   const [busy, setBusy] = useState(false)
   const [learnOpen, setLearnOpen] = useState(false)
@@ -93,12 +93,12 @@ export default function AnnouncementBar() {
     autoLockMinutes,
     autoLockDismissed,
     // Opt-in only: it publishes a public record and costs a network fee, so it is suggested, never done for you.
-    discoveryOff: !!useMessageBox && !!messageBoxUrl && !isHostAnointed && !anointmentLoading,
+    discoveryOff: !!useMessageBox && !!messageBoxUrl && !isHostAnointed && !registrationPending && !anointmentLoading,
     discoveryDismissed,
     tryOut,
     hasFunds,
     appsPaused,
-  }).filter(item => !snoozed.includes(item.id)), [appsPaused, pathname, paymentsWaiting, activeProfile?.id, autoLockMinutes, autoLockDismissed, snoozed, useMessageBox, messageBoxUrl, isHostAnointed, anointmentLoading, discoveryDismissed, tryOut, hasFunds])
+  }).filter(item => !snoozed.includes(item.id)), [appsPaused, pathname, paymentsWaiting, activeProfile?.id, autoLockMinutes, autoLockDismissed, snoozed, useMessageBox, messageBoxUrl, isHostAnointed, registrationPending, anointmentLoading, discoveryDismissed, tryOut, hasFunds])
 
   const current: AttentionItem | undefined = items[Math.min(index, items.length - 1)]
   useEffect(() => { if (index > items.length - 1) setIndex(Math.max(0, items.length - 1)) }, [items.length, index])

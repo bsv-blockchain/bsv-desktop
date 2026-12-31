@@ -40,10 +40,10 @@ describe('disconnect unused apps: what gets revoked', () => {
     expect(result.revoked.map(t => t.txid)).toEqual(['p1'])
   })
 
-  it('falls back to one revocation at a time, carrying on past a failure', async () => {
+  it('does not silently split a request into several paid transactions', async () => {
     const manager = fakeManager({ protocol: [token('p1'), token('p2'), token('p3')] }, { batch: false, failing: new Set(['p2']) })
     const result = await disconnectApp(manager, 'app.example')
-    expect(manager.revokedOne).toEqual(['p1', 'p3'])
+    expect(manager.revokedOne).toEqual([])
     expect(result).toMatchObject({ found: 3, done: false })
   })
 
@@ -57,7 +57,9 @@ describe('disconnect unused apps: what gets revoked', () => {
 
   it('goes app by app and reports progress', async () => {
     const progress: string[] = []
-    const results = await disconnectApps(fakeManager({ protocol: [token('p1')] }), ['a.example', 'b.example'], (finished, total) => progress.push(`${finished}/${total}`))
+    const matching = fakeManager({})
+    matching.listProtocolPermissions = async ({ originator }) => [token('p1', 0, { originator })]
+    const results = await disconnectApps(matching, ['a.example', 'b.example'], (finished, total) => progress.push(`${finished}/${total}`))
     expect(results.map(result => result.domain)).toEqual(['a.example', 'b.example'])
     expect(progress).toEqual(['1/2', '2/2'])
   })

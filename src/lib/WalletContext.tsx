@@ -1,3 +1,4 @@
+import { DebitReview } from './components/DebitReview'
 /**
  * WalletContext — thin React provider wrapping WalletService.
  *
@@ -41,6 +42,8 @@ import type { WalletProfile } from './types/WalletProfile'
 import { clearWalletForHttpRoute } from '../onWalletReady'
 import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './services/appWalletBridge'
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
+import { COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../integrations/color-ttn/bridge'
+import { createColorProvider } from '../../integrations/color-ttn/provider'
 import { updateRecentApp } from './pages/Dashboard/Apps/getApps'
 import { defaultNetworkSettingsMap, type NetworkSettings, type NetworkSettingsMap, type WalletNetwork } from './networkConfig'
 import { isBlockedNow, setBlockedAppsScope } from './components/permissions/blockedApps'
@@ -250,6 +253,7 @@ export interface WalletContextValue {
   updatePermissionsConfig: (config: PermissionsConfig) => Promise<void>;
   peerPayClient: PeerPayClient | null;
   isHostAnointed: boolean;
+  registrationPending: boolean;
   anointedHosts: AdvertisementToken[];
   anointmentLoading: boolean;
   anointCurrentHost: () => Promise<void>;
@@ -330,6 +334,7 @@ export const WalletContext = createContext<WalletContextValue>({
   updatePermissionsConfig: async () => {},
   peerPayClient: null,
   isHostAnointed: false,
+  registrationPending: false,
   anointedHosts: [],
   anointmentLoading: false,
   anointCurrentHost: async () => {},
@@ -389,9 +394,12 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   // differ (e.g. spends with different amounts) are never merged.
   const registerPermissionPromptHandler = useCallback((id: string, handler: PermissionPromptHandler) => {
     const pending = new Map<string, Promise<boolean>>()
-    const deduped: PermissionPromptHandler = (app, message) => {
+    const deduped: PermissionPromptHandler = (app, message, signal) => {
       // A blocked app (Settings → Blocked apps) is refused without a prompt.
-      if (isBlockedNow(app)) return Promise.resolve(false)
+      if (isBlockedNow(app) || signal?.aborted) return Promise.resolve(false)
+      // 1Color coalesces inventory reads within its own wallet. Never join
+      // separate spends or prompts that belong to different wallet sessions.
+      if (signal) return handler(app, message, signal)
       const key = `${app}\u0000${message}`
       let prompt = pending.get(key)
       if (prompt === undefined) {
@@ -480,7 +488,20 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
       const permissionsManager = current.managers.permissionsManager
       const profile = current.activeProfile
       if (!permissionsManager || !profile?.id) throw new Error('The wallet is not ready for app requests.')
-      interceptorWallet = new RequestInterceptorWallet(permissionsManager, Utils.toBase64(profile.id), updateRecentAppWrapper)
+      const args = [permissionsManager, Utils.toBase64(profile.id), updateRecentAppWrapper] as const
+      if (colorTrial && isTtnColorBridgeEnabled(current.selectedNetwork) && !current.useRemoteStorage) {
+        const { TtnColorAppWallet } = await import('../../integrations/color-ttn/appWallet')
+        const active = () => svc.selectedNetwork === 'ttn' && !svc.useRemoteStorage && isAppWalletSnapshotCurrent(svc, current)
+        if (!active()) throw new Error('The TTN profile changed while connecting apps.')
+        interceptorWallet = new TtnColorAppWallet({
+          identityKey: profile.identityKey,
+          active,
+          guard: window.electronAPI.colorGuard,
+          provider: createColorProvider(COLOR_TTN_BRIDGE)
+        }, ...args)
+      } else {
+        interceptorWallet = new RequestInterceptorWallet(...args)
+      }
       await onWalletReady(interceptorWallet)
       if (!isAppWalletSnapshotCurrent(svc, current)) {
         throw new Error('The wallet changed while reconnecting apps. Try again when it is ready.')
@@ -519,6 +540,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   return (
     <WalletContext.Provider value={contextValue}>
       {children}
+      <DebitReview manager={appWalletReady && !walletServiceValues.switchingNetwork ? managers.permissionsManager : undefined} chain={walletServiceValues.chain} />
       <PermissionPromptHost>
         <EcpmPrompt session={svc.permissionQueue.ecpmSession} onFocusRequested={approvalFocusRequested} />
         {permissionModuleRegistry.map(module => {

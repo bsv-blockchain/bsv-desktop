@@ -385,33 +385,8 @@ const ProtocolPermissionList: React.FC<ProtocolPermissionListProps> = ({
     try {
       setDialogLoading(true);
 
-      if ('permissions' in toRevoke) {
-        console.log('revoking group', toRevoke)
-        // Revoke permissions sequentially to avoid overwhelming the service
-        const results = [];
-        for (const perm of toRevoke.permissions) {
-          try {
-            console.log('revoking individual permission in group:', perm.txid)
-            await managers.permissionsManager.revokePermission(perm);
-            console.log('successfully revoked:', perm.txid)
-            results.push({ success: true, permission: perm });
-            revokedPermissions.push(perm);
-          } catch (error) {
-            console.error('failed to revoke permission:', perm.txid, error);
-            results.push({ success: false, permission: perm, error });
-            // Continue with other permissions even if one fails
-          }
-        }
-
-        const failed = results.filter(r => !r.success);
-        if (failed.length > 0) {
-          console.warn(`${failed.length} out of ${results.length} permissions failed to revoke`);
-        }
-      } else {
-        console.log('revoking single permission', toRevoke)
-        await managers.permissionsManager.revokePermission(toRevoke);
-        revokedPermissions.push(toRevoke);
-      }
+      const selected = 'permissions' in toRevoke ? toRevoke.permissions : [toRevoke]
+      revokedPermissions.push(...await managers.permissionsManager.revokePermissions(selected))
 
       // Optimistically update the UI by removing revoked permissions
       updateUIAfterRevoke(revokedPermissions);

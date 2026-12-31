@@ -54,6 +54,13 @@ describe('approvals', () => {
     expect([...answered.ids]).toEqual(['p1'])
   })
 
+  it.each(['Create a spending limit', 'Increase spending limit'])('announces an itemized "%s" as a payment', description => {
+    const request = { requestID: '1', originator: 'market.app', authorizationAmount: 500, description }
+    const lineItems = [{ type: 'output', satoshis: 495 }, { type: 'fee', satoshis: 5 }]
+    expect(approvalNotice({ kind: 'spending', request: { ...request, lineItems } }, sats).body.key).toBe('notify_approval_spend')
+    expect(approvalNotice({ kind: 'spending', request: { ...request, lineItems: [] } }, sats).body.key).toBe('notify_approval_limit')
+  })
+
   it('names the app and what it asks for', () => {
     const text = (n: OsNotice) => [n.body.key, n.body.params]
     expect(text(approvalNotice({ kind: 'spending', request: { requestID: '1', originator: 'https://market.app', authorizationAmount: 2000 } }, sats)))

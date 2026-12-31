@@ -22,6 +22,7 @@ import {
 
 import { WalletContext } from '../../WalletContext'
 import { beginUserWalletOperation } from '../../services/httpBridgeSession'
+import { isTtnMessageBox } from '../../networkConfig'
 import { MESSAGEBOX_HOST } from '../../config'
 import BottomSheet from '../BottomSheet'
 import { useSubmitShortcut } from '../shell/useSubmitShortcut'
@@ -42,11 +43,13 @@ const STATUS_WAIT_MS = 10_000
 export default function MessageBoxConfig({ showTitle = true, embedded = false, reloadKey = 0 }: MessageBoxConfigProps) {
   const { t } = useTranslation()
   const {
+    chain,
     useMessageBox,
     messageBoxUrl,
     updateMessageBoxUrl,
     removeMessageBoxUrl,
     isHostAnointed,
+    registrationPending,
     anointedHosts,
     anointmentLoading,
     anointCurrentHost,
@@ -97,7 +100,9 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
     }
   }
 
+  const ttnHostMissing = chain === 'ttn' && !isTtnMessageBox(newMessageBoxUrl)
   const handleSetupMessageBox = async () => {
+    if (ttnHostMissing) return
     await mutate(async () => {
       await updateMessageBoxUrl(newMessageBoxUrl.trim())
       setShowMessageBoxDialog(false)
@@ -142,6 +147,7 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
                 py: 1,
                 borderRadius: 1,
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 1
@@ -149,7 +155,7 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
                 <Typography component="span" variant="body2" sx={{ fontFamily: theme => theme.fonts.mono }}>{messageBoxUrl}</Typography>
                 {statusKnown ? (
                   <Chip
-                    label={isHostAnointed ? t('msgbox_anointed') : t('msgbox_not_anointed')}
+                    label={isHostAnointed ? t('msgbox_anointed') : registrationPending ? t('activity_v2_filter_pending') : t('msgbox_not_anointed')}
                     color={isHostAnointed ? "success" : "warning"}
                     size="small"
                   />
@@ -165,12 +171,16 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
               </SkeletonRegion>
             )}
             {statusKnown && !isHostAnointed && (
-              <Alert severity="warning" sx={{ mt: 1 }}
-                action={<Button variant="contained" size="small" onClick={handleAnointHost} disabled={mutationBusy} sx={{ borderRadius: 999, px: 2, whiteSpace: 'nowrap' }}
+              <Alert severity={registrationPending ? 'info' : 'warning'} sx={{
+                mt: 1, flexWrap: 'wrap', alignItems: 'center',
+                '& .MuiAlert-message': { flex: '1 1 12rem', overflowWrap: 'anywhere' },
+                '& .MuiAlert-action': { p: 0, m: 0, ml: 'auto' }
+              }}
+                action={<Button variant="contained" size="small" onClick={registrationPending ? () => void mutate(checkAnointmentStatus) : handleAnointHost} disabled={mutationBusy} sx={{ borderRadius: 999, px: 2, minHeight: 44 }}
                   startIcon={anointmentLoading ? <CircularProgress size={16} color="inherit" aria-hidden /> : null}>
-                  {anointmentLoading ? t('msgbox_anointing') : t('msgbox_anoint_button')}
+                  {registrationPending ? t('header_refresh') : anointmentLoading ? t('msgbox_anointing') : t('msgbox_anoint_button')}
                 </Button>}>
-                <Typography variant="body2" sx={{ textWrap: 'pretty' }}>{t('msgbox_not_anointed_short')}</Typography>
+                <Typography variant="body2" sx={{ textWrap: 'pretty' }}>{registrationPending ? t('msgbox_registration_pending') : t('msgbox_not_anointed_short')}</Typography>
               </Alert>
             )}
 
@@ -273,7 +283,7 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
             sx={{ flex: 1 }}
             onClick={handleSetupMessageBox}
             variant="contained"
-            disabled={mutationBusy}
+            disabled={mutationBusy || ttnHostMissing}
             aria-keyshortcuts={submitKeyShortcuts()}
           >
             {messageBoxLoading ? t('msgbox_saving') : t('msgbox_save')}
@@ -290,8 +300,9 @@ export default function MessageBoxConfig({ showTitle = true, embedded = false, r
           <TextField
             fullWidth
             label={t('msgbox_url_field_label')}
-            placeholder={MESSAGEBOX_HOST}
-            helperText={`Leave empty to use ${MESSAGEBOX_HOST}`}
+            placeholder={chain === 'ttn' ? 'https://' : MESSAGEBOX_HOST}
+            error={ttnHostMissing && !!newMessageBoxUrl}
+            helperText={chain === 'ttn' ? t('msgbox_ttn_address') : `Leave empty to use ${MESSAGEBOX_HOST}`}
             value={newMessageBoxUrl}
             onChange={(e) => setNewMessageBoxUrl(e.target.value)}
             disabled={mutationBusy}

@@ -1,5 +1,5 @@
 import { Link as RouterLink } from 'react-router-dom'
-import { useState, useContext, useEffect } from 'react'
+import { useState, useContext, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Typography,
@@ -27,6 +27,7 @@ import MessageBoxConfig from '../../../components/MessageBoxConfig/index.tsx'
 import DirectPayConfig from '../../../components/DirectPayConfig/index.tsx'
 import WalletDiagnosis from './WalletDiagnosis.tsx'
 import FeeSettings from './FeeSettings.tsx'
+import { BackupUnavailableError } from '../../../services/backupStorage'
 import { beginUserWalletOperation } from '../../../services/httpBridgeSession'
 import { EmptyState } from '../../../components/art/EmptyState'
 import { StorageArt } from '../../../components/art/StorageArt'
@@ -36,6 +37,7 @@ import { useSubmitShortcut } from '../../../components/shell/useSubmitShortcut'
 import SubmitHint, { submitKeyShortcuts } from '../SubmitHint'
 import DeveloperSettings from './DeveloperSettings'
 import { useFocusTarget } from './useFocusTarget'
+import { focusRing } from './settingsRows'
 /** Errors that mean the storage server couldn't be reached at all, rather than a reason it gave. */
 const UNREACHABLE_ERROR = /network ?error|failed to fetch|fetch failed|load failed|ERR_NAME_NOT_RESOLVED|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i
 
@@ -71,13 +73,12 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
   const [backupLoading, setBackupLoading] = useState(false)
   /** Why the last add failed, shown in the sheet (the toast only says that it failed). */
   const [addBackupError, setAddBackupError] = useState('')
-  const [syncLoading, setSyncLoading] = useState(false)
 
-  // Sync progress state
   const [showSyncProgress, setShowSyncProgress] = useState(false)
-  const [syncProgressLogs, setSyncProgressLogs] = useState<string[]>([])
-  const [syncComplete, setSyncComplete] = useState(false)
-  const [syncError, setSyncError] = useState('')
+  const [syncState, setSyncState] = useState<'busy' | 'complete' | 'retry' | 'reopen' | 'review'>('complete')
+  const [switchingPrimary, setSwitchingPrimary] = useState(false)
+  const syncLoading = syncState === 'busy'
+  const syncTrigger = useRef<HTMLElement | null>(null)
 
   // Permissions configuration state
   const [localPermissionsConfig, setLocalPermissionsConfig] = useState(permissionsConfig)
@@ -128,64 +129,27 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
     }
   }
 
-  const handleMakePrimary = async (target: string) => {
-    setSyncError('');
-    setSyncProgressLogs([]);
-    setSyncComplete(false);
-    setShowSyncProgress(true);
-    setBackupLoading(true);
-    const progressCallback = (message: string) => {
-      for (const line of message.split('\n')) {
-        if (line.trim()) setSyncProgressLogs((prev) => [...prev, line]);
-      }
-    };
+  const syncStorage = async (target?: string) => {
+    if (syncLoading || backupLoading) return
+    if (!showSyncProgress) syncTrigger.current = document.activeElement as HTMLElement
+    setSwitchingPrimary(target !== undefined)
+    setSyncState('busy')
+    setShowSyncProgress(true)
     let release: (() => void) | undefined
     try {
       release = beginUserWalletOperation()
-      await setPrimaryStorage(target, progressCallback);
-    } catch (e: any) {
-      console.error('[Settings] setPrimaryStorage failed:', e);
-      setSyncError(e?.message || 'Couldn\'t switch primary storage. Try again.');
-    } finally {
-      // Mark complete regardless of outcome so the dialog button flips from Cancel to Close.
-      release?.()
-      setSyncComplete(true);
-      setBackupLoading(false);
-    }
-  }
-
-  const handleSyncBackupStorage = async () => {
-    // Reset state
-    setSyncError('');
-    setSyncProgressLogs([]);
-    setSyncComplete(false);
-    setShowSyncProgress(true);
-    setSyncLoading(true);
-
-    // Progress callback to capture log messages
-    const progressCallback = (message: string) => {
-      const lines = message.split('\n');
-      for (const line of lines) {
-        if (line.trim()) {
-          setSyncProgressLogs((prev) => [...prev, line]);
-        }
-      }
-    };
-
-    let release: (() => void) | undefined
-    try {
-      release = beginUserWalletOperation()
-      await syncBackupStorage(progressCallback);
-      toast.success(t('sync_backup_success'));
-    } catch (e: any) {
-      console.error('Sync error:', e);
-      setSyncError(e?.message || String(e));
-      console.error('[AdvancedSettings] Sync failed:', e);
-      toast.error(t('sync_backup_error'));
+      if (target !== undefined) await setPrimaryStorage(target)
+      else await syncBackupStorage()
+      setSyncState('complete')
+    } catch (error) {
+      // A missing provider needs a fresh session. Never replay a primary switch
+      // or display transport details as wallet instructions.
+      const message = error instanceof Error ? error.message : String(error)
+      if (error instanceof BackupUnavailableError) setSyncState('reopen')
+      else if (UNREACHABLE_ERROR.test(message)) setSyncState(target === undefined ? 'retry' : 'reopen')
+      else setSyncState('review')
     } finally {
       release?.()
-      setSyncComplete(true);
-      setSyncLoading(false);
     }
   }
 
@@ -219,8 +183,8 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
   // first when one of their switches is asked for.
   useFocusTarget({ ready: pageLoaded, reveal: anchor => { if (anchor.startsWith('perm-')) setPermissionsExpanded(true) } })
   usePageCommands('advanced-settings', wallet ? [
-    { id: 'advanced.add-backup', title: t('cmd_advanced_add_backup'), section: 'page', icon: AddIcon, keywords: ['storage', 'backup'], perform: () => setShowBackupDialog(true) },
-    ...(backupStorageUrls.length > 0 ? [{ id: 'advanced.sync-backups', title: t('cmd_advanced_sync_backups'), section: 'page', icon: SyncOutlineIcon, keywords: ['storage', 'backup'], perform: () => { if (!syncLoading && !backupLoading) void handleSyncBackupStorage() } } satisfies Command] : []),
+    { id: 'advanced.add-backup', title: t('cmd_advanced_add_backup'), section: 'page', icon: AddIcon, keywords: ['storage', 'backup'], perform: () => { if (!syncLoading && !backupLoading) setShowBackupDialog(true) } },
+    ...(backupStorageUrls.length > 0 ? [{ id: 'advanced.sync-backups', title: t('cmd_advanced_sync_backups'), section: 'page', icon: SyncOutlineIcon, keywords: ['storage', 'backup'], perform: () => { if (!syncLoading && !backupLoading) void syncStorage() } } satisfies Command] : []),
   ] : [
     { id: 'advanced.fees', title: t('cmd_advanced_fees'), section: 'page', icon: CashOutlineIcon, keywords: ['fee rate', 'network fee'], perform: () => focusSection('fee-settings-heading') },
   ], [t, wallet, backupStorageUrls.length, syncLoading, backupLoading])
@@ -264,7 +228,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
         <MessageBoxConfig reloadKey={reloadKey} />
       </Box>
 
-      <Paper component="section" aria-labelledby="backup-storage-heading" elevation={0} sx={{ p: 3, mb: 4, bgcolor: 'background.paper', borderRadius: 4 }}>
+      <Paper component="section" aria-labelledby="backup-storage-heading" elevation={0} sx={{ '& .MuiButton-root.Mui-focusVisible': focusRing, p: 3, mb: 4, bgcolor: 'background.paper', borderRadius: 4 }}>
         <Typography id="backup-storage-heading" variant="h4" component="h2" sx={{ mb: 1 }}>
           {t('backup_storage_section_title')}
         </Typography>
@@ -280,7 +244,7 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
               {useRemoteStorage ? <CloudOutlineIcon sx={{ fontSize: 19 }} /> : <LaptopOutlineIcon sx={{ fontSize: 19 }} />}
             </Box>
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="subtitle2">{useRemoteStorage ? (() => { try { return new URL(storageUrl).host } catch { return storageUrl } })() : t('backup_storage_this_computer')}</Typography>
+              <Typography variant="subtitle2" sx={{ overflowWrap: 'anywhere' }}>{useRemoteStorage ? (() => { try { return new URL(storageUrl).host } catch { return storageUrl } })() : t('backup_storage_this_computer')}</Typography>
               <Typography variant="caption" color="text.secondary" noWrap title={useRemoteStorage ? storageUrl : undefined} sx={{ display: 'block', fontFamily: theme => useRemoteStorage ? theme.fonts.mono : 'inherit' }}>{useRemoteStorage ? storageUrl : t('backup_storage_this_computer_hint')}</Typography>
             </Box>
             <Box component="span" sx={{ typography: 'caption', fontWeight: 600, px: 1, py: 0.25, borderRadius: 999, bgcolor: theme => theme.tokens.fillSecondary, flexShrink: 0 }}>{t('backup_storage_primary')}</Box>
@@ -320,11 +284,10 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
                       {url === 'LOCAL_STORAGE' ? t('backup_storage_local_electron') : url}
                     </Box>
                     <Button
-                      variant="contained"
-                      color="primary"
+                      variant="outlined"
                       size="small"
-                      onClick={() => handleMakePrimary(url)}
-                      disabled={backupLoading}
+                      onClick={() => syncStorage(url)}
+                      disabled={backupLoading || syncLoading}
                       aria-label={t('a11y_settings_make_primary_named', { action: t('backup_storage_make_primary_button'), name: url === 'LOCAL_STORAGE' ? t('backup_storage_local_electron') : url })}
                     >
                       {t('backup_storage_make_primary_button')}
@@ -332,9 +295,13 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
                     <Button
                       variant="outlined"
                       color="error"
+                      sx={{ '&&.MuiButton-colorError': {
+                        color: theme => theme.palette.mode === 'light' ? theme.palette.error.dark : theme.palette.error.light,
+                        '&:hover': { color: 'text.primary' }
+                      } }}
                       size="small"
                       onClick={() => handleRemoveBackupStorage(url)}
-                      disabled={backupLoading}
+                      disabled={backupLoading || syncLoading}
                       aria-label={t('a11y_settings_remove_backup_named', { action: t('backup_storage_remove_button'), name: url === 'LOCAL_STORAGE' ? t('backup_storage_local_electron') : url })}
                     >
                       {t('backup_storage_remove_button')}
@@ -349,17 +316,17 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 1 }}>
             <Button
               id="backup-storage-add"
-              variant="contained"
+              variant={backupStorageUrls.length ? 'outlined' : 'contained'}
               onClick={() => setShowBackupDialog(true)}
-              disabled={backupLoading}
+              disabled={backupLoading || syncLoading}
             >
               {t('backup_storage_add_button')}
             </Button>
             {backupStorageUrls.length > 0 && (
               <Button
                 id="backup-storage-sync"
-                variant="outlined"
-                onClick={handleSyncBackupStorage}
+                variant="contained"
+                onClick={() => syncStorage()}
                 disabled={syncLoading || backupLoading}
               >
                 {syncLoading ? t('backup_storage_sync_syncing') : t('backup_storage_sync_button')}
@@ -429,63 +396,37 @@ const AdvancedSettings = ({ part = 'device' }: { part?: AdvancedSettingsPart }) 
       <BottomSheet
         open={showSyncProgress}
         onClose={() => setShowSyncProgress(false)}
-        busy={syncLoading || backupLoading}
-        width="md"
-        title={t('sync_progress_dialog_title')}
-        actions={
+        hideClose
+        busy={syncLoading}
+        title={switchingPrimary ? t('backup_storage_make_primary_button') : t('backup_storage_sync_button')}
+        DialogProps={{ sx: { '& .MuiButton-root.Mui-focusVisible': focusRing }, TransitionProps: { onExited: () => {
+          const trigger = syncTrigger.current
+          if (trigger?.isConnected && trigger !== document.body) trigger.focus()
+          else document.getElementById('backup-storage-sync')?.focus()
+        } } }}
+        actions={!syncLoading && <>
           <Button
             onClick={() => setShowSyncProgress(false)}
-            disabled={syncLoading || backupLoading}
-            variant="contained"
+            variant={syncState === 'retry' ? 'outlined' : 'contained'}
           >
-            {syncComplete ? t('sync_progress_close_button') : t('sync_progress_cancel_button')}
+            {t('sync_progress_close_button')}
           </Button>
-        }
+          {syncState === 'retry' && (
+            <Button variant="contained" onClick={() => syncStorage()}>{t('try_again')}</Button>
+          )}
+        </>}
       >
-          {syncError && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {syncError}
-            </Alert>
-          )}
-          <Box
-            role="log"
-            aria-live="polite"
-            aria-label={t('sync_progress_dialog_title')}
-            tabIndex={0}
-            sx={{
-              width: '100%',
-              boxSizing: 'border-box',
-              maxHeight: 400,
-              overflowY: 'auto',
-              whiteSpace: 'pre-wrap',
-              typography: 'caption',
-              fontFamily: theme => theme.fonts.mono,
-              bgcolor: 'action.hover',
-              p: 2,
-              borderRadius: 1
-            }}
-          >
-            {syncProgressLogs.length === 0 && !syncComplete && (
-              <Typography variant="body2" color="textSecondary">
-                {t('sync_progress_initializing')}
-              </Typography>
-            )}
-            {syncProgressLogs.map((log, index) => (
-              <Box key={index} sx={{ mb: 0.5 }}>
-                {log}
-              </Box>
-            ))}
-            {syncComplete && syncProgressLogs.length === 0 && !syncError && (
-              <Typography variant="body2" color="success.main" role="status">
-                {t('sync_progress_complete')}
-              </Typography>
-            )}
-          </Box>
-          {(syncLoading || backupLoading) && (
-            <Box sx={{ mt: 2 }}>
-              <LinearProgress aria-label={t('sync_progress_dialog_title')} />
-            </Box>
-          )}
+        {syncState === 'busy' && <LinearProgress aria-label={t('sync_progress_dialog_title')} />}
+        {syncState === 'complete' && (
+          <Typography role="status" sx={{ textAlign: 'center' }}>
+            {switchingPrimary ? t('backup_primary_complete') : t('sync_backup_success')}
+          </Typography>
+        )}
+        {syncState === 'review' && <Alert severity="error">{t('sync_backup_review')}</Alert>}
+        {syncState === 'retry' && <Alert severity="error">{t('sync_backup_error')}</Alert>}
+        {syncState === 'reopen' && (
+          <Alert severity="error">{switchingPrimary ? t('backup_primary_reopen') : t('sync_backup_reopen')}</Alert>
+        )}
       </BottomSheet>
 
       <Paper component="section" aria-labelledby="permissions-settings-heading" elevation={0} sx={{ p: 3, mb: 4, bgcolor: 'background.paper', borderRadius: 4 }}>

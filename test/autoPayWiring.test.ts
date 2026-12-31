@@ -96,6 +96,15 @@ describe('auto-pay wiring', () => {
     expect(queued(queue)).toEqual(['s2'])
   })
 
+  it.each(['Create a spending limit', 'Increase spending limit'])('asks before paying an itemized "%s"', async reason => {
+    const { queue } = build()
+    const lineItems = [{ type: 'output', satoshis: 495 }, { type: 'fee', satoshis: 5 }]
+    await queue.spendingAuthorizationCallback(pay('p1', 500, { reason, spending: { satoshis: 500, lineItems } }))
+    await flush()
+    expect(queued(queue)).toEqual(['p1'])
+    expect(grants()).toEqual([])
+  })
+
   it('never answers a monthly limit request, or a renewal', async () => {
     const { queue } = build()
     await queue.spendingAuthorizationCallback(pay('l1', 500, { reason: 'Increase spending limit' }))

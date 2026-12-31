@@ -1,4 +1,4 @@
-import { FC, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { FC, ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box, ButtonBase, InputAdornment, TextField, TextFieldProps, Typography } from '@mui/material'
 import { visuallyHidden } from '@mui/utils'
 import { useTranslation } from 'react-i18next'
@@ -18,6 +18,41 @@ export type AmountUnit =
   | { kind: 'fiat'; code: 'USD' | 'EUR' | 'GBP' }
 
 const SATS_PER_BSV = 1e8
+
+// A single-line input can drop CR/LF on paste and join two amounts into one.
+// Keep a visible separator so the normal invalid-entry feedback applies.
+export function amountPaste (edit: (value: string) => void) {
+  return (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const raw = event.clipboardData.getData('text/plain')
+    if (!/[\r\n]/.test(raw)) return
+    event.preventDefault()
+    const { value, selectionStart, selectionEnd } = event.currentTarget
+    edit(value.slice(0, selectionStart ?? 0) + raw.replace(/\r\n?|\n/g, ' ') + value.slice(selectionEnd ?? value.length))
+  }
+}
+
+// Floor a monthly cap only after exact decimal multiplication. Floating point
+// would turn 0.29 × 100 into 28.999… and rounding up could exceed the cap.
+function fiatCapSats (whole: string, fraction: string, rate: number) {
+  const cents = BigInt(whole + fraction.padEnd(2, '0'))
+  const [mantissa, exponent = '0'] = String(rate).split('e')
+  const [integer, decimal = ''] = mantissa.split('.')
+  const product = cents * BigInt(integer + decimal)
+  const scale = 2 + decimal.length - Number(exponent)
+  return Number(scale >= 0 ? product / 10n ** BigInt(scale) : product * 10n ** BigInt(-scale))
+}
+
+// Validate the whole string before converting. Number inputs discard punctuation on
+// some platforms, so validating their already-normalized value is too late.
+export function parseAmountSats(raw: string, unit: AmountUnit, satsPerUnit: number, mode: 'payment' | 'limit' = 'payment'): number | null {
+  const pattern = unit.kind === 'sats' ? /^\d+$/ : unit.kind === 'bsv' ? /^\d+(?:\.\d{1,8})?$/ : /^\d+(?:\.\d{1,2})?$/
+  if (!pattern.test(raw) || !Number.isFinite(satsPerUnit) || satsPerUnit <= 0) return null
+  const [whole, fraction = ''] = raw.split('.')
+  const sats = unit.kind === 'sats' ? Number(raw)
+    : unit.kind === 'bsv' ? Number(whole) * SATS_PER_BSV + Number(fraction.padEnd(8, '0'))
+      : mode === 'limit' ? fiatCapSats(whole, fraction, satsPerUnit) : Math.round(Number(raw) * satsPerUnit)
+  return Number.isSafeInteger(sats) && sats > 0 && sats <= 21_000_000 * SATS_PER_BSV ? sats : null
+}
 
 const UNIT_SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', GBP: '£' }
 
@@ -70,53 +105,27 @@ export const useAmountUnit = (override?: AmountUnit | null) => {
         : UNIT_SYMBOLS[unit.code] ?? unit.code
 
   const decimals = unit.kind === 'sats' ? 0 : unit.kind === 'bsv' ? 8 : 2
-  const step = unit.kind === 'sats' ? 1 : unit.kind === 'bsv' ? 0.00000001 : 0.01
   const placeholder = unit.kind === 'sats' ? '0' : unit.kind === 'bsv' ? '0.00000000' : '0.00'
 
-  const ratesReady =
-    unit.kind !== 'fiat' ? true
-      : unit.code === 'USD' ? !!satoshisPerUSD
-        : unit.code === 'EUR' ? (!!satoshisPerUSD && !!eurPerUSD)
-          : unit.code === 'GBP' ? (!!satoshisPerUSD && !!gbpPerUSD)
-            : false
-
-  /** satoshis -> the unit the user types in */
-  const satsToInput = useCallback((sats: number): number => {
-    if (!Number.isFinite(sats)) return NaN
-    if (unit.kind === 'sats') return sats
-    if (unit.kind === 'bsv') return sats / SATS_PER_BSV
-
-    if (!satoshisPerUSD) return NaN
-    const usd = sats / satoshisPerUSD
-    if (unit.code === 'USD') return usd
-    if (unit.code === 'EUR') return eurPerUSD ? usd * eurPerUSD : NaN
-    if (unit.code === 'GBP') return gbpPerUSD ? usd * gbpPerUSD : NaN
-    return NaN
-  }, [unit, satoshisPerUSD, eurPerUSD, gbpPerUSD])
-
-  /** the unit the user types in -> satoshis */
-  const inputToSats = useCallback((amount: number): number => {
-    if (!Number.isFinite(amount)) return NaN
-    if (unit.kind === 'sats') return Math.round(amount)
-    if (unit.kind === 'bsv') return Math.round(amount * SATS_PER_BSV)
-
-    if (!satoshisPerUSD) return NaN
-    let usd = amount
-    if (unit.code === 'EUR') {
-      if (!eurPerUSD) return NaN
-      usd = amount / eurPerUSD
-    } else if (unit.code === 'GBP') {
-      if (!gbpPerUSD) return NaN
-      usd = amount / gbpPerUSD
-    }
-    return Math.round(usd * satoshisPerUSD)
-  }, [unit, satoshisPerUSD, eurPerUSD, gbpPerUSD])
+  const exchange = unit.kind !== 'fiat' || unit.code === 'USD' ? 1 : unit.code === 'EUR' ? eurPerUSD : gbpPerUSD
+  const satsPerUnit = unit.kind === 'sats' ? 1 : unit.kind === 'bsv' ? SATS_PER_BSV
+    : Number.isFinite(satoshisPerUSD) && Number.isFinite(exchange) && exchange > 0 ? satoshisPerUSD / exchange : NaN
+  const ratesReady = Number.isFinite(satsPerUnit) && satsPerUnit > 0
+  const quote = unitLabel + ':' + satsPerUnit
+  const satsToInput = useCallback((sats: number) => ratesReady ? sats / satsPerUnit : NaN, [ratesReady, satsPerUnit])
+  const parse = (raw: string, mode: 'payment' | 'limit' = 'payment') => parseAmountSats(raw, unit, satsPerUnit, mode)
+  const invalidHint = unit.kind === 'sats' ? 'fees_invalid' : 'amount_decimal_hint'
 
   /** satoshis -> the string to seed the input field with */
   const formatForInput = useCallback((sats: number): string => {
     const value = satsToInput(sats)
     if (!Number.isFinite(value)) return ''
-    if (unit.kind === 'sats') return String(Math.round(value))
+    if (unit.kind === 'sats') return String(value)
+    if (unit.kind === 'bsv') {
+      const whole = Math.floor(sats / SATS_PER_BSV)
+      const fraction = String(sats % SATS_PER_BSV).padStart(8, '0').replace(/0+$/, '')
+      return fraction ? whole + '.' + fraction : String(whole)
+    }
     // Trim trailing zeros so 0.50000000 reads as 0.5
     return value.toFixed(decimals).replace(/\.?0+$/, '')
   }, [satsToInput, unit, decimals])
@@ -136,11 +145,10 @@ export const useAmountUnit = (override?: AmountUnit | null) => {
     unitLabel,
     adornmentLabel,
     decimals,
-    step,
     placeholder,
     ratesReady,
     satsToInput,
-    inputToSats,
+    parse, quote, invalidHint,
     formatForInput,
     formatWithUnit
   }
@@ -149,8 +157,8 @@ export const useAmountUnit = (override?: AmountUnit | null) => {
 type AmountInputProps = Omit<TextFieldProps, 'value' | 'onChange' | 'type'> & {
   /** Current amount in satoshis, or null when the field is empty. */
   valueSats: number | null
-  /** Called with the amount in satoshis, or null when the field is cleared. */
-  onChangeSats: (satoshis: number | null) => void
+  /** An invalid edit is distinct from an intentionally empty optional request. */
+  onChangeSats: (satoshis: number | null, invalid: boolean) => void
   /** Show the unit as a start adornment instead of relying on the label. */
   showAdornment?: boolean
   /**
@@ -158,6 +166,8 @@ type AmountInputProps = Omit<TextFieldProps, 'value' | 'onChange' | 'type'> & {
    * show the amount in the other unit under the field. Needs the adornment. On by default.
    */
   swappable?: boolean
+  /** Persist the chosen unit while a review or QR screen replaces this field. */
+  swapState?: [boolean, (swapped: boolean) => void]
 }
 
 /** "≈ $1.23" / "≈ 2,500 sats": small money amounts keep three significant digits and under a cent reads "< $0.01", as AmountDisplay does. */
@@ -180,6 +190,7 @@ export const AmountInput: FC<AmountInputProps> = ({
   onChangeSats,
   showAdornment = true,
   swappable = true,
+  swapState,
   placeholder,
   inputProps,
   InputProps,
@@ -193,61 +204,50 @@ export const AmountInput: FC<AmountInputProps> = ({
   const otherUnit = useMemo(() => counterpartUnit(preferred.unit), [preferred.unit])
   const other = useAmountUnit(otherUnit)
   // Swapping to money needs a rate; swapping to sats always works (even while money waits for one).
-  const canSwap = swappable && showAdornment && (other.unit.kind !== 'fiat' || other.ratesReady)
-  const [swapped, setSwapped] = useState(false)
-  const typingOther = swapped && canSwap
+  const localSwap = useState(false)
+  const [swapped, setSwapped] = swapState ?? localSwap
+
+  // Fixed links, Max and quick amounts may be smaller than a cent. Never show a
+  // rounded editable amount if typing it back would authorize a different payment.
+  const exact = (source: typeof preferred) => valueSats === null || source.parse(source.formatForInput(valueSats)) === valueSats
+  const [draft, setDraft] = useState<{ raw: string; sats: number | null; quote: string } | null>(null)
+  const editing = draft && Object.is(draft.sats, valueSats) ? draft : null
+  const requested = swapped ? other : preferred
+  const typingOther = !editing && !exact(requested) ? !swapped : swapped
   const active = typingOther ? other : preferred
-  const shadow = canSwap ? (typingOther ? preferred : other) : null
-  const {
-    unit, adornmentLabel, step, placeholder: unitPlaceholder,
-    ratesReady, formatForInput, inputToSats
-  } = active
-
-  // A fiat field is unusable until the exchange rate lands.
-  const awaitingRates = unit.kind === 'fiat' && !ratesReady
-
-  // The raw text the user is editing. Kept separate from valueSats so partial
-  // input ('0.', '') survives round-tripping through satoshis.
-  const [text, setText] = useState(() => (valueSats === null ? '' : formatForInput(valueSats)))
-  const lastEmitted = useRef<number | null>(valueSats)
-  /** Said once the unit changes, for screen readers ("Now typing in sats"). */
+  const nextUnit = typingOther ? preferred : other
+  const canSwap = swappable && showAdornment && nextUnit.ratesReady
+  const shadow = canSwap ? nextUnit : null
+  const { unit, adornmentLabel, placeholder: unitPlaceholder, ratesReady, formatForInput, parse, quote } = active
+  const stale = !!editing && editing.quote !== quote
+  const text = editing ? editing.raw : valueSats === null ? '' : formatForInput(valueSats)
+  const invalid = !!text && parse(text) === null
   const [unitNews, setUnitNews] = useState('')
 
-  // Re-seed the field when the amount changes from outside, or when the user
-  // switches their preferred currency mid-edit.
-  useEffect(() => {
-    if (valueSats === lastEmitted.current) return
-    setText(valueSats === null ? '' : formatForInput(valueSats))
-    lastEmitted.current = valueSats
-  }, [valueSats, formatForInput])
-
-  useEffect(() => {
-    if (valueSats === null) return
-    setText(formatForInput(valueSats))
-    // Only on unit change (Settings or the swap) — valueSats is handled by the effect above.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unit.kind, (unit as any).code])
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value
-    setText(raw)
-    if (raw.trim() === '') {
-      lastEmitted.current = null
-      onChangeSats(null)
+  // Invalidate a typed quote before review. A restored rate must not resurrect an old draft.
+  useLayoutEffect(() => {
+    if (!editing) {
+      if (draft) setDraft(null)
       return
     }
-    const parsed = parseFloat(raw)
-    const sats = Number.isFinite(parsed) ? inputToSats(parsed) : NaN
-    const next = Number.isFinite(sats) ? sats : null
-    lastEmitted.current = next
-    onChangeSats(next)
+    if (stale && editing.quote) {
+      setDraft({ raw: '', sats: null, quote: '' })
+      onChangeSats(null, true)
+    }
+  }, [editing, draft, stale, onChangeSats])
+
+  const editAmount = (raw: string) => {
+    const next = parse(raw)
+    setSwapped(typingOther)
+    setDraft(raw ? { raw, sats: next, quote } : null)
+    onChangeSats(next, raw !== '' && next === null)
   }
 
   const swap = () => {
-    if (!canSwap) return
-    const next = typingOther ? preferred : other
+    if (invalid || !nextUnit.ratesReady || !exact(nextUnit)) return
     setSwapped(!typingOther)
-    setUnitNews(t('payy_amount_now_in', { unit: next.unitLabel }))
+    if (!stale) setDraft(null)
+    setUnitNews(t('payy_amount_now_in', { unit: nextUnit.unitLabel }))
   }
 
   const approx = shadow && valueSats !== null ? approxText(valueSats, shadow.unit, shadow.satsToInput(valueSats), shadow.unitLabel, shadow.decimals) : ''
@@ -276,7 +276,7 @@ export const AmountInput: FC<AmountInputProps> = ({
   const swapHintId = useId()
   const unitSx = (theme: any) => ({ flexShrink: 0, height: boxHeight ?? (small ? 40 : 52), width: small ? 84 : 96, justifyContent: 'center', px: 1, gap: 0.75, whiteSpace: 'nowrap', overflow: 'hidden', borderRadius: '10px', typography: 'body1', fontWeight: 500, color: 'text.primary',
     bgcolor: theme.tokens?.fillTertiary })
-  const unitControl = !showAdornment ? null : canSwap
+  const unitControl = !showAdornment ? null : canSwap && !invalid && exact(nextUnit)
     ? <>
       {/* Named by what it shows (the unit), so a spoken "click sats" finds it (WCAG 2.5.3); what it does is its description. */}
       <ButtonBase onClick={swap} disabled={disabled} aria-describedby={swapHintId} title={t('payy_amount_swap', { unit: (typingOther ? preferred : other).unitLabel })}
@@ -294,21 +294,19 @@ export const AmountInput: FC<AmountInputProps> = ({
       {...rest}
       ref={fieldRef}
       value={text}
-      onChange={handleChange}
-      type="number"
-      disabled={disabled || awaitingRates}
+      onChange={event => editAmount(event.target.value)}
+      type="text"
+      error={rest.error || invalid || stale}
+      disabled={disabled || !ratesReady}
       placeholder={placeholder ?? unitPlaceholder}
-      helperText={shownHelper}
-      inputProps={{ min: 0, step, ...inputProps }}
+      helperText={stale || !ratesReady ? t('amount_quote_changed') : invalid ? t(active.invalidHint, { decimals: active.decimals }) : shownHelper}
+      inputProps={{ ...inputProps, onPaste: amountPaste(editAmount), inputMode: unit.kind === 'sats' ? 'numeric' : 'decimal' }}
       InputProps={InputProps}
       sx={{
         '& input': { fontVariantNumeric: 'tabular-nums' },
         // The resting label (the watermark before anything is typed) centred on the field's box, which can be
         // taller than MUI's default when the caller enlarges the number.
         ...(boxHeight ? { '& .MuiInputLabel-root:not(.MuiInputLabel-shrink)': { transform: `translate(14px, calc(${boxHeight / 2}px - 50%))` } } : {}),
-        '& input[type=number]': { MozAppearance: 'textfield' },
-        '& input[type=number]::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
-        '& input[type=number]::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 },
         ...(unitControl ? { flex: 1, minWidth: 0 } : {}),
         ...sx
       }}

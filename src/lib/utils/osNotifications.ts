@@ -8,6 +8,8 @@
  * amounts only. A requester's own description is left out (it is theirs, not ours).
  */
 
+import { limitRequestKind } from '../components/SpendingAuthorizationHandler/spendingBreakdown'
+
 export type NoticeText = { key: string; params?: Record<string, string | number> }
 
 export interface OsNotice {
@@ -80,7 +82,7 @@ export function approvalNotice({ kind, request }: FreshApproval, format: (sats: 
   let body: NoticeText
   if (kind === 'spending') {
     const amount = Number(request.authorizationAmount)
-    const limit = request.description === 'Increase spending limit' || request.description === 'Create a spending limit'
+    const limit = limitRequestKind(request.description, request.lineItems)
     body = Number.isSafeInteger(amount) && amount > 0
       ? withApp(limit ? 'notify_approval_limit' : 'notify_approval_spend', { amount: format(amount) })
       : withApp('notify_approval_generic')

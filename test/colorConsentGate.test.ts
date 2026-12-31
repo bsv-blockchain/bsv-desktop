@@ -85,6 +85,35 @@ describe('createColorConsentGate', () => {
     expect(prompt).toHaveBeenCalledTimes(3)
   })
 
+  test('the inventory grant also covers token activity, never spending', async () => {
+    const { gate, prompt, clock } = setup()
+    const activity = JSON.stringify({ type: 'color_access', labels: ['p color history'], seekPermission: false })
+    await expect(gate('app', activity)).rejects.toThrow(ColorPermissionRequiredError)
+    expect(await gate('app', access())).toBe(true)
+    expect(await gate('app', activity)).toBe(true)
+    await expect(gate('other.app', activity)).rejects.toThrow(ColorPermissionRequiredError)
+    await expect(gate('app', send({ seekPermission: false }))).rejects.toThrow(ColorPermissionRequiredError)
+    clock.set(clock.get() + READ_GRANT_MS + 1)
+    await expect(gate('app', activity)).rejects.toThrow(ColorPermissionRequiredError)
+    expect(prompt).toHaveBeenCalledTimes(1)
+  })
+
+  test('clearing one origin invalidates its pending read and keeps other grants', async () => {
+    const { gate, prompt } = setup()
+    const pending = deferred<boolean>()
+    await gate('other.app', access())
+    prompt.mockReturnValueOnce(pending.promise)
+    const first = gate('app', access())
+    gate.clear('app')
+    pending.resolve(true)
+    await first
+    await expect(gate('app', access({ seekPermission: false }))).rejects.toThrow(ColorPermissionRequiredError)
+    await expect(gate('other.app', access({ seekPermission: false }))).resolves.toBe(true)
+    await gate('app', access())
+    gate.clear('app')
+    await expect(gate('app', access({ seekPermission: false }))).rejects.toThrow(ColorPermissionRequiredError)
+  })
+
   test('the grant starts at approval time, not prompt start', async () => {
     const { gate, prompt, clock } = setup()
     const d = deferred<boolean>()

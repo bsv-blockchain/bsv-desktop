@@ -62,7 +62,7 @@ export function useWalletOverview(limit = 30) {
       writeOverviewCache(identityKey, chain, { balance: amount, actions: recent.actions, totalActions: recent.totalActions })
     } catch (error) {
       if (current === generation.current) {
-        const message = plainWalletError(error.message || '') || "Couldn't refresh your wallet. Try again."
+        const message = plainWalletError(error?.message || '') || "Couldn't refresh your wallet. Try again."
         setError(message)
         announceRead({ error: message })
       }
@@ -81,6 +81,7 @@ export function useWalletOverview(limit = 30) {
       setActions(saved.actions as WalletAction[])
       setTotalActions(saved.totalActions)
     }
+    setError('')
     setCachedAt(saved?.savedAt ?? null)
   }, [managers.permissionsManager, chain, activeProfile?.identityKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -94,6 +95,6 @@ export function useWalletOverview(limit = 30) {
       window.removeEventListener('tx-status-changed', update)
     }
   }, [refresh])
-  const stale = cachedAt !== null
+  const stale = cachedAt !== null || (!!error && checkedAt !== null)
   return { balance, actions, totalActions, loading: reading && !stale, refreshing: reading, stale, cachedAt, checkedAt, error, refresh }
 }

@@ -26,7 +26,16 @@ export class WalletDataSession {
     try { return await action(operation.signal) }
     finally { this.controller.signal.removeEventListener('abort', cancel); this.operation = undefined }
   }
+  // The selected provider can change on another device. A saved local
+  // preference alone must not turn an inactive replica into a recovery point.
+  private requirePrimaryStorage(): void {
+    const active = this.manager.getStores().filter(store => store.isActive)
+    if (active.length !== 1 || !active[0].isEnabled || this.local !== !active[0].endpointURL) {
+      throw new Error('Check your primary storage in Wallet settings before saving or merging wallet data.')
+    }
+  }
   private async capture(active: sdk.WalletStorageSync, signal: AbortSignal): Promise<{ id: string; digest: string }> {
+    this.requirePrimaryStorage()
     let copyId: string | undefined
     try {
       if (!this.local) {
@@ -51,6 +60,7 @@ export class WalletDataSession {
   }
   async merge(id: string): Promise<void> {
     await this.run(signal => this.manager.runAsSync(async active => {
+      this.requirePrimaryStorage()
       const target = this.manager.getActiveStore()
       const jobs = await walletDataCall<any[]>('list'), job = jobs.find(row => row.id === id)
       if (job?.summary?.identityKey !== this.identityKey || job.summary.chain !== this.chain) throw new Error('File belongs to a different wallet or network')

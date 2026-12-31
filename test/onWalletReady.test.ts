@@ -212,6 +212,23 @@ describe('onWalletReady', () => {
     )
   })
 
+  it.each([
+    ['wallet-1.0.0; brc207-color=4;', 'wallet-1.0.0; brc207-color=4;'],
+    ['wallet-brc100-1.0.0; brc207-color=4;', 'wallet-brc100-1.0.0'],
+  ])('keeps the SDK version within 30 characters for %s', async (version, expected) => {
+    await onWalletReady(makeMockWallet({ getVersion: async () => ({ version }) }))
+    await mockOnHttpRequest.mock.calls[0][0]({
+      request_id: 1,
+      path: '/getVersion',
+      headers: { origin: 'http://localhost:5184' },
+      method: 'POST',
+      body: '',
+    })
+    const response = mockSendHttpResponse.mock.calls[0][0]
+    expect(response.status).toBe(200)
+    expect(JSON.parse(response.body).version).toBe(expected)
+  })
+
   it('returns 400 when origin header missing', async () => {
     await onWalletReady(makeMockWallet())
     const handler = mockOnHttpRequest.mock.calls[0][0]

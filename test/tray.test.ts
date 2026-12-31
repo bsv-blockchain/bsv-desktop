@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync } from 'fs'
+import { mkdtempSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { runInNewContext } from 'node:vm'
 
 // A stand-in Electron: the tray records its menu (the template itself) and icon; IPC handlers are kept to call.
 const h = vi.hoisted(() => ({
@@ -78,6 +79,30 @@ async function setup(options: Record<string, unknown> = {}) {
   const update = async (state: unknown, sender: unknown = webContents) => { h.on.get('tray:update')!({ sender }, state); await vi.advanceTimersByTimeAsync(100) }
   return { tray, win, webContents, update }
 }
+
+describe('manual update checks', () => {
+  it.each([
+    ['older release', '1.9.9', false],
+    ['same release', '2.0.0', false],
+    ['newer release outside this rollout', '2.1.0', false],
+    ['available release', '2.1.0', true],
+  ] as const)('respects updater eligibility for %s', async (_, version, isUpdateAvailable) => {
+    const updateInfo = { version }
+    const autoUpdater = { checkForUpdates: async () => ({ isUpdateAvailable, updateInfo }) }
+    const modules = {
+      'electron-updater': { autoUpdater },
+      'electron-log': { info() {}, transports: { file: {} } },
+      '../package.json': { version: '2.0.0' },
+    }
+    // Load the CommonJS entry point without Electron, timers or a network connection.
+    const mod = { exports: {} as { checkForUpdates: () => Promise<{ updateInfo: unknown }> } }
+    runInNewContext(readFileSync(join(process.cwd(), 'electron/updater.cjs'), 'utf8'), {
+      module: mod, process: { platform: process.platform }, require: (id: keyof typeof modules) => modules[id],
+    })
+    const result = await mod.exports.checkForUpdates()
+    expect(result.updateInfo).toEqual(isUpdateAvailable ? updateInfo : null)
+  })
+})
 
 describe('tray menu', () => {
   beforeEach(() => { vi.useFakeTimers() })

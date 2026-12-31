@@ -5,8 +5,14 @@
 set -euo pipefail
 [ "$(uname)" = "Darwin" ] || { echo "bsv-copy-helper: macOS only, skipped"; exit 0; }
 cd "$(dirname "$0")/.."
-mkdir -p build/bin /tmp/bsv-copy-helper
-swiftc -O -target arm64-apple-macos11 electron/walletCopy/helper/main.swift -o /tmp/bsv-copy-helper/arm64
-swiftc -O -target x86_64-apple-macos11 electron/walletCopy/helper/main.swift -o /tmp/bsv-copy-helper/x86_64
-lipo -create /tmp/bsv-copy-helper/arm64 /tmp/bsv-copy-helper/x86_64 -output build/bin/bsv-copy-helper
+mkdir -p build/bin
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/bsv-copy-helper.XXXXXXXX")
+trap 'rm -f "$scratch/arm64" "$scratch/x86_64"; rmdir "$scratch"' EXIT
+for arch in arm64 x86_64; do
+  swiftc -O -target "$arch-apple-macos11" electron/walletCopy/helper/main.swift -o "$scratch/$arch"
+done
+lipo -create "$scratch/arm64" "$scratch/x86_64" -output build/bin/bsv-copy-helper
+for arch in arm64 x86_64; do
+  lipo build/bin/bsv-copy-helper -verify_arch "$arch"
+done
 echo "built build/bin/bsv-copy-helper"

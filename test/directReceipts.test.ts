@@ -10,11 +10,15 @@ import * as path from 'path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Utils } from '@bsv/sdk'
-import { canDismissKept, dismissConfirmText, KEPT_UNREADABLE, keptPaymentsRemovalNote, keptStatusText, keptUnknownText, payerReceipt, receivedNotice, recoveryDetails } from '../src/lib/pages/Dashboard/Payments/directReceipts'
+import { MemoryRouter } from 'react-router-dom'
+import { canDismissKept, dismissConfirmText, KEPT_UNREADABLE, keptPaymentsRemovalNote, keptStatusText, keptUnknownText, pendingReceipt, receivedNotice, recoveryDetails } from '../src/lib/pages/Dashboard/Payments/directReceipts'
 import type { KeptDirectPaymentInfo } from '../src/lib/pages/Dashboard/Payments/directPayments'
 
 // AmountDisplay reads the wallet's settings and exchange rates; the amount is what matters here.
 vi.mock('../src/lib/components/AmountDisplay', () => ({ default: ({ children }: { children: number }) => createElement('span', null, `${children} sats`) }))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('../src/lib/sounds/playPaymentSound', () => ({ playPaymentSound: vi.fn() }))
+const { default: PaySent } = await import('../src/lib/pages/Dashboard/Payments/steps/PaySent')
 const { default: KeptDirectPayments } = await import('../src/lib/pages/Dashboard/Payments/KeptDirectPayments')
 
 const SENDER = `03${'34'.repeat(32)}`
@@ -53,11 +57,31 @@ describe('the Payments page notice for a direct payment that arrived', () => {
   })
 })
 
-describe('the payer\'s side of a delivered direct payment', () => {
-  it('says it is in their wallet only when their wallet took it', () => {
-    expect(payerReceipt('accepted')).toBe('It is in their wallet.')
-    expect(payerReceipt('received')).toBe('Their wallet received it but has not added it yet. Their wallet is retrying automatically and adds it once it can verify it.')
+describe('the sender’s receipt', () => {
+  it('distinguishes inbox delivery, pending credit and acceptance', () => {
+    expect(pendingReceipt({ kind: 'paid_messagebox' })).toBe('pay_inbox_pending')
+    expect(pendingReceipt({ kind: 'paid_live', ackStatus: 'received' })).toBe('pay_credit_pending')
+    expect(pendingReceipt({ kind: 'paid_live', ackStatus: 'accepted' })).toBeUndefined()
+    expect(pendingReceipt({ kind: 'paid_live', ackStatus: '' })).toBe('pay_credit_pending')
   })
+})
+
+describe('the sender’s receipt actions', () => {
+  for (const pendingTitle of ['pay_credit_pending', 'pay_inbox_pending', undefined] as const) {
+    it('shows Pay again only after acceptance (' + (pendingTitle ?? 'accepted') + ')', () => {
+      const receipt = createElement(PaySent, {
+        headingRef: null, first: true, onDone: vi.fn(), onPayAgain: vi.fn(), onSave: vi.fn(),
+        sent: { recipient: SENDER, kind: 'identity', name: 'Avery', amount: 1000, message: 'Delivery status', pendingTitle }
+      })
+      const text = renderToStaticMarkup(createElement(MemoryRouter, null, receipt))
+      expect(text).toContain(pendingTitle ?? 'pay_first_sent_title')
+      expect(text).toContain('paystep_done')
+      expect(text).toContain('paystep_view_activity')
+      expect(text.includes('payments_v2_recent_title')).toBe(!pendingTitle)
+      expect(text.includes('pay_first_sent_title')).toBe(!pendingTitle)
+      expect(text).toContain('aria-describedby="paystep-sent-message"')
+    })
+  }
 })
 
 describe('a kept payment in the Payments page list', () => {

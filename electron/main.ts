@@ -1,5 +1,6 @@
 // First: fixes app.name (data folder, keychain entry) before anything reads a path.
 import './appIdentity.js';
+import { ttnStudioOrigin } from './ttnPackage.js';
 import { app, BrowserWindow, ipcMain, dialog, shell, session, powerMonitor, screen, clipboard, globalShortcut } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -30,8 +31,21 @@ import { applyUserDataOverride } from './userDataOverride.js';
 import { hideLocalAddressesFromWebRtc, limitMediaToCamera, shareLocalAddressWithWebRtc } from './webrtcPrivacy.js';
 import { registerSystemSettingsIpc } from './systemSettings.js';
 import { isDevMode } from './rendererSource.js';
+import { startRegtestIssuer } from './regtestIssuer.js';
 import { validateManifestUrl } from './manifestSecurity.js';
 import { MIN_SIZE, WINDOW_STATE_FILE, loadWindowState, resolveWindowState, trackWindowState } from './windowState.js';
+
+const isPackaged = app.isPackaged;
+const isDev = isDevMode(isPackaged);
+
+// A paired source run uses a separate sandbox before any wallet, tray, bridge or IPC setup.
+// Invalid pairing must never fall back to opening a real wallet.
+if (!isPackaged && process.env.EPIC_ISSUER_PAIR_FILE !== undefined) {
+  startRegtestIssuer(isDev).catch(() => {
+    console.error('Unable to open the isolated EPIC regtest issuer. Check the private pairing file and local server.');
+    app.exit(1);
+  });
+} else {
 
 // BSV_DESKTOP_USER_DATA moves userData so a second copy of the app (a second
 // test wallet) can run on one machine. This has to stay ahead of everything
@@ -177,9 +191,6 @@ async function cleanupBeforeExit(): Promise<void> {
 
 // Store previous focused app on macOS
 let prevBundleId: string | null = null;
-
-// Development mode loads the Vite dev server; BSV_DESKTOP_LOAD_DIST=1 loads the build instead.
-const isDev = isDevMode(app.isPackaged);
 
 // Linux display server configuration
 // Add command-line switches for better Wayland/X11 compatibility
@@ -984,6 +995,7 @@ app.whenReady().then(async () => {
   let oldCopyTimer: NodeJS.Timeout | null = null;
   ipcMain.on('tray:update', (event, next: unknown) => {
     if (process.platform !== 'darwin' || !mainWindow || event.sender !== mainWindow.webContents) return;
+    if (ttnStudioOrigin) return;
     if ((next as { unlocked?: unknown } | null)?.unlocked !== true || oldCopyTimer) return;
     oldCopyTimer = setTimeout(() => {
       oldCopyTimer = null;
@@ -1003,8 +1015,10 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', () => sendPowerEvent('system-resume'));
   powerMonitor.on('unlock-screen', () => sendPowerEvent('system-resume'));
 
-  // Start HTTPS server on port 2121
-  if (mainWindow) {
+  // The paired development wallets sign directly in their own renderer.
+  // Leave the public BRC-100 bridge with the user's installed wallet.
+  const localEpicWallet = !isPackaged && isDev && process.env.VITE_EPIC_LOCAL === '1';
+  if (mainWindow && !localEpicWallet) {
     try {
       httpServerCleanup = await startHttpServer(mainWindow);
     } catch (error) {
@@ -1061,3 +1075,5 @@ app.on('before-quit', async (event) => {
     app.exit(0);
   }
 });
+
+} // Normal wallet startup.

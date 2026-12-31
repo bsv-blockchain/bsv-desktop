@@ -39,5 +39,8 @@ docs/superpowers
 openspec/
 /.env
 
+# Legacy EPIC bundles from earlier development checkouts
+/epic-local/
+
 # Copy to phone's macOS helper, built by scripts/build-copy-helper.sh
 build/bin/

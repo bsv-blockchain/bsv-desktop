@@ -69,9 +69,7 @@ describe('payIdentity', () => {
 })
 
 describe('fallbackPrompt', () => {
-  it('words the offline and link failure prompts', () => {
-    expect(fallbackPrompt('offline', 'Alice')).toBe("Alice isn't online right now. Send it for later? They'll get it next time they open their wallet.")
-    expect(fallbackPrompt('link_failed', 'Alice')).toBe("Couldn't connect to Alice directly. Send it for later instead? They'll get it next time they open their wallet.")
-    expect(fallbackPrompt('too_large', 'Alice')).toBe("This payment is too large to send live (over 1 MB). Send it for later instead? Alice gets it next time they open their wallet. Nothing has been spent yet.")
+  it.each(['offline', 'link_failed', 'too_large'] as const)('asks without promising wallet receipt on %s', reason => {
+    expect(fallbackPrompt(reason, 'Alice')).toBe('Can’t send directly to Alice. Send to their inbox for later? Nothing spent yet.')
   })
 })

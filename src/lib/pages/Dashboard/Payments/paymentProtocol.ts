@@ -7,7 +7,7 @@ import i18n from 'i18next'
  * A message people read, in the app's language. Where i18n isn't set up (tests), the English
  * text with its {{values}} filled in, which is also the `en` translation.
  */
-function say(key: string, english: string, values?: Record<string, string | number>): string {
+export function say(key: string, english: string, values?: Record<string, string | number>): string {
   const text = i18n.isInitialized ? i18n.t(key, values ?? {}) : undefined
   if (typeof text === 'string' && text && text !== key) return text
   return english.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(values?.[name] ?? ''))
@@ -103,11 +103,12 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
   if (text.startsWith(CODE_PREFIX)) return offerCodeTarget(text, chain)
   if (text.startsWith('bsvpay1:')) return nearbyRequestTarget(text, chain)
   if (/^peerpay:/i.test(text)) {
-    const [key, query = ''] = text.slice(8).split('?')
+    const [key, query = '', extra] = text.slice(8).split('?')
     const params = new URLSearchParams(query)
     if (params.has('asset') || params.has('amount')) throw new Error(say('payproto_token_request', "This is a token request. You can only send BSV from Payments."))
     const amountText = params.get('sats')
-    if (params.getAll('sats').length > 1 || params.getAll('url').length > 1) throw new Error(say('payproto_link_duplicate', "This payment link contains duplicate fields."))
+    if (extra !== undefined || ['sats', 'url', 'network'].some(field => params.getAll(field).length > 1)) throw new Error(say('payproto_link_duplicate', "This payment link contains duplicate fields."))
+    if (params.has('network') && params.get('network') !== chain) throw new Error(networkMismatch(params.get('network')!, chain))
     const amount = amountText === null ? undefined : /^\d+$/.test(amountText) ? Number(amountText) : NaN
     if (amount !== undefined && !validAmount(amount)) throw new Error(say('payproto_link_bad_amount', "This payment link has an invalid amount."))
     // A note is optional and only shown; older links have none.
@@ -142,13 +143,14 @@ export function parsePaymentTarget(input: string, chain: string): PaymentTarget 
 /**
  * The payment link a Receive QR shows, as BSV Wallet makes it: the identity key, the optional
  * amount, and the message box host when there is one. Without a host the sender pays live, or
- * through their own default message box. An optional `note` (what it is for) goes last, so
+ * through a verified receiving service. An optional `note` (what it is for) goes last, so
  * links without one are exactly as before; readers that don't know it ignore it.
  */
-export function peerPayLink(key: string, host?: string, amount?: number, note?: string): string {
+export function peerPayLink(key: string, host?: string, amount?: number, note?: string, chain?: string): string {
   const params = new URLSearchParams()
   if (amount !== undefined) { if (!validAmount(amount)) throw new Error(say('payproto_enter_positive', "Enter a positive amount.")); params.set('sats', String(amount)) }
   if (host) params.set('url', validateHost(host))
+  if (chain) params.set('network', chain)
   const cleaned = cleanNote(note)
   if (cleaned) params.set('note', cleaned)
   const query = params.toString()

@@ -12,6 +12,19 @@ import { isContextMenuKey } from '../src/lib/pages/Dashboard/contextMenuKey'
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../src/lib', file), 'utf8')
 
+describe('reviewing a token invoice', () => {
+  it('keeps the focused control clear of a wrapped reminder after details expand or the window shrinks', () => {
+    const invoice = read('pages/Dashboard/Payments/TtnTokenInvoice.tsx')
+    expect(invoice).toContain("scrollMarginBottom: 'calc(var(--announcement-height, 0px) + 16px)'")
+    expect(invoice).toContain("querySelector<HTMLElement>(':focus')?.scrollIntoView({ block: 'nearest' })")
+    expect(invoice).toContain('new ResizeObserver(reveal)')
+    expect(invoice).toContain('observer.observe(root)')
+    expect(invoice).toContain('observer.disconnect()')
+    expect(invoice).toContain("window.addEventListener('resize', reveal)")
+    expect(invoice).toContain("window.removeEventListener('resize', reveal)")
+  })
+})
+
 function memory(initial: Record<string, string> = {}) {
   const map = new Map(Object.entries(initial))
   return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v) } }
@@ -36,8 +49,8 @@ describe('the first payment sent', () => {
 
   it('is shown in the success state, after a payment was sent', () => {
     const payments = read('pages/Dashboard/Payments/index.tsx')
-    // Pay's Sent step: BSV Browser's moment (the drawn 88px check) for every payment; the first one ever says so in its title.
-    expect(payments).toMatch(/setPayStep\('sent'\)[^\n]*\n\s*setCelebrate\(noteFirstWalletPayment\(\{ identityKey: identity, earlierOutgoing: priorOutgoing \}\)\)/)
+    // Pay's Sent step: BSV Browser's moment (the drawn 88px check) for completed payments; the first one ever says so in its title.
+    expect(payments).toMatch(/setPayStep\('sent'\)[^\n]*\n\s*setCelebrate\(!pendingTitle && noteFirstWalletPayment\(\{ identityKey: identity, earlierOutgoing: priorOutgoing \}\)\)/)
     expect(payments).toMatch(/<PaySent [^\n]*first=\{celebrate\}/)
     const sentStep = read('pages/Dashboard/Payments/steps/PaySent.tsx')
     expect(sentStep).toMatch(/<Celebration size=\{88\} \/>/)

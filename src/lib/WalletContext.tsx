@@ -394,9 +394,12 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
   // differ (e.g. spends with different amounts) are never merged.
   const registerPermissionPromptHandler = useCallback((id: string, handler: PermissionPromptHandler) => {
     const pending = new Map<string, Promise<boolean>>()
-    const deduped: PermissionPromptHandler = (app, message) => {
+    const deduped: PermissionPromptHandler = (app, message, signal) => {
       // A blocked app (Settings → Blocked apps) is refused without a prompt.
-      if (isBlockedNow(app)) return Promise.resolve(false)
+      if (isBlockedNow(app) || signal?.aborted) return Promise.resolve(false)
+      // 1Color coalesces inventory reads within its own wallet. Never join
+      // separate spends or prompts that belong to different wallet sessions.
+      if (signal) return handler(app, message, signal)
       const key = `${app}\u0000${message}`
       let prompt = pending.get(key)
       if (prompt === undefined) {

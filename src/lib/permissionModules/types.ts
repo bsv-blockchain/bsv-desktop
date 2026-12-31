@@ -3,7 +3,7 @@ import type { PaletteMode } from '@mui/material'
 import type { WalletInterface } from '@bsv/sdk'
 import type { NetworkSettings, WalletNetwork } from '../networkConfig'
 
-export type PermissionPromptHandler = (app: string, message: string) => Promise<boolean>
+export type PermissionPromptHandler = (app: string, message: string, signal?: AbortSignal) => Promise<boolean>
 
 export type PermissionPromptProps = {
   id: string

@@ -263,7 +263,10 @@ export function createHostColorModule (
     console.warn('[color] the wallet uses remote storage; Colored Tokens requests are refused')
     return refusingColorModule()
   }
+  const session = new AbortController()
+  const { signal } = session
   const storage = localStorageCheck(context)
+  const current = async () => !signal.aborted && await storage.check() && !signal.aborted
 
   const configured = usableOverlays(context.settings?.mandalaOverlays, d.createMandalaOverlayProvider)
   const overlays = configured.map(c => c.overlay)
@@ -304,7 +307,13 @@ export function createHostColorModule (
   }
   const gate = createColorConsentGate({
     adminOriginator,
-    prompt: promptHandler ?? (async () => false),
+    // The React prompt host survives a wallet rebuild. A late answer must
+    // neither authorize a transaction nor seed an inventory grant.
+    prompt: async (app, message) => {
+      if (!promptHandler || !(await current())) return false
+      const approved = await promptHandler(app, message, signal)
+      return approved === true && await current()
+    },
     enrich: m => enrichConsentMessage(m, display)
   })
 
@@ -315,13 +324,18 @@ export function createHostColorModule (
     module = d.createColorModule({
       wallet,
       provider,
-      requestTokenAccess: (app, message) => issuance?.confirm(app, message, confirm) ?? confirm(app, message),
+      requestTokenAccess: async (app, message) => {
+        if (signal.aborted) return false
+        const allowed = await (issuance?.confirm(app, message, confirm) ?? confirm(app, message))
+        return allowed && !signal.aborted
+      },
       store,
       profiles: {
         [MANDALA_PROFILE_ID]: d.createMandalaProfile({ overlays, ledger })
       }
     })
   } catch (e) {
+    session.abort()
     gate.clear()
     resetMandala(d)
     throw e
@@ -374,6 +388,7 @@ export function createHostColorModule (
     if (guard) unsubscribeHeld = guard.onHeld(() => { void scheduler.runNow() })
   } catch (e) {
     try { scheduler?.stop() } catch { /* already failing */ }
+    session.abort()
     gate.clear()
     resetMandala(d)
     try { module.dispose() } catch { /* already failing */ }
@@ -397,6 +412,7 @@ export function createHostColorModule (
   if (transfers.size) window.addEventListener('studio-disconnect', forget)
   setColorLinkageOverlayKeys(guarded, () => (storage.last() ? overlayKeys : []))
   cleanups.set(guarded, () => {
+    session.abort()
     if (transfers.size) window.removeEventListener('studio-disconnect', forget)
     issuance?.dispose()
     for (const scope of transfers.values()) scope.dispose()

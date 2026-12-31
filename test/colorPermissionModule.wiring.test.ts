@@ -436,6 +436,53 @@ describe('PermissionQueueManager module lifecycle', () => {
     return queue
   }
 
+  test.each(['same identity', 'different identity', 'close'])('1Color refuses a late answer on %s', async change => {
+    const deps = spyDeps()
+    const definition: PermissionModuleDefinition = {
+      ...colorPermissionModule,
+      createModule: args => createHostColorModule(args, deps)
+    }
+    const queue = setup([definition])
+    let allow!: (answer: boolean) => void
+    const pending = new Promise<boolean>(resolve => { allow = resolve })
+    const prompt = vi.fn(async (_app: string, _message: string, _signal?: AbortSignal) => pending)
+    queue.setPermissionsModuleHelpers(() => definition, new Map([['color', prompt]]))
+    const open = (identityKey: string) => {
+      queue.setPermissionsManager(queue.createPermissionsManager({ ...wallet }, { ...ctx([]), chain: 'ttn', identityKey }))
+      return deps.createColorModule.mock.calls.at(-1)![0].requestTokenAccess
+    }
+    const request = open(K)
+    const read = JSON.stringify({ type: 'color_access', basket: 'p color assets' })
+    const consent = change === 'different identity' ? JSON.stringify({ type: 'color_signature' }) : read
+    const original = request('test.example', consent)
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    const fresh = change !== 'close' && open(change === 'same identity' ? K : K2)
+    if (!fresh) queue.setPermissionsManager(null)
+    allow(true)
+    expect(await original).toBe(false)
+    expect(prompt.mock.calls[0][2]?.aborted).toBe(true)
+    expect(await request('test.example', consent)).toBe(false)
+    expect(prompt).toHaveBeenCalledTimes(1)
+    if (fresh) {
+      expect(await Promise.all([fresh('test.example', read), fresh('test.example', read)])).toEqual([true, true])
+      expect(prompt).toHaveBeenCalledTimes(2)
+    }
+    queue.setPermissionsManager(null)
+  })
+
+  test('a 1Color approval cannot outlive local storage', async () => {
+    const deps = spyDeps()
+    let local = true
+    const host = createHostColorModule({ wallet, adminOriginator: 'admin', context: { ...ctx([], () => local), chain: 'ttn' },
+      promptHandler: async () => { local = false; return true } }, deps)
+    const request = deps.createColorModule.mock.calls[0][0].requestTokenAccess
+    try {
+      expect(await request('test.example', JSON.stringify({ type: 'color_signature' }))).toBe(false)
+    } finally {
+      colorPermissionModule.dispose!(host)
+    }
+  })
+
   test('disposes the previous modules on rebuild and on close', () => {
     let n = 0
     const created: unknown[] = []

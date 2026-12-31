@@ -13,7 +13,7 @@
  * closing, Escape and unmounting all answer `false`.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Box, Chip, Stack, Typography } from '@mui/material'
+import { Alert, Box, Chip, Stack, Typography, useMediaQuery } from '@mui/material'
 import { createTheme, ThemeProvider } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 
@@ -27,7 +27,7 @@ import PermissionSheet, { PermissionActions, PermissionNote } from '../../compon
 import { isInsecureOrigin, siteLabel } from '../../components/permissions/site'
 import { useSiteLookalike } from '../../components/permissions/LookalikeSiteWarning'
 
-type PendingPrompt = { app: string; view: ColorConsentView; resolve: (allowed: boolean) => void }
+type PendingPrompt = { id: number; signal?: AbortSignal; app: string; view: ColorConsentView; resolve: (allowed: boolean) => void }
 
 /**
  * Builds the view for `message` and hands it to `enqueue` (the dialog queue).
@@ -211,6 +211,7 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
 /** FIFO prompts keep concurrent app calls from replacing an unanswered request. */
 export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) => {
   const { t } = useTranslation()
+  const narrow = useMediaQuery('(max-width: 400px)')
   // PermissionPromptHost is outside AppThemeProvider. Keep this portal on the
   // app's colour tokens and honor the host's explicit light/dark preference.
   const theme = useMemo(() => {
@@ -226,6 +227,7 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
   const callbacks = useRef(props)
   callbacks.current = props
   const mounted = useRef(false)
+  const sequence = useRef(0)
   const queue = useRef<PendingPrompt[]>([])
   const current = useRef<PendingPrompt | null>(null)
   const inFlight = useRef<PendingPrompt | null>(null)
@@ -255,7 +257,7 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
     try {
       if (originallyFocused.current === undefined) {
         originallyFocused.current = await callbacks.current.isFocused()
-        if (mounted.current && !originallyFocused.current) await callbacks.current.onFocusRequested()
+        if (mounted.current && !request.signal?.aborted && !originallyFocused.current) await callbacks.current.onFocusRequested()
       }
     } catch (error) {
       console.error('Unable to focus color permission prompt', error)
@@ -263,35 +265,53 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
       inFlight.current = null
       processing.current = false
     }
-    if (!mounted.current) {
+    if (!mounted.current || request.signal?.aborted) {
       request.resolve(false)
+      if (mounted.current) void next()
       return
     }
     current.current = request
     setActive(request)
   }, [])
 
-  const promptHandler = useCallback<PermissionPromptHandler>((app, message) => {
+  const promptHandler = useCallback<PermissionPromptHandler>((app, message, signal) => {
     if (!mounted.current) return Promise.resolve(false)
     return handleColorPromptMessage(message, view => new Promise<boolean>((resolve) => {
-      if (!mounted.current) {
+      if (!mounted.current || signal?.aborted) {
         resolve(false)
         return
       }
-      queue.current.push({ app, view, resolve })
+      const request: PendingPrompt = {
+        id: ++sequence.current, app, view, signal,
+        resolve: allowed => {
+          signal?.removeEventListener('abort', cancel)
+          resolve(allowed && !signal?.aborted)
+        }
+      }
+      function cancel () {
+        queue.current = queue.current.filter(item => item !== request)
+        request.resolve(false)
+        if (current.current === request) {
+          current.current = null
+          setActive(null)
+          void advance()
+        }
+      }
+      signal?.addEventListener('abort', cancel, { once: true })
+      queue.current.push(request)
       void advance()
     }))
   }, [advance])
 
   const decide = useCallback((allowed: boolean) => {
     const request = current.current
-    if (!request) return
+    if (!request || request !== active) return
     // Cleared before resolving, so a second click on the same dialog is a no-op.
     current.current = null
     setActive(null)
     request.resolve(allowed)
     void advance()
-  }, [advance])
+  }, [advance, active])
 
   useEffect(() => {
     mounted.current = true
@@ -326,6 +346,8 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
   return (
     <ThemeProvider theme={theme}>
       <PermissionSheet
+        // Re-arm the click guard even if React batches a cancel and the next prompt.
+        key={active.id}
         open
         // Escape, the close button and dragging the sheet down all answer "deny".
         onClose={() => decide(false)}
@@ -341,6 +363,7 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
           <PermissionActions
             denyLabel={t('dont_allow')}
             onDeny={() => decide(false)}
+            hideKeyHints={narrow}
             denyAutoFocus
             primaryLabel={isInsecureOrigin(active.app) || lookalikeOf ? t('perm_allow_anyway') : t('allow')}
             onPrimary={() => decide(true)}

@@ -1326,7 +1326,7 @@ export class PermissionQueueManager extends EventEmittable<PermissionQueueEvents
           adminOriginator: this.adminOriginator,
           // Prompts may register after wallet construction or remount on a
           // theme change. Resolve the current handler at the time of the call.
-          promptHandler: (app: string, message: string) => this._promptHandlers.get(moduleId)?.(app, message) ?? Promise.resolve(false),
+          promptHandler: (app, message, signal) => this._promptHandlers.get(moduleId)?.(app, message, signal) ?? Promise.resolve(false),
           context: moduleContext,
         })
         this._permissionModuleInstances.push({ definition: descriptor, module })

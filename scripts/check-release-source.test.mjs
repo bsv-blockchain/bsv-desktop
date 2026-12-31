@@ -7,9 +7,9 @@ const other = 'b'.repeat(40)
 const main = 'refs/heads/master'
 const ref = 'refs/tags/v4.0.1'
 
-function check({ checkout = sha, branch = main, master = sha, tag, peeled, inventory = '["v4.0.0"]\n[]\n' } = {}) {
+function check({ qualified, checkout = sha, branch = main, master = sha, tag, peeled, inventory = '["v4.0.0"]\n[]\n' } = {}) {
   return checkReleaseSource('4.0.1', {
-    GITHUB_REPOSITORY: 'org/repo', GITHUB_REF: branch, GITHUB_SHA: sha,
+    GITHUB_REPOSITORY: 'org/repo', GITHUB_REF: branch, GITHUB_SHA: sha, RELEASE_QUALIFIED_SHA: qualified,
   }, (cmd, args) => {
     if (cmd === 'gh') {
       assert.deepEqual(args, ['api', '--paginate', 'repos/org/repo/releases?per_page=100', '--jq', 'map(.tag_name) | @json'])
@@ -48,5 +48,13 @@ test('reject a stale checkout, moved master, feature branch, missing or conflict
 test('never treat failed or incomplete inventory reads as an available version', () => {
   for (const inventory of ['', 'null', '[]\n[null]', '[""]', '{}', new Error('API unavailable')]) {
     assert.throws(() => check({ inventory }))
+  }
+})
+
+
+test('explicit QA source is exact and never a boolean or shortened hash', () => {
+  assert.equal(check({ qualified: sha }), 'v4.0.1')
+  for (const qualified of ['', other, 'approved', sha.slice(0, 8), sha.toUpperCase()]) {
+    assert.throws(() => check({ qualified }), /Qualified source/)
   }
 })

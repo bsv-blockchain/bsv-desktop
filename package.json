@@ -213,7 +213,7 @@
         "signingHashAlgorithms": [
           "sha256"
         ],
-        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+        "rfc3161TimeStampServer": "http://timestamp.acs.microsoft.com"
       }
     },
     "nsis": {

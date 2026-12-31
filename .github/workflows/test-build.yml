@@ -1,6 +1,6 @@
 name: 'test build'
 
-# Signed installers for testing a branch before release. Push to a branch named
+# macOS signed and Windows unsigned installers for internal QA before release. Push to a branch named
 # test-build/<anything>; the installers are attached to the run as artifacts.
 # Nothing is published: no GitHub release, no tag, no auto-update feed.
 on:
@@ -128,54 +128,28 @@ jobs:
             release/*.rpm
           retention-days: 14
 
-      # === Windows: signed inside electron-builder (build/win-sign.js) ===
-      - name: Decode DigiCert client certificate
-        if: matrix.platform == 'windows-2022'
-        shell: bash
-        run: |
-          echo "${{ secrets.DIGICERT_CLIENT_AUTH_CERT }}" | base64 --decode > /d/sm_client_cert.p12
-          echo "SM_HOST=${{ secrets.DIGICERT_HOST }}" >> "$GITHUB_ENV"
-          echo "SM_API_KEY=${{ secrets.DIGICERT_KEY_LOCKER_API_KEY }}" >> "$GITHUB_ENV"
-          echo "SM_CLIENT_CERT_FILE=D:\\sm_client_cert.p12" >> "$GITHUB_ENV"
-          echo "SM_CLIENT_CERT_PASSWORD=${{ secrets.DIGICERT_CLIENT_AUTH_PASS }}" >> "$GITHUB_ENV"
-
-      - name: Setup DigiCert Software Trust Manager
-        if: matrix.platform == 'windows-2022'
-        uses: digicert/code-signing-software-trust-action@v1
-        env:
-          SM_HOST: ${{ env.SM_HOST }}
-          SM_API_KEY: ${{ env.SM_API_KEY }}
-          SM_CLIENT_CERT_FILE: ${{ env.SM_CLIENT_CERT_FILE }}
-          SM_CLIENT_CERT_PASSWORD: ${{ env.SM_CLIENT_CERT_PASSWORD }}
-
-      - name: Sync certificate to Windows store
-        if: matrix.platform == 'windows-2022'
-        shell: cmd
-        run: smctl windows certsync
-
-      - name: build and sign Electron app (Windows)
+      # Windows QA never authenticates to Azure or consumes signatures.
+      - name: Build unsigned Windows internal QA installer
         if: matrix.platform == 'windows-2022'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          WIN_SIGN_SHA1: ${{ secrets.DIGICERT_CODE_SIGNING_SHA1_HASH }}
+          WIN_SIGNING_MODE: unsigned
         run: |
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install electron-builder --win --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $files = @(Get-ChildItem -Path release -Filter '*.exe' -File)
-          if ($files.Count -ne 1) { throw 'Expected one installer' }
-          $sig = Get-AuthenticodeSignature -LiteralPath $files[0].FullName
-          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
-              $sig.SignerCertificate.Thumbprint -ne ($env:WIN_SIGN_SHA1 -replace '\s','')) {
-            throw 'Expected a timestamped installer from the configured publisher'
+          if ($files.Count -ne 1) { throw 'Expected one unsigned QA installer' }
+          if ((Get-AuthenticodeSignature -LiteralPath $files[0].FullName).Status -ne 'NotSigned') {
+            throw 'Internal QA candidate unexpectedly has a signature'
           }
 
       - name: Upload Windows artifacts
         if: matrix.platform == 'windows-2022'
         uses: actions/upload-artifact@v6
         with:
-          name: windows-test-build
+          name: windows-unsigned-test-build
           path: release/*.exe
           if-no-files-found: error
           retention-days: 14

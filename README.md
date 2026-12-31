@@ -743,9 +743,9 @@ curl -X POST https://127.0.0.1:2121/isAuthenticated
 | --- | --- |
 | [`.github/workflows/push.yaml`](.github/workflows/push.yaml) | `pull_request` and `merge_group`. Installs dependencies, runs `npm test`, `npm run test:wallet-files`, and `npm run build` on Node.js 22.23.4 and 24.22.1 |
 | [`.github/workflows/ecpm.yml`](.github/workflows/ecpm.yml) | `pull_request`, and `push` to `master`. Runs `npm run test:ecpm` on Node.js 24.22.1 |
-| [`.github/workflows/release.yml`](.github/workflows/release.yml) | `workflow_dispatch`, and pushes of tags `v*.*.*`. Builds macOS, Linux, and Windows, then uploads the artifacts to a draft GitHub release |
-| [`.github/workflows/test-build.yml`](.github/workflows/test-build.yml) | Pushes to `test-build/**`. Signed installers as Actions artifacts, with no GitHub release |
-| [`.github/workflows/digicert-diagnostics.yml`](.github/workflows/digicert-diagnostics.yml) | `workflow_dispatch` on Windows. DigiCert signing diagnostics |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Manual dispatch on current `master` with its full internally qualified SHA. Builds macOS, Linux and Azure-signed Windows, then creates a draft release |
+| [`.github/workflows/test-build.yml`](.github/workflows/test-build.yml) | Pushes to `test-build/**`. Signed macOS and unsigned Windows QA installers as Actions artifacts, with no GitHub release |
+| [`.github/workflows/azure-signing-check.yml`](.github/workflows/azure-signing-check.yml) | Manual token-exchange verification on `master`, with no signing or installer |
 
 <br>
 
@@ -757,32 +757,50 @@ Review the published releases, drafts and tags before changing the version.
 Update both npm files and the changelog in the reviewed branch. The following
 example assumes the change from 4.0.0 to 4.0.1 has already merged.
 
-#### 2. Tag the qualified commit
+#### 2. Complete internal QA before Windows signing
 
-On the tested, current `master` commit, push just its version tag.
-
-```bash
-git tag -a v4.0.1 -m "BSV Browser 4.0.1"
-git push origin v4.0.1
-```
-
-The [release workflow](.github/workflows/release.yml) accepts a matching tag
-or a manual dispatch on current `master`. It checks the release inventory
-before signing and before creating a new draft. An existing release, draft,
-conflicting tag or moved branch stops the run. Inspect any partial draft
-before retrying. Never delete or overwrite a draft to clear a failed check.
-
-#### 3. Build packages locally
+Build and test the exact reviewed source on an internal `test-build/**` branch.
+Windows artifacts are explicitly unsigned and never reach an updater feed.
+Keep the source, artifact hashes and QA result together. Once that commit is
+current `master` and QA is complete, dispatch the normal release with its full
+SHA. Signing is never triggered by a tag or branch QA build.
 
 ```bash
-# All platforms (each target needs a machine for that platform)
-npm run package:mac
-npm run package:win
-npm run package:linux
-
-# Current platform only
-npm run package
+gh workflow run release.yml --ref master -f qualified_sha=FULL_40_CHARACTER_COMMIT
 ```
+
+The [release workflow](.github/workflows/release.yml) checks the exact checkout,
+current `master`, matching version tag if present and release inventory before
+signing and again before creating a new draft. An existing release, draft,
+conflicting tag or moved branch stops the run. Never delete a draft to clear a
+failed check. A successful run creates the version tag with the draft.
+
+#### 3. Azure signing and updater verification
+
+Network Ops configures this repository's own GitHub OIDC federation and signer
+role on the established Azure Public Trust profile. Store configuration as
+repository secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+`AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`,
+`AZURE_ARTIFACT_SIGNING_PROFILE` and `AZURE_ARTIFACT_SIGNING_PROFILE_EKU`.
+The token-only workflow verifies that access without consuming a signature.
+
+The verified operational signer is **Peer to Peer Privacy Systems Research
+LLC**. BSV Association remains the application's author; the two identities
+are distinct. The checker binds the publisher and the durable profile EKU,
+not a daily rotating leaf thumbprint. This does not establish continuity with
+an old certificate's publisher or Windows reputation.
+
+The Electron signing hook signs the embedded app, NSIS uninstaller and final
+NSIS installer before updater SHA-512 metadata is computed. It uses the pinned
+ArtifactSigning 0.1.8 module, Azure Login OIDC's CLI credential only and an
+RFC3161 timestamp. Every signed file is independently verified. The existing
+NSIS installer format, app ID, update URL and update-signature setting remain
+unchanged. No MSI or portable target is introduced.
+
+For a local unsigned Windows package use `WIN_SIGNING_MODE=unsigned npm run
+package:win`. CI permits that mode only on internal `test-build/**` branches.
+The production workflow always requires Azure signing; there is no KeyLocker
+or unsigned-release fallback.
 
 #### 4. Publish the release
 
@@ -790,7 +808,7 @@ npm run package
 2. Open the workflow draft for `v4.0.1` and verify its commit.
 3. Download the 14 assets into an empty directory. Expect the eight
    [installers and archives](#package), three updater manifests, the AppImage
-   signature, `SHA256SUMS` and its signature. From the tagged checkout run
+   signature, `SHA256SUMS` and its signature. From the exact release checkout run
    `node scripts/verify-release-assets.mjs <directory>` and
    `node scripts/verify-update-metadata.mjs <directory>`. Verify the publisher
    signatures and test installation and update from the last public version.

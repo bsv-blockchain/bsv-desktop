@@ -20,6 +20,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createElement } from 'react'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { ThemeProvider } from '@mui/material/styles'
+import { createAppTheme } from '../src/lib/components/Theme'
+import { resources } from '../src/lib/i18n/translations'
+import { READ_GRANT_MS } from '../src/lib/permissionModules/color/consentGate'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { buildColorConsentView, type ColorConsentView } from '../src/lib/permissionModules/color/consentView'
@@ -157,11 +163,36 @@ describe('ColorConsentDetails', () => {
     expect(() => render(offline())).toThrow(/InvalidColorRequestError/)
   })
 
-  test('access, relinquish and signature views', () => {
-    const access = render({ type: 'color_access', basket: 'p color assets', seekPermission: true })
-    expect(access).toContain('p color assets')
-    expect(access).toContain('30 minutes')
+  test('inventory names the time limit and keeps the basket behind Details', async () => {
+    const i18n = createInstance()
+    await i18n.init({ resources, lng: 'en' })
+    const view = buildColorConsentView(JSON.stringify({ type: 'color_access', basket: 'p color assets', seekPermission: true }))
+    const html = renderToStaticMarkup(createElement(I18nextProvider, { i18n },
+      createElement(ThemeProvider, { theme: createAppTheme('light') }, createElement(ColorConsentDetails, { view }))))
+    expect(html).toContain('up to 30 minutes')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('Details')
+    expect(html).toContain('p color assets')
+    expect(html).not.toContain('Requested access')
+    for (const lng of Object.keys(resources)) {
+      const t = i18n.getFixedT(lng)
+      expect(t('perm_q_token_read', { site: 'app.example' })).toContain('app.example')
+      expect(t('perm_token_read_time', { minutes: READ_GRANT_MS / 60_000 })).toContain('30')
+      expect(t('perm_token_read_limit')).not.toBe('perm_token_read_limit')
+    }
+  })
 
+  test('an explicit asset, role or history filter stays visible', () => {
+    const html = render({ type: 'color_access', basket: 'p color assets', role: 'authority', assetId: ID })
+    expect(html).toContain(ID)
+    expect(html).toContain('authority')
+    expect(html).not.toContain('aria-expanded')
+    const history = render({ type: 'color_access', labels: ['p color history'] })
+    expect(history).toContain('p color history')
+    expect(history).not.toContain('aria-expanded')
+  })
+
+  test('relinquish and signature views', () => {
     const relinquish = render({ type: 'color_relinquish', assetId: ID, role: 'authority', outpoint: OUTPOINT })
     expect(relinquish).toContain(ID)
     expect(relinquish).toContain(OUTPOINT)

@@ -18,12 +18,13 @@ import { createTheme, ThemeProvider } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 
 import type { PermissionPromptHandler, PermissionPromptProps } from '../types'
+import { READ_GRANT_MS } from './consentGate'
 import { buildColorConsentView, type ColorConsentView } from './consentView'
 import { colorTrial, studioHost } from '../../../../integrations/color-ttn/bridge'
 import { colorTokens } from '../../components/themeTokens'
 import { createAppTheme } from '../../components/Theme'
 import { fontMono } from '../../components/themeTypography'
-import PermissionSheet, { PermissionActions, PermissionNote } from '../../components/permissions/PermissionSheet'
+import PermissionSheet, { PermissionActions, PermissionDetails, PermissionNote } from '../../components/permissions/PermissionSheet'
 import { isInsecureOrigin, siteLabel } from '../../components/permissions/site'
 import { useSiteLookalike } from '../../components/permissions/LookalikeSiteWarning'
 
@@ -62,10 +63,9 @@ export async function handleColorPromptMessage (
   }
 }
 
-const descriptions: Record<ColorConsentView['type'], string> = {
+const descriptions: Record<Exclude<ColorConsentView['type'], 'color_access'>, string> = {
   color_send: 'This app wants to create a token transaction. Review every asset, output and fee before approving.',
   color_signature: 'This app wants your wallet to sign token inputs of a transaction. Review every asset before approving. This approves these signatures only.',
-  color_access: 'This app wants to read your token holdings. Approval lasts for 30 minutes.',
   color_relinquish: 'This app wants to remove this token holding from your wallet.'
 }
 
@@ -96,10 +96,18 @@ const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title
 
 /** The prompt body. Presentational, no Dialog, so it renders on the server. */
 export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view }) => {
+  const { t } = useTranslation()
   const { satoshis, access, relinquish, deploy } = view
+  // Only collapse the inventory selector. Keep every explicit
+  // asset, role and history filter visible without another click.
+  const inventory = access?.basket === 'p color assets' && access.labels === undefined &&
+    access.assetId === undefined && access.role === undefined
   return (
     <Stack spacing={2.5}>
-      <Typography id="color-permission-description" variant="body2" color="text.secondary">{colorTrial && view.issuanceCost ? 'These test tokens stay in this wallet.' : descriptions[view.type]}</Typography>
+      <Typography id="color-permission-description" variant="body2" color="text.secondary">
+        {view.type === 'color_access' ? t('perm_token_read_time', { minutes: READ_GRANT_MS / 60_000 })
+          : colorTrial && view.issuanceCost ? 'These test tokens stay in this wallet.' : descriptions[view.type]}
+      </Typography>
       {colorTrial && view.issuanceCost && deploy && <Section title="Fixed supply · TTN">
         <Row label="Added to this wallet" value={deploy.amount.replace(/ base units$/, ' units')} strong />
         <Row label="Wallet debit" value={testSats(view.issuanceCost.debit)} strong />
@@ -188,7 +196,9 @@ export const ColorConsentDetails: React.FC<{ view: ColorConsentView }> = ({ view
         <Row label="Lock time" value={String(view.lockTime)} />
       )}
 
-      {access && (
+      {inventory ? (
+        <PermissionDetails rows={[{ label: t('collect_basket'), value: access.basket, mono: true }]} />
+      ) : access && (
         <Section title="Requested access">
           {access.basket !== undefined && <Row label="Basket" value={access.basket} mono />}
           {access.labels !== undefined && <Row label="Labels" value={access.labels.length > 0 ? access.labels.join(', ') : 'none'} mono />}
@@ -339,6 +349,8 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
   if (!active) return null
   const { view } = active
   const site = siteLabel(active.app || 'Unknown app')
+  // The grant covers both inventory and token history for this origin.
+  const read = view.type === 'color_access'
 
   // BSV Browser's token prompts: the question, then everything the approval moves. Unlike
   // the browser, the review stays open rather than under Details: every asset, output, fee
@@ -353,15 +365,15 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
         onClose={() => decide(false)}
         originator={active.app || 'Unknown app'}
         moreCount={queue.current.length}
-        question={t('perm_q_tokens', { site })}
+        question={read ? t('perm_q_token_read', { site }) : t('perm_q_tokens', { site })}
         summaryId="color-permission-summary"
         describedBy="color-permission-description"
         // Show amounts, fees and access scope on both approval surfaces.
         showDetailsInPanel
-        details={<Box sx={{ mt: 2 }}><ColorConsentDetails view={view} /></Box>}
+        details={<Box sx={{ mt: read ? 0.5 : 2 }}><ColorConsentDetails view={view} /></Box>}
         actions={
           <PermissionActions
-            denyLabel={t('dont_allow')}
+            denyLabel={read ? t('basket_access_deny_button') : t('dont_allow')}
             onDeny={() => decide(false)}
             hideKeyHints={narrow}
             denyAutoFocus
@@ -371,7 +383,9 @@ export const ColorPermissionPrompt: React.FC<PermissionPromptProps> = (props) =>
           />
         }
       >
-        <PermissionNote strong>{view.title}</PermissionNote>
+        <PermissionNote strong>
+          {read ? t('perm_token_read_limit') : view.title}
+        </PermissionNote>
       </PermissionSheet>
     </ThemeProvider>
   )

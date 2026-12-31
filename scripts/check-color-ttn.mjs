@@ -91,7 +91,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!counts.tm_color) process.exitCode = 2
     } else if (['--deny', '--approve'].includes(option) && !extra.length) {
       const decision = option.slice(2)
-      console.log(`In BSV Desktop, ${decision} “Share token holdings” for ${app}.`)
+      console.log(`In BSV Desktop, ${decision} the request from ${app} to see token balances and activity.`)
       await checkConsent(decision, port === undefined ? undefined : Number(port))
       console.log(`TTN 1Color inventory permission (${decision}) and follow-up read passed. No transaction requested.`)
     } else {

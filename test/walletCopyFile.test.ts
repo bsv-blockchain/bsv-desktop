@@ -26,7 +26,10 @@ async function sqliteWorks (): Promise<boolean> {
   try {
     const probe = require('knex')({ client: 'better-sqlite3', connection: { filename: ':memory:' }, useNullAsDefault: true })
     await probe.raw('SELECT 1'); await probe.destroy(); return true
-  } catch { return false }
+  } catch (error) {
+    if (process.env.CI) throw error
+    return false
+  }
 }
 
 const offer = (profiles = [0, 1]): CopyFileContents['offer'] => ({

@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+      - name: Test release source and installer checks
+        run: node --test scripts/check-release-source.test.mjs scripts/verify-release-assets.test.mjs
       - name: Install locked dependencies for Node tests
         run: npm ci --ignore-scripts
       - name: Build native SQLite for test runtime

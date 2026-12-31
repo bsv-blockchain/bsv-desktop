@@ -664,14 +664,14 @@ npm run package:linux    # Linux (AppImage, DEB, and RPM)
 ```
 
 Built packages land in `release/` with versioned filenames. For version
-`3.3.1` those names are:
+`4.0.1` those names are:
 
-- `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
-- `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
-- `BSV-Browser-Setup-3.3.1.exe`
-- `BSV-Browser-3.3.1-x86_64.AppImage`
-- `bsv-desktop-electron_3.3.1_amd64.deb`
-- `bsv-desktop-electron-3.3.1.x86_64.rpm`
+- `BSV-Browser-4.0.1-arm64-mac.dmg` and `BSV-Browser-4.0.1-x64-mac.dmg`
+- `BSV-Browser-4.0.1-arm64-mac.zip` and `BSV-Browser-4.0.1-x64-mac.zip`
+- `BSV-Browser-Setup-4.0.1.exe`
+- `BSV-Browser-4.0.1-x86_64.AppImage`
+- `bsv-desktop-electron_4.0.1_amd64.deb`
+- `bsv-desktop-electron-4.0.1.x86_64.rpm`
 
 macOS and Windows names come from `build.artifactName` in `package.json`. The
 Linux deb and rpm names follow the npm package name `bsv-desktop-electron`.
@@ -751,33 +751,26 @@ curl -X POST https://127.0.0.1:2121/isAuthenticated
 
 ### Releasing a new version
 
-`package.json` is version `3.3.1`. The steps below use that version as the
-example; substitute the version you are publishing.
+#### 1. Reserve the next unused version
 
-#### 1. Update the version
+Review the published releases, drafts and tags before changing the version.
+Update both npm files and the changelog in the reviewed branch. The following
+example assumes the change from 4.0.0 to 4.0.1 has already merged.
 
-Edit `package.json`:
+#### 2. Tag the qualified commit
 
-```json
-{
-  "version": "3.3.1"
-}
-```
-
-#### 2. Commit and tag
+On the tested, current `master` commit, push just its version tag.
 
 ```bash
-git add package.json
-git commit -m "Bump version to 3.3.1"
-git tag v3.3.1
-git push origin master --tags
+git tag -a v4.0.1 -m "BSV Browser 4.0.1"
+git push origin v4.0.1
 ```
 
-Pushing a `v*.*.*` tag starts
-[`.github/workflows/release.yml`](.github/workflows/release.yml), which builds
-macOS, Linux, and Windows and uploads the files onto a **draft** GitHub
-release titled `BSV Desktop v<version>`. You can also run that workflow with
-`workflow_dispatch`.
+The [release workflow](.github/workflows/release.yml) accepts a matching tag
+or a manual dispatch on current `master`. It checks the release inventory
+before signing and before creating a new draft. An existing release, draft,
+conflicting tag or moved branch stops the run. Inspect any partial draft
+before retrying. Never delete or overwrite a draft to clear a failed check.
 
 #### 3. Build packages locally
 
@@ -794,16 +787,14 @@ npm run package
 #### 4. Publish the release
 
 1. Go to [GitHub Releases](https://github.com/bsv-blockchain/bsv-desktop/releases)
-2. Open the draft for tag `v3.3.1` (or click **Draft a new release** and select that tag)
-3. Confirm the files from `release/`, named as in [Package](#package):
-   - `BSV-Browser-3.3.1-arm64-mac.dmg` and `BSV-Browser-3.3.1-x64-mac.dmg`
-   - `BSV-Browser-3.3.1-arm64-mac.zip` and `BSV-Browser-3.3.1-x64-mac.zip`
-   - `BSV-Browser-Setup-3.3.1.exe`
-   - `BSV-Browser-3.3.1-x86_64.AppImage`
-   - `bsv-desktop-electron_3.3.1_amd64.deb`
-   - `bsv-desktop-electron-3.3.1.x86_64.rpm`
-4. Write release notes
-5. Click **Publish release**
+2. Open the workflow draft for `v4.0.1` and verify its commit.
+3. Download the 14 assets into an empty directory. Expect the eight
+   [installers and archives](#package), three updater manifests, the AppImage
+   signature, `SHA256SUMS` and its signature. From the tagged checkout run
+   `node scripts/verify-release-assets.mjs <directory>` and
+   `node scripts/verify-update-metadata.mjs <directory>`. Verify the publisher
+   signatures and test installation and update from the last public version.
+4. Write release notes and publish only after the release checks pass.
 
 #### 5. Update documentation
 

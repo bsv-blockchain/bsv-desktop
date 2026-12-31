@@ -782,7 +782,10 @@ role on the established Azure Public Trust profile. Store configuration as
 repository secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
 `AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`,
 `AZURE_ARTIFACT_SIGNING_PROFILE` and `AZURE_ARTIFACT_SIGNING_PROFILE_EKU`.
-The token-only workflow verifies that access without consuming a signature.
+Run the identity workflow first with its default inputs to record only the
+actual allowlisted GitHub subject and workflow claims, without Azure credentials.
+After configuring that exact federation, run it with `verify_azure=true` to
+verify Azure access without consuming a signature. Neither mode signs files.
 
 The verified operational signer is **Peer to Peer Privacy Systems Research
 LLC**. BSV Association remains the application's author; the two identities

@@ -68,4 +68,7 @@ test('Windows verification includes trust, timestamp and independent publisher/p
   const diag = read('.github/workflows/azure-signing-check.yml')
   assert.match(diag, /get-access-token --scope https:\/\/codesigning\.azure\.net\/\.default --output none/)
   assert.doesNotMatch(diag, /Invoke-ArtifactSigning|sign-file/)
+  assert.match(diag, /verify_azure:/)
+  assert.equal((diag.match(/if: inputs.verify_azure/g) || []).length, 2)
+  assert.ok(diag.indexOf('inspect-signing-oidc.mjs') < diag.indexOf('Azure/login'))
 })

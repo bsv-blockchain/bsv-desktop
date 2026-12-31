@@ -41,6 +41,7 @@ import {
   Utils,
   LookupResolver,
   WalletInterface,
+  WalletSessionError,
   CachedKeyDeriver,
 } from '@bsv/sdk'
 import { toast } from '../utils/toast'
@@ -75,6 +76,7 @@ import { defaultNetworkSettingsMap, isTtnMessageBox, isWalletNetwork, overlayPre
 import { setWocEndpoints } from '../utils/woc'
 import { isHttpBridgePaused, setHttpBridgePaused, walletChangeBlocker } from './httpBridgeSession'
 import { clearWalletForHttpRoute } from '../../onWalletReady'
+import { guardWalletSessionEffects } from './walletSessionEffects'
 import { readWalletLabel } from './walletLabels'
 import { SKIP_BACKUP_CHECK_KEY } from '../utils/devSettings'
 import { trayWork } from './trayActivity'
@@ -967,7 +969,17 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
       // action may change that selection or copy records between stores.
       if (generation !== this._walletDataGeneration) throw new Error('Wallet profile changed while opening storage')
       this.walletData = candidate
-      const permissionsManager = this.permissionQueue.createPermissionsManager(wallet, {
+      // Keep a concrete wallet below permissions so a resumed approval cannot
+      // follow a profile change. Startup may construct modules before activation.
+      let permissionsManager: WalletPermissionsManager;
+      let sessionActive = false;
+      const guardedWallet = guardWalletSessionEffects(wallet, () => {
+        if (generation !== this._walletDataGeneration || this._selectedNetwork !== chain ||
+            (sessionActive && (this._wallet !== wallet || this._managers.permissionsManager !== permissionsManager))) {
+          throw new WalletSessionError();
+        }
+      });
+      permissionsManager = this.permissionQueue.createPermissionsManager(guardedWallet, {
         identityKey: keyDeriver.identityKey,
         chain,
         settings: serviceSettings,
@@ -993,6 +1005,7 @@ export class WalletService extends EventEmittable<WalletServiceEvents> {
         storageManager,
       }
       this._wallet = wallet
+      sessionActive = true
       // Publish only the newly constructed wallet, with no previous profile's
       // permissions manager or payment client surviving the transition.
       setTxStatusScope({ identityKey: keyDeriver.identityKey, chain })

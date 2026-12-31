@@ -911,3 +911,19 @@ The package author is BSV Association
 [![License](https://img.shields.io/github/license/bsv-blockchain/bsv-desktop.svg?style=flat&v=2)](LICENSE)
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+### Profile-bound app operations
+
+The optional SDK wallet-session extension connects an operation to one profile,
+network, permission manager and transport origin. Apps negotiate with
+`POST /walletSession` and use `X-BSV-Wallet-Session` on subsequent JSON requests.
+A changed or expired session receives HTTP 409 with `WALLET_SESSION_CHANGED`.
+The app should reconnect and ask the user to review the operation again. It must
+reconcile an uncertain payment before proposing another payment.
+
+Sessions do not grant permission. The captured permission manager still handles
+normal approvals, with a raw-wallet guard that rejects profile changes while a
+prompt is open. The five-minute expiry limits admission to a new call. An already
+admitted operation keeps its actual result if the clock expires while it runs.
+Browser scope retains scheme, host and port; native Originator-only clients use
+a separate scope. Existing clients can continue using unscoped JSON calls.

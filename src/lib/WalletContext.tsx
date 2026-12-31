@@ -39,7 +39,8 @@ import { buildPermissionModuleRegistry } from './permissionModules/registry'
 import type { PermissionModuleDefinition, PermissionPromptHandler } from './permissionModules/types'
 import type { GroupPermissionRequest, CounterpartyPermissionRequest } from './types/GroupedPermissions'
 import type { WalletProfile } from './types/WalletProfile'
-import { clearWalletForHttpRoute } from '../onWalletReady'
+import { clearWalletForHttpRoute, type HttpWalletSessionContext } from '../onWalletReady'
+import { WalletSessionError } from '@bsv/sdk'
 import { getReadyAppWalletSnapshot, isAppWalletSnapshotCurrent } from './services/appWalletBridge'
 import { RequestInterceptorWallet } from './RequestInterceptorWallet'
 import { COLOR_TTN_BRIDGE, colorTrial, isTtnColorBridgeEnabled } from '../../integrations/color-ttn/bridge'
@@ -362,7 +363,7 @@ const PermissionPromptHost: React.FC<{ children?: React.ReactNode }> = ({ childr
 
 interface WalletContextProps {
   children?: React.ReactNode;
-  onWalletReady: (wallet: WalletInterface) => Promise<(() => void) | undefined>;
+  onWalletReady: (wallet: WalletInterface, session?: HttpWalletSessionContext) => Promise<(() => void) | undefined>;
   permissionModules?: PermissionModuleDefinition[];
 }
 
@@ -480,6 +481,14 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
 
   // Read the imperative snapshot instead of the render closure: profile
   // transitions must update the app bridge before accepting another request.
+  const appSessionRef = useRef<{
+    rawWallet: WalletInterface;
+    manager: WalletPermissionsManager;
+    profileKey: string;
+    network: string;
+    wallet: RequestInterceptorWallet;
+    context: HttpWalletSessionContext;
+  }>()
   const refreshAppWallet = useCallback(async (): Promise<void> => {
     const initial = svc.getSnapshot()
     let interceptorWallet: RequestInterceptorWallet | undefined
@@ -488,7 +497,15 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
       const permissionsManager = current.managers.permissionsManager
       const profile = current.activeProfile
       if (!permissionsManager || !profile?.id) throw new Error('The wallet is not ready for app requests.')
-      const args = [permissionsManager, Utils.toBase64(profile.id), updateRecentAppWrapper] as const
+      const previous = appSessionRef.current
+      const profileKey = Utils.toBase64(profile.id)
+      if (previous?.rawWallet === current.wallet && previous.manager === permissionsManager &&
+          previous.profileKey === profileKey && previous.network === current.selectedNetwork) {
+        interceptorWallet = previous.wallet
+        await onWalletReady(interceptorWallet, previous.context)
+        return
+      }
+      const args = [permissionsManager, profileKey, updateRecentAppWrapper] as const
       if (colorTrial && isTtnColorBridgeEnabled(current.selectedNetwork) && !current.useRemoteStorage) {
         const { TtnColorAppWallet } = await import('../../integrations/color-ttn/appWallet')
         const active = () => svc.selectedNetwork === 'ttn' && !svc.useRemoteStorage && isAppWalletSnapshotCurrent(svc, current)
@@ -502,7 +519,15 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({
       } else {
         interceptorWallet = new RequestInterceptorWallet(...args)
       }
-      await onWalletReady(interceptorWallet)
+      const sessionContext: HttpWalletSessionContext = {
+        identityKey: profile.identityKey,
+        network: current.selectedNetwork === 'main' ? 'mainnet' : 'testnet',
+        assertCurrent: () => {
+          if (!isAppWalletSnapshotCurrent(svc, current) || svc.selectedNetwork !== current.selectedNetwork) throw new WalletSessionError();
+        },
+      }
+      appSessionRef.current = { rawWallet: current.wallet, manager: permissionsManager, profileKey, network: current.selectedNetwork, wallet: interceptorWallet, context: sessionContext }
+      await onWalletReady(interceptorWallet, sessionContext)
       if (!isAppWalletSnapshotCurrent(svc, current)) {
         throw new Error('The wallet changed while reconnecting apps. Try again when it is ready.')
       }

@@ -1,5 +1,8 @@
 import {
   WalletInterface,
+  WalletSessionRegistry,
+  WalletSessionError,
+  WALLET_SESSION_HEADER,
   CreateActionArgs,
   SignActionArgs,
   AbortActionArgs,
@@ -201,6 +204,34 @@ function parseOrigin(headers: Record<string, string>): string | null {
 
 // Module-level wallet ref — survives React effect cleanup/re-runs
 let _currentWallet: WalletInterface | null = null;
+export interface HttpWalletSessionContext {
+  identityKey: string;
+  network: 'mainnet' | 'testnet';
+  assertCurrent: () => void;
+}
+let _sessionContext: HttpWalletSessionContext | undefined;
+let _sessionEpoch = 0;
+const walletSessions = new WalletSessionRegistry(() => {
+  if (!_currentWallet || !_sessionContext || isHttpBridgePaused()) throw new WalletSessionError();
+  _sessionContext.assertCurrent();
+  return { wallet: _currentWallet, identityKey: _sessionContext.identityKey, network: _sessionContext.network, epoch: _sessionEpoch };
+});
+
+function isSessionError(error: unknown): error is Error & { code: string } {
+  return error instanceof Error && typeof (error as { code?: unknown }).code === 'string' &&
+    (error as Error & { code: string }).code.startsWith('WALLET_SESSION_');
+}
+
+function sessionOrigin(headers: Record<string, string>, originator: string): string {
+  if (!headers.origin) return `native:${originator}`;
+  const url = new URL(headers.origin);
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin === 'null' || url.username || url.password ||
+      url.pathname !== '/' || url.search || url.hash) {
+    throw new WalletSessionError('Invalid wallet session origin.', 'WALLET_SESSION_INVALID');
+  }
+  return url.origin;
+}
+
 let _listenerRegistered = false;
 let _cancelListenerRegistered = false;
 
@@ -211,6 +242,9 @@ export function _test_isListenerRegistered(): boolean { return _listenerRegister
 /** Test-only: reset module state */
 export function _test_reset(): void {
   _currentWallet = null;
+  _sessionContext = undefined;
+  _sessionEpoch++;
+  walletSessions.clear();
   _listenerRegistered = false;
   _cancelListenerRegistered = false;
 }
@@ -221,13 +255,21 @@ export function _test_reset(): void {
  */
 /** Drop the previous network's wallet before its storage session is closed. */
 export function clearWalletForHttpRoute(expectedWallet?: WalletInterface): void {
-  if (!expectedWallet || _currentWallet === expectedWallet) _currentWallet = undefined
+  if (!expectedWallet || _currentWallet === expectedWallet) {
+    _currentWallet = undefined;
+    _sessionContext = undefined;
+    _sessionEpoch++;
+    walletSessions.clear();
+  }
 }
 
 export const onWalletReady = async (
-  wallet: WalletInterface
+  wallet: WalletInterface,
+  sessionContext?: HttpWalletSessionContext
 ): Promise<(() => void) | undefined> => {
+  if (_currentWallet !== wallet || _sessionContext !== sessionContext) _sessionEpoch++;
   _currentWallet = wallet;
+  _sessionContext = sessionContext;
   console.log('[onWalletReady] wallet ref updated, listenerRegistered:', _listenerRegistered);
   // An app's request that waited while the wallet was locked can go through now (approvalPanel.ts).
   try { window.electronAPI.approvals?.bridgeReady() } catch { /* older main */ }
@@ -255,7 +297,7 @@ export const onWalletReady = async (
     let response: HttpResponseEvent;
     let sessionStarted = false;
 
-    const wallet = _currentWallet;
+    let wallet = _currentWallet;
     if (!wallet || isHttpBridgePaused()) {
       response = {
         request_id: req.request_id,
@@ -278,6 +320,24 @@ export const onWalletReady = async (
         window.electronAPI.sendHttpResponse(response);
         return;
       }
+
+      const token = req.headers[WALLET_SESSION_HEADER.toLowerCase()];
+      if (req.path === '/walletSession') {
+        if (req.method !== 'POST') {
+          response = { request_id: req.request_id, status: 405, body: stringifyWalletPayload({ message: 'Use POST to connect this wallet session.' }) };
+        } else if (!_sessionContext) {
+          response = { request_id: req.request_id, status: 404, body: stringifyWalletPayload({ message: 'Wallet sessions are unavailable.' }) };
+        } else {
+          let expected: unknown;
+          try { expected = parseWalletPayload(req.body); }
+          catch { throw new WalletSessionError('Invalid wallet session request.', 'WALLET_SESSION_INVALID'); }
+          const session = walletSessions.create(expected as Parameters<WalletSessionRegistry['create']>[0], origin, sessionOrigin(req.headers, origin));
+          response = { request_id: req.request_id, status: 200, body: stringifyWalletPayload(session) };
+        }
+        window.electronAPI.sendHttpResponse(response);
+        return;
+      }
+      if (token !== undefined) wallet = walletSessions.resolve(token, origin, sessionOrigin(req.headers, origin));
 
       beginHttpBridgeSession(req.request_id, origin);
       sessionStarted = true;
@@ -910,14 +970,18 @@ export const onWalletReady = async (
         }
       }
 
-      // Send response back to main process
+      // Profile guards can reject after an asynchronous permission prompt.
+      if (response.status === 400) {
+        const body = parseWalletPayload(response.body) as { code?: string };
+        if (body.code === 'WALLET_SESSION_CHANGED') response.status = 409;
+      }
       window.electronAPI.sendHttpResponse(response);
     } catch (e) {
       console.error("Error handling http-request event:", e);
       response = {
         request_id: req.request_id,
-        status: 500,
-        body: stringifyWalletPayload({ error: String(e) })
+        status: isSessionError(e) ? (e.code === 'WALLET_SESSION_INVALID' ? 400 : 409) : 500,
+        body: stringifyWalletPayload(isSessionError(e) ? bridgeErrorBody(e) : { error: String(e) })
       };
       window.electronAPI.sendHttpResponse(response);
     } finally {

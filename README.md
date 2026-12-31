@@ -771,7 +771,11 @@ gh workflow run release.yml --ref master -f qualified_sha=FULL_40_CHARACTER_COMM
 
 The [release workflow](.github/workflows/release.yml) checks the exact checkout,
 current `master`, matching version tag if present and release inventory before
-signing and again before creating a new draft. An existing release, draft,
+signing and again before creating a new draft. The Windows handoff repeats the
+draft-aware check after the macOS/Linux jobs pass, using a separate write-scoped
+preflight job. Build jobs retain read-only contents access; only Windows can
+request an OIDC token. This is a fresh preflight, not an atomic lock against
+manual draft creation. An existing release, draft,
 conflicting tag or moved branch stops the run. Never delete a draft to clear a
 failed check. A successful run creates the version tag with the draft.
 
@@ -782,10 +786,15 @@ role on the established Azure Public Trust profile. Store configuration as
 repository secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
 `AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`,
 `AZURE_ARTIFACT_SIGNING_PROFILE` and `AZURE_ARTIFACT_SIGNING_PROFILE_EKU`.
-Run the identity workflow first with its default inputs to record only the
-actual allowlisted GitHub subject and workflow claims, without Azure credentials.
-After configuring that exact federation, run it with `verify_azure=true` to
-verify Azure access without consuming a signature. Neither mode signs files.
+Merge the reviewed source first so the discovery workflow exists on `master`.
+Before any signing dispatch, run the identity workflow with its default inputs
+to record only the actual allowlisted GitHub subject and workflow claims,
+without Azure credentials. After recording the actual subject and configuring
+its exact federation, run the default-branch workflow with `verify_azure=true`
+to verify Azure access without consuming a signature. Neither mode signs files.
+Source integration does not authorize a signing run
+until discovery and token exchange succeed. Bootstrap cannot run from this PR
+before the default-branch workflow is merged.
 
 The verified operational signer is **Peer to Peer Privacy Systems Research
 LLC**. BSV Association remains the application's author; the two identities

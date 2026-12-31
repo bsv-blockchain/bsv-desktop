@@ -72,3 +72,22 @@ test('Windows verification includes trust, timestamp and independent publisher/p
   assert.equal((diag.match(/if: inputs.verify_azure/g) || []).length, 2)
   assert.ok(diag.indexOf('inspect-signing-oidc.mjs') < diag.indexOf('Azure/login'))
 })
+
+
+test('only the Windows job receives OIDC; its separate fresh inventory job can see drafts', () => {
+  const workflow = read('.github/workflows/release.yml')
+  const matrix = workflow.slice(workflow.indexOf('  publish-electron:'), workflow.indexOf('  check-windows-release:'))
+  const inventory = workflow.slice(workflow.indexOf('  check-windows-release:'), workflow.indexOf('  publish-windows:'))
+  const windows = workflow.slice(workflow.indexOf('  publish-windows:'), workflow.indexOf('  create-release:'))
+  assert.doesNotMatch(matrix, /id-token:/)
+  assert.doesNotMatch(matrix, /windows-2022/)
+  assert.match(inventory, /needs: publish-electron/)
+  assert.match(inventory, /contents: write/)
+  assert.match(inventory, /node scripts\/check-release-source.mjs/)
+  assert.doesNotMatch(inventory, /id-token:/)
+  assert.match(windows, /needs: check-windows-release/)
+  assert.match(windows, /contents: read/)
+  assert.match(windows, /id-token: write/)
+  assert.doesNotMatch(windows, /contents: write|node scripts\/check-release-source.mjs/)
+  assert.match(workflow, /needs: \[publish-electron, publish-windows\]/)
+})

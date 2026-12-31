@@ -18,14 +18,14 @@ export function checkReleaseSource(version, env, run) {
   if (!/^[0-9a-f]{40}$/.test(sha) || run('git', ['rev-parse', 'HEAD']).trim() !== sha) {
     throw new Error('Checkout does not match the selected commit')
   }
-  if (env.GITHUB_REF !== main && env.GITHUB_REF !== ref) {
-    throw new Error('Use master or the matching version tag ' + tag)
+  if (env.GITHUB_REF !== main) {
+    throw new Error('Release dispatch must use master')
   }
   const refs = new Map(run('git', ['ls-remote', 'origin', main, ref, ref + '^{}'])
     .trim().split('\n').map(line => line.split('\t').reverse()))
   if (refs.get(main) !== sha) throw new Error('Release must match current master')
   const tagged = refs.get(ref + '^{}') ?? refs.get(ref)
-  if ((env.GITHUB_REF === ref || tagged !== undefined) && tagged !== sha) {
+  if (tagged !== undefined && tagged !== sha) {
     throw new Error('Missing or conflicting tag ' + tag)
   }
   const pages = run('gh', [
